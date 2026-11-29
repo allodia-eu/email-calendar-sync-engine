@@ -229,8 +229,11 @@ log "seeding the dedicated Reported mailbox (a message per test) for the report 
 imap_append "$MAIL_DIR/10-report-junk.eml" Reported
 imap_append "$MAIL_DIR/11-report-phishing.eml" Reported
 
-log "seeding the dedicated Idle mailbox (one message) for the IMAP IDLE push test"
-imap_cmd INBOX "COPY 1 Idle" >/dev/null
+# APPENDed for the JmapState reason, applied to flags: keywords belong to the Email, so the IDLE
+# test's flag toggle on a COPY of the baseline would reach INBOX, Archive and QResync, and the
+# QRESYNC test (the next binary to run) would start from a flagged baseline.
+log "seeding the dedicated Idle mailbox (its own message) for the IMAP IDLE push test"
+imap_append "$MAIL_DIR/13-idle.eml" Idle
 
 log "moving a message from INBOX into Projects (single membership)"
 imap_append "$MAIL_DIR/07-moved.eml" INBOX # seq 9
