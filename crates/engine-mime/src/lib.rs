@@ -361,6 +361,10 @@ pub const PREVIEW_MAX_CHARS: usize = 200;
 /// page, the engine caching it for offline reading), which would otherwise each grow their own
 /// idea of what a snippet is and disagree on the same message.
 ///
+/// It is [`MessageBody::plain`](engine_core::mail::MessageBody::plain), whitespace folded and
+/// capped at [`PREVIEW_MAX_CHARS`]: an HTML-only body's preview is therefore
+/// [`html_to_text`]'s rendering, the one the engine has, with each line run into the next.
+///
 /// `None` when the message carries no usable text: a row with nothing to say degrades to
 /// sender-and-subject rather than showing noise.
 #[must_use]
@@ -402,9 +406,24 @@ mod preview_tests {
             Some(format!("  line one\n\n  line   two  {}", "é".repeat(400))),
             None,
         );
-        let preview = preview_from_body(&body).expect("text");
-        assert!(preview.starts_with("line one line two"));
-        assert_eq!(preview.chars().count(), PREVIEW_MAX_CHARS);
+        assert_eq!(
+            preview_from_body(&body).as_deref(),
+            Some(format!("line one line two {}", "é".repeat(PREVIEW_MAX_CHARS - 18)).as_str())
+        );
+    }
+
+    #[test]
+    fn an_html_only_body_s_snippet_is_its_text_rendering_folded() {
+        let body = super::extract_body(&engine_core::raw::RawMime::new(
+            b"Content-Type: text/html; charset=utf-8\r\n\r\n\
+              <style>p{color:red}</style><div>Back on Monday.</div><div><br></div>\
+              <ul><li>Ask Sam.</li><li>Or Kim.</li></ul>\r\n"
+                .as_slice(),
+        ));
+        assert_eq!(
+            preview_from_body(&body).as_deref(),
+            Some("Back on Monday. Ask Sam. Or Kim.")
+        );
     }
 
     #[test]
@@ -415,13 +434,9 @@ mod preview_tests {
         // the result is capped and the words are in order — plus a body far larger than the cap.
         let word = "alpha ";
         let body = MessageBody::new(Some(word.repeat(50_000)), None);
-        let preview = preview_from_body(&body).expect("text");
-        assert_eq!(preview.chars().count(), PREVIEW_MAX_CHARS);
-        assert!(preview.starts_with("alpha alpha"));
-        assert!(
-            !preview.ends_with(' '),
-            "no trailing separator: {preview:?}"
-        );
+        // 200 characters: 33 words, a separator after each, and the first two letters of the 34th.
+        let expected = format!("{}al", "alpha ".repeat(33));
+        assert_eq!(preview_from_body(&body).as_deref(), Some(expected.as_str()));
     }
 
     #[test]

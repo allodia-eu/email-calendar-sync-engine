@@ -37,7 +37,9 @@ store caches on demand — `store-and-sync.md`) into `MessageBody { plain, html 
   a single part is kept exactly as written. An HTML part is converted with `html_to_text`,
   which leaves out what `<head>`, `<style>`, `<script>` and `<template>` hold, whatever
   attributes the tag carries; a test through `extract_body` pins it, so a change that loses it
-  fails rather than putting stylesheets into the snippet and the search index.
+  fails rather than putting stylesheets into the snippet and the search index. The list
+  snippet (`preview_from_body`) is this text, whitespace folded and capped at 200 characters,
+  so the engine has one HTML-to-text rendering.
 - `html` — the decoded **unsanitized** `text/html`, captured **only** when the
   message carries a real `text/html` part (the parser maps a text-only message's
   text part into its HTML body list too, so the list being non-empty does not prove
