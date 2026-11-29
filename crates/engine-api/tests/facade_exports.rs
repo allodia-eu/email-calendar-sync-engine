@@ -3,9 +3,9 @@
 //!
 //! Nothing here asserts more behaviour than shows the name is the right one. The gate is the
 //! compile: `engine-api` re-exports the types a host passes to the facade, and a type left off
-//! that list makes the variant that carries it unconstructable — `PatchTarget` was exported while `Occurrence` was not, so
-//! `PatchTarget::Instance` could not be built at all, and every behavioural test still
-//! passed because none of them named it.
+//! that list makes the variant that carries it unconstructable — `PatchTarget` was exported while
+//! `Occurrence` was not, so `PatchTarget::Instance` could not be built at all, and every
+//! behavioural test still passed because none of them named it.
 //!
 //! So: `use engine_api::…` only. Reaching into `engine_provider` or `engine_core` here
 //! would defeat the point.
