@@ -36,7 +36,10 @@ pub(super) use self::{
         list_mail_on_threads_gathers_only_the_named_threads,
         list_mail_orders_by_date_and_excludes_tombstones,
     },
-    mailbox::a_mailbox_span_reads_one_mailbox_between_two_instants,
+    mailbox::{
+        a_mailbox_span_reads_one_mailbox_between_two_instants,
+        mailbox_counts_total_and_unread_per_mailbox,
+    },
     occurrences::{
         scope_occurrences_keep_overrides_and_drop_with_the_event,
         scope_occurrences_reads_the_overlapping_window,

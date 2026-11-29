@@ -222,6 +222,13 @@ impl<S: StoreRead> StoreRead for BeforeClaim<S> {
         self.inner.oldest_in_mailbox(account, mailbox).await
     }
 
+    async fn mailbox_counts(
+        &self,
+        account: &AccountId,
+    ) -> Result<std::collections::BTreeMap<MailboxId, engine_store::MailboxCounts>> {
+        self.inner.mailbox_counts(account).await
+    }
+
     async fn scope_occurrences(
         &self,
         scope: &SyncScope,

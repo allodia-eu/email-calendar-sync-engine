@@ -4,6 +4,8 @@
 //! for a host to render what the store already holds. The writer/lease/outbox half is
 //! [`Store`](crate::Store), in `store.rs`.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey, ThreadId},
@@ -171,6 +173,18 @@ pub enum MailSelector<'a> {
     },
 }
 
+/// How many messages one mailbox holds and how many of them are unread, as the index counts them
+/// ([`StoreRead::mailbox_counts`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct MailboxCounts {
+    /// The messages filed in the mailbox.
+    pub total: usize,
+    /// Those that are unread: neither `$seen` nor `$draft`
+    /// ([`MailFlags::is_unread`](engine_core::mail::MailFlags::is_unread), the rule of
+    /// `Message::is_unread`), as the row shows them, so a change still queued is counted.
+    pub unread: usize,
+}
+
 /// A minimal lease-free read/inspection surface.
 ///
 /// Enough for the contract suite to verify stored state and for early
@@ -321,6 +335,22 @@ pub trait StoreRead: Send + Sync {
         account: &AccountId,
         mailbox: &MailboxId,
     ) -> Result<Option<UtcDateTime>>;
+
+    /// How many messages `account` holds in each mailbox, and how many of them are unread, read
+    /// from the index alone: no payload is opened and no message is built.
+    ///
+    /// A message filed in several mailboxes (JMAP, Gmail labels) counts in each. A mailbox that
+    /// holds no message has no entry: absent means `0 / 0`. Counts are of what this device
+    /// **holds**, not of what the server does (a window that has not been backfilled is not in
+    /// them), and move with every sync and every queued flag change.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn mailbox_counts(
+        &self,
+        account: &AccountId,
+    ) -> Result<BTreeMap<MailboxId, MailboxCounts>>;
 
     /// The materialized occurrences in a scope that overlap `window`, ascending by
     /// `(start, end, event)`.

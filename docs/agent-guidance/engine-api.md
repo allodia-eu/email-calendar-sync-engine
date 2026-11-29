@@ -68,6 +68,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   as a host-facing destination — unbound, it offers no destination at all.
   `Person::display_name` is an `Option`: a person with no name and no address
   has none, and the host — not the engine — chooses what to call them.
+- `mailbox_counts(account)` gives each mailbox's total and unread message count from the index
+  alone, for a folder list's badges (an empty mailbox has no entry; counts are of the mail this
+  device holds, not the server's totals).
 - `forget_account(account)` removes one account's stored data; `forget_unlisted_accounts(keep)`
   garbage-collects every stored account the host does not list (`stored_accounts()` names what
   the store holds) and refuses an empty keep-set; see `store-and-sync.md`, "Forgetting an account".

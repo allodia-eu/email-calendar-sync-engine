@@ -1356,7 +1356,10 @@ opt-in), so the same contract holds either way. A small `StoreRead` companion
 claimed scopes, `scope_objects` to batch-read a scope's objects, and `list_mail` to read
 a mailbox list — a window, a conversation, named messages, or one mailbox over a span of time —
 without reading the mail around it, beside `oldest_in_mailbox`, how far back the store holds a
-mailbox) backs the contract suite and the read path.
+mailbox, and `mailbox_counts`, each mailbox's total and unread count: one grouped read of the
+`message` rows joined to their mailbox memberships, grouped by the `flags` bits so the unread rule
+stays `MailFlags::is_unread`; a message in two mailboxes counts in both and an empty mailbox has
+no entry) backs the contract suite and the read path.
 
 Supporting types (abbreviated):
 

@@ -40,7 +40,7 @@ pub use outbox::{
     ClaimRejection, Confirmation, LeasedPendingOp, MAX_ATTEMPTS, OpRejection, PendingOpClaim,
     PendingOpRow, PendingOpState, retry_delay,
 };
-pub use read::{IndexRowCounts, MailListRow, MailSelector, SchemaStatus, StoreRead};
+pub use read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, SchemaStatus, StoreRead};
 pub use settle::{
     Recorded, interrupted_outcome, record_outcome, settles_on_attempts, stays_listed,
 };

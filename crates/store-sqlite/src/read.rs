@@ -4,6 +4,8 @@
 //! Split from the writer/lease/outbox half in `write.rs`,
 //! mirroring how the in-memory reference store separates `mem/read.rs` from `mem/write.rs`.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
@@ -13,8 +15,8 @@ use engine_core::{
     write::PendingOpId,
 };
 use engine_store::{
-    Clock, IndexRowCounts, MailListRow, MailSelector, OccurrenceRow, PendingOpRow, PendingOpState,
-    Result, SchemaStatus, StoreRead,
+    Clock, IndexRowCounts, MailListRow, MailSelector, MailboxCounts, OccurrenceRow, PendingOpRow,
+    PendingOpState, Result, SchemaStatus, StoreRead,
 };
 use serde_json::Value;
 
@@ -101,6 +103,15 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
         let account = account.clone();
         let mailbox = mailbox.clone();
         self.read(move |conn| mail_ops::mailbox::oldest_in_mailbox(conn, &account, &mailbox))
+            .await
+    }
+
+    async fn mailbox_counts(
+        &self,
+        account: &AccountId,
+    ) -> Result<BTreeMap<MailboxId, MailboxCounts>> {
+        let account = account.clone();
+        self.read(move |conn| mail_ops::mailbox::mailbox_counts(conn, &account))
             .await
     }
 
