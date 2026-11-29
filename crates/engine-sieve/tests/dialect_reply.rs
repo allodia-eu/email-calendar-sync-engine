@@ -422,10 +422,6 @@ fn every_relation_and_a_zone_west_of_utc_read_as_instants() {
 
 #[test]
 fn a_reply_the_rule_cannot_hold_is_refused_with_its_reason() {
-    let html = VacationResponse::default()
-        .with_reply(AutoReply::default().with_text("x").with_html("<p>x</p>"))
-        .turned_on();
-    assert_eq!(refusal(write_reply(ONE_RULE, &html)), ReplyRefusal::Html);
     assert_eq!(
         refusal(write_reply(
             ONE_RULE,

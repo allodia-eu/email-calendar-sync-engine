@@ -598,6 +598,7 @@ name = "engine-sieve"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "engine-mime",
 ]
 
 [[package]]

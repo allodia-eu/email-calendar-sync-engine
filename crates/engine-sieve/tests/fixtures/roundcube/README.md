@@ -76,7 +76,14 @@ rule. `reply_zone` computes its zone and values with the plugin's own expression
   `generate.php` loads Roundcube's bootstrap for it), which the engine reads as the reply with a
   window it cannot read as instants;
 - `reply_redirect`: a reply that also redirects, the plugin's "incoming message" action, which the
-  engine reads as a reply it cannot show and keeps when it writes over it.
+  engine reads as a reply it cannot show and keeps when it writes over it;
+- `reply_mime`: an HTML reply as the engine writes it, `:mime` and a reason that is a
+  `multipart/alternative` of a text and an HTML part, beside `:days`, `:subject` and `:from`. The
+  plugin writes no HTML reply of its own: neither its settings page (`vacation_post`, a plain
+  textarea) nor its rule editor (`// @TODO: vacation :mime, :handle`) sets the flag. Its parser
+  reads `:mime` as a flag and `as_text()` writes it last before the reason; its own rewrite of this
+  set was identical, so a save of another rule in the plugin keeps the reply. Its settings page
+  shows the reason as raw MIME, and saving the reply there builds the action anew without `:mime`.
 
 The plugin takes as the reply the first rule whose first action is `vacation`, writes a new one
 first, and writes the end of the window with `le`, holding through the second it names. Its own

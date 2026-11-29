@@ -13,6 +13,9 @@ license.workspace = true
 [dependencies]
 # The neutral rule model the dialect reads into and writes from.
 engine-core = { workspace = true }
+# An HTML reply's `:mime` body: the MIME entity written and read back, and the text derived from
+# HTML alone.
+engine-mime = { workspace = true }
 
 [lints]
 workspace = true

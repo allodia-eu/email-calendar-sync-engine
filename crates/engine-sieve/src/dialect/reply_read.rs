@@ -11,13 +11,15 @@
 //! A user's own `if header :contains "from" "boss" { vacation …; }` stays an ordinary rule.
 //!
 //! Of the reply rule the model reads the window (`true`, or `currentdate :zone … :value …` tests,
-//! `allof` for two), whether the rule is on, and `vacation`'s subject and text. What it leaves to
-//! the script, `vacation`'s other arguments and any action after it, is kept for a rewrite. A rule
-//! holding anything the model does not read is the reply, unread ([`Found::readable`]).
+//! `allof` for two), whether the rule is on, and `vacation`'s subject and body: a text reason, or
+//! with `:mime` a MIME entity of a text and an HTML part, or either alone
+//! ([`engine_mime::read_text_entity`]). What it leaves to the script, `vacation`'s other arguments
+//! and any action after it, is kept for a rewrite. A rule holding anything the model does not read
+//! is the reply, unread ([`Found::readable`]).
 
 use engine_core::time::UtcDateTime;
 
-use super::{cursor::Cursor, facts};
+use super::{cursor::Cursor, facts, reply_render};
 use crate::{
     lex::{Token, TokenKind, tokenize},
     segment::Segment,
@@ -37,8 +39,8 @@ pub(super) struct Found {
     /// The window, or `None` where its tests are not ones the model reads (a date in the server's
     /// own zone, Roundcube's `received` fallback).
     pub(super) window: Option<Window>,
-    /// `vacation`'s arguments, or `None` where they hold what the model does not (`:mime`, a value
-    /// the script's variables would expand).
+    /// `vacation`'s arguments, or `None` where they hold what the model does not (a `:mime` body
+    /// it cannot read, a value the script's variables would expand).
     pub(super) action: Option<Action>,
     /// The commands after `vacation` in the rule's block, each as written without its `;`:
     /// Roundcube's own "then also" action (`discard`, `redirect`), or anything a user added.
@@ -94,8 +96,11 @@ impl Found {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Action {
     pub(super) subject: Option<String>,
-    /// The reason, its line ends as LF.
-    pub(super) text: String,
+    /// The text, its line ends as LF: the reason, or a `:mime` body's text part, unless that part
+    /// is the one the writer derives from the HTML ([`reply_render::derived_text`]).
+    pub(super) text: Option<String>,
+    /// A `:mime` body's HTML part, its line ends as LF.
+    pub(super) html: Option<String>,
     pub(super) kept: Kept,
 }
 
@@ -417,6 +422,7 @@ fn local_midnight(date: &str, offset: i64) -> Option<UtcDateTime> {
 /// `vacation`'s arguments and reason (RFC 5230 §4, RFC 6131), as far as the model reads them.
 fn action(cursor: &mut Cursor<'_, '_>) -> Option<Action> {
     let mut action = Action::default();
+    let mut mime = false;
     let kept = &mut action.kept;
     while let Some(tag) = cursor.tag() {
         match tag.as_str() {
@@ -431,11 +437,27 @@ fn action(cursor: &mut Cursor<'_, '_>) -> Option<Action> {
                 kept.addresses = Some(addresses.iter().map(|a| lf(a)).collect::<Option<_>>()?);
             }
             "handle" if kept.handle.is_none() => kept.handle = Some(lf(&cursor.string()?)?),
-            // `:mime` makes the reason a MIME entity, which the model does not read.
+            // `:mime` makes the reason a MIME entity (RFC 5230 §4.4).
+            "mime" if !mime => mime = true,
             _ => return None,
         }
     }
-    action.text = lf(&cursor.string()?)?;
+    let reason = cursor.string()?;
+    if mime {
+        let bodies = engine_mime::read_text_entity(&reason)?;
+        let decoded = |body: Option<String>| match body {
+            Some(body) => lf(&body).map(Some),
+            None => Some(None),
+        };
+        let (text, html) = (decoded(bodies.text)?, decoded(bodies.html)?);
+        action.text = text.filter(|text| {
+            html.as_deref()
+                .is_none_or(|html| *text != reply_render::derived_text(html))
+        });
+        action.html = html;
+    } else {
+        action.text = Some(lf(&reason)?);
+    }
     cursor.done().then_some(action)
 }
 

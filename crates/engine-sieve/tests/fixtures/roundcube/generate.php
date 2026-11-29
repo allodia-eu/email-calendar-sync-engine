@@ -114,6 +114,19 @@ $sets['reply_arguments'] = [
          [['type' => 'vacation', 'seconds' => 3600, 'addresses' => ['carol@example.com', 'c@example.com'],
            'subject' => 'Away', 'handle' => 'away-1', 'from' => 'carol@example.com', 'reason' => 'Away.']]),
 ];
+// An HTML reply as the engine writes it: `:mime` and a `multipart/alternative` reason. The
+// plugin's forms write no `:mime`, but its parser keeps the flag, and writes it back after `:from`.
+$entity = "Content-Type: multipart/alternative; boundary=\"=_alternative\"\r\n\r\n"
+    . "--=_alternative\r\nContent-Type: text/plain; charset=utf-8\r\n"
+    . "Content-Transfer-Encoding: quoted-printable\r\n\r\nI am away.\r\nBack on the ninth.\r\n"
+    . "--=_alternative\r\nContent-Type: text/html; charset=utf-8\r\n"
+    . "Content-Transfer-Encoding: quoted-printable\r\n\r\n<p>I am away.</p>\r\n"
+    . "<p>Back on the <b>ninth</b>. Caf=C3=A9</p>\r\n--=_alternative--";
+$sets['reply_mime'] = [
+    rule('Out-of-Office', [window_test('ge', '2030-01-02T09:00:00Z'), window_test('le', '2030-01-09T17:30:00Z')],
+         [['type' => 'vacation', 'days' => 7, 'subject' => 'Away', 'from' => 'carol@example.com', 'mime' => true,
+           'reason' => $entity]], true),
+];
 foreach ($sets as $name => $rules) {
     $s = new rcube_sieve_script('', $caps);
     foreach ($rules as $r) { $s->add_rule($r); }
