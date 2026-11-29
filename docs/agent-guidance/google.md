@@ -111,12 +111,13 @@ Gmail labels drive all three of the message's independent axes (`modeling.md`):
   Gmail is **multi-membership** (a message is in `INBOX` *and* `SENT` *and* a custom label at
   once), exactly the shape `engine-core` was built for. A message with no place label (an
   archived message) falls back to a **synthetic `ALL_MAIL` mailbox** so the non-empty
-  `Memberships` invariant holds; the label list emits that mailbox.
+  `Memberships` invariant holds; the label list emits that mailbox, **presented as Gmail's
+  archive** (name `Archive`, role `Archive`; see Roles below).
 - **Unfiled labels** (`normalize::is_unfiled_label`) mark a message without filing it: the
   inbox categories (`CATEGORY_*`), `CHAT`, and the superstars (`YELLOW_STAR`, `RED_BANG`, …).
   They are **excluded** from membership and **never emitted as mailboxes**, and they carry no
   state either. A message in an inbox tab still holds `INBOX`, so it is in the Inbox; one
-  archived from a tab keeps its category and is in All Mail, as Gmail shows it. `IMPORTANT`
+  archived from a tab keeps its category and is archived, as Gmail shows it. `IMPORTANT`
   is not one: it has a role.
 - **Keywords** = `UNREAD`/`STARRED` are *state*, not a place: `$seen` is the **absence**
   of `UNREAD` (an inversion — setting `$seen` *removes* `UNREAD`), `STARRED` → `$flagged`,
@@ -136,8 +137,19 @@ Gmail labels drive all three of the message's independent axes (`modeling.md`):
   folder pane that opens nothing. `A/B/C` with an `A` but no `A/B` therefore sits under `A`,
   keeping `B/C` as its own name.
 - **Roles** (label list): `INBOX`→Inbox, `SENT`→Sent, `DRAFT`→Drafts, `TRASH`→Trash,
-  `SPAM`→Junk, `IMPORTANT`→Important, plus the synthetic All-Mail→All; a user's label is a
-  roleless mailbox.
+  `SPAM`→Junk, `IMPORTANT`→Important, plus the synthetic `ALL_MAIL`→**Archive**; a user's label
+  is a roleless mailbox.
+
+  **The synthetic home is the archive, not Gmail's All Mail** (#318). It holds exactly the
+  messages with no place label, which is what archiving leaves behind (removing `INBOX`), so a
+  host's archive action lands there; Gmail's own All Mail view also holds the inbox and every
+  labelled message, so naming the home "All Mail" with the `All` role put two different
+  things under one name beside a host's own whole-mailbox view. The id stays `ALL_MAIL`
+  (stored memberships and the label-write refusals key on it); only the presentation changed.
+  Two consequences: a rule that files into the `Archive` role (which the filter writer
+  already turns into "skip the inbox") now names this folder, so `RuleMailbox::for_folder`
+  returns `Role(Archive)` for it and the label round-trips through a filter; and an account
+  that has also made a label called `Archive` lists two rows with that name (different ids).
 
 - **A label standing for a keyword** is neither. Gmail stores no free-form keyword, so a host
   that wants one kept registers a `KeywordName` (`GmailProvider::with_keyword_names`): the name
@@ -300,7 +312,7 @@ per user per minute, about 270 messages a minute, and IMAP bills nothing per mes
   the current place labels are fetched (`format=minimal`) and all bar the destination, the
   keyword-state labels, the unfiled labels, and the system labels `modify` cannot touch
   (`SENT`/`DRAFT`/`CHAT`) are removed while the destination is added. A `MoveTo` to `TRASH` uses `messages.trash`.
-  **A `MoveTo` to the synthetic `ALL_MAIL` is the archive, and adds no label at all**:
+  **A `MoveTo` to the synthetic `ALL_MAIL` (the `Archive`-role mailbox) is the archive, and adds no label at all**:
   Gmail has no Archive place — archiving *is* the absence of `INBOX` — and `ALL_MAIL` is an
   id this adapter reserves for the mailbox it synthesizes (`normalize::ALL_MAIL_ID`), so
   sending it back as a label would be a `400` on a name Gmail has never heard of. The
@@ -402,7 +414,7 @@ nesting lives in the name alone (above):
 Label ids never move, so every receipt names the id the edit started with, and a trash names
 none. A create's or rename's name that is empty, or that carries a `/`, which Gmail would read
 as nesting and so make a label nobody asked for, is refused as `InvalidState` before any
-request, the label list included. A system label, a system parent and the synthetic All Mail
+request, the label list included. A system label, a system parent and the synthetic archive home
 are refused as `InvalidState` too, after the label list is read and before any change is
 sent. A label gone from the list is a `Conflict`.
 
@@ -949,8 +961,8 @@ Two consequences worth knowing before touching this:
 - **Spam and Trash are ordinary place labels here**, so `memberships_of` files a message
   in them like any other folder and the roles are already mapped (`SPAM` → `Junk`,
   `TRASH` → `Trash`). A message with only keyword labels still falls through to the
-  synthetic All Mail, which is why spam does not appear there — matching Gmail's own
-  All Mail, which excludes both.
+  synthetic archive (`ALL_MAIL`), which is why spam does not appear there — matching
+  Gmail's own All Mail, which excludes both.
 
 `live_spam_trash.rs` drives a first sync and a delta over one message and asserts they agree;
 it fails on the first sync alone if the flag is dropped.

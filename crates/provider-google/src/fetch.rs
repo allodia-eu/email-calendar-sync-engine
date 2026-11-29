@@ -76,12 +76,12 @@ pub(crate) const MAX_CONCURRENT_GETS: usize = 20;
 
 /// Fetches the account's labels as mailboxes, dropping the keyword-only labels
 /// (`UNREAD`/`STARRED`) and the labels standing for a keyword under one of `names`
-/// ([`NamedLabels`], returned beside them), and appending the synthetic All Mail home.
+/// ([`NamedLabels`], returned beside them), and appending the synthetic archive home.
 ///
 /// Nesting is resolved over the whole list ([`nest_labels`]) rather than per label, because
 /// Gmail spells a nested label by its path and only the rest of the list says which prefixes of
-/// that path are labels. All Mail is appended afterwards: it is ours, not the account's, so no
-/// label of theirs may adopt it and it may adopt none of theirs.
+/// that path are labels. The archive home is appended afterwards: it is ours, not the account's, so
+/// no label of theirs may adopt it and it may adopt none of theirs.
 pub(crate) async fn labels(
     client: &GoogleClient,
     names: &[KeywordName],
