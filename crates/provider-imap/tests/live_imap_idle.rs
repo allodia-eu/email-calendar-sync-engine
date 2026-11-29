@@ -7,7 +7,7 @@
 //! [`WatchEvent::Changed`]. This proves the end-to-end push path (negotiate IDLE,
 //! `EXAMINE`, `IDLE`/continuation, classify the notification) against a real server.
 //!
-//! Operates only on `Idle` (seeded by `docker/stalwart/seed.sh` with one INBOX copy),
+//! Operates only on `Idle` (seeded by `docker/stalwart/seed.sh` with its own APPENDed message),
 //! so it never disturbs the count-asserted INBOX/Archive/Projects or the `QResync`
 //! mailbox the QRESYNC delta test mutates. Skips with no `STALWART_IMAP_ADDR`. The
 //! watcher and the mutator are deliberately distinct connections — push needs the

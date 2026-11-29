@@ -259,6 +259,7 @@ and the cross-compile build.
 | `carol@test.local` | nothing | scratch: the **attendee** in the scheduling suite, the import target of `provider-imap`'s and `provider-jmap`'s live import suites, which delete the folders they make, and the account whose out-of-office reply and Sieve scripts `provider-jmap`'s `live_vacation`, `live_rules` and `live_rules_reply`, and `provider-imap`'s ManageSieve suites (`managesieve::live_tests`, `live_provider_tests`, over port 14190), write and then restore (one test function each, so the binaries, which Cargo runs one after another, never touch her scripts at once; the ManageSieve tests share one binary and take a lock, `ONE_AT_A_TIME`); `live_rules_reply` delivers mail to her from Bob, and Bob receives her replies, both removed afterwards by a run marker |
 | `dave@test.local` | one calendar, `Dave Shared`, with one event | the **calendar-only** grantor: shares that calendar with Alice read-only, and no mail |
 | `support@test.local` | `12-shared.eml` in its INBOX, `support-rota.ics` in its calendar | a **group** principal — a mailbox with no credentials of its own, which Alice belongs to |
+| `13-idle.eml`           | `Idle` (**APPEND**ed)        | The IDLE push test's own message. It is left flagged or not, depending on when the watcher reports, so it must share its flags with nothing. |
 
 `Harness::scratch` exposes the two scratch accounts as a pair. They exist because
 some server behaviour cannot be observed without writing to a mailbox: RFC 6638
@@ -484,19 +485,24 @@ asserts eight messages in INBOX):
 
 | Mailbox | Contents | The test that owns it |
 | --- | --- | --- |
-| `QResync` | three **COPY**s of INBOX fixtures | the CONDSTORE/QRESYNC delta test — it re-flags one and expunges another |
-| `Idle` | one **COPY** | the IMAP `IDLE` push test, which flag-toggles it on a second connection (`imap-smtp.md`) |
+| `QResync` | three **COPY**s of INBOX fixtures | the CONDSTORE/QRESYNC delta test — it flags the baseline and expunges a message it plants itself (`Harness::plant_email_in_as`), so it can run again on the same seed |
+| `Idle` | `13-idle.eml` | the IMAP `IDLE` push test, which flag-toggles it on a second connection (`imap-smtp.md`) |
 | `JmapState` + `JmapStateArchive` | `08-jmap-state.eml` | the JMAP state-delta test, which moves it between the two |
 | `JmapSent` | `09-jmap-sent.eml` | the sent-observation test, which moves it into the real Sent collection and back |
 | `Reported` | `10-report-junk.eml`, `11-report-phishing.eml` | the JMAP **and** IMAP report suites — one message each |
 
 Two rules that produced this shape, both learned by breaking them:
 
-- **APPEND, never COPY, when the test will *move* the message.** JMAP models a message in
-  several mailboxes as one `Email` with several `mailboxIds`, so an IMAP `COPY` inside one
-  account adds a mailbox to the existing object rather than minting a second one. Moving
-  "the copy" replaces the shared baseline's `mailboxIds` and drags it out of INBOX and
-  Archive.
+- **APPEND, never COPY, when the test will *move* the message or leave its flags changed.**
+  JMAP models a message in several mailboxes as one `Email` with several `mailboxIds`, so an
+  IMAP `COPY` inside one account adds a mailbox to the existing object rather than minting a
+  second one, and its keywords are that object's. Moving "the copy" replaces the shared
+  baseline's `mailboxIds` and drags it out of INBOX and Archive. Flagging it flags every copy:
+  `Idle` was a COPY of the baseline, and the IDLE test, which stops toggling `\Flagged`
+  whenever its watcher reports, left the baseline flagged on an odd count, so the QRESYNC test
+  (the next binary) failed at "the baseline starts unflagged" (#136). `QResync` is still three
+  COPYs, so its test clears the baseline's flag before it starts and after it ends, panic or
+  not, and leaves INBOX's and Archive's copy as it found them.
 - **One message per test, not one per suite.** Cargo runs the tests in a binary
   concurrently and neither CI job passes `--test-threads=1`, so two tests sharing a
   message read each other's writes. `Reported` holds two for exactly this reason — the

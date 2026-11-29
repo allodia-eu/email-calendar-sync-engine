@@ -1595,10 +1595,12 @@ behaviour broke; if the answer is none, the test is not proving what it claims.
   proof. A second gated file,
   `tests/live_imap_qresync.rs`, exercises the **QRESYNC incremental delta** against
   Stalwart (which advertises `CONDSTORE QRESYNC` post-auth): it snapshot-syncs the
-  dedicated `QResync` seed mailbox, then re-flags one message and **expunges** another
-  via `edit_mail`, and asserts the next sync — a delta, not a snapshot — reflects both
-  the flag change and the tombstone in the store. The dedicated mailbox isolates the
-  mutation from the count-asserted INBOX/Archive/Projects. The `stalwart` CI job runs
+  dedicated `QResync` seed mailbox, then flags the seeded baseline and **expunges** a
+  message it planted over JMAP that run, via `edit_mail`, and asserts the next sync — a
+  delta, not a snapshot — reflects both the flag change and the tombstone in the store.
+  The dedicated mailbox isolates the mutation from the count-asserted
+  INBOX/Archive/Projects; the plant and a flag cleared before and after let it run again
+  on the same seed. The `stalwart` CI job runs
   both files; they are excluded from the offline coverage metric, like the harness
   probes and `provider-jmap/tests/`.
 - **Live OAuth, gated on a real provider (`tests/live_imap_oauth.rs`):** the one thing a

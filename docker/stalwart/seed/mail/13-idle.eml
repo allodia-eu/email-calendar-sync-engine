@@ -1,0 +1,15 @@
+From: Alice Tester <alice@test.local>
+To: Bob Tester <bob@test.local>
+Subject: IMAP IDLE watch target
+Date: Tue, 06 Jan 2026 12:00:00 +0000
+Message-ID: <imap-idle-0001@test.local>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+The IMAP IDLE push test toggles \Flagged on this message until its watcher reports the change,
+so it can stop on either flag state.
+
+APPENDed into its own mailbox rather than COPYed from INBOX: on a JMAP-native server a COPY
+inside one account adds a mailbox to the existing Email, and keywords belong to the Email. A
+COPY of the baseline would share its flags with INBOX, Archive and QResync, and a toggle left on
+\Flagged would reach all of them. This message belongs to nothing else.
