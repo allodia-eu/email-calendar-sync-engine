@@ -61,6 +61,7 @@ async fn sync_calendar_stores_containers_events_and_occurrences() {
         Duration::from_mins(1),
         year_horizon(),
         &host_zone,
+        &IgnoreCommits,
     )
     .await
     .unwrap();
@@ -111,6 +112,7 @@ async fn a_moved_event_replaces_its_occurrence_rows_rather_than_ghosting() {
         Duration::from_mins(1),
         year_horizon(),
         &host_zone,
+        &IgnoreCommits,
     )
     .await
     .unwrap();
@@ -128,6 +130,7 @@ async fn a_moved_event_replaces_its_occurrence_rows_rather_than_ghosting() {
         Duration::from_mins(1),
         year_horizon(),
         &host_zone,
+        &IgnoreCommits,
     )
     .await
     .unwrap();
@@ -164,6 +167,7 @@ async fn reconcile_calendar_events_applies_the_event_delta_without_the_container
         Duration::from_mins(1),
         year_horizon(),
         &host_zone,
+        &IgnoreCommits,
     )
     .await
     .unwrap();
@@ -229,6 +233,7 @@ async fn unsupported_recurrence_stores_event_without_occurrences() {
         Duration::from_mins(1),
         year_horizon(),
         &host_zone,
+        &IgnoreCommits,
     )
     .await
     .unwrap();
@@ -277,6 +282,7 @@ async fn a_sync_re_expands_a_changed_event_over_the_stores_window_not_the_caller
         Duration::from_mins(1),
         january,
         &zone,
+        &IgnoreCommits,
     )
     .await
     .unwrap();
@@ -318,6 +324,7 @@ async fn a_sync_re_expands_a_changed_event_over_the_stores_window_not_the_caller
         Duration::from_mins(1),
         january,
         &zone,
+        &IgnoreCommits,
     )
     .await
     .unwrap();

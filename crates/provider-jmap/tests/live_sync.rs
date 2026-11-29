@@ -185,6 +185,7 @@ async fn full_mail_and_calendar_sync_loop() {
         Duration::from_mins(5),
         horizon,
         &host_zone,
+        &IgnoreCommits,
     )
     .await
     .expect("sync_calendar");

@@ -26,7 +26,7 @@ use engine_core::{
 use engine_provider::CalendarSync;
 use engine_recurrence::Horizon;
 use engine_store::{ManualClock, StoreRead, WorkerId};
-use engine_sync::sync_calendar;
+use engine_sync::{IgnoreCommits, sync_calendar};
 use provider_caldav::{CalDavConfig, CalDavProvider, Credentials};
 use serde::de::DeserializeOwned;
 use stalwart_harness::Harness;
@@ -93,6 +93,7 @@ async fn caldav_calendar_sync_loop() {
         Duration::from_mins(5),
         horizon,
         &host_zone,
+        &IgnoreCommits,
     )
     .await
     .expect("sync_calendar");
@@ -160,6 +161,7 @@ async fn caldav_calendar_sync_loop() {
         Duration::from_mins(5),
         horizon,
         &host_zone,
+        &IgnoreCommits,
     )
     .await
     .expect("second sync_calendar");

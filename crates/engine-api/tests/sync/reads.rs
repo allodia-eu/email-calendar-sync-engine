@@ -132,7 +132,13 @@ async fn searches_synced_calendar() {
     let engine = Engine::open_in_memory().unwrap();
     let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
     engine
-        .sync_calendar(&FakeProvider::new(), &account(), horizon(), &zone)
+        .sync_calendar(
+            &FakeProvider::new(),
+            &account(),
+            horizon(),
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
 
@@ -209,7 +215,13 @@ async fn lists_synced_calendars_and_events() {
     let engine = Engine::open_in_memory().unwrap();
     let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
     engine
-        .sync_calendar(&FakeProvider::new(), &account(), horizon(), &zone)
+        .sync_calendar(
+            &FakeProvider::new(),
+            &account(),
+            horizon(),
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
 
@@ -246,7 +258,7 @@ async fn two_accounts_under_one_credential_each_keep_an_event_with_the_same_uid(
     };
     for store in [&own, &shared] {
         engine
-            .sync_calendar(&both, store, horizon(), &zone)
+            .sync_calendar(&both, store, horizon(), &zone, &engine_api::IgnoreCommits)
             .await
             .unwrap();
     }
@@ -281,7 +293,13 @@ async fn events_by_keys_resolves_only_the_named_events() {
         ..FakeProvider::new()
     };
     engine
-        .sync_calendar(&provider, &account(), horizon(), &zone)
+        .sync_calendar(
+            &provider,
+            &account(),
+            horizon(),
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
 

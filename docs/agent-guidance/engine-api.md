@@ -354,7 +354,9 @@ Step 6 lands in small, tested slices. Order and status:
    once the denominator is known, `folder_sync_finished` per folder, and
    `account_sync_finished` — which is what a host renders "syncing, 5 of 10" from. All
    three default to nothing, so an observer that only splices rows implements
-   `committed` alone. A closure is a `SyncObserver` via the blanket impl, and
+   `committed` alone. `sync_calendar` takes an observer too, for one word:
+   `calendar_list_synced(calendars)`, once the list is stored and before any events are
+   fetched, which is when a host can draw a new account's calendars. A closure is a `SyncObserver` via the blanket impl, and
    `IgnoreCommits` is the no-op sink.
 
    Each `FolderSync` also carries a `SyncTiming` — how long that folder spent **fetching**

@@ -155,7 +155,9 @@ Consequences that the orchestrator must not paper over:
   Google), one shared by every calendar where it is account-wide (JMAP). `sync_calendar`
   syncs the calendar list, groups the listed calendars by scope, and syncs each scope once,
   concurrently and bounded (`MAX_CONCURRENT_EVENT_SCOPES`, a store bound like the folder
-  one). Each scope reports its own outcome, so one refused calendar never fails the others.
+  one). Between the two, once the list is stored, the caller's observer hears
+  `calendar_list_synced` with the stored list, so a host can draw the calendars before their
+  events arrive. Each scope reports its own outcome, so one refused calendar never fails the others.
   An event scope no listed calendar answers any more is forgotten whole, as a vanished
   folder's is; an empty list judges nothing. A calendar that appears later seeds the window
   the account's other scopes already hold, never the narrower horizon a pass was handed.

@@ -37,16 +37,16 @@ impl SeriesShift {
         if !from.has_same_form(to) {
             return None;
         }
-        let (days, seconds) = match (from, to) {
-            (CalendarDateTime::Date(a), CalendarDateTime::Date(b)) => (day_span(*a, *b), 0),
-            _ => {
+        let (days, seconds) =
+            if let (CalendarDateTime::Date(a), CalendarDateTime::Date(b)) = (from, to) {
+                (day_span(*a, *b), 0)
+            } else {
                 let (a, b) = (from.local()?.as_primitive(), to.local()?.as_primitive());
                 (
                     i64::from(b.date().to_julian_day()) - i64::from(a.date().to_julian_day()),
                     (b.time() - a.time()).whole_seconds(),
                 )
-            }
-        };
+            };
         let days = if rules.iter().any(names_its_days) {
             0
         } else {

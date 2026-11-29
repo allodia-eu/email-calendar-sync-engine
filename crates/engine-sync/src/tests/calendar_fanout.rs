@@ -25,6 +25,8 @@ struct FakeDav {
     calendars: Mutex<BTreeMap<CalendarId, DavCalendar>>,
     /// Every calendar whose events were asked for, in order.
     fetched: Mutex<Vec<CalendarId>>,
+    /// Whether reading the calendar list fails.
+    list_fails: Mutex<bool>,
 }
 
 /// An event on the fake server: its id, and the day in March 2026 it starts.
@@ -81,6 +83,10 @@ impl FakeDav {
             .fails = true;
     }
 
+    fn fail_list(&self) {
+        *self.list_fails.lock().unwrap() = true;
+    }
+
     fn take_fetched(&self) -> Vec<CalendarId> {
         core::mem::take(&mut *self.fetched.lock().unwrap())
     }
@@ -113,6 +119,9 @@ impl CalendarSync for FakeDav {
         _account: &AccountId,
         _cursor: Option<&SyncState>,
     ) -> ProviderResult<CalendarListing> {
+        if *self.list_fails.lock().unwrap() {
+            return Err(ProviderError::permanent("503 Service Unavailable"));
+        }
         let calendars = self.calendars.lock().unwrap();
         let listings: Vec<Calendar> = calendars
             .values()
@@ -183,6 +192,7 @@ async fn sync(provider: &FakeDav, store: &SqliteStore<ManualClock>) -> crate::Ca
         Duration::from_mins(1),
         horizon("2026-03-01T00:00:00Z", "2026-04-01T00:00:00Z"),
         &zone(),
+        &IgnoreCommits,
     )
     .await
     .unwrap()
@@ -412,6 +422,7 @@ async fn calendars_that_share_one_scope_sync_once() {
         Duration::from_mins(1),
         horizon("2026-03-01T00:00:00Z", "2026-04-01T00:00:00Z"),
         &zone(),
+        &IgnoreCommits,
     )
     .await
     .unwrap();
@@ -419,3 +430,5 @@ async fn calendars_that_share_one_scope_sync_once() {
     assert_eq!(report.scopes.len(), 1);
     assert_eq!(report.scopes[0].calendars.len(), 2);
 }
+
+mod listed;

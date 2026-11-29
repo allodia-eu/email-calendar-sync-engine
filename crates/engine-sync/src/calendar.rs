@@ -57,7 +57,7 @@ use engine_store::{LeaseRequest, Store, StoreRead, SyncApplied, WorkerId};
 use futures_util::{StreamExt, stream};
 
 use crate::{
-    ScopeRun, SyncError, UnexpandableEvent,
+    ScopeRun, SyncError, SyncObserver, UnexpandableEvent,
     calendar_scopes::{CalendarScope, Covered, EventPlan, EventScope},
     run_scope, vanished,
 };
@@ -174,11 +174,16 @@ impl EventSyncReport {
 /// it just materializes no occurrences yet (`calendar-semantics.md`), never failing the
 /// sync.
 ///
+/// Once the list is stored, and before any calendar's events are asked for, `observer` hears
+/// [`calendar_list_synced`](SyncObserver::calendar_list_synced), so a host can draw a new
+/// account's calendars while their events download.
+///
 /// # Errors
 ///
 /// Returns [`SyncError`] if the calendar list cannot be fetched or applied, or the stored
 /// list cannot be read back. Everything after that is reported per scope.
-pub async fn sync_calendar<P, S>(
+#[allow(clippy::too_many_arguments)] // the provider, store, lease, seed window and observer a pass needs
+pub async fn sync_calendar<P, S, O>(
     provider: &P,
     store: &S,
     account: &AccountId,
@@ -186,10 +191,12 @@ pub async fn sync_calendar<P, S>(
     ttl: Duration,
     horizon: Horizon,
     host_zone: &TimeZoneId,
+    observer: &O,
 ) -> Result<CalendarSyncReport, SyncError>
 where
     P: Provider,
     S: Store + StoreRead,
+    O: SyncObserver,
 {
     let req = LeaseRequest::new(worker, ttl);
     let (calendars, tags) = run_scope(store, account, &CalendarScope(provider), &req)
@@ -212,6 +219,7 @@ where
             .collect::<Vec<_>>();
         vanished::forget_scopes(store, account, &req, &stale).await?
     };
+    observer.calendar_list_synced(account, &listed);
 
     let seed = account_window(store, &groups)
         .await?
