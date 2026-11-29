@@ -2,6 +2,9 @@
 
 use mail_parser::decoders::html::add_html_token;
 
+#[path = "html_text_scan.rs"]
+mod scan;
+
 /// Elements whose start and end each end a line.
 const BLOCKS: &[&str] = &[
     "address",
@@ -55,80 +58,142 @@ const BLOCKS: &[&str] = &[
 /// it holds.
 const RAW_HIDDEN: &[&str] = &["script", "style", "title"];
 
-/// The longest entity read as one (`&CounterClockwiseContourIntegral;` is 33 bytes).
-const ENTITY: usize = 40;
+/// Elements whose white space is kept: each line break a line, each space a space.
+const PREFORMATTED: &[&str] = &["listing", "pre", "textarea"];
+
+/// Start tags a document's head holds; any other start tag, or text, ends the head.
+const HEAD: &[&str] = &[
+    "base", "basefont", "bgsound", "link", "meta", "noscript", "script", "style", "template",
+    "title",
+];
+
+/// Where the reader is with the document's head: `<head>` opens one only before the body's
+/// content, and the head ends at its end tag, at a start tag a head does not hold, or at text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Head {
+    Before,
+    In,
+    After,
+}
 
 /// `html` as text: what a reader sees of it, as lines.
 ///
 /// Tags are removed, entities decoded and white space collapsed. A block element (`<p>`, `<div>`,
 /// `<li>`, a heading, a table row, `<blockquote>`, `<hr>` and the like) starts and ends a line;
 /// `<br>` breaks one, so an empty line is a `<br>` on a line of its own, as a rich editor writes
-/// it (`<div><br></div>`). A table cell is set off by a space. The content of `<head>`, `<title>`,
-/// `<style>`, `<script>` and `<template>` is left out, as are comments. The text has no blank line
-/// first or last, never two in a row, no space at either end of a line, and no NUL or CR: a NUL
-/// becomes U+FFFD, as an HTML parser reads it, and a CR is white space.
+/// it (`<div><br></div>`). A table cell is set off by a space. Inside `<pre>`, `<listing>` and
+/// `<textarea>` every line break and space is kept, but for one line break right after the start
+/// tag. The content of the head, `<title>`, `<style>`, `<script>` and `<template>` is left out, as
+/// are comments. The text has no blank line first or last and never two in a row (a line of
+/// spaces and no-break spaces, Outlook's `<p>&nbsp;</p>`, is blank), no space or no-break space at
+/// either end of a line outside preformatted text, and no NUL or CR: a NUL becomes U+FFFD, as an
+/// HTML parser reads it, and a CR is white space.
 #[must_use]
 pub fn html_to_text(html: &str) -> String {
     let bytes = html.as_bytes();
     let mut text = Text::default();
-    let (mut in_head, mut templates) = (false, 0usize);
+    let (mut head, mut templates, mut pre) = (Head::Before, 0usize, 0usize);
     let mut pos = 0;
     while pos < bytes.len() {
-        let hidden = in_head || templates > 0;
         match bytes[pos] {
             b'<' => {
-                if let Some(end) = skipped(html, pos) {
+                if let Some(end) = scan::skipped(html, pos) {
                     pos = end;
                     continue;
                 }
-                let Some(tag) = Tag::read(html, pos) else {
-                    if !hidden {
+                let Some(tag) = scan::Tag::read(html, pos) else {
+                    if shows(&mut head, templates) {
                         text.word("<");
                     }
                     pos += 1;
                     continue;
                 };
                 pos = tag.end;
-                match tag.name.as_str() {
-                    "head" => in_head = !tag.close,
-                    "body" if !tag.close => in_head = false,
-                    "template" if tag.close => templates = templates.saturating_sub(1),
-                    "template" => templates += 1,
-                    name if RAW_HIDDEN.contains(&name) && !tag.close => {
-                        pos = raw_end(html, pos, name);
-                        continue;
+                let name = tag.name.as_str();
+                if name == "template" {
+                    templates = if tag.close {
+                        templates.saturating_sub(1)
+                    } else {
+                        templates + 1
+                    };
+                    continue;
+                }
+                if RAW_HIDDEN.contains(&name) && !tag.close {
+                    pos = scan::raw_end(html, pos, name);
+                    continue;
+                }
+                if templates > 0 {
+                    continue;
+                }
+                match (name, tag.close, head) {
+                    ("head", false, Head::Before) => head = Head::In,
+                    // The head's end tag, or one a parser lets end it.
+                    ("head" | "body" | "html" | "br", true, Head::In) => head = Head::After,
+                    ("head", ..) | ("html", false, _) => {}
+                    (_, false, Head::Before | Head::In) if !HEAD.contains(&name) => {
+                        head = Head::After;
                     }
                     _ => {}
                 }
-                if hidden || in_head || templates > 0 {
+                if head == Head::In {
                     continue;
                 }
-                match tag.name.as_str() {
+                if PREFORMATTED.contains(&name) {
+                    if tag.close {
+                        pre = pre.saturating_sub(1);
+                    } else {
+                        pre += 1;
+                        // A line break right after the start tag is not part of the content.
+                        if bytes[pos..].starts_with(b"\r\n") {
+                            pos += 2;
+                        } else if bytes[pos..].starts_with(b"\n") {
+                            pos += 1;
+                        }
+                    }
+                    if name != "textarea" {
+                        text.soft_break();
+                    }
+                    text.pre = pre > 0;
+                    continue;
+                }
+                match name {
                     "br" => text.hard_break(),
                     "td" | "th" => text.space(),
                     name if BLOCKS.contains(&name) => text.soft_break(),
                     _ => {}
                 }
             }
-            b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' => {
-                text.space();
+            byte @ (b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') => {
                 pos += 1;
-            }
-            b'&' => {
-                let token = entity(html, pos);
-                if !hidden {
-                    let mut decoded = String::new();
-                    add_html_token(&mut decoded, token.as_bytes(), false);
-                    if decoded
-                        .chars()
-                        .all(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0c'))
-                    {
-                        text.space();
-                    } else {
-                        text.word(&decoded);
+                if pre == 0 {
+                    text.space();
+                } else if head != Head::In && templates == 0 {
+                    match byte {
+                        b'\n' => text.hard_break(),
+                        b'\r' if bytes.get(pos) != Some(&b'\n') => text.hard_break(),
+                        b'\r' => {}
+                        b'\t' => text.literal("\t"),
+                        _ => text.literal(" "),
                     }
                 }
+            }
+            b'&' => {
+                let token = scan::entity(html, pos);
                 pos += token.len();
+                let mut decoded = String::new();
+                add_html_token(&mut decoded, token.as_bytes(), false);
+                let blank = decoded
+                    .chars()
+                    .all(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0c'));
+                if blank && pre == 0 {
+                    text.space();
+                } else if blank {
+                    if head != Head::In && templates == 0 {
+                        text.literal(" ");
+                    }
+                } else if shows(&mut head, templates) {
+                    text.word(&decoded);
+                }
             }
             _ => {
                 let run = bytes[pos..]
@@ -137,7 +202,7 @@ pub fn html_to_text(html: &str) -> String {
                         matches!(byte, b'<' | b'&' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
                     })
                     .unwrap_or(bytes.len() - pos);
-                if !hidden {
+                if shows(&mut head, templates) {
                     text.word(&html[pos..pos + run]);
                 }
                 pos += run;
@@ -147,114 +212,40 @@ pub fn html_to_text(html: &str) -> String {
     text.finish()
 }
 
-/// A tag: its name in lowercase, whether it closes, and where it ends (after its `>`).
-struct Tag {
-    name: String,
-    close: bool,
-    end: usize,
+/// Whether text here is shown: not inside a template. Text ends a head, as a parser reads it.
+fn shows(head: &mut Head, templates: usize) -> bool {
+    if templates > 0 {
+        return false;
+    }
+    *head = Head::After;
+    true
 }
 
-impl Tag {
-    /// The tag at `start` (a `<`), or `None` where no name follows, which a browser reads as text.
-    fn read(html: &str, start: usize) -> Option<Self> {
-        let bytes = html.as_bytes();
-        let close = bytes.get(start + 1) == Some(&b'/');
-        let name_start = start + 1 + usize::from(close);
-        if !bytes.get(name_start)?.is_ascii_alphabetic() {
-            return None;
-        }
-        let name_len = bytes[name_start..]
-            .iter()
-            .position(|byte| !byte.is_ascii_alphanumeric() && *byte != b'-')
-            .unwrap_or(bytes.len() - name_start);
-        let name = html[name_start..name_start + name_len].to_ascii_lowercase();
-        // The tag ends at the first `>` outside a quoted attribute value.
-        let mut quote = None;
-        let mut pos = name_start + name_len;
-        while let Some(&byte) = bytes.get(pos) {
-            match (quote, byte) {
-                (None, b'"' | b'\'') => quote = Some(byte),
-                (Some(open), _) if byte == open => quote = None,
-                (None, b'>') => break,
-                _ => {}
-            }
-            pos += 1;
-        }
-        Some(Self {
-            name,
-            close,
-            end: (pos + 1).min(bytes.len()),
-        })
-    }
-}
-
-/// Where a comment, a `<!…>` declaration or a `<?…>` instruction at `start` ends, if one is there.
-fn skipped(html: &str, start: usize) -> Option<usize> {
-    let rest = &html[start..];
-    if let Some(comment) = rest.strip_prefix("<!--") {
-        let close = ["-->", "--!>"]
-            .iter()
-            .filter_map(|end| comment.find(end).map(|at| at + end.len()))
-            .min()
-            .unwrap_or(comment.len());
-        return Some(start + 4 + close);
-    }
-    if rest.starts_with("<!") || rest.starts_with("<?") {
-        return Some(rest.find('>').map_or(html.len(), |at| start + at + 1));
-    }
-    None
-}
-
-/// Where the raw text of `name`, starting at `from`, ends: after its end tag, or at the end.
-fn raw_end(html: &str, from: usize, name: &str) -> usize {
-    let lower = html[from..].to_ascii_lowercase();
-    let mut at = 0;
-    while let Some(found) = lower[at..].find("</") {
-        let tag = at + found;
-        if lower[tag + 2..].starts_with(name)
-            && !lower[tag + 2 + name.len()..]
-                .bytes()
-                .next()
-                .is_some_and(|byte| byte.is_ascii_alphanumeric())
-        {
-            return Tag::read(html, from + tag).map_or(html.len(), |tag| tag.end);
-        }
-        at = tag + 2;
-    }
-    html.len()
-}
-
-/// The entity token at `start` (a `&`): through its `;` where one closes a name or number
-/// soon enough, else the `&` alone.
-fn entity(html: &str, start: usize) -> &str {
-    let bytes = html.as_bytes();
-    let end = bytes[start + 1..]
-        .iter()
-        .take(ENTITY)
-        .position(|byte| !byte.is_ascii_alphanumeric() && *byte != b'#')
-        .map(|at| start + 1 + at);
-    match end {
-        Some(semicolon) if bytes[semicolon] == b';' && semicolon > start + 1 => {
-            &html[start..=semicolon]
-        }
-        _ => &html[start..=start],
-    }
-}
-
-/// The text as it is built: lines, and whether white space waits before the next word.
+/// The text as it is built: the lines so far, the one being written and whether it holds
+/// preformatted text, whether white space waits before the next word, and whether the reader is
+/// inside preformatted text.
 #[derive(Default)]
 struct Text {
-    out: String,
+    lines: Vec<(String, bool)>,
+    current: String,
+    current_pre: bool,
     space: bool,
+    pre: bool,
 }
 
 impl Text {
     fn word(&mut self, word: &str) {
-        if self.space && !self.out.is_empty() && !self.out.ends_with('\n') {
-            self.out.push(' ');
+        if self.space && !self.current.is_empty() {
+            self.current.push(' ');
         }
+        self.literal(word);
+    }
+
+    /// `text` as it is, preformatted white space included.
+    fn literal(&mut self, text: &str) {
         self.space = false;
-        self.out.extend(word.chars().map(|ch| match ch {
+        self.current_pre |= self.pre;
+        self.current.extend(text.chars().map(|ch| match ch {
             '\0' => char::REPLACEMENT_CHARACTER,
             '\r' => ' ',
             other => other,
@@ -267,25 +258,34 @@ impl Text {
 
     /// A line ends here unless one just did.
     fn soft_break(&mut self) {
-        if !self.out.is_empty() && !self.out.ends_with('\n') {
-            self.out.push('\n');
+        if self.current.is_empty() {
+            self.space = false;
+        } else {
+            self.hard_break();
         }
-        self.space = false;
     }
 
     /// A line ends here, an empty one where one just did.
     fn hard_break(&mut self) {
-        self.out.push('\n');
+        let line = std::mem::take(&mut self.current);
+        self.lines
+            .push((line, std::mem::take(&mut self.current_pre)));
         self.space = false;
     }
 
-    /// The lines, each without a space at either end, with no blank line first or last and
-    /// never two in a row.
-    fn finish(self) -> String {
-        let mut text = String::with_capacity(self.out.len());
+    /// The lines, trimmed ([`html_to_text`]), with no blank line first or last and never two in a
+    /// row.
+    fn finish(mut self) -> String {
+        self.hard_break();
+        let mut text = String::new();
         let mut blank = false;
-        for line in self.out.split('\n').map(|line| line.trim_matches(' ')) {
-            if line.is_empty() {
+        for (line, pre) in &self.lines {
+            let line = if *pre {
+                line.trim_end_matches([' ', '\t', '\u{a0}'])
+            } else {
+                line.trim_matches([' ', '\u{a0}'])
+            };
+            if line.trim_start_matches([' ', '\t', '\u{a0}']).is_empty() {
                 blank = !text.is_empty();
                 continue;
             }

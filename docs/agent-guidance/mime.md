@@ -23,8 +23,11 @@ message too (`provider-google` renders a conference's HTML notes with it, and a 
 text part is derived with it). It is the engine's own (`html_text.rs`; mail-parser decodes only
 the entities): a block element (`<p>`, `<div>`, `<li>`, a heading, a table row, `<hr>` and the
 like) starts and ends a line, `<br>` breaks one, so a rich editor's `<div>a</div><div>b</div>`
-reads as two lines and its `<div><br></div>` as one blank line; never two blank lines in a row,
-none first or last, and no NUL (U+FFFD) or CR.
+reads as two lines and its `<div><br></div>` as one blank line; `<pre>`, `<listing>` and
+`<textarea>` keep their line breaks and spaces; a line of spaces and no-break spaces (Outlook's
+`<p>&nbsp;</p>`) is blank; never two blank lines in a row, none first or last, and no NUL
+(U+FFFD) or CR. It reads a document in one forward pass whatever it holds (many comments or
+`<title>`s included), since body warming runs it on every HTML-only message.
 
 `extract_body` interprets a message's cached raw source (`RawMime`, the Tier-3 blob the
 store caches on demand — `store-and-sync.md`) into `MessageBody { plain, html }`:

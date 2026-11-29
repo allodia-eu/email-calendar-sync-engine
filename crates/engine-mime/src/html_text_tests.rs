@@ -103,3 +103,116 @@ fn the_text_holds_no_nul_and_no_carriage_return() {
     }
     assert_eq!(html_to_text("a\r\nb\rc"), "a b c");
 }
+
+/// Runs `html_to_text` on `html` and fails if it takes long enough to be quadratic: a linear
+/// scan of a few megabytes takes well under a second even unoptimised, a quadratic one minutes.
+fn bounded(html: &str) -> String {
+    let started = std::time::Instant::now();
+    let text = html_to_text(html);
+    let took = started.elapsed();
+    assert!(
+        took < std::time::Duration::from_secs(20),
+        "{} bytes took {took:?}",
+        html.len()
+    );
+    text
+}
+
+#[test]
+fn a_document_of_many_comments_or_raw_elements_is_read_in_one_pass() {
+    assert_eq!(bounded(&"<!---->".repeat(700_000)), "");
+    assert_eq!(bounded(&format!("{}x", "<!-- a --!>".repeat(400_000))), "x");
+    assert_eq!(bounded(&"<title></title>".repeat(300_000)), "");
+    assert_eq!(
+        bounded(&format!("{}x", "<style></STYLE >".repeat(300_000))),
+        "x"
+    );
+    assert_eq!(bounded(&"<script>-</script>".repeat(300_000)), "");
+    // Unclosed: each runs to the end, once.
+    assert_eq!(bounded(&"<!-- x".repeat(500_000)), "");
+    assert_eq!(bounded(&"<a b=\"".repeat(500_000)), "");
+}
+
+#[test]
+fn a_quote_opens_only_an_attribute_value() {
+    for (html, text) in [
+        (
+            "<a href=https://x.test/it's>here</a> and more, it's fine",
+            "here and more, it's fine",
+        ),
+        (
+            "<table><tr><td nowrap\">a</td><td>b</td></tr></table>",
+            "a b",
+        ),
+        ("x<img alt=Don't>y", "xy"),
+        ("<p title = 'a>b' class=\"c\">kept</p>", "kept"),
+        ("<p data-x='unclosed>lost", ""),
+    ] {
+        assert_eq!(html_to_text(html), text, "{html}");
+    }
+}
+
+#[test]
+fn preformatted_text_keeps_its_lines_and_spaces() {
+    for (html, text) in [
+        (
+            "<pre>\nline one\n  indented  two\n\nfour</pre>after",
+            "line one\n  indented  two\n\nfour\nafter",
+        ),
+        ("<pre>\r\nkept\r\n</pre>", "kept"),
+        ("<listing>\n a  b</listing>", " a  b"),
+        ("<textarea>\nx\n y</textarea>", "x\n y"),
+        ("<p>a   b</p><pre>c   d</pre>", "a b\nc   d"),
+    ] {
+        assert_eq!(html_to_text(html), text, "{html}");
+    }
+}
+
+#[test]
+fn a_line_of_no_break_spaces_is_blank() {
+    for (html, text) in [
+        ("<p>a</p><p>&nbsp;</p><p>b</p>", "a\n\nb"),
+        ("<p>&nbsp; &nbsp;</p><p>a&nbsp;</p><p>&nbsp;b</p>", "a\nb"),
+        ("<p>a</p><p>&nbsp;</p><p>&nbsp;</p><p>b</p>", "a\n\nb"),
+    ] {
+        assert_eq!(html_to_text(html), text, "{html}");
+    }
+}
+
+#[test]
+fn a_namespaced_tag_is_its_whole_name() {
+    assert_eq!(html_to_text("a<o:p>b</o:p>c<p:x>d"), "abcd");
+    assert_eq!(html_to_text("a<br/>b<br />c"), "a\nb\nc");
+}
+
+#[test]
+fn the_head_holds_only_what_comes_before_the_body() {
+    for (html, text) in [
+        ("<html><head><meta charset=utf-8><p>Hello", "Hello"),
+        ("<p>Hi</p><head>tail", "Hi\ntail"),
+        ("<head><title>T</title>Text ends it", "Text ends it"),
+        (
+            "<head><link rel=x><style>p{}</style></head><body>Body</body>",
+            "Body",
+        ),
+        ("<head><meta charset=utf-8></head>after", "after"),
+    ] {
+        assert_eq!(html_to_text(html), text, "{html}");
+    }
+}
+
+#[test]
+fn comments_and_raw_text_end_where_a_parser_ends_them() {
+    for (html, text) in [
+        ("a<!-->b-->c", "ab-->c"),
+        ("a<!--->b", "ab"),
+        ("<script>x</script_>y</script>z", "z"),
+        ("<style>a{}</style-x>b</style>c", "c"),
+        ("<script>a</script\n>b", "b"),
+        // An escaped `<script>` inside a script: its `</script>` does not end the outer one.
+        ("<script><!--<script>x</script>y--></script>z", "z"),
+        ("<script><!--x</script>y", "y"),
+    ] {
+        assert_eq!(html_to_text(html), text, "{html}");
+    }
+}
