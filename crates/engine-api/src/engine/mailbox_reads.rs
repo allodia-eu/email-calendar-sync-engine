@@ -1,13 +1,13 @@
 //! One mailbox's messages over a span of time, and how far back the store holds that mailbox.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
     mail::Message,
     time::UtcDateTime,
 };
-use engine_store::{MailSelector, StoreRead};
+use engine_store::{MailSelector, MailboxCounts, StoreRead};
 
 use crate::{ApiError, Engine};
 
@@ -69,5 +69,28 @@ impl Engine {
         messages.sort_by_key(|message| order.get(message.id.key()).copied());
         let oldest = self.store.oldest_in_mailbox(account, mailbox).await?;
         Ok(MailboxSpan { messages, oldest })
+    }
+
+    /// How many messages `account` holds in each mailbox and how many of them are unread, for a
+    /// folder list's badges, read from the index without loading a message.
+    ///
+    /// Unread follows [`Message::is_unread`](engine_core::mail::Message::is_unread): neither
+    /// `$seen` nor `$draft`, with a flag change still queued in the outbox already applied. A
+    /// message filed in several mailboxes (JMAP, Gmail labels) counts in each. A mailbox that
+    /// holds no message has **no entry**: absent means no messages, so a host looks its
+    /// [`mailboxes`](Self::mailboxes) up here and reads a miss as `0 / 0`.
+    ///
+    /// The counts are of the mail this device **holds**. They are not the server's totals: a
+    /// mailbox synced over a window shows what the window brought in, and moves as a sync or a
+    /// deeper window adds mail.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiError::Store`] on a backend failure.
+    pub async fn mailbox_counts(
+        &self,
+        account: &AccountId,
+    ) -> Result<BTreeMap<MailboxId, MailboxCounts>, ApiError> {
+        Ok(self.store.mailbox_counts(account).await?)
     }
 }

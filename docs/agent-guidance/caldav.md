@@ -301,6 +301,11 @@ are split escape-aware so the writer and the parser agree.
   CardDAV does the same with `addressbook-multiget`. A member the multiget answers with a
   `404` was removed after the sync listed it, and is a removal. A failed multiget fails the
   pass: advancing the cursor without the bodies would never fetch them.
+  **A removal the same report also lists as present is dropped** (`sync::without_listed`,
+  CardDAV's `contact_update` too): Stalwart reports an href deleted and re-created between two
+  syncs as a `404` entry and then a `200` one (STALWART-12 in `docs/spec-deviations.md`), and a store
+  applies removals after upserts, so passing both on tombstones the live resource for good.
+  Pinned live by `tests/live_caldav_readd.rs`.
 - **A server without `sync-collection`** is read through its CTag (`ctag_sync`), for
   calendars and address books alike. It counts as one when the report is refused with the
   `DAV:supported-report` precondition in a `403` or `409` (RFC 3253 §3.6, the answer the RFC

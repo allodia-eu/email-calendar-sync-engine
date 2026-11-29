@@ -222,7 +222,9 @@ implemented**; the precise deferrals are listed at the end of this section.
   concern: a projection holds **one participant per address**, with roles as a *set*
   (JSCalendar's model — `engine-ical`'s `party` module states it for iCalendar's separate
   `ORGANIZER`/`ATTENDEE` properties, and `provider-google`'s `participants` for Google's
-  `organizer` object beside its `attendees[]` entry). Emitting a synthesized organizer
+  `organizer` object beside its `attendees[]` entry). An `ATTENDEE` with no `ROLE` carries
+  `attendee` (RFC 5545 §3.2.16: the default is `REQ-PARTICIPANT`), never an empty set: the
+  search index files a participant under the attendee axis by role. Emitting a synthesized organizer
   *beside* the attendee entry for the same person publishes two contradictory statuses for
   one address, and since only the attendee entry is what an RSVP writes, a host that looks
   its own address up can read an `accepted` it never gave. Google shipped exactly that bug

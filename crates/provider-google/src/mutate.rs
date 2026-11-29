@@ -12,8 +12,8 @@
 //!   the current place labels are fetched and all of them (bar the destination, the keyword-state
 //!   labels, the unfiled labels such as an inbox category, and the system labels `modify` cannot
 //!   touch) are removed while the destination is added. A move to `TRASH` uses the dedicated
-//!   `messages.trash` (the idiomatic, single-call trash), and a move to the synthetic All-Mail id
-//!   is the **archive** — Gmail has no Archive label, so it removes the place labels and adds none.
+//!   `messages.trash` (the idiomatic, single-call trash), and a move to the synthetic archive id is
+//!   the **archive** — Gmail has no Archive label, so it removes the place labels and adds none.
 //! - [`MailEdit::Delete`] → `messages.delete`, a **permanent** delete past Trash, which the full
 //!   `mail.google.com` scope enables.
 
@@ -76,10 +76,10 @@ pub(crate) async fn edit(
 /// preserved state/system labels, and the labels standing for a keyword: those are state
 /// too, not a place).
 ///
-/// A move to the synthetic All-Mail id is the **archive**, and is the one destination
+/// A move to the synthetic archive id is the **archive**, and is the one destination
 /// that is added to *nothing*: [`ALL_MAIL_ID`] is an id this adapter reserves for the
 /// mailbox it synthesizes ([`crate::normalize::all_mail_mailbox`]) because Gmail exposes
-/// no label for All Mail — an archived message simply carries no place label. Sending it
+/// no label for the archive — an archived message simply carries no place label. Sending it
 /// back as a label would be a `400 invalidArgument` on a name Gmail has never heard of,
 /// so archiving is the removals alone.
 async fn move_to(

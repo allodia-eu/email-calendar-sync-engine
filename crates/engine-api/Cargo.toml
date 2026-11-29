@@ -16,6 +16,8 @@ engine-http = { workspace = true }
 # *mail* on every account type, so this read must not depend on the CalDAV adapter being in
 # the build — which is exactly why the parser is its own transport-neutral crate.
 engine-ical = { workspace = true }
+# The one rule that turns an extracted body into a list snippet, for `Engine::message_previews`.
+engine-mime = { workspace = true }
 engine-store = { workspace = true }
 engine-sync = { workspace = true }
 engine-provider = { workspace = true }

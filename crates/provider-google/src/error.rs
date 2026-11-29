@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn an_unknown_label_is_a_permanent_400_not_a_conflict() {
         // Captured live: `messages.modify` with `addLabelIds:["ALL_MAIL"]` — the synthetic
-        // id this adapter reserves for its All-Mail mailbox — comes back
+        // id this adapter reserves for its archive mailbox — comes back
         // `400 invalidArgument: Invalid label: ALL_MAIL`. That is what archiving used to
         // send, and it is why `mutate::move_to` now adds no label for that destination.
         //

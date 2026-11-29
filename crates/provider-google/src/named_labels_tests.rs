@@ -113,7 +113,7 @@ fn a_named_label_moves_from_the_memberships_onto_the_keywords() {
     assert_eq!(
         alone.mailboxes,
         Memberships::of_one(MailboxId::try_from("ALL_MAIL").unwrap()),
-        "a message filed nowhere else falls back to All Mail, as the normalizer does"
+        "a message filed nowhere else falls back to the archive home, as the normalizer does"
     );
 
     let mut state = MailState::default().filed_in(

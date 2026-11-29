@@ -2,6 +2,7 @@
 
 use engine_core::{
     ids::MailboxId,
+    mail::{Keyword, MailFlags, SystemKeyword},
     search_index::{MembershipKind, MembershipRow},
     sync::{SyncState, SyncUpdate},
     time::UtcDateTime,
@@ -14,7 +15,7 @@ use super::{
 use crate::{
     apply::{ApplyBatch, DerivedWrite},
     lease::ManualClock,
-    read::{MailSelector, StoreRead},
+    read::{MailSelector, MailboxCounts, StoreRead},
     store::Store,
 };
 
@@ -145,5 +146,113 @@ pub(in crate::contract) async fn a_mailbox_span_reads_one_mailbox_between_two_in
             .await
             .unwrap(),
         None
+    );
+}
+
+/// `mailbox_counts` counts what each mailbox holds and how much of it is unread (neither `$seen`
+/// nor `$draft`, the rule of `Message::is_unread`), counts a message filed in two mailboxes in
+/// both, ignores tombstoned mail and other accounts, and has no entry for an empty mailbox.
+pub(in crate::contract) async fn mailbox_counts_total_and_unread_per_mailbox<
+    S: Store + StoreRead,
+>(
+    store: &S,
+    _clock: &ManualClock,
+) {
+    let account = acct("acct-mailbox-counts");
+    let scope = email_scope(&account);
+    let flags = |keywords: &[SystemKeyword]| {
+        MailFlags::from_keywords(
+            &keywords
+                .iter()
+                .map(|k| Keyword::system(*k))
+                .collect::<Vec<_>>(),
+        )
+    };
+    // (key, system keywords, mailboxes)
+    let mail: [(&str, &[SystemKeyword], &[&str]); 6] = [
+        ("unread", &[], &["inbox"]),
+        ("read", &[SystemKeyword::Seen], &["inbox"]),
+        ("flagged", &[SystemKeyword::Flagged], &["inbox", "work"]),
+        ("draft", &[SystemKeyword::Draft], &["drafts"]),
+        (
+            "seen-draft",
+            &[SystemKeyword::Seen, SystemKeyword::Draft],
+            &["drafts"],
+        ),
+        ("gone", &[], &["inbox"]),
+    ];
+    let mut derived = DerivedWrite::empty();
+    for (key, keywords, mailboxes) in mail {
+        let mut message = row(key, Some("2026-01-01T00:00:00Z"), None);
+        message.flags = flags(keywords);
+        derived.messages.push(message);
+        for mailbox in mailboxes {
+            derived.memberships.push(MembershipRow {
+                key: pk(key),
+                kind: MembershipKind::Mailbox,
+                value: (*mailbox).to_owned(),
+            });
+        }
+    }
+    let objects: Vec<_> = mail
+        .iter()
+        .map(|(key, ..)| TestObject::new(key, "body"))
+        .collect();
+    let claim = store
+        .claim_sync_scope(account.clone(), &scope, lease_request("worker", 300))
+        .await
+        .unwrap();
+    store
+        .apply_sync_update(
+            &claim.lease,
+            ApplyBatch::new(
+                &SyncUpdate::delta(objects, vec![]),
+                &derived,
+                &[],
+                &SyncState::new("counts-1"),
+            ),
+        )
+        .await
+        .unwrap();
+    // One message is deleted again: it leaves every count.
+    store
+        .apply_sync_update(
+            &claim.lease,
+            ApplyBatch::new(
+                &SyncUpdate::<TestObject>::delta(vec![], vec![pk("gone")]),
+                &DerivedWrite::empty(),
+                &[],
+                &SyncState::new("counts-2"),
+            ),
+        )
+        .await
+        .unwrap();
+    store.release_sync_scope(claim.lease).await.unwrap();
+
+    let counts = store.mailbox_counts(&account).await.unwrap();
+    let of = |total, unread| MailboxCounts { total, unread };
+    let id = |name: &str| MailboxId::try_from(name).unwrap();
+    assert_eq!(
+        counts.get(&id("inbox")),
+        Some(&of(3, 2)),
+        "a seen message is not unread"
+    );
+    assert_eq!(
+        counts.get(&id("work")),
+        Some(&of(1, 1)),
+        "a label counts the message too"
+    );
+    assert_eq!(
+        counts.get(&id("drafts")),
+        Some(&of(2, 0)),
+        "a draft is never unread"
+    );
+    assert_eq!(counts.len(), 3);
+    assert!(
+        store
+            .mailbox_counts(&acct("acct-never-synced"))
+            .await
+            .unwrap()
+            .is_empty()
     );
 }

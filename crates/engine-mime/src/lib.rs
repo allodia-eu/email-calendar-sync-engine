@@ -370,14 +370,25 @@ pub const PREVIEW_MAX_CHARS: usize = 200;
 /// sender-and-subject rather than showing noise.
 #[must_use]
 pub fn preview_from_body(body: &engine_core::mail::MessageBody) -> Option<String> {
+    preview_from_body_capped(body, PREVIEW_MAX_CHARS)
+}
+
+/// [`preview_from_body`] with the caller's own length: at most `max_chars` characters (not bytes),
+/// cut on a character boundary, whitespace collapsed to single spaces, never ending in a space.
+/// `None` when the body has no text, or when `max_chars` is `0`.
+#[must_use]
+pub fn preview_from_body_capped(
+    body: &engine_core::mail::MessageBody,
+    max_chars: usize,
+) -> Option<String> {
     // Built up to the cap and stopped there, rather than collapsing the whole body and cutting
     // the result down. A newsletter's text part runs to tens of kilobytes and this keeps 200
     // characters of it, so the obvious `split_whitespace().collect().join(" ")` allocates the
     // whole body twice over to discard nearly all of it — for every message whose body is read.
-    let mut preview = String::with_capacity(PREVIEW_MAX_CHARS);
+    let mut preview = String::with_capacity(max_chars.min(PREVIEW_MAX_CHARS));
     let mut chars = 0usize;
     for word in body.plain()?.split_whitespace() {
-        if chars == PREVIEW_MAX_CHARS {
+        if chars == max_chars {
             break;
         }
         if chars > 0 {
@@ -385,13 +396,15 @@ pub fn preview_from_body(body: &engine_core::mail::MessageBody) -> Option<String
             chars += 1;
         }
         for ch in word.chars() {
-            if chars == PREVIEW_MAX_CHARS {
+            if chars == max_chars {
                 break;
             }
             preview.push(ch);
             chars += 1;
         }
     }
+    // A separator written at the cap would trail; the cap counts it, so dropping it is safe.
+    preview.truncate(preview.trim_end().len());
     (!preview.is_empty()).then_some(preview)
 }
 
@@ -399,7 +412,7 @@ pub fn preview_from_body(body: &engine_core::mail::MessageBody) -> Option<String
 mod preview_tests {
     use engine_core::mail::MessageBody;
 
-    use super::{PREVIEW_MAX_CHARS, preview_from_body};
+    use super::{PREVIEW_MAX_CHARS, preview_from_body, preview_from_body_capped};
 
     #[test]
     fn a_snippet_collapses_whitespace_and_stops_on_a_char_boundary() {
@@ -433,5 +446,22 @@ mod preview_tests {
     fn a_body_with_no_text_has_no_snippet() {
         assert!(preview_from_body(&MessageBody::new(Some(String::new()), None)).is_none());
         assert!(preview_from_body(&MessageBody::new(Some("   \n\t ".to_owned()), None)).is_none());
+    }
+
+    #[test]
+    fn a_caller_chosen_length_cuts_on_a_char_boundary_and_never_ends_in_a_space() {
+        let body = MessageBody::new(Some("héllo wörld again".to_owned()), None);
+        assert_eq!(
+            preview_from_body_capped(&body, 8).as_deref(),
+            Some("héllo wö")
+        );
+        // The cap falls right after the separator: the space is dropped, not kept.
+        assert_eq!(preview_from_body_capped(&body, 6).as_deref(), Some("héllo"));
+        assert_eq!(
+            preview_from_body_capped(&body, 1_000).as_deref(),
+            Some("héllo wörld again"),
+            "a body shorter than the cap is whole"
+        );
+        assert_eq!(preview_from_body_capped(&body, 0), None);
     }
 }

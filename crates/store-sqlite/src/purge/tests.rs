@@ -270,3 +270,64 @@ fn purge_account_is_a_noop_for_an_unknown_account() {
     assert_eq!(count(&conn, "sync_scope", "account", "a"), 1);
     assert_eq!(count(&conn, "sync_scope", "account", "b"), 1);
 }
+
+#[test]
+fn stored_accounts_see_an_account_through_each_table_alone() {
+    // An account whose scopes are gone but whose cache or queued writes remain is still
+    // stored: each account-keyed table must enumerate it on its own.
+    for table in super::ACCOUNT_TABLES {
+        let conn = seed_two_accounts();
+        conn.execute("DELETE FROM sync_scope", []).unwrap();
+        for other in super::ACCOUNT_TABLES.iter().filter(|t| *t != table) {
+            conn.execute(&format!("DELETE FROM {other}"), []).unwrap();
+        }
+        assert_eq!(
+            super::stored_account_ids(&conn).unwrap(),
+            ["a", "b"],
+            "{table} does not enumerate its accounts"
+        );
+    }
+}
+
+#[test]
+fn stored_accounts_are_distinct_and_empty_for_an_empty_store() {
+    let conn = seed_two_accounts();
+    assert_eq!(super::stored_account_ids(&conn).unwrap(), ["a", "b"]);
+    let mut empty = Connection::open_in_memory().unwrap();
+    crate::migrations::migrate(&mut empty).unwrap();
+    assert_eq!(
+        super::stored_account_ids(&empty).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn an_empty_keep_set_purges_nothing() {
+    // A caller that lost its account list must not erase the store by asking the store
+    // directly; the facade refuses the same call outright.
+    let store = crate::SqliteStore::open_in_memory(engine_store::ManualClock::new(
+        "2026-01-01T00:00:00Z".parse().expect("valid instant"),
+    ))
+    .expect("open");
+    store
+        .call(|conn| {
+            conn.execute(
+                "INSERT INTO sync_scope (scope_key, account, token, cursor) \
+                 VALUES ('sa', 'a', 1, 'c')",
+                [],
+            )
+            .map_err(crate::convert::backend)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let a = engine_core::ids::AccountId::try_from("a").unwrap();
+    assert_eq!(store.forget_accounts_except(&[]).await.unwrap(), []);
+    assert_eq!(
+        store.stored_accounts().await.unwrap(),
+        core::slice::from_ref(&a)
+    );
+    let b = engine_core::ids::AccountId::try_from("b").unwrap();
+    assert_eq!(store.forget_accounts_except(&[b]).await.unwrap(), [a]);
+    assert_eq!(store.stored_accounts().await.unwrap(), []);
+}
