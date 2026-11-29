@@ -4,7 +4,7 @@ use engine_core::{
     error::FailureClass,
     ids::AccountId,
     time::UtcDateTime,
-    vacation::{AutoReply, VacationWindow},
+    vacation::{AutoReply, ReplyAudience, ReplyBodies, VacationWindow},
 };
 
 use super::*;
@@ -67,6 +67,9 @@ async fn the_vocabulary_has_a_window_only_where_the_server_lists_its_extensions(
     let (sieve, _) = scripted(&[&capability("vacation"), LOGOUT]);
     let without = Vacation::vocabulary(&sieve, &account()).await.unwrap();
     assert_eq!(without.window(), WindowSupport::None);
+    // `:mime` is `vacation`'s own (RFC 5230 §4.4): a text and an HTML body wherever it is listed.
+    assert_eq!(with.bodies(), ReplyBodies::TextAndHtml);
+    assert_eq!(without.bodies(), ReplyBodies::TextAndHtml);
     assert_eq!(sieve.vacation_write_guard(), WriteGuard::Absent);
 }
 
@@ -91,6 +94,48 @@ async fn a_first_reply_creates_the_script_and_switches_it_on() {
     assert!(sent.contains("PUTSCRIPT \"rules\" {"), "{sent}");
     assert!(sent.contains("\tvacation \"Back soon.\";\r\n"), "{sent}");
     assert!(sent.contains("SETACTIVE \"rules\""), "{sent}");
+}
+
+#[tokio::test]
+async fn an_html_reply_is_stored_as_vacation_mime_and_reads_back() {
+    let html = VacationResponse::default()
+        .with_reply(
+            AutoReply::default()
+                .with_subject("Away")
+                .with_text("Back soon.")
+                .with_html("<p>Back <b>soon</b>. Café</p>"),
+        )
+        .turned_on();
+    let stored = engine_sieve::dialect::reply::write_reply("", &html).unwrap();
+    let (sieve, sessions) = scripted(&[
+        &capability(EXTENSIONS),
+        &listing(&[]),
+        b"OK\r\n",
+        b"OK\r\n",
+        &listing(&[("rules", true)]),
+        &script(&stored),
+        LOGOUT,
+    ]);
+    let _ = sieve
+        .set_vacation(&account(), VacationPrecondition::Unconditional, &html)
+        .await
+        .unwrap();
+    let sent = sent(&sessions);
+    assert!(
+        sent.contains(
+            "\tvacation :subject \"Away\" :mime text:\r\n\
+             Content-Type: multipart/alternative; boundary=\"=_alternative\"\r\n"
+        ),
+        "{sent}"
+    );
+    assert!(
+        sent.contains("\r\n<p>Back <b>soon</b>. Caf=C3=A9</p>\r\n"),
+        "{sent}"
+    );
+    let read = read_reply_of(&[&listing(&[("rules", true)]), &script(&stored), LOGOUT])
+        .await
+        .unwrap();
+    assert_eq!(read.reply, html.reply);
 }
 
 #[tokio::test]
@@ -225,14 +270,15 @@ async fn a_reply_that_may_run_from_elsewhere_is_neither_read_nor_written() {
 
 #[tokio::test]
 async fn a_reply_the_account_cannot_hold_is_refused_before_anything_is_stored() {
-    let html = VacationResponse::default()
-        .with_reply(AutoReply::default().with_html("<p>Away</p>"))
+    let contacts = VacationResponse::default()
+        .with_reply(AutoReply::default().with_text("Away"))
+        .with_audience(ReplyAudience::Contacts)
         .turned_on();
     let window = away().with_window(
         VacationWindow::default()
             .with_start("2030-01-02T09:00:00Z".parse::<UtcDateTime>().unwrap()),
     );
-    for (extensions, reply) in [(EXTENSIONS, html), ("vacation", window)] {
+    for (extensions, reply) in [(EXTENSIONS, contacts), ("vacation", window)] {
         let (sieve, sessions) = scripted(&[&capability(extensions), &listing(&[]), LOGOUT]);
         let err = sieve
             .set_vacation(&account(), VacationPrecondition::Unconditional, &reply)

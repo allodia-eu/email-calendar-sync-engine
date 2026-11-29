@@ -78,6 +78,8 @@ mod live_import_tests;
 #[cfg(test)]
 mod live_provider_tests;
 #[cfg(test)]
+mod live_reply_html_tests;
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod test_support;

@@ -14,6 +14,7 @@ use super::{AutoReply, ReplyAudience, VacationResponse};
 /// | | window | subject | bodies | audiences | outside reply |
 /// |---|---|---|---|---|---|
 /// | JMAP | either end | yes | text and HTML | everyone | no |
+/// | Sieve over ManageSieve | either end (with `date` and `relational`) | yes | text and HTML | everyone | no |
 /// | Graph | both ends | no | one (HTML) | everyone, organization, organization and contacts | yes |
 /// | Gmail | either end | yes | one (text or HTML) | everyone, contacts; organization and contacts in organization on Workspace | no |
 ///
@@ -51,7 +52,8 @@ pub enum ReplyBodies {
     /// body where an HTML one is set (observed), so a reply carrying a separate text body and HTML
     /// body cannot keep both as they are.
     One,
-    /// A plain-text body and an HTML body side by side (JMAP `textBody` and `htmlBody`).
+    /// A plain-text body and an HTML body side by side (JMAP `textBody` and `htmlBody`, Sieve's
+    /// `vacation :mime` with a `multipart/alternative`).
     TextAndHtml,
 }
 

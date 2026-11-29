@@ -973,7 +973,8 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   (authentication, no replacement).
 - **Rules and reply.** `managesieve::state` picks the script (as JMAP does) and hashes the list and
   the script into the version; `rules` and `vacation` implement the traits over
-  `engine_sieve::dialect`, the reply as Roundcube's reply rule (`dialect::reply`). The guard is
+  `engine_sieve::dialect`, the reply as Roundcube's reply rule (`dialect::reply`), an HTML reply
+  as `vacation :mime` with a `multipart/alternative` of a text and an HTML part. The guard is
   `Absent`; a stale base is refused in the write's own session. The receipt says whether the
   rules written run (`RulesReceipt::activation`): a write never switches the script on or off.
   **No rule files by id here**: `fileinto :mailboxid` names an RFC 8474 `MAILBOXID`, and this
@@ -995,8 +996,9 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   running reply here either: the write refuses where the server's reply script runs and it lists
   no `include`, as an edit does, and the reply's own write refuses to switch stored rules on.
 - **Proven live** on both harness servers (`managesieve/live_tests.rs`,
-  `live_provider_tests.rs`, and `live_import_tests.rs` for the import, which CI's Dovecot job runs
-  with `--features import`); offline over the captured responses in
+  `live_provider_tests.rs`, `live_reply_html_tests.rs` for an HTML reply, which on Stalwart is
+  delivered and answered with both parts, and `live_import_tests.rs` for the import, which CI's
+  Dovecot job runs with `--features import`); offline over the captured responses in
   `tests/fixtures/managesieve/`. Stalwart's `HAVESPACE` says yes to any size (STALWART-10), so
   nothing asks it before storing.
 
