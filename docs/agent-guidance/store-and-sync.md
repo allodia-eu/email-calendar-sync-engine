@@ -817,6 +817,20 @@ contacts) and leaves the other two with their objects, scopes and cursors, for a
 stops syncing that domain. Either way the purged domain's next sync is a full snapshot rather
 than a delta off a cursor over rows that are gone.
 
+- **Garbage collection of unlisted accounts.** `forget_accounts_except(keep)`
+  (`Engine::forget_unlisted_accounts`) purges, with the same per-account purge, every account the
+  store holds that the host does not list, and returns the ids it purged. The accounts it chooses
+  from come from `stored_accounts` (`Engine::stored_accounts`): the distinct accounts of
+  `sync_scope` and of every `ACCOUNT_TABLES` table, so an account whose scopes are gone but whose
+  caches or queued writes remain is still found. It is for rows under an account's *earlier* id
+  (a host that changes how it derives ids) and for accounts removed while the app was not
+  running. Each account is its own transaction, so a failure leaves a prefix purged and a second
+  call finishes. The facade **refuses an empty keep-set** (`ApiError::InvalidInput`): a host
+  that lost its account list would otherwise erase the store; the store method reads an empty
+  set as "purge nothing", so a direct caller cannot erase it by the same mistake. The purge
+  clears the people index wholesale, so when it purged anything the facade rebuilds it from the
+  kept accounts' contacts (`rebuild_people_index`), as `forget_account_domain` does for
+  contacts. Not lease-gated, like `forget_account`.
 - **Scopes are placed by `SyncScope::domain()`**, one exhaustive match over every variant,
   containers and discovery scopes included, and JMAP's `Thread` and `EmailSubmission` (which
   `object_kind` leaves out) as mail. It answers `None` only for a JMAP data type the build does
