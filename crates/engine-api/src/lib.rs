@@ -153,6 +153,11 @@ pub use engine_core::{
     },
     version::{RuleSetVersion, VacationVersion},
 };
+/// Makes HTML inert, with no media left: for HTML a host keeps outside a message where
+/// pictures are not allowed, such as an out-of-office reply's [`AutoReply::html`]. A host
+/// calls `engine-html` directly for a message body; this one sanitiser is here beside the
+/// reply it cleans.
+pub use engine_html::sanitize_inert_without_media;
 /// How every HTTP provider answers a throttled reply, how many it may have in flight, and
 /// how a host hears about both.
 ///

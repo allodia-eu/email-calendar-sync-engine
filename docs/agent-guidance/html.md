@@ -15,6 +15,7 @@ bar every host meets, native (a platform web view) and web (an iframe in a brows
 ```rust
 pub fn sanitize(html: &str) -> Sanitized          // html(), into_html(), has_remote_images(), has_cid_references()
 pub fn sanitize_inert(html: &str) -> String
+pub fn sanitize_inert_without_media(html: &str) -> String
 pub fn sanitize_for_composer(html: &str, parts: &[InlinePart]) -> String
 pub fn inline_cid_images(html: &str, parts: &[InlinePart]) -> String
 pub fn restore_cid_images<'a>(html: &str, parts: &[&'a InlinePart]) -> (String, Vec<&'a InlinePart>)
@@ -33,7 +34,8 @@ that stays true: `engine-mime` interprets bytes and decides no rendering policy.
 host would be one bar per host, and the same message could then be inert on one and dangerous on
 another; so the allowlist, the CSP, the inline-image policy and the link-scheme policy are written
 once, here, and every host calls them. `engine-api` does not wrap it: a host depends on
-`engine-html` directly, beside the facade.
+`engine-html` directly, beside the facade. The one exception is `sanitize_inert_without_media`,
+re-exported beside the out-of-office reply whose HTML it cleans, as `html_to_text` is.
 
 ## The layers
 
@@ -166,6 +168,15 @@ pictures as `data:` URIs and notes each one's `Content-ID` beside it as `data-ci
 save names the picture as the last did. On send, `restore_cid_images` turns each quoted `data:`
 picture back into a `cid:` reference to its original part (Outlook's reader blocks `data:`
 images; `multipart/related` is the interoperable form), and reports the parts to re-attach.
+
+## HTML with no media
+
+Where pictures are not allowed, such as an automatic reply, a host cleans the HTML with
+`sanitize_inert_without_media`: the inert allowlist, and besides it no `<img>`, `<picture>`,
+`<source>`, `<video>`, `<audio>`, `<track>`, `<object>`, `<embed>`, `<map>` or `<area>` (the
+containers with all they hold), and no CSS declaration that loads something (a `url(…)`, escaped
+or not, an image set, an `@import`), in a `style` attribute or a `<style>` block. The rest of each
+sheet and attribute is kept as written.
 
 ## Reading in a dark theme
 

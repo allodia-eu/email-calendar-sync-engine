@@ -19,6 +19,9 @@ engine-ical = { workspace = true }
 # `html_to_text`, re-exported for HTML a host shows outside a message (an out-of-office reply
 # held as HTML only).
 engine-mime = { workspace = true }
+# `sanitize_inert_without_media`, re-exported for HTML a host keeps outside a message where
+# pictures are not allowed (an out-of-office reply).
+engine-html = { workspace = true }
 engine-store = { workspace = true }
 engine-sync = { workspace = true }
 engine-provider = { workspace = true }

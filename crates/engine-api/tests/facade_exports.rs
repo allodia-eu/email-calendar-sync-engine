@@ -110,3 +110,15 @@ fn an_html_only_reply_can_be_shown_as_text_through_the_facade() {
         ["Away until Monday.", "For urgent matters, call the office."]
     );
 }
+
+#[test]
+fn an_out_of_office_reply_s_html_can_be_made_inert_without_pictures_through_the_facade() {
+    let reply = engine_api::AutoReply::default().with_html(
+        "<p style=\"background: url(https://example.com/bg.png); color: red\">Away\
+         <img src=\"data:image/png;base64,iVBORw0KGgo=\"> until Monday.</p><script>x()</script>",
+    );
+    assert_eq!(
+        engine_api::sanitize_inert_without_media(reply.html.as_deref().unwrap()),
+        "<p style=\"color: red\">Away until Monday.</p>"
+    );
+}
