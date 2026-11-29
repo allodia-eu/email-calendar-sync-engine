@@ -222,7 +222,7 @@ fn refuse_elsewhere(state: &State) -> ProviderResult<()> {
 /// will be as the reply and the script stand.
 fn unwritable(err: DialectError) -> ProviderError {
     let why = match err.kind() {
-        DialectErrorKind::Reply(ReplyRefusal::NoText) => "it has no text to send",
+        DialectErrorKind::Reply(ReplyRefusal::NoText) => "it has neither a text nor an HTML body",
         DialectErrorKind::Reply(ReplyRefusal::EmptyWindow) => {
             "its window holds no whole second, so it would never be sent"
         }

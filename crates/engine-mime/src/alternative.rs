@@ -60,7 +60,8 @@ pub fn alternative_entity(text: &str, html: &str) -> String {
 /// any other structure; a header besides `Content-Type` (required on every part),
 /// `Content-Transfer-Encoding` and, at the top, `MIME-Version` (a disposition, an id, a
 /// language); a parameter besides `charset` (`format=flowed` changes what the text says); a
-/// charset or transfer encoding that does not decode cleanly.
+/// charset or transfer encoding that does not decode cleanly. A multipart's preamble and epilogue
+/// are ignored, as RFC 2046 §5.1.1 has a reader ignore them.
 #[must_use]
 pub fn read_text_entity(entity: &str) -> Option<TextBodies> {
     let message = MessageParser::default().parse(entity.as_bytes())?;

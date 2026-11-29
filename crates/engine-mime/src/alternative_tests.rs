@@ -186,3 +186,30 @@ fn an_entity_read_as_anything_less_than_it_is_is_not_read() {
         assert_eq!(read_text_entity(&entity), None, "{case}: {entity:?}");
     }
 }
+
+#[test]
+fn a_line_breaks_softly_only_past_76_characters_and_a_trailing_space_is_escaped_in_reach() {
+    let x = |n: usize| "x".repeat(n);
+    // 76 characters fit; 77 break after 75, the soft break's `=` the 76th.
+    assert_eq!(quoted_printable(&x(76)), x(76));
+    assert_eq!(quoted_printable(&x(77)), format!("{}=\r\nxx", x(75)));
+    // A space ending the line is escaped: at column 74 the escape still fits, at 75 and 76 it
+    // goes to a line of its own.
+    assert_eq!(
+        quoted_printable(&format!("{} ", x(73))),
+        format!("{}=20", x(73))
+    );
+    assert_eq!(
+        quoted_printable(&format!("{} ", x(74))),
+        format!("{}=\r\n=20", x(74))
+    );
+    assert_eq!(
+        quoted_printable(&format!("{} ", x(75))),
+        format!("{}=\r\n=20", x(75))
+    );
+    // An escape is never split: one that would pass column 75 moves whole to the next line.
+    assert_eq!(
+        quoted_printable(&format!("{}é", x(73))),
+        format!("{}=\r\n=C3=A9", x(73))
+    );
+}

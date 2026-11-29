@@ -186,11 +186,12 @@ reply's alone: `read_rules` leaves it out of the user's rules, and `write_rules`
 was, so a host that hides it and writes the rules back keeps the reply, and a migration does not
 carry the `vacation` twice; `write_rules` puts it after the last written rule that ran before it
 (else before the first that ran after it), so every rule that ran ahead of it, a `discard; stop`
-among them, still does however a host inserts or moves rules. A reply rule
-holding more than the model says (another action, an `elsif` or `else`, a `:mime` body other than
-a text and an HTML part, a date in the server's own zone, a `${` the script would expand) is read as a reply the engine cannot show,
-never as a narrower one; it belongs to neither the reply nor the rules, so a host shows it, and
-`UnreadReply::sends_mail` says whether it may send mail, for a preflight. It is written over only
+among them, still does however a host inserts or moves rules. A reply rule holding more than the
+model says (another action, an `elsif` or `else`, a `:mime` body other than a text and an HTML
+part or one text or HTML part alone, a date in the server's own zone, a `${` the script would
+expand) is read as a reply the engine cannot show, never as a narrower one; it belongs to neither
+the reply nor the rules, so a host shows it, and `UnreadReply::sends_mail` says whether it may
+send mail, for a preflight. It is written over only
 when the caller names it (`write_reply_over`): that keeps its name, every command after `vacation`
 and any `elsif` or `else`, and `vacation`'s unmodelled arguments where `vacation` could be read,
 and discards the rest. A reply that is on is refused where any enabled rule of the user's runs
