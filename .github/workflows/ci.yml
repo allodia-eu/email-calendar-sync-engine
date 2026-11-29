@@ -20,7 +20,8 @@ env:
   # warning, and replays a fresh crate's warnings so a cached build fails too. Not
   # `RUSTFLAGS: -D warnings`, which did the same but is part of every unit's fingerprint,
   # dependencies included, so it gave each of them a second set of artifacts beside the one a
-  # plain `cargo` command builds (see AGENTS.md → "Required Verification").
+  # plain `cargo` command builds (see `docs/agent-guidance/rust.md` → "Why the gate is shaped
+  # this way").
   CARGO_BUILD_WARNINGS: deny
 
 jobs:
