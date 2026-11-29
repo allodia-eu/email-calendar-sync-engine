@@ -37,10 +37,10 @@ Use the checklist during API review:
 
 One pinned Rust version builds this repo everywhere: the channel in `rust-toolchain.toml`. rustup
 honours it for every cargo invocation inside the checkout, and CI parses the same file, so a
-version bump is a one-line edit there (in its own PR — see AGENTS.md) and never a YAML edit. The
-sole exception is `cargo fmt`, which runs on the pinned nightly because `rustfmt.toml` uses
-nightly-only options. `rust-version` in the root `Cargo.toml` is a separate thing: the MSRV floor
-the crates promise, not what CI builds with.
+version bump is a one-line edit there (in its own PR, see "Why the gate is shaped this way"
+below) and never a YAML edit. The sole exception is `cargo fmt`, which runs on the pinned nightly
+because `rustfmt.toml` uses nightly-only options. `rust-version` in the root `Cargo.toml` is a
+separate thing: the MSRV floor the crates promise, not what CI builds with.
 
 ## Build time and disk
 
@@ -157,9 +157,94 @@ Two settings in your own kache config pay off once several worktrees build here:
   100 GiB; with three worktrees building, a 47 GiB budget evicted 11.8 GiB in one afternoon, the
   shared dependencies included. `kache config set cache.local_max_size 100GiB`.
 - **`kache config set cache.auto_clean_superseded_executables 2`** keeps the two newest builds of
-  each test binary, which is the ballast "When the gate is slow" in `AGENTS.md` measures. Its
+  each test binary, which is the ballast "When the gate is slow" below measures. Its
   daemon ranks builds by when Cargo last wrote them, so a test built under several feature sets
   may be relinked once.
+
+## The gate
+
+The commands are in `AGENTS.md` → "Required Verification". This section is why they are written
+that way, and what to check when they are slow.
+
+### Why the gate is shaped this way
+
+- **Format first, on the pinned nightly.** Skipping `cargo fmt` (or running `--check` without
+  fixing) has failed CI on many PRs; a freshly hand-written line that overflows the width is the
+  usual culprit, and CI catches it even though the code compiles. The workspace
+  [`rustfmt.toml`](../../rustfmt.toml) uses nightly-only options (crate-granular grouped imports,
+  `wrap_comments`, `style_edition = "2024"`, `error_on_line_overflow`, …), so a plain stable
+  `cargo fmt` silently ignores them. CI pins the nightly so its output is reproducible locally;
+  bump that pin **and** re-run fmt when adopting a newer nightly. `rustfmt` does not reformat
+  inside macro bodies, so a long line inside `try_stream!` / `async_stream!` trips
+  `error_on_line_overflow` and has to be hand-wrapped.
+- **The toolchain bump is a standalone PR** because a new release can add default-warn lints, and
+  the workspace denies all warnings: the bump is where those get fixed, rather than a red build on
+  someone's unrelated change.
+- **Warnings are denied through Cargo, not `RUSTFLAGS`.** `CARGO_BUILD_WARNINGS=deny` (Cargo's
+  `build.warnings`) fails any build, clippy, test or doc run in which one of this workspace's
+  crates emits a lint warning, including one replayed from a crate that was already built.
+  `RUSTFLAGS="-D warnings"` does the same job but is part of every unit's fingerprint,
+  dependencies included: measured on `engine-http`, turning it on recompiled all 129 units, and
+  turning it off again compiled none, because the two settings keep **two complete sets of
+  artifacts** side by side. `build.warnings` changes no fingerprint, so the gate and a hand-typed
+  command share one set.
+- **The second `cargo test` is the redacted `Debug`.** An id's or a cursor's own `Debug` prints its
+  value only where engine-core is built with debug assertions (`engine_core::redact`,
+  `modeling.md`), so the plain test run only ever sees the shown form, and an impl reverted to
+  `#[derive(Debug)]` would stay green. This run builds engine-core without them and runs the unit
+  tests of the crates whose types use `redact::Content`. The override names engine-core alone,
+  because it is engine-core's build that decides, which keeps the third-party dependency tree
+  shared with the first run (one extra build of the workspace crates, about 300 MB). It goes
+  through `profile.dev`, whose `package` overrides `profile.test` inherits (see the comment in the
+  root [`Cargo.toml`](../../Cargo.toml)), so it reaches every unit of the run.
+- **`--all-features` is not decoration.** A plain `cargo test --workspace` builds 32 test binaries
+  here; with `--all-features` it builds 91. The difference is whole suites, the scale fixture's
+  among them, that simply do not run.
+- **Every checkout builds in its own `target/`**; see "Worktrees each build their own `target/`"
+  above.
+
+### When the gate is slow
+
+The suite runs in **under 20 seconds**. Everything else a `cargo test --workspace --all-features`
+costs is building 96 test binaries and *starting* them, so a slow gate is a machine problem, not a
+test problem. Measure before assuming otherwise:
+
+```sh
+grep -c "^test result:"   run.log   # suites finished, out of ~96
+grep -oE "finished in [0-9.]+s" run.log | grep -oE "[0-9.]+" | awk '{s+=$1} END {print s" s"}'
+```
+
+Three things have each cost multiples here, none of them visible in a profiler:
+
+- **macOS Gatekeeper, which is usually the biggest.** `syspolicyd` assesses every locally built
+  executable the first time it runs, hashing the whole file, and `XProtectService` scans it too.
+  96 freshly linked test binaries means 96 first-run assessments, in another process: low CPU in
+  yours, constant disk reads, nothing to profile. One measured run was **35.8 minutes wall for
+  19.3 seconds of tests.** The fix is Apple's developer exemption and is per-machine: **System
+  Settings → Privacy & Security → Developer Tools**, add the app that *hosts* the build (the
+  terminal, or the editor you launch it from), then restart it. The exemption follows the
+  responsible process, so it covers cargo, rustc and every test binary under it; nothing can be
+  registered per binary, since their hashes change every build. It does not disable Gatekeeper;
+  `spctl --master-disable` is not the answer. Same commit, same 19 crates rebuilt, before and
+  after: **35.8 min → 7.8 min.**
+- **Debug info in the profile that actually builds**: see the `[profile.test]` comment in
+  [`Cargo.toml`](../../Cargo.toml). Setting it on `dev` alone does nothing for `cargo test`.
+  Measured **368s → 149s** on `--no-run` after touching one crate.
+- **Artifacts nothing reclaims.** Cargo prunes neither `target/debug/incremental` (a session dir
+  per compilation context) nor superseded test executables: one day of iterating left a **34 GB**
+  target holding **412** executables, on a disk at 96%. Measured, same commit, same trigger of 19
+  recompiled crates:
+
+  | target | wall | user | sys |
+  |---|---|---|---|
+  | 34 GB, disk at 96% | **479 s** | 83 s | 239 s |
+  | 3.9 GB, disk at 88% | **21.7 s** | 43 s | 43 s |
+
+  The first was waiting, not building. A **cold** build of all 189 crates from an empty target
+  took **57 s**, so the bloated warm cache was 8× slower than no cache at all. `rm -rf target` is
+  therefore a legitimate one-time reset once the dir has bloated; the advice against cleaning
+  applies to a *healthy* target. It regrows fast (two builds took 3.9 GB back to 7.0 GB), so this
+  is periodic; kache's `auto_clean_superseded_executables` (above) slows it down.
 
 ## Measuring at scale
 
