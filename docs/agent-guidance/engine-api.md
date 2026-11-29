@@ -68,6 +68,11 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   as a host-facing destination — unbound, it offers no destination at all.
   `Person::display_name` is an `Option`: a person with no name and no address
   has none, and the host — not the engine — chooses what to call them.
+- `message_previews(account, keys, max_chars)` reads short text previews from the body text
+  already cached in the store: no provider, no network; a key with no cached body is absent from
+  the map. It is not a second source of the list snippet: a row's `preview` stays the provider's
+  or the one derived (200 chars) when the body was first cached, and both come from
+  `engine_mime::preview_from_body_capped`.
 - `mailbox_counts(account)` gives each mailbox's total and unread message count from the index
   alone, for a folder list's badges (an empty mailbox has no entry; counts are of the mail this
   device holds, not the server's totals).

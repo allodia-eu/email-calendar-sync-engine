@@ -30,6 +30,7 @@ mod identities;
 mod mail_depth;
 mod mailbox_reads;
 mod mailbox_writes;
+mod previews;
 mod reads;
 mod shared_accounts;
 mod sync;

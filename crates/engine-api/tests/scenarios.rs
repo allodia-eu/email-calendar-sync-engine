@@ -290,5 +290,7 @@ fn responsive() -> StreamTuning {
 
 #[path = "scenarios/cases.rs"]
 mod cases;
+#[path = "scenarios/previews.rs"]
+mod previews;
 #[path = "scenarios/size_cap.rs"]
 mod size_cap;
