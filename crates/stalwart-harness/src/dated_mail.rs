@@ -6,6 +6,9 @@
 //! `INTERNALDATE`, so one plant serves both protocols' suites. It takes `sentAt` too, which
 //! Stalwart writes as the message's `Date` header, so a plant can say it was sent at another
 //! instant than it was stored.
+//!
+//! An undated plant ([`Harness::plant_email_in_as`]) files a test's own message into a named
+//! mailbox, for a test that destroys what it planted rather than consume the seed.
 
 use serde_json::{Value, json};
 
@@ -55,17 +58,50 @@ impl Harness {
         let mailbox = found["ids"][0].as_str().ok_or_else(|| {
             HarnessError::protocol("jmap", format!("no mailbox with role {role}: {found}"))
         })?;
-        let email = json!({
-            "mailboxIds": {mailbox: true},
-            "keywords": {"$seen": true},
-            "receivedAt": received_at,
-            "sentAt": sent_at,
-            "subject": subject,
-            "from": [{"email": auth.0}],
-            "to": [{"email": "planted@example.test"}],
-            "bodyValues": {"body": {"value": subject}},
-            "textBody": [{"partId": "body", "type": "text/plain"}],
-        });
+        let mut email = planted(auth, mailbox, subject);
+        email["receivedAt"] = json!(received_at);
+        email["sentAt"] = json!(sent_at);
+        self.create_email_as(auth, &account, &email)
+    }
+
+    /// Files a message with `subject`, received now, into the top-level mailbox named `name` in
+    /// `auth`'s account, and returns its JMAP id: a test's own message in its own mailbox, which
+    /// it may expunge without consuming the seed.
+    ///
+    /// # Errors
+    /// Returns [`HarnessError::Protocol`] when the account has no mailbox of that name or the
+    /// server refuses the message.
+    pub fn plant_email_in_as(
+        &self,
+        auth: (&str, &str),
+        name: &str,
+        subject: &str,
+    ) -> Result<String, HarnessError> {
+        let account = self.mail_account_as(auth)?;
+        let listed = self.call_as(
+            auth,
+            "Mailbox/get",
+            &json!({"accountId": account, "ids": null, "properties": ["name", "parentId"]}),
+        )?;
+        let mailbox = listed["list"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|mailbox| mailbox["name"] == name && mailbox["parentId"].is_null())
+            .and_then(|mailbox| mailbox["id"].as_str())
+            .ok_or_else(|| {
+                HarnessError::protocol("jmap", format!("no mailbox named {name}: {listed}"))
+            })?;
+        self.create_email_as(auth, &account, &planted(auth, mailbox, subject))
+    }
+
+    /// Creates `email` in `account`, answered by its id.
+    fn create_email_as(
+        &self,
+        auth: (&str, &str),
+        account: &str,
+        email: &Value,
+    ) -> Result<String, HarnessError> {
         let set = self.call_as(
             auth,
             "Email/set",
@@ -164,4 +200,17 @@ impl Harness {
         }
         Ok(answer[1].clone())
     }
+}
+
+/// A plain, seen message with `subject` in `mailbox`, from `auth`'s address.
+fn planted(auth: (&str, &str), mailbox: &str, subject: &str) -> Value {
+    json!({
+        "mailboxIds": {mailbox: true},
+        "keywords": {"$seen": true},
+        "subject": subject,
+        "from": [{"email": auth.0}],
+        "to": [{"email": "planted@example.test"}],
+        "bodyValues": {"body": {"value": subject}},
+        "textBody": [{"partId": "body", "type": "text/plain"}],
+    })
 }
