@@ -184,3 +184,33 @@ CREATE TABLE source_attachment (
 pub(crate) const V22: &str = "\
 ALTER TABLE message ADD COLUMN importance TEXT NOT NULL DEFAULT 'normal';
 ";
+
+/// Migration v24: `membership.date_utc`, the date of the message a membership row files, and the
+/// index that walks one mailbox newest-first.
+///
+/// A folder's list is "the newest N messages filed here", and `membership` is keyed by the
+/// message, not by its date. Walking `message`'s date index and probing the membership per row
+/// (what a bounded span does) costs the rows *skipped* — a quiet folder in a busy account is read
+/// by visiting the whole account. Joining from the membership and sorting costs the whole folder.
+/// A copy of the date on the junction row lets one index answer the read: `(value, scope_key,
+/// date_utc, provider_key)` fixes the mailbox and the scope by equality and leaves the rest in
+/// the list's own order, so the read costs the rows it returns.
+///
+/// The copy is a **cache of `message.date_utc`**, kept by the two places that write either side
+/// (`derived_ops`): a membership insert takes the date of the message row as it stands, and a
+/// message upsert rewrites it on the memberships already there, so the pair agrees in whichever
+/// order a batch writes them. It is `NULL` for a message with no date and for every membership
+/// that files no message. The index is partial: only `mailbox` rows are ever walked this way, and
+/// keyword rows far outnumber them.
+///
+/// Backfilled in the same transaction, from `message`.
+pub(crate) const V24: &str = "\
+ALTER TABLE membership ADD COLUMN date_utc TEXT;
+
+UPDATE membership SET date_utc = (
+    SELECT m.date_utc FROM message m
+     WHERE m.scope_key = membership.scope_key AND m.provider_key = membership.provider_key);
+
+CREATE INDEX membership_mailbox_date
+    ON membership (value, scope_key, date_utc, provider_key) WHERE kind = 'mailbox';
+";

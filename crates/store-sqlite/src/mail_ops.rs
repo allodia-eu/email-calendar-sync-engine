@@ -4,7 +4,7 @@
 //! index and nothing else — no ranking of the whole account in the caller, and no JSON payload
 //! opened per row. The normalized object is still there; it is what opening a message reads.
 //!
-//! Four shapes, one projection:
+//! Five shapes, one projection:
 //!
 //! - **Newest** is a single ordered statement over the accounts named. Several accounts in one call
 //!   is the point: "all inboxes" is a predicate, not a loop with a merge above it.
@@ -14,6 +14,9 @@
 //!   function of how much mail the account holds.
 //! - **Mailbox** is one mailbox over a span of time, walked down the same date index with the
 //!   membership answered per row by its primary key ([`mailbox`]).
+//! - **FiledIn** is the newest rows of chosen mailboxes, walked down `membership_mailbox_date` (one
+//!   seek per account scope and mailbox, merged), which is what a folder's list reads
+//!   ([`mailbox::newest_filed_in`]).
 //!
 //! The order is `date_utc DESC, account DESC, scope_key DESC, provider_key DESC` throughout —
 //! newest first, undated last (descending, SQLite sorts `NULL` below every value), and **total**,
@@ -91,6 +94,8 @@ pub(crate) enum Selector {
         since: UtcDateTime,
         until: UtcDateTime,
     },
+    /// The newest messages filed in any of these (account, mailbox) pairs.
+    FiledIn(Vec<(AccountId, MailboxId)>),
 }
 
 /// Takes ownership of a borrowed selector so it can cross onto the blocking pool, answering
@@ -100,7 +105,8 @@ pub(crate) enum Selector {
 pub(crate) fn own(select: MailSelector<'_>) -> Option<Selector> {
     match select {
         MailSelector::Newest => Some(Selector::Newest),
-        MailSelector::Threads([]) | MailSelector::Keys([]) => None,
+        MailSelector::Threads([]) | MailSelector::Keys([]) | MailSelector::FiledIn([]) => None,
+        MailSelector::FiledIn(pairs) => Some(Selector::FiledIn(pairs.to_vec())),
         MailSelector::Threads(threads) => Some(Selector::Threads(threads.to_vec())),
         MailSelector::Keys(keys) => Some(Selector::Keys(keys.to_vec())),
         MailSelector::Mailbox { since, until, .. } if since >= until => None,
@@ -146,6 +152,7 @@ pub(crate) fn list_mail(
             since,
             until,
         } => mailbox::in_mailbox(conn, accounts, mailbox, (*since, *until), limit),
+        Selector::FiledIn(pairs) => mailbox::newest_filed_in(conn, accounts, pairs, limit),
     }
 }
 
@@ -390,6 +397,8 @@ fn sql_limit(limit: usize) -> i64 {
 pub(crate) mod mailbox;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_filed_in;
 #[cfg(test)]
 mod tests_mailbox;
 #[cfg(test)]

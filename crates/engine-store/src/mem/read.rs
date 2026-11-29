@@ -154,7 +154,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
             // Mail rows are cleared on tombstone (`remove_derived`), so the stored ones are
             // exactly the scope's live mail objects — no separate liveness join needed.
             for (key, mail) in &cell.messages {
-                if !selects(select, cell, key, mail) {
+                if !selects(select, scope.account(), cell, key, mail) {
                     continue;
                 }
                 rows.push(MailListRow {
@@ -308,7 +308,13 @@ impl<C: Clock> StoreRead for MemStore<C> {
 
 /// Whether one stored row is named by `select`. An empty `Threads`/`Keys` slice names nothing,
 /// which is what makes "complete these conversations" with no conversations a no-op.
-fn selects(select: MailSelector<'_>, cell: &ScopeCell, key: &ProviderKey, mail: &MailRow) -> bool {
+fn selects(
+    select: MailSelector<'_>,
+    account: &AccountId,
+    cell: &ScopeCell,
+    key: &ProviderKey,
+    mail: &MailRow,
+) -> bool {
     match select {
         MailSelector::Newest => true,
         MailSelector::Threads(threads) => mail
@@ -325,6 +331,9 @@ fn selects(select: MailSelector<'_>, cell: &ScopeCell, key: &ProviderKey, mail: 
                 .is_some_and(|date| since <= date && date < until)
                 && mailboxes_of(cell, key).contains(mailbox)
         }
+        MailSelector::FiledIn(pairs) => mailboxes_of(cell, key)
+            .iter()
+            .any(|mailbox| pairs.iter().any(|(a, m)| a == account && m == mailbox)),
     }
 }
 

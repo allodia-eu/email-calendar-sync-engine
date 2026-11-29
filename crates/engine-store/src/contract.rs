@@ -185,6 +185,9 @@ where
     let (store, clock) = make();
     scope_cases::mailbox_counts_total_and_unread_per_mailbox(&store, &clock).await;
     let (store, clock) = make();
+    scope_cases::the_newest_mail_filed_in_chosen_mailboxes_is_one_ordered_window(&store, &clock)
+        .await;
+    let (store, clock) = make();
     scope_cases::a_resent_object_keeps_the_columns_no_provider_supplies(&store, &clock).await;
     let (store, clock) = make();
     scope_cases::a_reply_joins_its_original_across_scopes(&store, &clock).await;

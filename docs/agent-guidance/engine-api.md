@@ -18,7 +18,10 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   ([`SystemClock`]), and exposes high-level operations over it.
 - Hosts call `Engine::open` / `open_in_memory`, then `sync_mail` / `sync_calendar`; build a mailbox
   list with `mail_window` (the projected rows a list renders, across any set of accounts
-  in one ordered answer), complete its conversations with `mail_on_threads` and resolve
+  in one ordered answer) for an account-wide window, or `mailbox_window` (the newest rows filed in
+  chosen `(account, mailbox)` pairs, each matched within its own account) for **a folder's list or
+  a unified inbox**: filtering `mail_window` to a folder shows nothing for a quiet folder whose
+  mail is older than the account's newest `limit` rows. Complete its conversations with `mail_on_threads` and resolve
   a named message with `mail_by_keys`; read one mailbox's messages between two instants with
   `mail_in_mailbox_between` (newest first, capped, with the oldest date the store holds for that
   mailbox beside them, so a host can tell "nothing older exists here" from "nothing older was

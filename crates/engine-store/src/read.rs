@@ -171,6 +171,15 @@ pub enum MailSelector<'a> {
         /// The exclusive upper bound.
         until: UtcDateTime,
     },
+    /// The newest messages filed in any of these `(account, mailbox)` pairs, whatever their date —
+    /// the windowed list of one folder, or of several (a unified inbox).
+    ///
+    /// Each mailbox is matched **within its own account only**: a mailbox id is the provider's
+    /// own, so the same one on two accounts (`INBOX`) names two folders. A pair whose account is
+    /// not among the accounts the read is given selects nothing. A message filed in several of
+    /// the named mailboxes is one row. Ordered like [`Newest`](MailSelector::Newest); undated
+    /// mail is selected, and last. An empty slice selects nothing.
+    FiledIn(&'a [(AccountId, MailboxId)]),
 }
 
 /// How many messages one mailbox holds and how many of them are unread, as the index counts them

@@ -15,7 +15,7 @@ use engine_core::{
 use engine_store::{MailListRow, MailboxCounts, Result, StoreError};
 use rusqlite::{Connection, types::Value};
 
-use super::{COLUMNS, ORDER, ordering_index, placeholders, read_row, sql_limit};
+use super::{COLUMNS, ORDER, order_key, ordering_index, placeholders, read_row, sql_limit};
 use crate::{convert, sql};
 
 /// The membership probe both reads share: the row is filed in the mailbox bound to `?{n}`.
@@ -76,6 +76,66 @@ pub(crate) fn in_mailbox(
     params.push(Value::Integer(sql_limit(limit)));
     let raw = sql::query_all(conn, &sql, rusqlite::params_from_iter(params), read_row)?;
     raw.into_iter().map(MailListRow::try_from).collect()
+}
+
+/// The newest-first walk of one mailbox in one scope, which is `membership_mailbox_date` read
+/// backwards: `value` and `scope_key` by equality, then the date and key in the order `ORDER`
+/// names, so the plan has no sort and stops after `limit` rows. The scope is bound because a
+/// mailbox id is the account's own, and `membership` knows scopes, not accounts.
+///
+/// The index is named for the reason [`ordering_index`] names its own: left to itself SQLite may
+/// prefer `membership_lookup` and sort the whole folder.
+pub(super) fn filed_in_sql() -> String {
+    format!(
+        "SELECT {COLUMNS} FROM membership d INDEXED BY membership_mailbox_date \
+         JOIN message m ON m.scope_key = d.scope_key AND m.provider_key = d.provider_key \
+         WHERE d.kind = 'mailbox' AND d.value = ?1 AND d.scope_key = ?2 \
+         ORDER BY d.date_utc DESC, d.provider_key DESC LIMIT ?3"
+    )
+}
+
+/// The newest `limit` rows filed in any of `pairs`, among `accounts`, newest first.
+///
+/// One walk per pair and per scope of the pair's account (an account has a handful, and the
+/// scopes that file no mail seek to nothing), each cut at `limit`, then merged: the newest
+/// `limit` of the union lie within each walk's newest `limit`. A message filed in several of the
+/// named mailboxes is found by each walk and kept once.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Backend`](engine_store::StoreError::Backend) on a backend failure or a
+/// corrupt stored key, instant or id.
+pub(crate) fn newest_filed_in(
+    conn: &Connection,
+    accounts: &[AccountId],
+    pairs: &[(AccountId, MailboxId)],
+    limit: usize,
+) -> Result<Vec<MailListRow>> {
+    let sql = filed_in_sql();
+    let mut rows: Vec<MailListRow> = Vec::new();
+    for (account, mailbox) in pairs.iter().filter(|(a, _)| accounts.contains(a)) {
+        let scopes = sql::query_all(
+            conn,
+            "SELECT scope_key FROM sync_scope WHERE account = ?1",
+            [account.as_str()],
+            |row| row.get::<_, String>(0),
+        )?;
+        for scope in scopes {
+            let raw = sql::query_all(
+                conn,
+                &sql,
+                (mailbox.as_str(), scope.as_str(), sql_limit(limit)),
+                read_row,
+            )?;
+            for row in raw {
+                rows.push(MailListRow::try_from(row)?);
+            }
+        }
+    }
+    rows.sort_by(|a, b| order_key(b).cmp(&order_key(a)));
+    rows.dedup_by(|a, b| a.account == b.account && a.mail.key == b.mail.key);
+    rows.truncate(limit);
+    Ok(rows)
 }
 
 /// The date of the oldest message `account` holds in `mailbox`, or `None` when it holds no
