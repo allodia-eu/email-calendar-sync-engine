@@ -98,20 +98,31 @@ fn every_html_reply_reads_back_as_written() {
     );
     for (text, html) in [
         (Some("I am away."), "<p>I am away.</p>"),
+        (Some("Away."), "<p>I am away.</p>"),
         (Some("Two\nlines\n"), "<p>Two</p>\n<p>lines</p>\n"),
         (Some(""), "<p>x</p>"),
         (Some(".\n..dots"), "<p>.</p>\n."),
         (Some("Grüße, 🙂"), long.as_str()),
+        // `&#0;` decodes to a NUL, which the derived text holds as U+FFFD.
+        (None, "<p>a&#0;b</p>"),
+        (Some("x"), "<p>a&#x0;b</p>"),
     ] {
         let reply = bodies(text, html);
         let written = write_reply(WINDOW, &reply).unwrap();
         let back = read(&written);
-        assert_eq!(back.reply, reply.reply, "{text:?}");
+        // A text that is the HTML's derived text reads back as HTML alone: the two write the
+        // same rule.
+        let mut expected = reply.reply.clone();
+        expected.text = text
+            .filter(|text| *text != engine_mime::html_to_text(html))
+            .map(str::to_owned);
+        assert_eq!(back.reply, expected, "{text:?}");
+        assert_eq!(write_reply(WINDOW, &back).unwrap(), written, "{text:?}");
         // The other rule, byte for byte.
         assert!(written.ends_with(&WINDOW[WINDOW.find("# rule:[Invoices]").unwrap()..]));
         assert_eq!(write_reply(&written, &back).unwrap(), written, "{text:?}");
     }
-    let off = bodies(Some("x"), "<p>x</p>").turned_off();
+    let off = bodies(Some("Off."), "<p>x</p>").turned_off();
     let back = read(&write_reply("", &off).unwrap());
     assert_eq!((back.enabled, back.reply), (false, off.reply));
 }
@@ -120,13 +131,15 @@ fn every_html_reply_reads_back_as_written() {
 fn html_alone_gets_a_text_part_derived_from_it_which_reads_as_no_text_of_its_own() {
     let html = "<p>I am <b>away</b>.</p><p>Back on the ninth.</p>";
     let written = write_reply("", &bodies(None, html)).unwrap();
-    let derived = engine_mime::html_to_text(html);
-    assert_ne!(derived, "");
+    // The rule rests on the derivation: pinned, so a change to it shows here.
+    assert_eq!(
+        engine_mime::html_to_text(html),
+        "I am away.\nBack on the ninth."
+    );
     assert!(
-        written.contains(&format!(
-            "quoted-printable\r\n\r\n{}\r\n--=_alternative\r\n",
-            derived.replace('\n', "\r\n")
-        )),
+        written.contains(
+            "quoted-printable\r\n\r\nI am away.\r\nBack on the ninth.\r\n--=_alternative\r\n"
+        ),
         "{written}"
     );
     let back = read(&written);
@@ -212,5 +225,16 @@ fn an_html_body_holding_what_no_sieve_string_can_is_refused() {
     assert_eq!(
         refusal(write_reply("", &empty.turned_on())),
         ReplyRefusal::NoText
+    );
+}
+
+#[test]
+fn a_mime_reason_in_a_script_with_lf_line_ends_reads() {
+    let crlf = write_reply("", &bodies(Some("Away."), "<p>I am away.</p>")).unwrap();
+    let lf = crlf.replace("\r\n", "\n");
+    let reply = read(&lf).reply;
+    assert_eq!(
+        (reply.text.as_deref(), reply.html.as_deref()),
+        (Some("Away."), Some("<p>I am away.</p>"))
     );
 }

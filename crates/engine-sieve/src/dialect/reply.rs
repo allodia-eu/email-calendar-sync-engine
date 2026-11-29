@@ -41,7 +41,8 @@
 //!
 //! A reply with an HTML body is written with `:mime` (RFC 5230 §4.4), its reason a
 //! `multipart/alternative` of a text and an HTML part, the text derived from the HTML where the
-//! reply has none, and a text part equal to that derivation reads back as no text of its own. The
+//! reply has none, and a text part equal to that derivation reads back as no text of its own (a
+//! reply whose text is that derivation reads back as HTML alone, which writes the same rule). The
 //! plugin's forms write no HTML: its parser keeps `:mime` and writes it last before the reason, as
 //! this writer does (`tests/fixtures/roundcube/reply_mime.sieve`), but its settings page shows
 //! such a reason as raw MIME, and saving there writes that text without `:mime`.
@@ -154,12 +155,12 @@ pub enum ReplyRefusal {
     Audience,
     /// It has a different reply for senders outside the organization.
     OutsideReply,
-    /// It has no text to send.
+    /// It has neither a text nor an HTML body to send.
     NoText,
     /// Its window holds no whole second: it would never be sent.
     EmptyWindow,
-    /// Its text, or its subject, holds a character no Sieve string can: a CR outside a line end,
-    /// or a NUL.
+    /// Its text, its HTML or its subject holds a character no Sieve string can: a CR outside a
+    /// line end, or a NUL.
     ForbiddenCharacter,
     /// It holds `${` where the script requires `variables` or `encoded-character`, which would
     /// expand it.

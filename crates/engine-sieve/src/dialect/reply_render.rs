@@ -167,12 +167,11 @@ fn bound(relation: &str, at: UtcDateTime) -> String {
     format!("currentdate :zone \"+0000\" :value \"{relation}\" \"iso8601\" \"{at}\"")
 }
 
-/// The text part written beside `html` where the reply has no text of its own, its line ends as
-/// LF; the reader takes a text part equal to it as no text of the reply's.
+/// The text part written beside `html` where the reply has no text of its own; the reader takes a
+/// text part equal to it as no text of the reply's. `html_to_text` writes LF line ends and no NUL
+/// or CR, so the derivation reads back as written.
 pub(super) fn derived_text(html: &str) -> String {
     engine_mime::html_to_text(html)
-        .replace("\r\n", "\n")
-        .replace('\r', "\n")
 }
 
 /// `body` with its CRLF line ends as LF, or `None` where it holds what no Sieve string may (a CR

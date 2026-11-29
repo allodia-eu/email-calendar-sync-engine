@@ -33,9 +33,21 @@ pub fn extract_body(raw: &RawMime) -> MessageBody {
         return MessageBody::empty();
     };
 
-    // HTML parts converted leave out the content of `<head>`, `<style>`, `<script>` and
-    // `<template>`, whatever attributes the tag carries.
-    let plain = join_text(message.text_bodies().collect());
+    // An HTML part with no text version is converted by the engine's own `html_to_text`, so its
+    // blocks are lines and the content of `<head>`, `<style>`, `<script>` and `<template>` is left
+    // out, whatever attributes the tag carries.
+    let plain = join_text(
+        message
+            .text_body()
+            .filter_map(|part| match part.kind() {
+                PartKind::Text => part.text(),
+                PartKind::Html => part
+                    .text()
+                    .map(|html| Cow::Owned(crate::html_to_text(&html))),
+                _ => None,
+            })
+            .collect(),
+    );
     let html = join_html(&message);
 
     MessageBody::new(plain, html)
@@ -133,6 +145,13 @@ mod tests {
 
     fn raw(bytes: &[u8]) -> RawMime {
         RawMime::new(bytes)
+    }
+
+    #[test]
+    fn an_html_only_message_reads_as_lines_of_its_blocks() {
+        let body = extract_body(&raw(b"Content-Type: text/html; charset=utf-8\r\n\r\n\
+              <div>Back on Monday.</div><div><br></div><ul><li>Ask Sam.</li><li>Or Kim.</li></ul>\r\n"));
+        assert_eq!(body.plain(), Some("Back on Monday.\n\nAsk Sam.\nOr Kim."));
     }
 
     #[test]

@@ -23,6 +23,7 @@ mod attachment;
 mod body;
 pub mod date;
 pub mod encoded_word;
+mod html_text;
 mod scheduling;
 mod structure;
 
@@ -30,21 +31,13 @@ pub use alternative::{TextBodies, alternative_entity, read_text_entity};
 pub use attachment::{extract_attachment, extract_attachments, has_downloadable_attachment};
 pub use body::extract_body;
 use engine_core::{mail::InlinePart, raw::RawMime};
+pub use html_text::html_to_text;
 use mail_parser::{ContentType, MessageParser, PartKind};
 // The mail side of the mail↔calendar bridge: the iMIP `text/calendar` payload, and the
 // addresses the message was delivered to (which is how an invitation to an alias is
 // recognized with no configuration).
 pub use scheduling::{CalendarPart, MessageRecipients, extract_calendar_part, extract_recipients};
 pub use structure::is_single_text_body;
-
-/// Renders `html` as text: tags removed, entities decoded, white space collapsed, and what
-/// `<head>`, `<style>`, `<script>` and `<template>` hold left out, whatever attributes the
-/// tag carries. It is the rendering [`extract_body`] gives an HTML part with no text version,
-/// for HTML that arrives outside a message (an event's conference notes).
-#[must_use]
-pub fn html_to_text(html: &str) -> String {
-    mail_parser::decoders::html::html_to_text(html)
-}
 
 /// Extracts a message's inline (`cid:`-referenced) parts — the decoded bytes a host
 /// inlines for an `<img src="cid:…">` in the HTML body.
@@ -184,14 +177,14 @@ mod tests {
 
     #[test]
     fn every_non_text_element_is_left_out_whatever_its_attributes() {
-        // mail-parser 0.11 recognised only the bare tags, so `<style type="text/css">` put a
-        // stylesheet into the snippet and the search index; 1.0's converter handles both.
+        // A converter that recognised only the bare tags put a `<style type="text/css">`
+        // stylesheet into the snippet and the search index; an unknown `<styles>` is text.
         let body = extract_body(&raw(b"Content-Type: text/html\r\n\r\n\
               <HEAD lang=\"nl\"><meta charset=\"utf-8\"></HEAD>\
               <Style media=\"screen\">.a{color:red}</Style>\
               <script type=\"text/javascript\">track()</script>\
               <template id=\"t\">hidden</template><styles>s</styles><p>shown</p>\r\n"));
-        assert_eq!(body.plain().unwrap().trim(), "sshown");
+        assert_eq!(body.plain().unwrap(), "s\nshown");
     }
 
     #[test]

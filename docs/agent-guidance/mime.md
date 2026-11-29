@@ -19,7 +19,12 @@ pub fn html_to_text(html: &str) -> String
 ```
 
 `html_to_text` is the text rendering an HTML-only body gets, for HTML that arrives outside a
-message (`provider-google` renders a conference's HTML notes with it).
+message too (`provider-google` renders a conference's HTML notes with it, and a Sieve reply's
+text part is derived with it). It is the engine's own (`html_text.rs`; mail-parser decodes only
+the entities): a block element (`<p>`, `<div>`, `<li>`, a heading, a table row, `<hr>` and the
+like) starts and ends a line, `<br>` breaks one, so a rich editor's `<div>a</div><div>b</div>`
+reads as two lines and its `<div><br></div>` as one blank line; never two blank lines in a row,
+none first or last, and no NUL (U+FFFD) or CR.
 
 `extract_body` interprets a message's cached raw source (`RawMime`, the Tier-3 blob the
 store caches on demand — `store-and-sync.md`) into `MessageBody { plain, html }`:
@@ -29,11 +34,10 @@ store caches on demand — `store-and-sync.md`) into `MessageBody { plain, html 
   text version, so a plain-text reading view always has something to show. A body is a
   list of parts — an iPhone puts its text on both sides of a photo, a mailing list
   appends its footer as a part — so every text part is kept, a blank line between two;
-  a single part is kept exactly as written. The rendering leaves out what `<head>`, `<style>`, `<script>` and
-  `<template>` hold, whatever attributes the tag carries. That is mail-parser's own
-  converter since 1.0; 0.11 recognised only the bare tag and an `html_text` module here
-  stripped the attributes first. A test through `extract_body` pins it, so a release that
-  loses it fails rather than putting stylesheets into the snippet and the search index.
+  a single part is kept exactly as written. An HTML part is converted with `html_to_text`,
+  which leaves out what `<head>`, `<style>`, `<script>` and `<template>` hold, whatever
+  attributes the tag carries; a test through `extract_body` pins it, so a change that loses it
+  fails rather than putting stylesheets into the snippet and the search index.
 - `html` — the decoded **unsanitized** `text/html`, captured **only** when the
   message carries a real `text/html` part (the parser maps a text-only message's
   text part into its HTML body list too, so the list being non-empty does not prove
