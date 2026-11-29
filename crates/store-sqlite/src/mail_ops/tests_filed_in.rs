@@ -7,7 +7,7 @@ use engine_core::{
 };
 
 use super::{
-    mailbox::{filed_in_sql, newest_filed_in},
+    mailbox::{WALK_SQL, newest_filed_in, one_row_sql},
     tests::{account, keys, open, plan, seed},
     *,
 };
@@ -23,18 +23,26 @@ fn id(name: &str) -> MailboxId {
 #[test]
 fn the_filed_in_read_walks_its_index_without_a_sort() {
     let conn = open();
-    let plan = plan(
-        &conn,
-        &filed_in_sql(),
-        &[
-            Value::Text("inbox".into()),
-            Value::Text("scope-a".into()),
-            Value::Integer(100),
-        ],
-    );
-    assert!(plan.contains("membership_mailbox_date"), "{plan}");
-    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
-    assert!(!plan.contains("SCAN"), "{plan}");
+    for sql in [WALK_SQL.to_owned(), one_row_sql()] {
+        let params = if sql == WALK_SQL {
+            vec![
+                Value::Text("inbox".into()),
+                Value::Text("scope-a".into()),
+                Value::Integer(100),
+            ]
+        } else {
+            vec![Value::Text("scope-a".into()), Value::Text("k".into())]
+        };
+        let plan = plan(&conn, &sql, &params);
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        assert!(!plan.contains("SCAN"), "{plan}");
+        if sql == WALK_SQL {
+            assert!(
+                plan.contains("COVERING INDEX membership_mailbox_date"),
+                "{plan}"
+            );
+        }
+    }
 }
 
 #[test]

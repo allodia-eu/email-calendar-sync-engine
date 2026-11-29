@@ -315,9 +315,8 @@ fn replace_memberships(
     for row in rows {
         sql::execute(
             tx,
-            "INSERT INTO membership (scope_key, provider_key, kind, value, date_utc)
-             VALUES (?1, ?2, ?3, ?4, (SELECT date_utc FROM message
-                                       WHERE scope_key = ?1 AND provider_key = ?2))
+            "INSERT INTO membership (scope_key, provider_key, kind, value)
+             VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(scope_key, provider_key, kind, value) DO NOTHING",
             (
                 scope_key,
@@ -401,3 +400,5 @@ pub(crate) use mail::{replace_kind, upsert_message};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_membership_date;

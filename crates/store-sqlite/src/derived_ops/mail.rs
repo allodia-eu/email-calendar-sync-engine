@@ -91,18 +91,6 @@ pub(crate) fn upsert_message(
             row.importance.as_str(),
         ],
     )?;
-    // The date a membership row carries is a copy of this one: keep it, whichever of the two
-    // a batch wrote first (`V24`). `IS NOT` skips the write when nothing moved.
-    sql::execute(
-        tx,
-        "UPDATE membership SET date_utc = ?3
-          WHERE scope_key = ?1 AND provider_key = ?2 AND date_utc IS NOT ?3",
-        rusqlite::params![
-            scope_key,
-            row.key.as_str(),
-            row.date_utc.map(convert::instant_to_text)
-        ],
-    )?;
     Ok(())
 }
 
@@ -224,9 +212,8 @@ pub(crate) fn replace_kind(
     for value in values {
         sql::execute(
             tx,
-            "INSERT INTO membership (scope_key, provider_key, kind, value, date_utc)
-             VALUES (?1, ?2, ?3, ?4, (SELECT date_utc FROM message
-                                       WHERE scope_key = ?1 AND provider_key = ?2))
+            "INSERT INTO membership (scope_key, provider_key, kind, value)
+             VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(scope_key, provider_key, kind, value) DO NOTHING",
             (scope_key, provider_key, kind, value.as_str()),
         )?;

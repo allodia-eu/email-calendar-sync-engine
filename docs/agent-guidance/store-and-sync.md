@@ -88,21 +88,23 @@ stays the canonical normalized record and is off the list path entirely: opening
 message reads it, showing a message in a list does not.
 
 `StoreRead::list_mail(accounts, selector, limit)` is that read, and the only one a
-mailbox list is built from. Four selectors (and `Mailbox`, a span of one mailbox), one projection:
+mailbox list is built from. Five selectors, one projection:
 
 - `Newest` — one ordered statement over every account named. **A unified inbox is a
   predicate, not a loop with a merge above it**: the ordering across accounts is the
   backend's, so two accounts cannot be interleaved differently by two callers.
 - `FiledIn(&[(AccountId, MailboxId)])` — the newest rows filed in any named mailbox, each matched
   within **its own account** (a mailbox id is the account's own), a message in several of them
-  once: **a folder's list, and a unified inbox**. The SQLite read walks the partial index
+  once, ordered exactly like `Newest` (ties on account, scope, key): **a folder's list, and a
+  unified inbox**. The SQLite read walks the partial index
   `membership_mailbox_date (value, scope_key, date_utc, provider_key) WHERE kind = 'mailbox'`
-  newest-first, one seek per mailbox and account scope, merged and cut at `limit`: no sort, and it
-  costs the rows returned, not the folder or the account. The index needs the message's date on
-  the junction row, `membership.date_utc` (v24), a copy of `message.date_utc` that
-  `derived_ops` keeps in step from both sides (a membership insert reads the message row, a
-  message upsert rewrites its memberships) — any new write path to either must keep it.
-  `Engine::mailbox_window` is the facade.
+  newest-first, key-only and covering, one seek per mailbox and account scope; the walks are
+  merged, de-duplicated on `(account, scope, key)` and cut at `limit`, and only then are the
+  survivors projected. No sort, and it costs the rows returned, not the folder or the account.
+  The index needs the message's date on the junction row, `membership.date_utc` (v24), a copy of
+  `message.date_utc` that **triggers** keep (a membership insert, a message insert, and a change of
+  its date), so no write path has to remember it. `Engine::mailbox_window` is the facade.
+- `Mailbox { mailbox, since, until }` — one mailbox over a span of time.
 - `Threads(&[ThreadId])` and `Keys(&[ProviderKey])` — targeted seeks, one cached
   statement per value, against `message_account_thread` / `message_account_key`.
 

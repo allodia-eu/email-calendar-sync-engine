@@ -146,7 +146,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         // The reference store has no index to seek into, so it scans every scope of every named
         // account and orders in memory. What it pins is the *answer*; a backend that stores an
         // ordered index on the date column reads only the rows it returns.
-        let mut rows: Vec<MailListRow> = Vec::new();
+        let mut rows: Vec<(&SyncScope, MailListRow)> = Vec::new();
         for (scope, cell) in &inner.scopes {
             if !wanted.contains(scope.account()) {
                 continue;
@@ -157,21 +157,29 @@ impl<C: Clock> StoreRead for MemStore<C> {
                 if !selects(select, scope.account(), cell, key, mail) {
                     continue;
                 }
-                rows.push(MailListRow {
-                    account: scope.account().clone(),
-                    mailboxes: mailboxes_of(cell, key),
-                    keywords: keywords_of(cell, key),
-                    mail: mail.clone(),
-                });
+                rows.push((
+                    scope,
+                    MailListRow {
+                        account: scope.account().clone(),
+                        mailboxes: mailboxes_of(cell, key),
+                        keywords: keywords_of(cell, key),
+                        mail: mail.clone(),
+                    },
+                ));
             }
         }
-        // Newest first, undated last, ties broken on the row's own identity so the sequence — and
-        // so the window `limit` cuts — is the same on every read of an unchanged store.
-        rows.sort_by(|a, b| {
-            Reverse(a.mail.date_utc)
-                .cmp(&Reverse(b.mail.date_utc))
-                .then_with(|| (&a.account, &a.mail.key).cmp(&(&b.account, &b.mail.key)))
+        // Newest first, undated last, ties broken on the row's own identity, descending like the
+        // SQLite store's `ORDER` (`date_utc, account, scope_key, provider_key`), so the sequence —
+        // and so the window `limit` cuts — is the same on every read of an unchanged store.
+        rows.sort_by(|(sa, a), (sb, b)| {
+            Reverse((a.mail.date_utc, &a.account, sa, &a.mail.key)).cmp(&Reverse((
+                b.mail.date_utc,
+                &b.account,
+                sb,
+                &b.mail.key,
+            )))
         });
+        let mut rows: Vec<MailListRow> = rows.into_iter().map(|(_, row)| row).collect();
         rows.truncate(limit);
         Ok(rows)
     }

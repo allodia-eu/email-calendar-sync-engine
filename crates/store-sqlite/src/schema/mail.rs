@@ -196,12 +196,12 @@ ALTER TABLE message ADD COLUMN importance TEXT NOT NULL DEFAULT 'normal';
 /// date_utc, provider_key)` fixes the mailbox and the scope by equality and leaves the rest in
 /// the list's own order, so the read costs the rows it returns.
 ///
-/// The copy is a **cache of `message.date_utc`**, kept by the two places that write either side
-/// (`derived_ops`): a membership insert takes the date of the message row as it stands, and a
-/// message upsert rewrites it on the memberships already there, so the pair agrees in whichever
-/// order a batch writes them. It is `NULL` for a message with no date and for every membership
-/// that files no message. The index is partial: only `mailbox` rows are ever walked this way, and
-/// keyword rows far outnumber them.
+/// The copy is a **cache of `message.date_utc`**, kept by three triggers rather than by the
+/// writers, so a future write path to either table cannot forget it: a membership insert takes the
+/// date of its message, and a message insert or a change of its date rewrites it on the memberships
+/// already there. It is `NULL` for a message with no date and for every membership that files no
+/// message. The index is partial: only `mailbox` rows are ever walked this way, and keyword rows
+/// far outnumber them.
 ///
 /// Backfilled in the same transaction, from `message`.
 pub(crate) const V24: &str = "\
@@ -213,4 +213,29 @@ UPDATE membership SET date_utc = (
 
 CREATE INDEX membership_mailbox_date
     ON membership (value, scope_key, date_utc, provider_key) WHERE kind = 'mailbox';
+
+CREATE TRIGGER membership_date_on_insert AFTER INSERT ON membership
+WHEN (SELECT date_utc FROM message
+       WHERE scope_key = NEW.scope_key AND provider_key = NEW.provider_key) IS NOT NULL
+BEGIN
+    UPDATE membership
+       SET date_utc = (SELECT date_utc FROM message
+                        WHERE scope_key = NEW.scope_key AND provider_key = NEW.provider_key)
+     WHERE scope_key = NEW.scope_key AND provider_key = NEW.provider_key
+       AND kind = NEW.kind AND value = NEW.value;
+END;
+
+CREATE TRIGGER membership_date_on_message_insert AFTER INSERT ON message
+BEGIN
+    UPDATE membership SET date_utc = NEW.date_utc
+     WHERE scope_key = NEW.scope_key AND provider_key = NEW.provider_key
+       AND date_utc IS NOT NEW.date_utc;
+END;
+
+CREATE TRIGGER membership_date_on_message_update AFTER UPDATE OF date_utc ON message
+WHEN NEW.date_utc IS NOT OLD.date_utc
+BEGIN
+    UPDATE membership SET date_utc = NEW.date_utc
+     WHERE scope_key = NEW.scope_key AND provider_key = NEW.provider_key;
+END;
 ";

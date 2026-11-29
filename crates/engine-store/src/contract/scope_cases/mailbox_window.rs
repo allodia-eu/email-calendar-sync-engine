@@ -3,7 +3,7 @@
 use engine_core::{
     ids::{AccountId, MailboxId},
     search_index::{MembershipKind, MembershipRow},
-    sync::{SyncState, SyncUpdate},
+    sync::{SyncScope, SyncState, SyncUpdate},
 };
 
 use super::{
@@ -21,6 +21,16 @@ use crate::{
 type Filed = (&'static str, Option<&'static str>, &'static [&'static str]);
 
 async fn apply<S: Store + StoreRead>(store: &S, account: &AccountId, cursor: &str, mail: &[Filed]) {
+    apply_in(store, account, &email_scope(account), cursor, mail).await;
+}
+
+async fn apply_in<S: Store + StoreRead>(
+    store: &S,
+    account: &AccountId,
+    scope: &SyncScope,
+    cursor: &str,
+    mail: &[Filed],
+) {
     let mut derived = DerivedWrite::empty();
     for (key, date, mailboxes) in mail {
         derived.messages.push(row(key, *date, None));
@@ -39,11 +49,7 @@ async fn apply<S: Store + StoreRead>(store: &S, account: &AccountId, cursor: &st
         vec![],
     );
     let claim = store
-        .claim_sync_scope(
-            account.clone(),
-            &email_scope(account),
-            lease_request("worker", 300),
-        )
+        .claim_sync_scope(account.clone(), scope, lease_request("worker", 300))
         .await
         .unwrap();
     store
@@ -170,4 +176,78 @@ pub(in crate::contract) async fn the_newest_mail_filed_in_chosen_mailboxes_is_on
         .await
         .unwrap();
     assert_eq!(keys(&only_a), vec![]);
+}
+
+/// One account with several mail scopes (the IMAP shape: a scope per folder), the same key in two
+/// of them, and dates that tie: `FiledIn` answers exactly as `Newest` orders the same mail (a tie
+/// broken on account, scope, then key, descending), keeps the key held in two scopes as two rows,
+/// and takes a repeated pair once.
+pub(in crate::contract) async fn filed_in_orders_ties_and_scopes_exactly_like_newest<
+    S: Store + StoreRead,
+>(
+    store: &S,
+    _clock: &ManualClock,
+) {
+    let account = acct("acct-window-scopes");
+    let folder = |name: &str| SyncScope::ImapMailbox {
+        account: account.clone(),
+        mailbox: id(name),
+    };
+    let tie = Some("2026-04-01T00:00:00Z");
+    let newer = Some("2026-05-01T00:00:00Z");
+    apply_in(
+        store,
+        &account,
+        &folder("f1"),
+        "s-1",
+        &[
+            ("x1", tie, &["inbox"]),
+            ("x2", tie, &["inbox"]),
+            ("dup", newer, &["inbox"]),
+            ("elsewhere", newer, &["other"]),
+        ],
+    )
+    .await;
+    apply_in(
+        store,
+        &account,
+        &folder("f2"),
+        "s-1",
+        &[
+            ("y1", tie, &["inbox"]),
+            ("dup", newer, &["inbox"]),
+            ("undated", None, &["inbox"]),
+        ],
+    )
+    .await;
+
+    let accounts = [account.clone()];
+    let pairs = [
+        (account.clone(), id("inbox")),
+        (account.clone(), id("inbox")),
+    ];
+    let newest = store
+        .list_mail(&accounts, MailSelector::Newest, usize::MAX)
+        .await
+        .unwrap();
+    let expected: Vec<_> = keys(&newest)
+        .into_iter()
+        .filter(|key| key.as_str() != "elsewhere")
+        .collect();
+    assert_eq!(
+        expected,
+        ["dup", "dup", "y1", "x2", "x1", "undated"].map(pk),
+        "ties break on scope then key, descending; dup is held in both scopes"
+    );
+    for limit in [usize::MAX, 6, 4, 1] {
+        let rows = store
+            .list_mail(&accounts, MailSelector::FiledIn(&pairs), limit)
+            .await
+            .unwrap();
+        assert_eq!(
+            keys(&rows),
+            expected[..expected.len().min(limit)],
+            "limit {limit}"
+        );
+    }
 }
