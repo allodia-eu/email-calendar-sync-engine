@@ -271,7 +271,7 @@ pub(crate) fn contact_update(
     if snapshot {
         SyncUpdate::snapshot(changed, present)
     } else {
-        SyncUpdate::delta(changed, removed)
+        SyncUpdate::delta(changed, crate::sync::without_listed(removed, &present))
     }
 }
 
