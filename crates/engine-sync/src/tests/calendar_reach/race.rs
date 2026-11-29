@@ -137,6 +137,7 @@ async fn a_reach_keeps_the_tag_that_lets_an_unchanged_calendar_be_skipped() {
         Duration::from_mins(1),
         shown(),
         &zone(),
+        &IgnoreCommits,
     )
     .await
     .unwrap();

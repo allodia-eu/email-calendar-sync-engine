@@ -31,7 +31,13 @@ async fn occurrences_expand_a_recurrence_that_the_event_list_reports_once() {
         ..FakeProvider::new()
     };
     engine
-        .sync_calendar(&provider, &account(), horizon(), &zone)
+        .sync_calendar(
+            &provider,
+            &account(),
+            horizon(),
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
 
@@ -120,7 +126,13 @@ async fn a_widened_horizon_needs_an_expansion_because_a_resync_will_not_backfill
     )
     .unwrap();
     engine
-        .sync_calendar(&provider, &account(), july, &zone)
+        .sync_calendar(
+            &provider,
+            &account(),
+            july,
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
 
@@ -147,7 +159,13 @@ async fn a_widened_horizon_needs_an_expansion_because_a_resync_will_not_backfill
     )
     .unwrap();
     engine
-        .sync_calendar(&provider, &account(), rest_of_year, &zone)
+        .sync_calendar(
+            &provider,
+            &account(),
+            rest_of_year,
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
     assert!(
@@ -267,7 +285,13 @@ async fn an_unexpandable_recurrence_is_reported_rather_than_silently_dropped() {
     )
     .unwrap();
     let report = engine
-        .sync_calendar(&provider, &account(), year, &zone)
+        .sync_calendar(
+            &provider,
+            &account(),
+            year,
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
 

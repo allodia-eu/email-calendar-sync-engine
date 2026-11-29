@@ -17,7 +17,7 @@ use engine_core::{
 use engine_provider::{IgnoreConnectSteps, Provider};
 use engine_recurrence::Horizon;
 use engine_store::{ManualClock, StoreRead, WorkerId};
-use engine_sync::sync_calendar;
+use engine_sync::{IgnoreCommits, sync_calendar};
 use serde::de::DeserializeOwned;
 use store_sqlite::SqliteStore;
 
@@ -186,6 +186,7 @@ async fn calendar_sync_loop_normalizes_folds_and_expands_the_seed() {
         Duration::from_mins(5),
         horizon,
         &host_zone,
+        &IgnoreCommits,
     )
     .await
     .expect("sync_calendar");

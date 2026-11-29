@@ -164,12 +164,12 @@ rather than expanding a recurrence forever. An RSVP is its own verb, guarded by 
 event was read at, and reconciles the store before it returns.
 
 ```rust
-use engine_api::{EventRsvp, Horizon, RsvpResponse, TimeZoneId};
+use engine_api::{EventRsvp, Horizon, IgnoreCommits, RsvpResponse, TimeZoneId};
 
 let horizon = Horizon::new(window_start, window_end)?; // UtcDateTime bounds, half-open
 let host_zone = TimeZoneId::iana("Europe/Amsterdam")?;
 let report = engine
-    .sync_calendar(&provider, &account, horizon, &host_zone)
+    .sync_calendar(&provider, &account, horizon, &host_zone, &IgnoreCommits)
     .await?;
 
 let event = &engine.events(&account).await?[0];

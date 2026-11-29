@@ -197,6 +197,7 @@ async fn sync(provider: &FakeWindowed, store: &SqliteStore<ManualClock>) {
         Duration::from_mins(1),
         shown(),
         &zone(),
+        &IgnoreCommits,
     )
     .await
     .unwrap();

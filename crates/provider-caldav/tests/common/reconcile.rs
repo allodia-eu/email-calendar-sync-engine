@@ -21,7 +21,8 @@ use engine_provider::{CalendarWrites, EventDeletion, EventDraft, EventPatch, Pat
 use engine_recurrence::Horizon;
 use engine_store::{ManualClock, StoreRead, WorkerId};
 use engine_sync::{
-    delete_calendar_event, patch_calendar_event, reconcile_calendar_events, sync_calendar,
+    IgnoreCommits, delete_calendar_event, patch_calendar_event, reconcile_calendar_events,
+    sync_calendar,
 };
 use store_sqlite::SqliteStore;
 
@@ -96,6 +97,7 @@ pub(crate) async fn read_your_writes(provider: &OnCalendar, account: &AccountId)
         ttl(),
         horizon(),
         &host_zone,
+        &IgnoreCommits,
     )
     .await
     .expect("first sync");

@@ -232,16 +232,21 @@ impl Engine {
     /// [`CalendarSyncReport::scopes`]: one calendar failing, or held by another pass, leaves
     /// the rest synced.
     ///
+    /// `observer` hears [`SyncObserver::calendar_list_synced`] once the list is stored and
+    /// before any events are fetched, so a host can draw the account's calendars while their
+    /// events download; [`IgnoreCommits`](crate::IgnoreCommits) where nothing needs it.
+    ///
     /// # Errors
     ///
     /// Returns [`ApiError::Busy`] if another sync already holds this account's calendar
     /// list, or [`ApiError::Sync`] if the list cannot be fetched or applied.
-    pub async fn sync_calendar<P: Provider>(
+    pub async fn sync_calendar<P: Provider, O: SyncObserver>(
         &self,
         provider: &P,
         account: &AccountId,
         horizon: Horizon,
         host_zone: &TimeZoneId,
+        observer: &O,
     ) -> Result<CalendarSyncReport, ApiError> {
         sync_calendar(
             provider,
@@ -251,6 +256,7 @@ impl Engine {
             LEASE_TTL,
             horizon,
             host_zone,
+            observer,
         )
         .await
         .map_err(map_sync_error)

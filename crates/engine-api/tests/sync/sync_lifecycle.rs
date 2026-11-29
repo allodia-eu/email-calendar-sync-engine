@@ -38,11 +38,43 @@ async fn syncs_calendar_from_a_provider() {
     let engine = Engine::open_in_memory().unwrap();
     let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
     let report = engine
-        .sync_calendar(&FakeProvider::new(), &account(), horizon(), &zone)
+        .sync_calendar(
+            &FakeProvider::new(),
+            &account(),
+            horizon(),
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
     assert_eq!(report.calendars.upserted, 1);
     assert_eq!(report.events.applied.upserted, 1);
+}
+
+#[tokio::test]
+async fn a_calendar_sync_tells_its_observer_the_stored_list() {
+    #[derive(Default)]
+    struct Listed(std::sync::Mutex<Vec<usize>>);
+    impl engine_api::SyncObserver for Listed {
+        fn committed(&self, _commit: &SyncCommit<'_>) {}
+
+        fn calendar_list_synced(
+            &self,
+            _account: &engine_api::AccountId,
+            calendars: &[engine_api::Calendar],
+        ) {
+            self.0.lock().unwrap().push(calendars.len());
+        }
+    }
+
+    let engine = Engine::open_in_memory().unwrap();
+    let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
+    let listed = Listed::default();
+    engine
+        .sync_calendar(&FakeProvider::new(), &account(), horizon(), &zone, &listed)
+        .await
+        .unwrap();
+    assert_eq!(*listed.0.lock().unwrap(), vec![1]);
 }
 
 #[tokio::test]
@@ -87,7 +119,13 @@ async fn reopen_resumes_calendar_from_the_persisted_cursor() {
 
     let first = Engine::open(&db).unwrap();
     let initial = first
-        .sync_calendar(&FakeProvider::new(), &account(), horizon(), &zone)
+        .sync_calendar(
+            &FakeProvider::new(),
+            &account(),
+            horizon(),
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
     assert_eq!(initial.events.applied.upserted, 1);
@@ -97,7 +135,13 @@ async fn reopen_resumes_calendar_from_the_persisted_cursor() {
     // resumed sync is an empty delta off the persisted cursor.
     let reopened = Engine::open(&db).unwrap();
     let resumed = reopened
-        .sync_calendar(&FakeProvider::new(), &account(), horizon(), &zone)
+        .sync_calendar(
+            &FakeProvider::new(),
+            &account(),
+            horizon(),
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
     assert_eq!(resumed.events.applied.upserted, 0);
@@ -161,7 +205,13 @@ async fn calendar_provider_failure_surfaces_as_a_sync_error() {
     let engine = Engine::open_in_memory().unwrap();
     let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
     let err = engine
-        .sync_calendar(&FakeProvider::failing(), &account(), horizon(), &zone)
+        .sync_calendar(
+            &FakeProvider::failing(),
+            &account(),
+            horizon(),
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, ApiError::Sync(_)), "got {err:?}");

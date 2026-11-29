@@ -448,7 +448,13 @@ fn seeded_event() -> Event {
 async fn synced(server: &CalendarServer) -> (Engine, Event) {
     let engine = Engine::open_in_memory().unwrap();
     engine
-        .sync_calendar(server, &account(), horizon(), &host_zone())
+        .sync_calendar(
+            server,
+            &account(),
+            horizon(),
+            &host_zone(),
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
     let stored = engine.events(&account()).await.unwrap().remove(0);

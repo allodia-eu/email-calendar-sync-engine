@@ -144,7 +144,13 @@ async fn reaching_a_range_past_the_first_window_fetches_its_events_once() {
     let engine = Engine::open_in_memory().unwrap();
     let provider = Windowed::new(vec![one_off("evt-feb", 2, 3), one_off("evt-sep", 9, 15)]);
     engine
-        .sync_calendar(&provider, &account(), first_quarter(), &zone())
+        .sync_calendar(
+            &provider,
+            &account(),
+            first_quarter(),
+            &zone(),
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
     let september = span("2026-09-01T00:00:00Z", "2026-10-01T00:00:00Z");
@@ -194,7 +200,13 @@ async fn expanding_waits_for_a_sync_holding_the_calendar() {
     let engine = Arc::new(Engine::open_in_memory().unwrap());
     let provider = Arc::new(Windowed::new(vec![one_off("evt-feb", 2, 3)]));
     engine
-        .sync_calendar(&*provider, &account(), first_quarter(), &zone())
+        .sync_calendar(
+            &*provider,
+            &account(),
+            first_quarter(),
+            &zone(),
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
 

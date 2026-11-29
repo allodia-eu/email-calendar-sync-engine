@@ -8,6 +8,7 @@
 //! engine side); a host clones only what it keeps.
 
 use engine_core::{
+    calendar::Calendar,
     ids::{AccountId, MailboxId, ProviderKey},
     mail::Message,
     sync::SyncScope,
@@ -103,6 +104,14 @@ pub trait SyncObserver: Send + Sync {
     /// The account's pass has ended. Always paired with a start, including on the paths that
     /// stop early, so a host can clear its indicator without a timeout.
     fn account_sync_finished(&self, _account: &AccountId) {}
+
+    /// One account's calendar list has synced and is stored, and its events are about to be
+    /// fetched. `calendars` is the list as the store now holds it, the default calendar first,
+    /// so a host can draw the account's calendars now rather than when every event is in.
+    ///
+    /// Reported once per [`sync_calendar`](crate::sync_calendar), and only when the list was
+    /// fetched and stored: a list that fails ends the call with its error instead.
+    fn calendar_list_synced(&self, _account: &AccountId, _calendars: &[Calendar]) {}
 }
 
 impl<F: Fn(&SyncCommit<'_>) + Send + Sync> SyncObserver for F {

@@ -65,7 +65,13 @@ async fn forget_account_purges_the_account_and_a_re_add_starts_clean() {
         .await;
     let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
     engine
-        .sync_calendar(&FakeProvider::new(), &account(), horizon(), &zone)
+        .sync_calendar(
+            &FakeProvider::new(),
+            &account(),
+            horizon(),
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap();
     assert_eq!(engine.messages(&account()).await.unwrap().len(), 2);
@@ -313,7 +319,13 @@ async fn sync_fake_mail(engine: &Engine) -> usize {
 async fn sync_fake_calendar(engine: &Engine) -> usize {
     let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
     engine
-        .sync_calendar(&FakeProvider::new(), &account(), horizon(), &zone)
+        .sync_calendar(
+            &FakeProvider::new(),
+            &account(),
+            horizon(),
+            &zone,
+            &engine_api::IgnoreCommits,
+        )
         .await
         .unwrap()
         .events

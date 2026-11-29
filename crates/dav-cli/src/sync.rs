@@ -8,8 +8,8 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use engine_api::{
-    AccountId, CalendarId, CalendarSyncReport, Engine, EventScopePass, Horizon, TimeZoneId,
-    UtcDateTime,
+    AccountId, CalendarId, CalendarSyncReport, Engine, EventScopePass, Horizon, IgnoreCommits,
+    TimeZoneId, UtcDateTime,
 };
 use provider_caldav::CalDavProvider;
 
@@ -22,7 +22,7 @@ pub(crate) async fn sync(provider: &CalDavProvider) -> Result<(), String> {
     for pass in ["first sync", "again, with nothing changed"] {
         let started = Instant::now();
         let report = engine
-            .sync_calendar(provider, &account, horizon, &zone)
+            .sync_calendar(provider, &account, horizon, &zone, &IgnoreCommits)
             .await
             .map_err(|err| format!("sync failed: {err}"))?;
         println!("{pass}: {} ms", started.elapsed().as_millis());
