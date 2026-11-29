@@ -16,6 +16,9 @@ engine-http = { workspace = true }
 # *mail* on every account type, so this read must not depend on the CalDAV adapter being in
 # the build — which is exactly why the parser is its own transport-neutral crate.
 engine-ical = { workspace = true }
+# `html_to_text`, re-exported for HTML a host shows outside a message (an out-of-office reply
+# held as HTML only).
+engine-mime = { workspace = true }
 engine-store = { workspace = true }
 engine-sync = { workspace = true }
 engine-provider = { workspace = true }

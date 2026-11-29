@@ -172,6 +172,10 @@ pub use engine_http::{
 /// constructor: the host's application and its version, so a provider can tell whose traffic
 /// it is. The engine adds no product of its own.
 pub use engine_http::{InvalidUserAgent, UserAgent};
+/// Renders HTML as text, for HTML a host shows outside a message: an out-of-office reply held
+/// as HTML only ([`AutoReply::html`] with no [`AutoReply::text`]) is shown, and edited, as the
+/// text this gives. The same rendering a message's HTML part with no text version gets.
+pub use engine_mime::html_to_text;
 pub use engine_provider::{
     AttachedConference, CalendarAddress, CalendarSync, CalendarUserAddresses, CalendarWrites,
     Capabilities, ConferenceEdit, ContactDestination, ContactPhoto, ContactsProvider,
