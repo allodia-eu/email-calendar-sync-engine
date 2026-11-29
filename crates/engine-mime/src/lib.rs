@@ -18,6 +18,7 @@
 //! with a body, about what a charset label means. [`date`] is here for the same reason: those
 //! two adapters read the `Date` header themselves and must agree about when a message was sent.
 
+mod alternative;
 mod attachment;
 mod body;
 pub mod date;
@@ -25,6 +26,7 @@ pub mod encoded_word;
 mod scheduling;
 mod structure;
 
+pub use alternative::{TextBodies, alternative_entity, read_text_entity};
 pub use attachment::{extract_attachment, extract_attachments, has_downloadable_attachment};
 pub use body::extract_body;
 use engine_core::{mail::InlinePart, raw::RawMime};
