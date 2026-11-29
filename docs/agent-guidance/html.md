@@ -174,9 +174,12 @@ images; `multipart/related` is the interoperable form), and reports the parts to
 Where pictures are not allowed, such as an automatic reply, a host cleans the HTML with
 `sanitize_inert_without_media`: the inert allowlist, and besides it no `<img>`, `<picture>`,
 `<source>`, `<video>`, `<audio>`, `<track>`, `<object>`, `<embed>`, `<map>` or `<area>` (the
-containers with all they hold), and no CSS declaration that loads something (a `url(…)`, escaped
-or not, an image set, an `@import`), in a `style` attribute or a `<style>` block. The rest of each
-sheet and attribute is kept as written.
+containers with all they hold), and, in a `style` attribute or a `<style>` block, no CSS comment
+and no declaration or rule that loads something (a `url(…)`, escaped or not, an image set, an
+`@import`). It errs towards removing, for readers less strict than the CSS grammar: an item also
+goes whose raw text holds `url`, `image`, `src`, `@import`, `progid`, `behavior`, `expression`, a
+character reference or an escape, and a rule nested deeper than its walk follows goes whole. The
+rest of each sheet and attribute is kept as written.
 
 ## Reading in a dark theme
 

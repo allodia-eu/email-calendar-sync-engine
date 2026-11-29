@@ -80,3 +80,59 @@ fn everything_else_is_the_inert_allowlist() {
         "<p>a</p>"
     );
 }
+
+#[test]
+fn a_rule_nested_too_deep_to_walk_goes_whole_and_the_next_one_stays() {
+    let deep = format!(
+        "a{{{}color:red{}b{{color:blue}}",
+        "{".repeat(75),
+        "}".repeat(76)
+    );
+    assert_eq!(
+        clean(&format!("<style>{deep}</style><p>x</p>")),
+        "<style>b{color:blue}</style><p>x</p>"
+    );
+}
+
+#[test]
+fn a_declaration_whose_text_names_a_load_goes_however_it_is_spelled() {
+    for (html, inert) in [
+        // A string a careless reader would end early.
+        (
+            "<style>a{content:\"\\\"; background:url(http://x.test/p)\"}</style>",
+            "<style>a{}</style>",
+        ),
+        // A backslash before a line break inside a string.
+        (
+            "<style>a{content:\"x\\\n\"; background:url(http://x.test/p)}b{color:red}</style>",
+            "<style>a{}b{color:red}</style>",
+        ),
+        // A character reference a careless reader would decode inside a style block.
+        (
+            "<style>a{background:&#117;rl(http://x.test/p);color:red}</style>",
+            "<style>a{color:red}</style>",
+        ),
+        (
+            "<p style=\"filter:progid:DXImageTransform.Microsoft.AlphaImageLoader(src='x.png'); color:red\">x</p>",
+            "<p style=\"color:red\">x</p>",
+        ),
+        (
+            "<p style=\"behavior: x; width: expression(1); color: red\">x</p>",
+            "<p style=\"color: red\">x</p>",
+        ),
+        (
+            "<style>a{color:red/* a note */}/* gone */</style>",
+            "<style>a{color:red}</style>",
+        ),
+    ] {
+        assert_eq!(clean(html), inert, "{html}");
+    }
+}
+
+#[test]
+fn a_style_tag_written_in_an_attribute_is_escaped_and_starts_no_sheet() {
+    assert_eq!(
+        clean("<p title=\"<style>\">x</p><style>a{background:url(http://x.test/p)}</style>"),
+        "<p title=\"&lt;style&gt;\">x</p><style>a{}</style>"
+    );
+}
