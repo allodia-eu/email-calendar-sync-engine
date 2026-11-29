@@ -262,6 +262,22 @@ pub trait StoreRead: Send + Sync {
     /// Returns `StoreError::Backend` on a backend failure.
     async fn object_payload(&self, scope: &SyncScope, key: &ProviderKey) -> Result<Option<Value>>;
 
+    /// The live objects of a scope named by `keys`, as `(provider key, normalized payload)` pairs
+    /// in ascending key order: [`object_payload`](StoreRead::object_payload) for many keys in one
+    /// read, so resolving a set of keys costs a query per scope and not one per key and scope.
+    ///
+    /// A key the scope does not hold (or holds tombstoned) is absent, a key named twice is
+    /// returned once, and an empty `keys` or an unknown scope reads back empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn object_payloads(
+        &self,
+        scope: &SyncScope,
+        keys: &[ProviderKey],
+    ) -> Result<Vec<(ProviderKey, Value)>>;
+
     /// Every live (non-tombstoned) object in a scope as `(provider key, normalized
     /// payload)` pairs, in ascending key order. A batch read for building per-account
     /// views, so a host need not make an N+1 [`object_payload`](StoreRead::object_payload)

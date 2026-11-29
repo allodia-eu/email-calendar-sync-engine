@@ -1353,7 +1353,9 @@ trait is **encryption-agnostic** — at-rest encryption is a `store-sqlite`
 construction detail (plain SQLite over OS file encryption by default, SQLCipher
 opt-in), so the same contract holds either way. A small `StoreRead` companion
 (lease-free object/key inspection, plus `account_scopes` to enumerate an account's
-claimed scopes, `scope_objects` to batch-read a scope's objects, and `list_mail` to read
+claimed scopes, `scope_objects` to batch-read a scope's objects, `object_payloads` to read the
+named ones of a scope in one statement per 500 keys (what `Engine::messages_by_keys` asks of each
+mail scope, so resolving a set of keys is a query per scope, not one per key and scope), and `list_mail` to read
 a mailbox list — a window, a conversation, named messages, or one mailbox over a span of time —
 without reading the mail around it, beside `oldest_in_mailbox`, how far back the store holds a
 mailbox, and `mailbox_counts`, each mailbox's total and unread count: one grouped read of the

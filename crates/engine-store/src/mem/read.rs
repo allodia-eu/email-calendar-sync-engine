@@ -103,6 +103,22 @@ impl<C: Clock> StoreRead for MemStore<C> {
             .and_then(|c| c.objects.get(key).cloned()))
     }
 
+    async fn object_payloads(
+        &self,
+        scope: &SyncScope,
+        keys: &[ProviderKey],
+    ) -> Result<Vec<(ProviderKey, Value)>> {
+        let inner = self.lock();
+        let Some(cell) = inner.scopes.get(scope) else {
+            return Ok(Vec::new());
+        };
+        let wanted: BTreeSet<&ProviderKey> = keys.iter().collect();
+        Ok(wanted
+            .into_iter()
+            .filter_map(|key| Some((key.clone(), cell.objects.get(key)?.clone())))
+            .collect())
+    }
+
     async fn scope_objects(&self, scope: &SyncScope) -> Result<Vec<(ProviderKey, Value)>> {
         let inner = self.lock();
         let mut objects: Vec<(ProviderKey, Value)> = inner

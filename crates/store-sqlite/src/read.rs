@@ -20,7 +20,9 @@ use engine_store::{
 };
 use serde_json::Value;
 
-use crate::{SqliteStore, convert::scope_key, derived_ops, mail_ops, outbox_ops, scope_ops};
+use crate::{
+    SqliteStore, convert::scope_key, derived_ops, mail_ops, object_ops, outbox_ops, scope_ops,
+};
 
 #[async_trait]
 impl<C: Clock> StoreRead for SqliteStore<C> {
@@ -64,6 +66,17 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
         let scope = scope_key(scope);
         let provider_key = key.as_str().to_owned();
         self.read(move |conn| scope_ops::object_payload(conn, &scope, &provider_key))
+            .await
+    }
+
+    async fn object_payloads(
+        &self,
+        scope: &SyncScope,
+        keys: &[ProviderKey],
+    ) -> Result<Vec<(ProviderKey, Value)>> {
+        let scope = scope_key(scope);
+        let keys: Vec<String> = keys.iter().map(|key| key.as_str().to_owned()).collect();
+        self.read(move |conn| object_ops::object_payloads(conn, &scope, &keys))
             .await
     }
 

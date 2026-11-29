@@ -197,6 +197,14 @@ impl<S: StoreRead> StoreRead for BeforeClaim<S> {
         self.inner.object_payload(scope, key).await
     }
 
+    async fn object_payloads(
+        &self,
+        scope: &SyncScope,
+        keys: &[ProviderKey],
+    ) -> Result<Vec<(ProviderKey, Value)>> {
+        self.inner.object_payloads(scope, keys).await
+    }
+
     async fn scope_objects(&self, scope: &SyncScope) -> Result<Vec<(ProviderKey, Value)>> {
         self.inner.scope_objects(scope).await
     }
