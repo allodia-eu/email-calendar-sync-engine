@@ -20,7 +20,8 @@
 //! an application scoped to a group by an application access policy or RBAC for Applications is
 //! refused the mailboxes outside it. That answer was not observed (the tenant has no such scope);
 //! its test uses the body of a captured `ErrorAccessDenied`. The same code answers a grant that
-//! lacks `MailboxSettings.Read`, so a listing in which every lookup is denied fails as
+//! lacks `MailboxSettings.Read`, so a listing in which no lookup succeeded and one was denied
+//! (guests answer `404` whatever the grant is, so they do not count) fails as
 //! `Authentication`. Trade-off: that setup mistake costs one fast `403` per user before the error
 //! (the deploy guide prevents it, and a `$batch` read would cut the cost), where giving up early
 //! would fail a tenant that scopes the application to a pilot group. Every other failure of a
@@ -148,9 +149,9 @@ impl GraphClient {
     /// # Errors
     ///
     /// The class of the first failed request: a refused credential or missing permission is
-    /// `Authentication` (so is a listing every lookup of which was denied, module docs), a
-    /// throttle `RateLimited`, an outage `Retryable`. A user without an Exchange mailbox or one
-    /// the application may not read is not a failure ([`MailboxKind::NoMailbox`],
+    /// `Authentication` (so is a listing in which none succeeded and one was denied, module docs),
+    /// a throttle `RateLimited`, an outage `Retryable`. A user without an Exchange mailbox or
+    /// one the application may not read is not a failure ([`MailboxKind::NoMailbox`],
     /// [`MailboxKind::NoAccess`]).
     pub async fn list_directory_mailboxes(&self) -> ProviderResult<Vec<DirectoryMailbox>> {
         let entries = self.directory_entries().await.map_err(refused)?;
@@ -168,8 +169,13 @@ impl GraphClient {
         while let Some(mailbox) = lookups.try_next().await.map_err(refused)? {
             listed.push(mailbox);
         }
-        // Every lookup denied: the grant falls short, which a scoped tenant never looks like.
-        if !listed.is_empty() && listed.iter().all(|m| m.kind == MailboxKind::NoAccess) {
+        // No lookup succeeded and one was denied: the grant falls short, which a scoped tenant
+        // never looks like (its group holds a readable mailbox). Guests answer `404` whatever the
+        // grant is, so they do not count as a success.
+        let read = |m: &DirectoryMailbox| {
+            !matches!(m.kind, MailboxKind::NoAccess | MailboxKind::NoMailbox)
+        };
+        if listed.iter().any(|m| m.kind == MailboxKind::NoAccess) && !listed.iter().any(read) {
             return Err(not_covered());
         }
         Ok(listed)
