@@ -100,7 +100,9 @@ pub struct Calendar {
     pub sort_order: u32,
     /// Whether the user is subscribed to (wants to see) this calendar.
     pub is_subscribed: bool,
-    /// Whether the calendar is currently shown.
+    /// Whether the calendar is currently shown. Read where the provider reports it (JMAP
+    /// `isVisible`, Google `selected` and `hidden`); `true` where it does not (Graph, CalDAV), so
+    /// `true` also means "not reported" (`calendar-semantics.md`, "A calendar's visibility").
     pub is_visible: bool,
     /// Whether this is the default calendar for new events.
     pub is_default: bool,

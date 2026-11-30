@@ -187,9 +187,8 @@ These were confirmed before/with implementation; do not relitigate without cause
   - `Calendar/get` with `properties` omitted now returns `isVisible`,
     `includeInAvailability`, `shareWith` and the two `defaultAlerts*` maps as well
     (`AddressBook/get` gains `shareWith`) — the v0.16.21 "return every property" fix. The
-    neutral `Calendar` already has an `is_visible` field that **no** provider populates, so
-    this is newly-available data rather than a defect; tracked separately, because filling it
-    is a cross-provider question, not a JMAP one.
+    neutral `Calendar`'s `is_visible` is now filled from `isVisible` (and from Google's
+    `selected`/`hidden`; the survey is in `calendar-semantics.md` → "A calendar's visibility").
   - A `CalendarEvent/set` carrying JSCalendar `version` went from `invalidProperties` to
     accepted-and-silently-dropped. The "do not send it" conclusion is unchanged (`jmap.md`).
 

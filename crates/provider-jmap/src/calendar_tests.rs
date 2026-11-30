@@ -381,6 +381,27 @@ fn floating_calendar_and_bad_calendar_timezone() {
 }
 
 #[test]
+fn a_calendar_is_visible_unless_the_server_says_isvisible_false() {
+    // JMAP Calendars: `isVisible` defaults to true; it is not `isSubscribed`.
+    let visible = |extra: serde_json::Value| {
+        let mut object = serde_json::json!({ "id": "c", "isSubscribed": true });
+        object
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        calendar_from_json(&object).unwrap().is_visible
+    };
+    assert!(visible(serde_json::json!({})));
+    assert!(visible(serde_json::json!({ "isVisible": true })));
+    assert!(!visible(serde_json::json!({ "isVisible": false })));
+    let hidden_but_subscribed = calendar_from_json(
+        &serde_json::json!({ "id": "c", "isSubscribed": true, "isVisible": false }),
+    )
+    .unwrap();
+    assert!(hidden_but_subscribed.is_subscribed && !hidden_but_subscribed.is_visible);
+}
+
+#[test]
 fn malformed_event_errors_without_panicking() {
     assert!(
         event_from_json(&serde_json::json!({ "uid": "x", "start": "2026-01-01T00:00:00" }))
