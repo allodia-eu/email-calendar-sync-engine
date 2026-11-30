@@ -69,8 +69,8 @@ fn the_one_mailbox_count_matches_the_account_wide_count() {
 
 /// About 15,000 messages over 62 mailboxes, one of 1,700 and one of 4: the account-wide count
 /// walks all of them whichever mailbox the host wants; the one-mailbox count walks the mailbox.
-/// Run with `--nocapture` for the numbers. The assertion is only the order of magnitude, with
-/// the fastest of several runs on each side so a loaded machine does not decide it.
+/// Run with `--nocapture` for the numbers. Nothing here asserts a time: a loaded runner could
+/// decide that, and the plan test above pins the cost deterministically.
 #[test]
 fn the_one_mailbox_count_costs_the_mailboxs_size_not_the_accounts() {
     let mut conn = open();
@@ -123,8 +123,5 @@ fn the_one_mailbox_count_costs_the_mailboxs_size_not_the_accounts() {
             "{n} messages: {name} one-mailbox {took:?} vs account-wide {wide:?}",
             n = all.values().map(|c| c.total).sum::<usize>()
         );
-        if name == "small" {
-            assert!(took * 10 < wide, "{took:?} vs {wide:?}");
-        }
     }
 }

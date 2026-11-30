@@ -18,7 +18,8 @@ use crate::{
     store::Store,
 };
 
-/// One message to store: its key, whether it is read, and the mailboxes it is filed in.
+/// One message to store: its key, whether it is read, and the mailboxes it is filed in. A key
+/// starting `undated` stores the message without a date, which the counts must still include.
 type Filed = (&'static str, bool, &'static [&'static str]);
 
 async fn apply_in<S: Store + StoreRead>(
@@ -29,7 +30,8 @@ async fn apply_in<S: Store + StoreRead>(
 ) {
     let mut derived = DerivedWrite::empty();
     for (key, seen, mailboxes) in mail {
-        let mut message = row(key, Some("2026-01-01T00:00:00Z"), None);
+        let date = (!key.starts_with("undated")).then_some("2026-01-01T00:00:00Z");
+        let mut message = row(key, date, None);
         if *seen {
             message.flags = MailFlags::from_keywords(&[Keyword::system(SystemKeyword::Seen)]);
         }
@@ -86,6 +88,7 @@ pub(in crate::contract) async fn mailbox_counts_of_agrees_with_the_account_wide_
             ("b", true, &["inbox", "work"]),
             ("c", false, &["inbox", "work", "starred"]),
             ("d", true, &["archive"]),
+            ("undated", false, &["inbox"]),
         ],
     )
     .await;
@@ -140,7 +143,7 @@ pub(in crate::contract) async fn mailbox_counts_of_agrees_with_the_account_wide_
         let account = account.clone();
         async move { store.mailbox_counts_of(&account, &mailbox).await.unwrap() }
     };
-    assert_eq!(counts_of(&shared, "inbox").await, of(3, 2));
+    assert_eq!(counts_of(&shared, "inbox").await, of(4, 3));
     assert_eq!(counts_of(&shared, "work").await, of(2, 1));
     assert_eq!(counts_of(&folders, "inbox").await, of(2, 1));
     assert_eq!(counts_of(&folders, "sent").await, of(2, 1));
