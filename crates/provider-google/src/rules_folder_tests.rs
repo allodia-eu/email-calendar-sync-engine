@@ -86,7 +86,12 @@ fn a_user_label_is_filed_by_id_trash_and_spam_by_role_and_nothing_else() {
             ("Label_2".to_owned(), id("Label_2")),
             ("Label_3".to_owned(), id("Label_3")),
             ("Label_4".to_owned(), id("Label_4")),
+            // Skipping the inbox is Gmail's archive: the synthetic home reads back as it.
+            (
+                "ALL_MAIL".to_owned(),
+                RuleMailbox::Role(MailboxRole::Archive)
+            ),
         ],
-        "the inbox, Sent, Drafts, Important and All Mail are no label a filter adds"
+        "the inbox, Sent, Drafts and Important are no label a filter adds"
     );
 }

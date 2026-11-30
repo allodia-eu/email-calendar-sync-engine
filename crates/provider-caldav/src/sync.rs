@@ -177,8 +177,27 @@ fn build_update(
     if snapshot {
         SyncUpdate::snapshot(changed, present)
     } else {
-        SyncUpdate::delta(changed, removed)
+        SyncUpdate::delta(changed, without_listed(removed, &present))
     }
+}
+
+/// Drops from a delta's `removed` every key the same report also lists as present.
+///
+/// Stalwart reports an href deleted and re-created between two syncs twice, a `404` and then a
+/// `200` (STALWART-12 in `docs/spec-deviations.md`). The store applies upserts before
+/// tombstones, so the stale `404` would tombstone the live resource. A `2xx` describes the
+/// resource as the report was served, so it is the later word (the same call
+/// `SyncUpdate::with_patched` makes for a patch beside a whole object). The order of the two
+/// entries is deliberately ignored: the RFC blesses neither, and keeping a resource a server
+/// still lists is the recoverable mistake, where a tombstone would lose it.
+pub(crate) fn without_listed(
+    removed: Vec<ProviderKey>,
+    present: &BTreeSet<ProviderKey>,
+) -> Vec<ProviderKey> {
+    removed
+        .into_iter()
+        .filter(|key| !present.contains(key))
+        .collect()
 }
 
 /// The provider key for a resource href (the same key its [`EventId`] wraps), or
@@ -314,6 +333,36 @@ mod tests {
         assert_eq!(removed.len(), 1);
         assert!(removed[0].as_str().ends_with("gone.ics"));
         assert_eq!(result.next_cursor.as_str(), "urn:stalwart:davsync:17");
+    }
+
+    #[tokio::test]
+    async fn a_resource_removed_then_listed_again_stays_changed() {
+        // Stalwart reports an href deleted and re-created between two syncs twice in one
+        // report: first as a 404, then as a 200. The 200 is the later word.
+        let readded = "/dav/cal/alice%40test.local/default/readd-check.ics";
+        let body = format!(
+            "<D:multistatus xmlns:D=\"DAV:\" xmlns:A=\"urn:ietf:params:xml:ns:caldav\"><D:response><D:href>{readded}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response><D:response><D:href>{readded}</D:href><D:propstat><D:prop><D:getetag>\"v2\"</D:getetag><A:calendar-data><![CDATA[BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:readd@test.local\nDTSTART:20260318T100000Z\nDTEND:20260318T110000Z\nSUMMARY:Again\nEND:VEVENT\nEND:VCALENDAR]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:sync-token>urn:stalwart:davsync:17</D:sync-token></D:multistatus>"
+        );
+        let exec = replay(vec![ok(&body)]);
+        let cursor = SyncState::new("urn:stalwart:davsync:16");
+        let result = sync_events(
+            &exec,
+            &Multigets::default(),
+            "/dav/cal/alice%40test.local/default/",
+            &calendar(),
+            Some(&cursor),
+        )
+        .await
+        .unwrap();
+        let SyncUpdate::Delta {
+            changed, removed, ..
+        } = &result.update
+        else {
+            panic!("expected a delta");
+        };
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].title, "Again");
+        assert_eq!(removed.as_slice(), []);
     }
 
     #[tokio::test]

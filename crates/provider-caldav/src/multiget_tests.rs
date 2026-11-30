@@ -335,3 +335,35 @@ async fn collections_synced_at_once_share_one_bound() {
         super::IN_FLIGHT
     );
 }
+
+/// A member listed bodiless and then as removed, the reverse of STALWART-12's order.
+const LISTED_THEN_REMOVED: &str = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/cal/alice/default/a.ics</D:href><D:propstat><D:prop><D:getetag>"e1"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/alice/default/a.ics</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response><D:sync-token>token-2</D:sync-token></D:multistatus>"#;
+
+#[tokio::test]
+async fn a_body_fetched_for_a_member_also_reported_removed_lands_on_the_listed_entry() {
+    // The multiget answer must fill the `200` entry, not the `404` one that shares its href;
+    // otherwise the member is present with no body and its change is never applied.
+    let exec = Replay::new(vec![ok(LISTED_THEN_REMOVED), ok(EVENT_BODY)]);
+    let calendar = CalendarId::try_from(CALENDAR).unwrap();
+    let cursor = engine_core::sync::SyncState::new("token-1");
+
+    let result = sync_events(
+        &exec,
+        &Multigets::default(),
+        CALENDAR,
+        &calendar,
+        Some(&cursor),
+    )
+    .await
+    .unwrap();
+
+    let SyncUpdate::Delta {
+        changed, removed, ..
+    } = &result.update
+    else {
+        panic!("expected a delta");
+    };
+    assert_eq!(changed.len(), 1, "the listed member's body arrived");
+    assert_eq!(changed[0].title, "Standup");
+    assert_eq!(removed.as_slice(), []);
+}

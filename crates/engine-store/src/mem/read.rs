@@ -1,7 +1,10 @@
 //! The [`StoreRead`](crate::StoreRead) query path for `MemStore`: scope and
 //! object reads, the mail list, op state, and index-row counts.
 
-use std::{cmp::Reverse, collections::BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use async_trait::async_trait;
 use engine_core::{
@@ -21,7 +24,7 @@ use crate::{
     error::Result,
     lease::Clock,
     outbox::{PendingOpRow, PendingOpState},
-    read::{IndexRowCounts, MailListRow, MailSelector, SchemaStatus, StoreRead},
+    read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, SchemaStatus, StoreRead},
     settle::stays_listed,
 };
 
@@ -100,6 +103,22 @@ impl<C: Clock> StoreRead for MemStore<C> {
             .and_then(|c| c.objects.get(key).cloned()))
     }
 
+    async fn object_payloads(
+        &self,
+        scope: &SyncScope,
+        keys: &[ProviderKey],
+    ) -> Result<Vec<(ProviderKey, Value)>> {
+        let inner = self.lock();
+        let Some(cell) = inner.scopes.get(scope) else {
+            return Ok(Vec::new());
+        };
+        let wanted: BTreeSet<&ProviderKey> = keys.iter().collect();
+        Ok(wanted
+            .into_iter()
+            .filter_map(|key| Some((key.clone(), cell.objects.get(key)?.clone())))
+            .collect())
+    }
+
     async fn scope_objects(&self, scope: &SyncScope) -> Result<Vec<(ProviderKey, Value)>> {
         let inner = self.lock();
         let mut objects: Vec<(ProviderKey, Value)> = inner
@@ -174,6 +193,28 @@ impl<C: Clock> StoreRead for MemStore<C> {
                     .filter_map(|(_, mail)| mail.date_utc)
             })
             .min())
+    }
+
+    async fn mailbox_counts(
+        &self,
+        account: &AccountId,
+    ) -> Result<BTreeMap<MailboxId, MailboxCounts>> {
+        let inner = self.lock();
+        let mut counts: BTreeMap<MailboxId, MailboxCounts> = BTreeMap::new();
+        for (_, cell) in inner
+            .scopes
+            .iter()
+            .filter(|(scope, _)| scope.account() == account)
+        {
+            for (key, mail) in &cell.messages {
+                for mailbox in mailboxes_of(cell, key) {
+                    let entry = counts.entry(mailbox).or_default();
+                    entry.total += 1;
+                    entry.unread += usize::from(mail.flags.is_unread());
+                }
+            }
+        }
+        Ok(counts)
     }
 
     async fn scope_occurrences(

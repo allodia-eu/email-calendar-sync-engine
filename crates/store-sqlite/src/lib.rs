@@ -40,6 +40,7 @@ mod join;
 mod keyword_edits;
 mod mail_ops;
 mod migrations;
+mod object_ops;
 mod outbox_ops;
 mod photo_ops;
 mod pool;

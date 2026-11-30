@@ -71,10 +71,13 @@ pub(crate) async fn fill_bodies(
     if missing.is_empty() {
         return Ok(());
     }
+    // Only listed entries take a body: a report can name one href as removed and as listed
+    // (STALWART-12), and the body belongs on the listed entry whichever comes first.
     let slots: HashMap<String, usize> = report
         .responses
         .iter()
         .enumerate()
+        .filter(|(_, response)| !response.is_removed())
         .map(|(at, response)| (path_key(response.href()), at))
         .collect();
     let requests: Vec<_> = missing

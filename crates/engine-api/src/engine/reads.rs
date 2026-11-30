@@ -311,17 +311,16 @@ impl Engine {
             if wanted.is_empty() {
                 break;
             }
-            // One key is resolved once and then dropped from `wanted`, so a later scope is
-            // never probed for it. A key can genuinely be in two scopes — a Graph move keeps
-            // the immutable id, so the source and destination folders both hold it until the
-            // source's delta reports the removal — but the payload is the message's immutable
-            // half and is the same bytes in either, and `compose` picks the live row.
-            for key in wanted.iter().cloned().collect::<Vec<_>>() {
-                if let Some(payload) = self.store.object_payload(&scope, &key).await? {
-                    content
-                        .push(serde_json::from_value(payload).map_err(|err| decode_error(&err))?);
-                    wanted.remove(&key);
-                }
+            // One batched read per scope (not a probe per key and scope). A key is resolved once
+            // and then dropped from `wanted`, so a later scope is never asked for it. A key can
+            // genuinely be in two scopes — a Graph move keeps the immutable id, so the source
+            // and destination folders both hold it until the source's delta reports the removal
+            // — but the payload is the message's immutable half and is the same bytes in
+            // either, and `compose` picks the live row.
+            let asked: Vec<ProviderKey> = wanted.iter().cloned().collect();
+            for (key, payload) in self.store.object_payloads(&scope, &asked).await? {
+                content.push(serde_json::from_value(payload).map_err(|err| decode_error(&err))?);
+                wanted.remove(&key);
             }
         }
         self.compose(account, content).await

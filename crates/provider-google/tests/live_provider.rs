@@ -71,8 +71,9 @@ async fn live_labels_resolve_roles() {
         objects.iter().filter_map(|m| m.role.clone()).collect();
     assert!(roles.contains(&MailboxRole::Inbox), "inbox role");
     assert!(roles.contains(&MailboxRole::Sent), "sent role");
-    // The synthetic All Mail home is always present.
-    assert!(roles.contains(&MailboxRole::All), "all-mail role");
+    // The synthetic archive home is always present, and is not Gmail's All Mail view.
+    assert!(roles.contains(&MailboxRole::Archive), "archive role");
+    assert!(!roles.contains(&MailboxRole::All), "no all-mail role");
     // Keyword-only labels never become mailboxes.
     assert!(!objects.iter().any(|m| m.id.as_str() == "STARRED"));
 }
@@ -304,8 +305,8 @@ async fn live_archive_to_all_mail_leaves_the_inbox_and_is_accepted_by_gmail() {
         "the throwaway starts in the inbox"
     );
 
-    // Archive = MoveTo the synthetic All-Mail id. Gmail has no Archive label, and
-    // `ALL_MAIL` is an id the adapter reserves — sending it as a *label* is a 400
+    // Archive = MoveTo the archive home, whose reserved id is `ALL_MAIL`. Gmail has no Archive
+    // label, and `ALL_MAIL` is an id the adapter reserves — sending it as a *label* is a 400
     // `invalidArgument`, which is exactly what this asserts does not happen. Only a live
     // call can catch it: the offline fakes answer canned bytes whatever we send.
     provider
@@ -314,7 +315,7 @@ async fn live_archive_to_all_mail_leaves_the_inbox_and_is_accepted_by_gmail() {
             &MailEdit::move_to(key.clone(), MailboxId::try_from("ALL_MAIL").unwrap()),
         )
         .await
-        .expect("archive to All Mail is accepted by Gmail");
+        .expect("archive to the archive home is accepted by Gmail");
 
     // And it really left the inbox — read the labels back rather than trusting the 200.
     let labels = labels_of(&provider, &key).await;

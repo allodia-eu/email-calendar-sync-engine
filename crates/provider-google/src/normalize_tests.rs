@@ -74,7 +74,7 @@ fn a_category_chat_or_superstar_label_is_no_membership() {
     assert_eq!(places, ["INBOX", "Label_1"]);
     assert!(filed.has_system_keyword(SystemKeyword::Flagged));
 
-    // Archived from a tab, it keeps its category and is in All Mail, as Gmail shows it.
+    // Archived from a tab, it keeps its category and is archived.
     let archived = message_from_json(&serde_json::json!({
         "id": "m", "threadId": "t", "labelIds": ["CATEGORY_SOCIAL", "CHAT", "RED_BANG"]
     }))
@@ -90,10 +90,11 @@ fn keyword_only_labels_are_not_mailboxes() {
     let all = labels();
     assert!(!all.iter().any(|m| m.id.as_str() == "UNREAD"));
     assert!(!all.iter().any(|m| m.id.as_str() == "STARRED"));
-    // The synthetic All Mail home carries the All role.
-    let all_mail = all_mail_mailbox();
-    assert_eq!(all_mail.id.as_str(), "ALL_MAIL");
-    assert_eq!(all_mail.role, Some(MailboxRole::All));
+    // The synthetic home is presented as Gmail's archive, not as its All Mail view.
+    let archive = all_mail_mailbox();
+    assert_eq!(archive.id.as_str(), "ALL_MAIL");
+    assert_eq!(archive.name, "Archive");
+    assert_eq!(archive.role, Some(MailboxRole::Archive));
 }
 
 #[test]
@@ -191,7 +192,7 @@ fn full_format_detects_no_attachment_on_a_plain_text_message() {
 #[test]
 fn an_archived_uncategorized_message_falls_back_to_all_mail() {
     // A message whose only labels are keyword-only ones has no folder-like membership;
-    // it falls back to the synthetic All Mail so the non-empty invariant holds.
+    // it falls back to the synthetic archive home so the non-empty invariant holds.
     let json = serde_json::json!({
         "id": "m", "threadId": "t", "labelIds": ["STARRED"]
     });
@@ -323,7 +324,7 @@ fn a_label_whose_parent_does_not_exist_keeps_its_whole_name() {
 
 #[test]
 fn a_system_label_belongs_to_no_parent() {
-    // `CATEGORY_PERSONAL` and friends carry no slash, and All Mail is ours rather than the
+    // `CATEGORY_PERSONAL` and friends carry no slash, and the archive home is ours rather than the
     // account's, so neither the categories nor the synthetic home acquire a parent.
     let mut all = labels();
     all.push(all_mail_mailbox());
