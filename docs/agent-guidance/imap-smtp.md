@@ -982,7 +982,9 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   and needs none (#452): where the script holds no reply rule, `write_reply` returns the script
   as it is and `set_vacation` stores nothing (turning off a reply the account never had is a
   no-op success, so a host that reads the default reply, turns it off and writes it back works);
-  where it holds one, the rule is switched off with the words it has. The guard is
+  where it holds one, the rule is switched off with the words it has. A bare top-level `vacation`
+  outside the `if … { vacation … }` reply-rule shape is no reply rule to the dialect: the account
+  reads as off, turning it off writes nothing, and that `vacation` goes on running. The guard is
   `Absent`; a stale base is refused in the write's own session. The receipt says whether the
   rules written run (`RulesReceipt::activation`): a write never switches the script on or off.
   **No rule files by id here**: `fileinto :mailboxid` names an RFC 8474 `MAILBOXID`, and this
