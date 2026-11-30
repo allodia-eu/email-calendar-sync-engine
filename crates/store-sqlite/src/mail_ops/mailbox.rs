@@ -222,11 +222,60 @@ pub(crate) fn mailbox_counts(
     for (mailbox, flags, n) in groups {
         let mailbox = MailboxId::try_from(mailbox.as_str()).map_err(|_| corrupt("mailbox id"))?;
         let n = usize::try_from(n).map_err(|_| corrupt("count"))?;
-        let flags = MailFlags::from_bits(u32::try_from(flags).unwrap_or_default());
-        let entry = counts.entry(mailbox).or_default();
-        entry.total += n;
-        if flags.is_unread() {
-            entry.unread += n;
+        tally(counts.entry(mailbox).or_default(), flags, n);
+    }
+    Ok(counts)
+}
+
+/// Adds `n` messages carrying the stored `flags` to `entry`; the unread rule is
+/// [`MailFlags::is_unread`], whichever read counted them.
+fn tally(entry: &mut MailboxCounts, flags: i64, n: usize) {
+    entry.total += n;
+    if MailFlags::from_bits(u32::try_from(flags).unwrap_or_default()).is_unread() {
+        entry.unread += n;
+    }
+}
+
+/// The counting read of one mailbox in one scope: the key-only index seek of [`WALK_SQL`] (value
+/// and scope by equality, no date bound), each hit joined to its message by primary key for the
+/// `flags` alone, grouped so the statement returns a handful of rows. The cost is the mailbox's
+/// size, not the account's.
+pub(super) const COUNTS_OF_SQL: &str = "SELECT m.flags, count(*) FROM membership d \
+     INDEXED BY membership_mailbox_date \
+     JOIN message m ON m.scope_key = d.scope_key AND m.provider_key = d.provider_key \
+     WHERE d.kind = 'mailbox' AND d.value = ?1 AND d.scope_key = ?2 GROUP BY m.flags";
+
+/// How many messages `account` holds in `mailbox` and how many of them are unread; zero for a
+/// mailbox that holds nothing. One seek per scope of the account (a handful), as
+/// [`newest_filed_in`] walks, so a message is counted once per scope that files it, as
+/// [`mailbox_counts`] counts it.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Backend`] on a backend failure or a corrupt stored count.
+pub(crate) fn mailbox_counts_of(
+    conn: &Connection,
+    account: &AccountId,
+    mailbox: &MailboxId,
+) -> Result<MailboxCounts> {
+    let scopes = sql::query_all(
+        conn,
+        "SELECT scope_key FROM sync_scope WHERE account = ?1",
+        [account.as_str()],
+        |row| row.get::<_, String>(0),
+    )?;
+    let mut counts = MailboxCounts::default();
+    for scope in &scopes {
+        let groups = sql::query_all(
+            conn,
+            COUNTS_OF_SQL,
+            (mailbox.as_str(), scope.as_str()),
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )?;
+        for (flags, n) in groups {
+            let n = usize::try_from(n)
+                .map_err(|_| StoreError::Backend("a stored count is malformed".to_owned()))?;
+            tally(&mut counts, flags, n);
         }
     }
     Ok(counts)

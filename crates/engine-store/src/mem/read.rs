@@ -225,6 +225,28 @@ impl<C: Clock> StoreRead for MemStore<C> {
         Ok(counts)
     }
 
+    async fn mailbox_counts_of(
+        &self,
+        account: &AccountId,
+        mailbox: &MailboxId,
+    ) -> Result<MailboxCounts> {
+        let inner = self.lock();
+        let mut counts = MailboxCounts::default();
+        for (_, cell) in inner
+            .scopes
+            .iter()
+            .filter(|(scope, _)| scope.account() == account)
+        {
+            for (key, mail) in &cell.messages {
+                if mailboxes_of(cell, key).contains(mailbox) {
+                    counts.total += 1;
+                    counts.unread += usize::from(mail.flags.is_unread());
+                }
+            }
+        }
+        Ok(counts)
+    }
+
     async fn scope_occurrences(
         &self,
         scope: &SyncScope,

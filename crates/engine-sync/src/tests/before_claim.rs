@@ -237,6 +237,14 @@ impl<S: StoreRead> StoreRead for BeforeClaim<S> {
         self.inner.mailbox_counts(account).await
     }
 
+    async fn mailbox_counts_of(
+        &self,
+        account: &AccountId,
+        mailbox: &MailboxId,
+    ) -> Result<engine_store::MailboxCounts> {
+        self.inner.mailbox_counts_of(account, mailbox).await
+    }
+
     async fn scope_occurrences(
         &self,
         scope: &SyncScope,

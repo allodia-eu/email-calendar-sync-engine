@@ -59,3 +59,48 @@ async fn a_folder_list_reads_its_badges_without_loading_messages() {
     let other = AccountId::try_from("acct-other").unwrap();
     assert!(engine.mailbox_counts(&other).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn one_folders_badge_is_read_alone_and_agrees_with_the_folder_list() {
+    let engine = Engine::open_in_memory().unwrap();
+    let provider = FakeProvider {
+        mailboxes: vec![
+            mailbox("a", "Inbox", Some(MailboxRole::Inbox)),
+            mailbox("e", "Empty", None),
+        ],
+        messages: vec![
+            message("new", "a", "unread"),
+            with_keywords(message("old", "a", "read"), &[SystemKeyword::Seen]),
+        ],
+        ..FakeProvider::new()
+    };
+    engine
+        .sync_mail(
+            core::slice::from_ref(&provider),
+            &account(),
+            plain(),
+            &quiet(),
+        )
+        .await;
+    let id = |name: &str| MailboxId::try_from(name).unwrap();
+    assert_eq!(
+        engine
+            .mailbox_counts_of(&account(), &id("a"))
+            .await
+            .unwrap(),
+        counts(2, 1)
+    );
+    assert_eq!(
+        engine
+            .mailbox_counts_of(&account(), &id("e"))
+            .await
+            .unwrap(),
+        counts(0, 0),
+        "an empty mailbox is zero, not absent"
+    );
+    let other = AccountId::try_from("acct-other").unwrap();
+    assert_eq!(
+        engine.mailbox_counts_of(&other, &id("a")).await.unwrap(),
+        counts(0, 0)
+    );
+}

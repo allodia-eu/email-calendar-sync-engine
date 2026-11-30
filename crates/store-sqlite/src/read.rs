@@ -128,6 +128,17 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
             .await
     }
 
+    async fn mailbox_counts_of(
+        &self,
+        account: &AccountId,
+        mailbox: &MailboxId,
+    ) -> Result<MailboxCounts> {
+        let account = account.clone();
+        let mailbox = mailbox.clone();
+        self.read(move |conn| mail_ops::mailbox::mailbox_counts_of(conn, &account, &mailbox))
+            .await
+    }
+
     async fn scope_occurrences(
         &self,
         scope: &SyncScope,
