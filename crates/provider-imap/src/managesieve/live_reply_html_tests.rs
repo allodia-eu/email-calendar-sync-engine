@@ -86,6 +86,23 @@ async fn run(label: &str, config: &ImapConfig, marker: &str) {
     assert_eq!(vocabulary.bodies(), ReplyBodies::TextAndHtml, "{label}");
 
     let off = reply.read_vacation(&id).await.unwrap();
+    // Turning off a reply the account never had writes nothing and succeeds (#452): the host
+    // reads the default reply, turns it off and writes it back, and the account still has no
+    // script to show for it.
+    let _ = reply
+        .set_vacation(
+            &id,
+            VacationPrecondition::IfUnchanged(&off),
+            &off.clone().turned_off(),
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{label}: {err}"));
+    let still_off = reply.read_vacation(&id).await.unwrap();
+    assert!(!still_off.enabled, "{label}");
+    assert_eq!(
+        still_off.version, off.version,
+        "{label}: nothing was stored"
+    );
     let away = VacationResponse::default()
         .with_reply(
             AutoReply::default()
@@ -133,26 +150,40 @@ async fn run(label: &str, config: &ImapConfig, marker: &str) {
         "{label}"
     );
 
-    // A reply with no body is refused, switched off as well as on, before the script is touched:
-    // the vocabulary says a body is required, so the refusal is the check's and the stored reply
-    // stays as it was.
+    // A reply with no body is refused where it is on, before the script is touched: the
+    // vocabulary says a body is required, so the refusal is the check's and the stored reply
+    // stays as it was. One that is off is never sent and needs none: it is switched off with the
+    // words the rule has.
     let html_read = reply.read_vacation(&id).await.unwrap();
-    for no_body in [
-        html_only.clone().with_reply(AutoReply::default()),
-        html_only.turned_off().with_reply(AutoReply::default()),
-    ] {
-        let err = reply
-            .set_vacation(&id, VacationPrecondition::IfUnchanged(&html_read), &no_body)
-            .await
-            .unwrap_err();
-        assert!(err.is_item_unavailable(), "{label}: {err:?}");
-        assert!(err.to_string().contains("body"), "{label}: {err}");
-    }
+    let err = reply
+        .set_vacation(
+            &id,
+            VacationPrecondition::IfUnchanged(&html_read),
+            &html_only.clone().with_reply(AutoReply::default()),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.is_item_unavailable(), "{label}: {err:?}");
+    assert!(err.to_string().contains("body"), "{label}: {err}");
     assert_eq!(
         reply.read_vacation(&id).await.unwrap(),
         html_read,
         "{label}"
     );
+    let bare_off = html_only
+        .turned_off()
+        .with_reply(AutoReply::default().with_subject(format!("Away {marker}")));
+    let _ = reply
+        .set_vacation(
+            &id,
+            VacationPrecondition::IfUnchanged(&html_read),
+            &bare_off,
+        )
+        .await
+        .unwrap_or_else(|err| panic!("{label}: {err}"));
+    let kept = reply.read_vacation(&id).await.unwrap();
+    assert!(!kept.enabled, "{label}");
+    assert_eq!(kept.reply.html, html_read.reply.html, "{label}: words kept");
     assert!(
         reply.vocabulary(&id).await.unwrap().requires_body(),
         "{label}"

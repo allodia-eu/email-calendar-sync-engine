@@ -297,10 +297,11 @@ fn a_window_that_ends_at_or_before_its_start_runs_at_no_instant() {
 }
 
 #[test]
-fn a_transport_that_needs_a_body_loses_a_reply_with_none_whether_it_is_on_or_off() {
+fn a_transport_that_needs_a_body_loses_a_reply_with_none_only_when_it_is_on() {
     let sieve = jmap().with_required_body();
     let none = VacationResponse::default().with_reply(AutoReply::default().with_subject("Away"));
-    assert_eq!(sieve.lost_parts(&none), [VacationPart::Body]);
+    // An off reply is never sent, so its words are not needed.
+    assert_eq!(sieve.lost_parts(&none), []);
     assert_eq!(
         sieve.lost_parts(&none.clone().turned_on()),
         [VacationPart::Body]
@@ -319,7 +320,8 @@ fn a_transport_that_needs_a_body_loses_a_reply_with_none_whether_it_is_on_or_off
     // The outside reply is a reply too.
     let outside = VacationResponse::default()
         .with_reply(AutoReply::default().with_text("Away"))
-        .with_outside_reply(AutoReply::default());
+        .with_outside_reply(AutoReply::default())
+        .turned_on();
     assert_eq!(
         sieve.clone().with_outside_reply().lost_parts(&outside),
         [VacationPart::Body]

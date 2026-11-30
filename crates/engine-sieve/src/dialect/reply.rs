@@ -300,6 +300,28 @@ fn write_over(
         None if unread.is_some() => return Err(DialectError::reply(ReplyRefusal::Unread)),
         None => (Found::default(), String::new(), None),
     };
+    // A reply that is off is never sent, so it needs no words: where the script holds no reply
+    // there is nothing to write, and where it holds one the rule is switched off with the words
+    // it has.
+    let filled;
+    let no_words = reply.reply.text.is_none() && reply.reply.html.is_none();
+    let reply = if !reply.enabled && no_words && reply.outside_reply.is_none() {
+        if existing.is_none() {
+            return Ok(base.to_owned());
+        }
+        match &found.action {
+            Some(action) => {
+                let mut with = reply.clone();
+                with.reply.text.clone_from(&action.text);
+                with.reply.html.clone_from(&action.html);
+                filled = with;
+                &filled
+            }
+            None => reply,
+        }
+    } else {
+        reply
+    };
     let name = name.unwrap_or_else(|| RuleName::new(REPLY_RULE_NAME).expect("a valid name"));
     let kept = found
         .action

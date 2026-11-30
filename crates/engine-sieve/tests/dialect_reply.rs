@@ -454,3 +454,23 @@ fn a_reply_the_rule_cannot_hold_is_refused_with_its_reason() {
         ReplyRefusal::Expanded
     );
 }
+
+#[test]
+fn an_off_reply_with_no_body_writes_nothing_where_there_is_no_rule() {
+    let off = VacationResponse::default();
+    assert_eq!(write_reply("", &off).unwrap(), "");
+    assert_eq!(write_reply(ONE_RULE, &off).unwrap(), ONE_RULE);
+}
+
+#[test]
+fn an_off_reply_with_no_body_switches_the_rule_off_and_keeps_its_words() {
+    let off = read(WINDOW).turned_off();
+    let mut bare = off.clone();
+    bare.reply = AutoReply::default().with_subject("Away");
+    let written = write_reply(WINDOW, &bare).unwrap();
+    assert_eq!(written, write_reply(WINDOW, &off).unwrap());
+    let back = read(&written);
+    assert!(!back.enabled);
+    assert_eq!(back.reply, off.reply);
+    assert_eq!(back.window, off.window);
+}
