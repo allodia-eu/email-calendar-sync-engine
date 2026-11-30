@@ -166,9 +166,14 @@ pub(crate) fn folder_from_json(
         }
         None => None,
     };
-    // `unreadItemCount` rides along on the default `mailFolder` projection — the
-    // list and the delta both carry it, so it costs no extra request. A payload
-    // that omits it leaves the count absent rather than zeroing it.
+    // `unreadItemCount` and `totalItemCount` ride along on the default `mailFolder`
+    // projection — the list and the delta both carry them, so they cost no extra request
+    // (`mail_folder_requests_select_nothing`). A payload that omits one leaves the count
+    // absent rather than zeroing it.
+    mailbox.total_count = value
+        .get("totalItemCount")
+        .and_then(Value::as_u64)
+        .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
     mailbox.unread_count = value
         .get("unreadItemCount")
         .and_then(Value::as_u64)

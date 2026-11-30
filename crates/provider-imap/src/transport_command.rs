@@ -18,7 +18,8 @@ pub(crate) fn quote(value: &str) -> String {
 pub(crate) struct ListReturn {
     /// `SPECIAL-USE` (RFC 6154): the role attributes on each `* LIST` line.
     pub(crate) special_use: bool,
-    /// `STATUS (UNSEEN)` (RFC 5819): a `* STATUS` line with each folder's unread count.
+    /// `STATUS (MESSAGES UNSEEN)` (RFC 5819): a `* STATUS` line with each folder's total and
+    /// unread counts.
     pub(crate) unseen: bool,
     /// `MYRIGHTS` (RFC 8440): a `* MYRIGHTS` line with the caller's rights on each folder.
     pub(crate) myrights: bool,
@@ -37,7 +38,7 @@ pub(crate) fn list_command(pattern: &str, returning: ListReturn) -> String {
         options.push("SPECIAL-USE");
     }
     if returning.unseen {
-        options.push("STATUS (UNSEEN)");
+        options.push("STATUS (MESSAGES UNSEEN)");
     }
     if returning.myrights {
         options.push("MYRIGHTS");
@@ -107,7 +108,7 @@ mod tests {
         };
         assert_eq!(
             list_command(r#""*""#, unseen),
-            r#"LIST "" "*" RETURN (STATUS (UNSEEN))"#
+            r#"LIST "" "*" RETURN (STATUS (MESSAGES UNSEEN))"#
         );
         let myrights = ListReturn {
             myrights: true,
@@ -126,7 +127,7 @@ mod tests {
         };
         assert_eq!(
             list_command(r#""*""#, all),
-            r#"LIST "" "*" RETURN (SPECIAL-USE STATUS (UNSEEN) MYRIGHTS)"#
+            r#"LIST "" "*" RETURN (SPECIAL-USE STATUS (MESSAGES UNSEEN) MYRIGHTS)"#
         );
     }
 

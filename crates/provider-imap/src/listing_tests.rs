@@ -30,7 +30,7 @@ async fn a_session_without_the_extensions_asks_a_plain_list_and_gets_no_extras()
 
     assert_eq!(listing.rows.len(), 1);
     // Not asked is not "none": the caller must ask some other way.
-    assert!(listing.unseen.is_none() && listing.rights.is_none());
+    assert!(listing.counts.is_none() && listing.rights.is_none());
     assert!(written(&recorded).ends_with("a2 LIST \"\" \"*\"\r\n"));
 }
 
@@ -54,10 +54,10 @@ async fn list_myrights_pairs_every_rights_line_to_its_mailbox() {
     assert_eq!(rights.len(), 2);
     assert_eq!(rights["INBOX"], "lrwstipekxacd");
     assert_eq!(rights["shared/bob@test.local"], "lr");
-    assert_eq!(listing.unseen.unwrap()["shared/bob@test.local"], 13);
+    assert_eq!(listing.counts.unwrap().unseen["shared/bob@test.local"], 13);
     let sent = written(&recorded);
     assert!(
-        sent.ends_with("a2 LIST \"\" \"*\" RETURN (STATUS (UNSEEN) MYRIGHTS)\r\n"),
+        sent.ends_with("a2 LIST \"\" \"*\" RETURN (STATUS (MESSAGES UNSEEN) MYRIGHTS)\r\n"),
         "{sent}"
     );
 }
@@ -65,21 +65,23 @@ async fn list_myrights_pairs_every_rights_line_to_its_mailbox() {
 #[tokio::test]
 async fn list_status_asks_once_and_pairs_every_count_to_its_mailbox() {
     let response = "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n\
-                    * STATUS \"INBOX\" (UNSEEN 545)\r\n\
+                    * STATUS \"INBOX\" (MESSAGES 1200 UNSEEN 545)\r\n\
                     * LIST (\\HasNoChildren \\Sent) \"/\" \"Sent\"\r\n\
-                    * STATUS \"Sent\" (UNSEEN 0)\r\n\
+                    * STATUS \"Sent\" (MESSAGES 90 UNSEEN 0)\r\n\
                     a2 OK LIST done\r\n";
     let (mut conn, recorded) = session(&["LIST-STATUS"], response).await;
 
     let listing = conn.list_folders("*").await.unwrap();
-    let (rows, counts) = (listing.rows, listing.unseen.unwrap());
+    let (rows, counts) = (listing.rows, listing.counts.unwrap());
 
     assert_eq!(rows.len(), 2);
-    assert_eq!(counts.get("INBOX"), Some(&545));
-    assert_eq!(counts.get("Sent"), Some(&0));
+    assert_eq!(counts.unseen.get("INBOX"), Some(&545));
+    assert_eq!(counts.unseen.get("Sent"), Some(&0));
+    assert_eq!(counts.messages.get("INBOX"), Some(&1200));
+    assert_eq!(counts.messages.get("Sent"), Some(&90));
     let sent = written(&recorded);
     assert!(
-        sent.contains(r#"a2 LIST "" "*" RETURN (STATUS (UNSEEN))"#),
+        sent.contains(r#"a2 LIST "" "*" RETURN (STATUS (MESSAGES UNSEEN))"#),
         "{sent}"
     );
     // One round trip for both questions is the whole point of the extension.
@@ -102,13 +104,13 @@ async fn the_folder_list_asks_for_roles_and_counts_together() {
     let (mut conn, recorded) = session(&["SPECIAL-USE", "LIST-STATUS"], DOVECOT_SHAPED_LIST).await;
 
     let listing = conn.list_folders("*").await.unwrap();
-    let (rows, counts) = (listing.rows, listing.unseen.unwrap());
+    let (rows, counts) = (listing.rows, listing.counts.unwrap().unseen);
 
     // An extended `LIST` returns only the extended data its options name, so both are
     // asked for in the one round trip the extension exists to buy.
     let sent = written(&recorded);
     assert!(
-        sent.contains(r#"a2 LIST "" "*" RETURN (SPECIAL-USE STATUS (UNSEEN))"#),
+        sent.contains(r#"a2 LIST "" "*" RETURN (SPECIAL-USE STATUS (MESSAGES UNSEEN))"#),
         "{sent}"
     );
     assert_eq!(sent.matches("STATUS").count(), 1, "{sent}");
@@ -151,7 +153,7 @@ async fn a_server_without_special_use_is_not_asked_for_it() {
     // folder list entirely rather than only its roles.
     let sent = written(&recorded);
     assert!(
-        sent.contains(r#"a2 LIST "" "*" RETURN (STATUS (UNSEEN))"#),
+        sent.contains(r#"a2 LIST "" "*" RETURN (STATUS (MESSAGES UNSEEN))"#),
         "{sent}"
     );
     assert!(!sent.contains("SPECIAL-USE"), "{sent}");

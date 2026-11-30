@@ -140,6 +140,50 @@ async fn the_folder_list_carries_its_unread_counts() {
 }
 
 #[tokio::test]
+async fn the_folder_list_carries_the_servers_total_for_each_folder() {
+    for server in &SERVERS {
+        let Some(provider) = connect(
+            server,
+            "the_folder_list_carries_the_servers_total_for_each_folder",
+        )
+        .await
+        else {
+            continue;
+        };
+        let all = folders(&provider).await;
+
+        // The total rides the same `STATUS` as the unread count, so it is asked for or it is
+        // absent; and a folder cannot hold fewer messages than it holds unread ones.
+        for mailbox in &all {
+            let total = mailbox.total_count.unwrap_or_else(|| {
+                panic!("{} left {} without a total", server.label, mailbox.name)
+            });
+            assert!(
+                mailbox.unread_count.is_some_and(|unread| total >= unread),
+                "{}: {} holds {total} but {:?} unread",
+                server.label,
+                mailbox.name,
+                mailbox.unread_count
+            );
+        }
+
+        // An independent count: every message one unbounded pass over INBOX streams, which
+        // reads the folder by UID rather than through `STATUS`.
+        let inbox = all
+            .iter()
+            .find(|mailbox| mailbox.role == Some(MailboxRole::Inbox))
+            .expect("an inbox");
+        let streamed = streamed(&provider, SyncWindow::full()).await;
+        assert_eq!(
+            inbox.total_count,
+            u32::try_from(streamed).ok(),
+            "{}: the inbox's total is what streaming it yields",
+            server.label
+        );
+    }
+}
+
+#[tokio::test]
 async fn no_mailbox_is_invented_from_a_completion_line() {
     for server in &SERVERS {
         let Some(provider) = connect(server, "no_mailbox_is_invented_from_a_completion_line").await

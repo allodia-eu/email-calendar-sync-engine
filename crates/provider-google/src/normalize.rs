@@ -136,7 +136,12 @@ pub(crate) fn label_from_json(value: &Value) -> Result<Option<Mailbox>, GoogleEr
     // `users.labels.list` does not return counts — only `users.labels.get` does,
     // which would be one request per label on every folder-list sync. So this reads
     // the field where it is present and leaves it absent otherwise; Gmail folder
-    // counts stay unreported until that fan-out is worth its round trips.
+    // counts stay unreported until that fan-out is worth its round trips. `messagesTotal`
+    // rides the same object, so it is exactly as present as `messagesUnread`.
+    mailbox.total_count = value
+        .get("messagesTotal")
+        .and_then(Value::as_u64)
+        .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
     mailbox.unread_count = value
         .get("messagesUnread")
         .and_then(Value::as_u64)

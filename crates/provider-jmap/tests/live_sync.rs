@@ -89,16 +89,20 @@ async fn full_mail_and_calendar_sync_loop() {
 
     // Resolve mailboxes by role/name from the synced containers, never by id.
     let (mut inbox, mut archive, mut projects) = (None, None, None);
+    // The server's own totals (`totalEmails`), as the store holds them after the round trip.
+    let (mut inbox_total, mut projects_total) = (None, None);
     for key in store.object_keys(&mailbox_scope).await.unwrap() {
         let mailbox: Mailbox = load(&store, &mailbox_scope, &key).await;
         if mailbox.role == Some(MailboxRole::Inbox) {
             inbox = Some(mailbox.id.clone());
+            inbox_total = mailbox.total_count;
         }
         if mailbox.name == "Archive" {
             archive = Some(mailbox.id.clone());
         }
         if mailbox.name == "Projects" {
             projects = Some(mailbox.id.clone());
+            projects_total = mailbox.total_count;
         }
     }
     let inbox = inbox.expect("inbox-role mailbox");
@@ -123,6 +127,9 @@ async fn full_mail_and_calendar_sync_loop() {
         rows.iter().filter(|r| r.mailboxes.contains(&inbox)).count(),
         8
     );
+    // The folder list says the same of the server's side: all eight, and the one moved in.
+    assert_eq!(inbox_total, Some(8), "the inbox's `totalEmails`");
+    assert_eq!(projects_total, Some(1), "Projects' `totalEmails`");
     // The COPY: exactly one object in both inbox and Archive.
     assert_eq!(
         rows.iter()

@@ -286,7 +286,7 @@ fn mailbox_id(folder: &FolderSpec) -> MailboxId {
     MailboxId::try_from(folder.id).expect("a folder id is a valid mailbox id")
 }
 
-/// The container object for a folder, carrying the unread count its mail implies.
+/// The container object for a folder, carrying the unread and total counts its mail implies.
 fn container(folder: &FolderSpec, messages: &[Message]) -> Mailbox {
     let mut mailbox = Mailbox::new(mailbox_id(folder), folder.name);
     mailbox.role.clone_from(&folder.role);
@@ -299,6 +299,7 @@ fn container(folder: &FolderSpec, messages: &[Message]) -> Mailbox {
         )
         .unwrap_or(u32::MAX),
     );
+    mailbox.total_count = Some(u32::try_from(messages.len()).unwrap_or(u32::MAX));
     mailbox
 }
 

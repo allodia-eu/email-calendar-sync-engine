@@ -78,7 +78,8 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   `engine_mime::preview_from_body_capped`.
 - `mailbox_counts(account)` gives each mailbox's total and unread message count from the index
   alone, for a folder list's badges (an empty mailbox has no entry; counts are of the mail this
-  device holds, not the server's totals).
+  device holds, not the server's totals; the server's own counts are `Mailbox::total_count` and
+  `Mailbox::unread_count` on the mailbox itself, `None` where the provider reports none).
 - `forget_account(account)` removes one account's stored data; `forget_unlisted_accounts(keep)`
   garbage-collects every stored account the host does not list (`stored_accounts()` names what
   the store holds) and refuses an empty keep-set; see `store-and-sync.md`, "Forgetting an account".

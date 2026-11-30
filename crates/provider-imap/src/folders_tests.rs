@@ -73,7 +73,7 @@ async fn the_own_folder_list_leaves_every_shared_folder_out() {
         &[
             NAMESPACE,
             "a2 OK NAMESPACE completed\r\n",
-            "* LIST () \"/\" \"INBOX\"\r\n* STATUS \"INBOX\" (UNSEEN 3)\r\n",
+            "* LIST () \"/\" \"INBOX\"\r\n* STATUS \"INBOX\" (MESSAGES 40 UNSEEN 3)\r\n",
             "* LIST (\\Sent) \"/\" \"Sent Items\"\r\n",
             "* LIST (\\NoSelect) \"/\" \"Shared Folders\"\r\n",
             "* LIST (\\NoSelect) \"/\" \"Shared Folders/support@test.local\"\r\n",
@@ -89,11 +89,12 @@ async fn the_own_folder_list_leaves_every_shared_folder_out() {
     let ids: Vec<&str> = folders.iter().map(|f| f.id.as_str()).collect();
     assert_eq!(ids, ["INBOX", "Sent Items"]);
     assert_eq!(folders[0].unread_count, Some(3));
+    assert_eq!(folders[0].total_count, Some(40));
     assert!(folders.iter().all(|f| f.access == MailboxAccess::owner()));
     // Rights were asked for the credential's own two folders, pipelined — never for anyone
     // else's, and never for a container.
     let sent = written(&recorded);
-    assert!(sent.contains("a3 LIST \"\" \"*\" RETURN (SPECIAL-USE STATUS (UNSEEN))"));
+    assert!(sent.contains("a3 LIST \"\" \"*\" RETURN (SPECIAL-USE STATUS (MESSAGES UNSEEN))"));
     assert!(sent.ends_with("a4 MYRIGHTS \"INBOX\"\r\na5 MYRIGHTS \"Sent Items\"\r\n"));
 }
 
@@ -121,7 +122,7 @@ async fn a_shared_store_lists_its_own_subtree_as_an_account() {
     assert_eq!(inbox.access, MailboxAccess::reader());
     assert_eq!(inbox.unread_count, Some(13));
     assert!(written(&recorded).contains(&format!(
-        "a3 LIST \"\" \"{BOB}*\" RETURN (SPECIAL-USE STATUS (UNSEEN))"
+        "a3 LIST \"\" \"{BOB}*\" RETURN (SPECIAL-USE STATUS (MESSAGES UNSEEN))"
     )));
 }
 
@@ -243,7 +244,9 @@ async fn list_myrights_reads_the_rights_off_the_folder_list_itself() {
     assert_eq!(access("Sent"), MailboxAccess::owner());
     let sent = written(&recorded);
     assert!(
-        sent.ends_with("a3 LIST \"\" \"*\" RETURN (SPECIAL-USE STATUS (UNSEEN) MYRIGHTS)\r\n"),
+        sent.ends_with(
+            "a3 LIST \"\" \"*\" RETURN (SPECIAL-USE STATUS (MESSAGES UNSEEN) MYRIGHTS)\r\n"
+        ),
         "one command answered everything, and nothing was pipelined after it: {sent}"
     );
 }

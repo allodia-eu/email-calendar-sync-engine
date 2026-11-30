@@ -1,5 +1,5 @@
 //! A folder list with everything the session can have ride on the same `LIST`: roles
-//! (RFC 6154), unread counts (RFC 5819) and the caller's rights (RFC 8440).
+//! (RFC 6154), unread and total counts (RFC 5819) and the caller's rights (RFC 8440).
 //!
 //! Each is a separate question in base IMAP — one `STATUS`, one `MYRIGHTS` per folder — and
 //! each extension exists to fold its question into the one `LIST` a folder sync makes anyway.
@@ -15,7 +15,7 @@ use crate::{
     parse::ListRow,
     transport::Connection,
     transport_command::{ListReturn, list_command},
-    unseen::parse_status_unseen,
+    unseen::{Counts, parse_status_counts},
 };
 
 /// One `LIST` answer. The per-folder maps are keyed by the mailbox name **as the server
@@ -24,9 +24,10 @@ use crate::{
 #[derive(Debug)]
 pub(crate) struct Listing {
     pub(crate) rows: Vec<ListRow>,
-    /// Unread counts, or `None` when the session has no `LIST-STATUS` to ask with. Sparse:
-    /// a server sends no `STATUS` for a `\Noselect` container, which holds nothing to count.
-    pub(crate) unseen: Option<HashMap<String, u32>>,
+    /// Unread and total counts, or `None` when the session has no `LIST-STATUS` to ask with.
+    /// Sparse: a server sends no `STATUS` for a `\Noselect` container, which holds nothing to
+    /// count.
+    pub(crate) counts: Option<Counts>,
     /// Rights letters, or `None` when the session has no `LIST-MYRIGHTS` to ask with.
     /// Sparse: a server that cannot look a folder's rights up sends no `MYRIGHTS` for it
     /// (RFC 8440 §3).
@@ -55,7 +56,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         let lines = response.untagged();
         Ok(Listing {
             rows: crate::parse::parse_list(lines)?,
-            unseen: returning.unseen.then(|| parse_status_unseen(lines)),
+            counts: returning.unseen.then(|| parse_status_counts(lines)),
             rights: returning.myrights.then(|| {
                 lines
                     .iter()

@@ -21,7 +21,7 @@ use crate::{
     provider::ImapProvider,
     store::{MailStore, Namespaces, shared_store},
     transport::Connection,
-    unseen::unseen_by_probing,
+    unseen::counts_by_probing,
 };
 
 impl<S> ImapProvider<S> {
@@ -156,11 +156,11 @@ where
              the credential may have lost access to it",
         ));
     }
-    let unseen = if let Some(counted) = listing.unseen {
+    let counts = if let Some(counted) = listing.counts {
         counted
     } else {
         let rows: Vec<ListRow> = kept.iter().map(|(row, _)| row.clone()).collect();
-        unseen_by_probing(connection, &rows).await?
+        counts_by_probing(connection, &rows).await?
     };
     let rights = match listing.rights {
         Some(listed) => kept
@@ -177,7 +177,8 @@ where
         .map(|(row, mut mailbox)| {
             // Absent stays absent: a mailbox the server did not count must not read as one
             // with nothing unread.
-            mailbox.unread_count = unseen.get(&row.name).copied();
+            mailbox.unread_count = counts.unseen.get(&row.name).copied();
+            mailbox.total_count = counts.messages.get(&row.name).copied();
             if let Some(access) = rights.get(mailbox.id.as_str()) {
                 mailbox.access = *access;
             }

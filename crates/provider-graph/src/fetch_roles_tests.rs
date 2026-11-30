@@ -187,3 +187,27 @@ async fn each_alias_is_asked_for_once_and_by_its_id_alone() {
     assert_eq!(WELL_KNOWN_ROLES.len() + RECORD_ROLES.len(), 11);
     assert_eq!(urls.len(), 1 + 11 + 1 + 4);
 }
+
+/// Both counts ride the default `mailFolder` projection, so a `$select` on the folder lists
+/// would silently drop `totalItemCount` and `unreadItemCount`. The canned answers carry the
+/// counts whatever is asked, so only the request can show it.
+#[tokio::test]
+async fn mail_folder_requests_select_nothing() {
+    let (client, _, log) = fake_client_logged(folder_routes());
+
+    let folders = folders(&client).await.unwrap();
+
+    let listed: Vec<String> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, url, _)| url.clone())
+        .filter(|url| url.contains("/mailFolders?") || url.contains("/childFolders"))
+        .collect();
+    assert!(listed.len() > 1, "{listed:?}");
+    assert!(
+        listed.iter().all(|url| !url.contains("$select")),
+        "{listed:?}"
+    );
+    assert!(folders.iter().any(|folder| folder.total_count.is_some()));
+}
