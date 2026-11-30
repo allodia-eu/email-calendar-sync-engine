@@ -55,35 +55,6 @@ fn calendar_list_maps_primary_and_reader_roles() {
 }
 
 #[test]
-fn a_calendar_is_visible_where_calendar_list_selects_it_and_has_not_hidden_it() {
-    // `calendarList.selected`: "whether the calendar content shows up in the calendar UI",
-    // default false; `hidden`: only sent, as true, for a calendar hidden from the list.
-    let visible = |entry: serde_json::Value| calendar_from_json(&entry).unwrap().is_visible;
-    assert_eq!(
-        visible(serde_json::json!({ "id": "a", "selected": true })),
-        Some(true)
-    );
-    assert_eq!(
-        visible(serde_json::json!({ "id": "a", "selected": false })),
-        Some(false)
-    );
-    assert_eq!(visible(serde_json::json!({ "id": "a" })), Some(false));
-    assert_eq!(
-        visible(serde_json::json!({ "id": "a", "selected": true, "hidden": true })),
-        Some(false)
-    );
-    // The observed list: both entries were selected.
-    let doc: Value = serde_json::from_str(CALENDARS).unwrap();
-    assert!(
-        doc["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|c| calendar_from_json(c).unwrap().is_visible == Some(true))
-    );
-}
-
-#[test]
 fn each_access_role_maps_to_the_grant_it_names() {
     let owner = access_role(Some("owner"));
     assert!(owner.may_read && owner.may_write && owner.may_share && owner.may_delete);

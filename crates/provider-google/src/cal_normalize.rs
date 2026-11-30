@@ -413,3 +413,7 @@ fn revisions(value: &Value) -> RevisionTokens {
 #[cfg(test)]
 #[path = "cal_normalize_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cal_visibility_tests.rs"]
+mod visibility_tests;

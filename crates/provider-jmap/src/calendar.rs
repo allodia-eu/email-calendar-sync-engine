@@ -483,3 +483,7 @@ fn str_list(value: &Value, key: &str) -> Vec<String> {
 #[cfg(test)]
 #[path = "calendar_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "calendar_visibility_tests.rs"]
+mod visibility_tests;
