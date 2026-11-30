@@ -57,6 +57,8 @@ gitignored raw captures under `tools/graph-oauth/.local/raw/` to these files. Th
 | `mail/own_inbox_probe.json` | `GET /me/mailFolders/inbox?$select=id` | the id the own-mailbox check compares against; Graph names the user in `@odata.context` by **object id**, not address, so that is scrubbed too |
 | `error/shared_mailbox_invalid_user.json` | the probe, for an address not in the tenant | `404 ErrorInvalidUser` |
 | `error/shared_mailbox_not_enabled.json` | the probe, for a principal whose mailbox is inactive or on-premises | `404 MailboxNotEnabledForRESTAPI` (captured in the #89 probe, not re-captured) |
+| `directory/users_page1.json`, `users_page2.json` | `GET /users?$select=id,mail,displayName,userPrincipalName&$top=3`, then its `@odata.nextLink` (application token) | the directory listing's paging, and an entry whose `mail` is `null` |
+| `directory/purpose_{user,shared,others}.json` | `GET /users/{id}/mailboxSettings/userPurpose` | the kind of each mailbox; a user without an Exchange mailbox answers the existing `error/shared_mailbox_not_enabled.json` shape, re-observed on this route |
 | `error/shared_mailbox_no_inbox.json` | the probe, for a principal that is not a mailbox (a group) | `404 ErrorItemNotFound`, "Default folder Inbox not found" (captured in the #89 probe, not re-captured) |
 | `calendar/shared_calendar_probe.json` | `GET /users/{shared}/calendar?$select=id` | the shared-calendar probe's success shape, scrubbed as `mail/shared_mailbox_probe.json`; the id is a placeholder |
 | `calendar/own_calendar_probe.json` | `GET /me/calendar?$select=id` | the id the own-calendar check compares against, the user scrubbed to a zero object id |
