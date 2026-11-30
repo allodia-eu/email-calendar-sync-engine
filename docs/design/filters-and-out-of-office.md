@@ -186,20 +186,31 @@ reply's alone: `read_rules` leaves it out of the user's rules, and `write_rules`
 was, so a host that hides it and writes the rules back keeps the reply, and a migration does not
 carry the `vacation` twice; `write_rules` puts it after the last written rule that ran before it
 (else before the first that ran after it), so every rule that ran ahead of it, a `discard; stop`
-among them, still does however a host inserts or moves rules. A reply rule
-holding more than the model says (another action, an `elsif` or `else`, a `:mime` body, a date in
-the server's own zone, a `${` the script would expand) is read as a reply the engine cannot show,
-never as a narrower one; it belongs to neither the reply nor the rules, so a host shows it, and
-`UnreadReply::sends_mail` says whether it may send mail, for a preflight. It is written over only
+among them, still does however a host inserts or moves rules. A reply rule holding more than the
+model says (another action, an `elsif` or `else`, a `:mime` body other than a text and an HTML
+part or one text or HTML part alone, a date in the server's own zone, a `${` the script would
+expand) is read as a reply the engine cannot show, never as a narrower one; it belongs to neither
+the reply nor the rules, so a host shows it, and `UnreadReply::sends_mail` says whether it may
+send mail, for a preflight. It is written over only
 when the caller names it (`write_reply_over`): that keeps its name, every command after `vacation`
 and any `elsif` or `else`, and `vacation`'s unmodelled arguments where `vacation` could be read,
 and discards the rest. A reply that is on is refused where any enabled rule of the user's runs
 `vacation` in any branch (it may match the same message, RFC 5230 §4.7 makes two an error, and
 Dovecot then sends neither), and beside an `include`, which the dialect does not follow. The
 window is written to the second and never wider than asked; one that holds no whole second is
-refused. Text only for now: a `:mime` body holding HTML is a follow-up. The bytes are pinned from
-the plugin's own output, one script saved through its settings page
-(`tests/fixtures/roundcube/README.md`).
+refused. A reply with HTML is written as `vacation :mime` (RFC 5230 §4.4, part of the base
+extension), its reason a `multipart/alternative` of a quoted-printable text part and HTML part
+(`engine_mime::alternative_entity`), the text derived from the HTML where the reply has none
+(`engine_mime::html_to_text`); a text part equal to that derivation reads back as no text of its
+own, so HTML alone round-trips. The reader takes that alternative, or one text or HTML part alone
+(Stalwart's own text reply is one), and nothing else (`engine_mime::read_text_entity`). A text
+reply keeps its bytes. Roundcube's forms write no HTML: its parser keeps `:mime` and writes it last
+before the reason, as the engine does, so a save of another rule there keeps the reply
+(`reply_mime.sieve`), but its settings page shows such a reason as raw MIME, and saving the reply
+there writes that text without `:mime`. Both harness servers store it and read it back, and
+Stalwart's reply is a `multipart/alternative` of both parts (**live**,
+`managesieve/live_reply_html_tests.rs`). The bytes are pinned from the plugin's own output, one
+script saved through its settings page (`tests/fixtures/roundcube/README.md`).
 
 ### Types (`engine-core::rules`, implemented in slice 2)
 
@@ -593,7 +604,8 @@ refused before anything is sent. The include is no rule of the user's on either 
 `CHECKSCRIPT` nor `HAVESPACE` is sent first. The vocabulary is what the server lists once signed in.
 The reply is on where its rule is on and the script runs; turning it on where the script is stored
 but off switches the script on only where that switches on no enabled rule of the user's, and is
-refused otherwise. Text replies only: an HTML body is refused before sending.
+refused otherwise. A reply with HTML is written as `vacation :mime`, so the vocabulary is
+`ReplyBodies::TextAndHtml` wherever `vacation` is listed.
 
 Rules and the reply are account settings, edited online in every client surveyed, so every host
 kind writes them directly, guarded by the version it read; they never go through the outbox and
@@ -961,8 +973,8 @@ On Stalwart the same plan keeps rule 0 `Whole` (it has `editheader`, rendered as
 | `enabled` | ✓ | ✓ | ✓ `status` | ✓ |
 | `window` | ✓ either end | ✓ `currentdate` (ext `date`) | ✓ `scheduled`, both ends (zoned) | ✓ |
 | `reply.subject` | ✓ | ✓ `:subject` | ✗ | ≈ prefix |
-| `reply.text` / `html` | ✓ / ✓ | ✓ / ≈ `:mime` | ≈ / ✓ (one HTML string) | ✓ / ✓ |
-| text **and** HTML kept apart | ✓ | ≈ `:mime` multipart | ✗ (`ReplyBodies::One`) | ✗: the text is dropped where HTML is set (**live**; changed from ✓, 2026-11-24) |
+| `reply.text` / `html` | ✓ / ✓ | ✓ / ✓ `:mime` (**live**) | ≈ / ✓ (one HTML string) | ✓ / ✓ |
+| text **and** HTML kept apart | ✓ | ✓ `:mime` `multipart/alternative` (**live**) | ✗ (`ReplyBodies::One`) | ✗: the text is dropped where HTML is set (**live**; changed from ✓, 2026-11-24) |
 | `audience` Everyone | ✓ | ✓ | ✓ external `all` | ✓ |
 | `audience` Organization | ✗ | ≈ sender-domain test (needs the domains) | ✓ external `none` | ✓ `restrictToDomain` (Workspace) |
 | `audience` Contacts | ✗ | ✗ | ≈ `contactsOnly` (external only) | ✓ `restrictToContacts` |
@@ -1311,9 +1323,6 @@ Each claim below is asserted by those suites, not only printed. Captured as
 
 **Follow-ups from slice 3.**
 
-- **An HTML reply over Sieve**, as `vacation :mime` with a `multipart/alternative` body (what
-  Stalwart's own JMAP rendering writes); Roundcube reads such a reply as raw MIME, so it is not
-  written yet, and a `:mime` reply reads as one the engine cannot show.
 - **SRV discovery of the endpoint** (RFC 5804 §1.8).
 - **An authorization identity over ManageSieve** (`Credential::ActingAs`, a Dovecot master user),
   proven live: refused before sending for now, as SMTP refuses it.

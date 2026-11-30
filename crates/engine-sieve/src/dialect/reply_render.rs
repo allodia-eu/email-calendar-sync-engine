@@ -1,6 +1,9 @@
 //! The out-of-office reply rule, rendered as Roundcube's vacation engine writes it
 //! (`super::reply`): the window to the whole second, `vacation`'s arguments in the plugin's order,
-//! and what an overwritten rule keeps after `vacation`.
+//! and what an overwritten rule keeps after `vacation`. A reply with an HTML body is written with
+//! `:mime`, last before the reason as the plugin writes the flag back, and a reason that is a
+//! `multipart/alternative` of a text and an HTML part ([`engine_mime::alternative_entity`]); one
+//! with no text gets a text part derived from the HTML ([`derived_text`]).
 
 use core::fmt::Write as _;
 
@@ -25,22 +28,35 @@ pub(super) fn render(
     name: &RuleName,
 ) -> Result<(String, Vec<&'static str>), DialectError> {
     let refuse = |reason| Err(DialectError::reply(reason));
-    if reply.reply.html.is_some() {
-        return refuse(ReplyRefusal::Html);
-    }
     if reply.audience != ReplyAudience::Everyone {
         return refuse(ReplyRefusal::Audience);
     }
     if reply.outside_reply.is_some() {
         return refuse(ReplyRefusal::OutsideReply);
     }
-    let Some(text) = reply.reply.text.as_deref() else {
+    let (text, html) = (reply.reply.text.as_deref(), reply.reply.html.as_deref());
+    if text.is_none() && html.is_none() {
         return refuse(ReplyRefusal::NoText);
-    };
+    }
     let (start, end) =
         window(&reply.window).ok_or(DialectError::reply(ReplyRefusal::EmptyWindow))?;
     let value =
         |text: &str| value(text).ok_or(DialectError::reply(ReplyRefusal::ForbiddenCharacter));
+    let reason = match (text, html) {
+        (Some(text), None) => value(text)?,
+        (text, Some(html)) => {
+            let body = |body: &str| {
+                body_lines(body).ok_or(DialectError::reply(ReplyRefusal::ForbiddenCharacter))
+            };
+            let html = body(html)?;
+            let text = match text {
+                Some(text) => body(text)?,
+                None => derived_text(&html),
+            };
+            value(&engine_mime::alternative_entity(&text, &html))?
+        }
+        (None, None) => unreachable!("refused above"),
+    };
 
     // As the plugin requires: `vacation-seconds` in place of `vacation` where `:seconds` is used
     // (`rcube_sieve_script::as_text`), which RFC 6131 §2's capability implies.
@@ -92,7 +108,10 @@ pub(super) fn render(
     if let Some(from) = &kept.from {
         let _ = write!(out, " :from {}", value(from)?);
     }
-    let _ = write!(out, " {};\r\n", value(text)?);
+    if html.is_some() {
+        out.push_str(" :mime");
+    }
+    let _ = write!(out, " {reason};\r\n");
     for other in &found.others {
         // A command that ended in a block ended there: a `;` after it would be a syntax error.
         let end = if other.ends_with('}') { "" } else { ";" };
@@ -146,6 +165,20 @@ fn ceil(at: UtcDateTime) -> Option<UtcDateTime> {
 /// One bound of the window, as the plugin writes it.
 fn bound(relation: &str, at: UtcDateTime) -> String {
     format!("currentdate :zone \"+0000\" :value \"{relation}\" \"iso8601\" \"{at}\"")
+}
+
+/// The text part written beside `html` where the reply has no text of its own; the reader takes a
+/// text part equal to it as no text of the reply's. `html_to_text` writes LF line ends and no NUL
+/// or CR, so the derivation reads back as written.
+pub(super) fn derived_text(html: &str) -> String {
+    engine_mime::html_to_text(html)
+}
+
+/// `body` with its CRLF line ends as LF, or `None` where it holds what no Sieve string may (a CR
+/// outside a line end, a NUL), which the quoted-printable entity would otherwise carry escaped.
+fn body_lines(body: &str) -> Option<String> {
+    let lf = body.replace("\r\n", "\n");
+    (!lf.contains(['\r', '\0'])).then_some(lf)
 }
 
 /// A value as the plugin writes one: quoted on one line, a `text:` block across lines, every line

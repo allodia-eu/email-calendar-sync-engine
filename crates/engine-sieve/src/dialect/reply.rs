@@ -13,10 +13,10 @@
 //! the user's rules, and [`write_rules`](super::write_rules) copies it where it was, byte for byte.
 //!
 //! - [`read_reply`] reads it into the neutral [`VacationResponse`]: on or off, its window, its
-//!   subject and its text. A reply rule holding more (an action besides `vacation`, a `:mime` body,
-//!   a date in the server's own zone, a `${` the script would expand) is
-//!   [`ScriptReply::Unreadable`]: read as anything less, it would answer people or do things the
-//!   read does not say.
+//!   subject, and its text and HTML. A reply rule holding more (an action besides `vacation`, a
+//!   `:mime` body the reader cannot read, a date in the server's own zone, a `${` the script would
+//!   expand) is [`ScriptReply::Unreadable`]: read as anything less, it would answer people or do
+//!   things the read does not say.
 //! - [`write_reply`] writes a reply over a script: in place of the reply rule, keeping its name,
 //!   the comments before it and the `vacation` arguments the model leaves to the script (`:days`,
 //!   `:seconds`, `:addresses`, `:handle`, `:from`); first where there is none. Every other rule is
@@ -38,6 +38,14 @@
 //! whole second at or after its start, and stops after the last whole second that ends by its
 //! end, which the plugin writes with `le`. Its text is written with CRLF line ends, as every Sieve
 //! string holds them, and read back with LF.
+//!
+//! A reply with an HTML body is written with `:mime` (RFC 5230 §4.4), its reason a
+//! `multipart/alternative` of a text and an HTML part, the text derived from the HTML where the
+//! reply has none, and a text part equal to that derivation reads back as no text of its own (a
+//! reply whose text is that derivation reads back as HTML alone, which writes the same rule). The
+//! plugin's forms write no HTML: its parser keeps `:mime` and writes it last before the reason, as
+//! this writer does (`tests/fixtures/roundcube/reply_mime.sieve`), but its settings page shows
+//! such a reason as raw MIME, and saving there writes that text without `:mime`.
 
 use std::collections::BTreeSet;
 
@@ -143,18 +151,16 @@ impl ScriptReply {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ReplyRefusal {
-    /// It has an HTML body: the rule holds text alone.
-    Html,
     /// It answers fewer than everyone.
     Audience,
     /// It has a different reply for senders outside the organization.
     OutsideReply,
-    /// It has no text to send.
+    /// It has neither a text nor an HTML body to send.
     NoText,
     /// Its window holds no whole second: it would never be sent.
     EmptyWindow,
-    /// Its text, or its subject, holds a character no Sieve string can: a CR outside a line end,
-    /// or a NUL.
+    /// Its text, its HTML or its subject holds a character no Sieve string can: a CR outside a
+    /// line end, or a NUL.
     ForbiddenCharacter,
     /// It holds `${` where the script requires `variables` or `encoded-character`, which would
     /// expand it.
@@ -214,7 +220,13 @@ fn neutral(found: &Found, text: &str) -> Option<VacationResponse> {
     if let Some(end) = end {
         window = window.with_end(end);
     }
-    let mut reply = engine_core::vacation::AutoReply::default().with_text(action.text.clone());
+    let mut reply = engine_core::vacation::AutoReply::default();
+    if let Some(text) = &action.text {
+        reply = reply.with_text(text.clone());
+    }
+    if let Some(html) = &action.html {
+        reply = reply.with_html(html.clone());
+    }
     if let Some(subject) = &action.subject {
         reply = reply.with_subject(subject.clone());
     }
@@ -250,9 +262,10 @@ pub fn write_reply(base: &str, reply: &VacationResponse) -> Result<String, Diale
 /// Kept, as written: the rule's name and the comments before it; every command after `vacation`
 /// in its block; an `elsif` or `else` after the block; and `vacation`'s `:days`, `:seconds`,
 /// `:addresses`, `:handle` and `:from`, where `vacation` could be read. Replaced by `reply`: the
-/// window, whether the rule is on, and `vacation`'s subject and text. Discarded: the window's
+/// window, whether the rule is on, and `vacation`'s subject and body. Discarded: the window's
 /// tests as they were, and all of `vacation`'s arguments where `vacation` could not be read
-/// (a `:mime` body, a `${` the script would expand, an argument the reader does not know).
+/// (a `:mime` body the reader cannot read, a `${` the script would expand, an argument the reader
+/// does not know).
 ///
 /// # Errors
 ///

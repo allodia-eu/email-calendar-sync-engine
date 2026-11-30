@@ -18,31 +18,26 @@
 //! with a body, about what a charset label means. [`date`] is here for the same reason: those
 //! two adapters read the `Date` header themselves and must agree about when a message was sent.
 
+mod alternative;
 mod attachment;
 mod body;
 pub mod date;
 pub mod encoded_word;
+mod html_text;
 mod scheduling;
 mod structure;
 
+pub use alternative::{TextBodies, alternative_entity, read_text_entity};
 pub use attachment::{extract_attachment, extract_attachments, has_downloadable_attachment};
 pub use body::extract_body;
 use engine_core::{mail::InlinePart, raw::RawMime};
+pub use html_text::html_to_text;
 use mail_parser::{ContentType, MessageParser, PartKind};
 // The mail side of the mail↔calendar bridge: the iMIP `text/calendar` payload, and the
 // addresses the message was delivered to (which is how an invitation to an alias is
 // recognized with no configuration).
 pub use scheduling::{CalendarPart, MessageRecipients, extract_calendar_part, extract_recipients};
 pub use structure::is_single_text_body;
-
-/// Renders `html` as text: tags removed, entities decoded, white space collapsed, and what
-/// `<head>`, `<style>`, `<script>` and `<template>` hold left out, whatever attributes the
-/// tag carries. It is the rendering [`extract_body`] gives an HTML part with no text version,
-/// for HTML that arrives outside a message (an event's conference notes).
-#[must_use]
-pub fn html_to_text(html: &str) -> String {
-    mail_parser::decoders::html::html_to_text(html)
-}
 
 /// Extracts a message's inline (`cid:`-referenced) parts — the decoded bytes a host
 /// inlines for an `<img src="cid:…">` in the HTML body.
@@ -182,14 +177,14 @@ mod tests {
 
     #[test]
     fn every_non_text_element_is_left_out_whatever_its_attributes() {
-        // mail-parser 0.11 recognised only the bare tags, so `<style type="text/css">` put a
-        // stylesheet into the snippet and the search index; 1.0's converter handles both.
+        // A converter that recognised only the bare tags put a `<style type="text/css">`
+        // stylesheet into the snippet and the search index; an unknown `<styles>` is text.
         let body = extract_body(&raw(b"Content-Type: text/html\r\n\r\n\
               <HEAD lang=\"nl\"><meta charset=\"utf-8\"></HEAD>\
               <Style media=\"screen\">.a{color:red}</Style>\
               <script type=\"text/javascript\">track()</script>\
               <template id=\"t\">hidden</template><styles>s</styles><p>shown</p>\r\n"));
-        assert_eq!(body.plain().unwrap().trim(), "sshown");
+        assert_eq!(body.plain().unwrap(), "s\nshown");
     }
 
     #[test]
@@ -366,6 +361,10 @@ pub const PREVIEW_MAX_CHARS: usize = 200;
 /// page, the engine caching it for offline reading), which would otherwise each grow their own
 /// idea of what a snippet is and disagree on the same message.
 ///
+/// It is [`MessageBody::plain`](engine_core::mail::MessageBody::plain), whitespace folded and
+/// capped at [`PREVIEW_MAX_CHARS`]: an HTML-only body's preview is therefore
+/// [`html_to_text`]'s rendering, the one the engine has, with each line run into the next.
+///
 /// `None` when the message carries no usable text: a row with nothing to say degrades to
 /// sender-and-subject rather than showing noise.
 #[must_use]
@@ -420,9 +419,24 @@ mod preview_tests {
             Some(format!("  line one\n\n  line   two  {}", "é".repeat(400))),
             None,
         );
-        let preview = preview_from_body(&body).expect("text");
-        assert!(preview.starts_with("line one line two"));
-        assert_eq!(preview.chars().count(), PREVIEW_MAX_CHARS);
+        assert_eq!(
+            preview_from_body(&body).as_deref(),
+            Some(format!("line one line two {}", "é".repeat(PREVIEW_MAX_CHARS - 18)).as_str())
+        );
+    }
+
+    #[test]
+    fn an_html_only_body_s_snippet_is_its_text_rendering_folded() {
+        let body = super::extract_body(&engine_core::raw::RawMime::new(
+            b"Content-Type: text/html; charset=utf-8\r\n\r\n\
+              <style>p{color:red}</style><div>Back on Monday.</div><div><br></div>\
+              <ul><li>Ask Sam.</li><li>Or Kim.</li></ul>\r\n"
+                .as_slice(),
+        ));
+        assert_eq!(
+            preview_from_body(&body).as_deref(),
+            Some("Back on Monday. Ask Sam. Or Kim.")
+        );
     }
 
     #[test]
@@ -433,13 +447,9 @@ mod preview_tests {
         // the result is capped and the words are in order — plus a body far larger than the cap.
         let word = "alpha ";
         let body = MessageBody::new(Some(word.repeat(50_000)), None);
-        let preview = preview_from_body(&body).expect("text");
-        assert_eq!(preview.chars().count(), PREVIEW_MAX_CHARS);
-        assert!(preview.starts_with("alpha alpha"));
-        assert!(
-            !preview.ends_with(' '),
-            "no trailing separator: {preview:?}"
-        );
+        // 200 characters: 33 words, a separator after each, and the first two letters of the 34th.
+        let expected = format!("{}al", "alpha ".repeat(33));
+        assert_eq!(preview_from_body(&body).as_deref(), Some(expected.as_str()));
     }
 
     #[test]

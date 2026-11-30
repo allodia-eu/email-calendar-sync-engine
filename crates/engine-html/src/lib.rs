@@ -16,7 +16,8 @@
 //!    Content-Security-Policy is what makes rendering the message's own CSS safe, drawn for the
 //!    reader's [`MessageScheme`] and reflowed to fit a pane narrower than it was written for.
 //!
-//! Beside them: [`print`](mod@print), the page a printed message is drawn on; [`linkify`], the
+//! Beside them: [`sanitize_inert_without_media`], inert HTML with no pictures, for text where they
+//! are not allowed; [`print`](mod@print), the page a printed message is drawn on; [`linkify`], the
 //! address finder a host also uses for text it draws itself; and [`link`], the one scheme allowlist
 //! a link in a message may carry, which [`should_open_external_link`] answers a click with.
 //!
@@ -29,6 +30,7 @@ mod document;
 pub mod link;
 pub mod linkify;
 mod links;
+mod media;
 pub mod print;
 mod reflow;
 mod sanitize;
@@ -36,6 +38,7 @@ mod scheme;
 
 pub use cid::{image_media_type, inline_cid_images, restore_cid_images};
 pub use document::{Canvas, RemoteImages, render_document};
+pub use media::sanitize_inert_without_media;
 pub use sanitize::{
     Sanitized, sanitize, sanitize_for_composer, sanitize_inert, should_open_external_link,
 };

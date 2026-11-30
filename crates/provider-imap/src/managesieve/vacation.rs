@@ -19,8 +19,10 @@
 //!   such account. The engine cannot read that reply as the account's, and writing one beside it
 //!   could make two, so both the read and the write are refused ([`reply_elsewhere`]). The rules
 //!   stay readable and writable.
-//! - **Text only for now.** The rule holds a subject and a text body; an HTML body is refused
-//!   before sending, as a part the account cannot hold.
+//! - **A text and an HTML body.** A reply with HTML is written as `vacation :mime`, its reason a
+//!   `multipart/alternative` of a text and an HTML part (`engine_sieve::dialect::reply`), part of
+//!   the base `vacation` extension (RFC 5230 §4.4), so every server that lists `vacation` holds
+//!   both.
 
 use async_trait::async_trait;
 use engine_core::{
@@ -116,8 +118,8 @@ fn refuse_unlisted<T: AsyncRead + AsyncWrite + Unpin + Send>(
     Err(ProviderError::item_unavailable(UNLISTED))
 }
 
-/// What the rule can hold: a subject and one text body, to everyone, and a window where the server
-/// lists `date` and `relational`, the extensions its tests need.
+/// What the rule can hold: a subject and a text and an HTML body, to everyone, and a window where
+/// the server lists `date` and `relational`, the extensions its tests need.
 fn vocabulary(capabilities: &Capabilities) -> VacationVocabulary {
     let window = if capabilities.lists("date") && capabilities.lists("relational") {
         WindowSupport::EitherEnd
@@ -127,6 +129,7 @@ fn vocabulary(capabilities: &Capabilities) -> VacationVocabulary {
     VacationVocabulary::everyone()
         .with_window(window)
         .with_subject()
+        .with_text_and_html()
 }
 
 /// The reply `state`'s script holds: off where there is none, or where the script holding it does
@@ -219,10 +222,7 @@ fn refuse_elsewhere(state: &State) -> ProviderResult<()> {
 /// will be as the reply and the script stand.
 fn unwritable(err: DialectError) -> ProviderError {
     let why = match err.kind() {
-        DialectErrorKind::Reply(ReplyRefusal::Html) => {
-            "it has an HTML body, which the rule cannot hold"
-        }
-        DialectErrorKind::Reply(ReplyRefusal::NoText) => "it has no text to send",
+        DialectErrorKind::Reply(ReplyRefusal::NoText) => "it has neither a text nor an HTML body",
         DialectErrorKind::Reply(ReplyRefusal::EmptyWindow) => {
             "its window holds no whole second, so it would never be sent"
         }

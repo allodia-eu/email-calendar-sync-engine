@@ -121,6 +121,20 @@ pub fn sanitize_inert(html: &str) -> String {
 pub(crate) fn sanitizer() -> &'static Builder<'static> {
     static SANITIZER: OnceLock<Builder<'static>> = OnceLock::new();
     SANITIZER.get_or_init(|| {
+        let mut builder = builder();
+        builder.attribute_filter(|element, attribute, value| {
+            link_filter(element, attribute, value).map(Into::into)
+        });
+        builder
+    })
+}
+
+/// The reading view's allowlist without its attribute filter, which ammonia takes once: each
+/// sanitiser sets its own, starting from [`link_filter`]. [`sanitizer`] holds the one every
+/// message shares; a variant starts from the same allowlist
+/// ([`sanitize_inert_without_media`](crate::sanitize_inert_without_media)).
+pub(crate) fn builder() -> Builder<'static> {
+    {
         // Only safe URL schemes survive, notably no `javascript:`/`vbscript:`. Links use the
         // launchable allowlist (http(s)/mailto/tel); `data:`/`cid:` are kept for inline `src`
         // resources (and `data:` *links* are blocked below: an executable document). Remote
@@ -182,16 +196,19 @@ pub(crate) fn sanitizer() -> &'static Builder<'static> {
                 "cellpadding",
                 "width",
                 "height",
-            ])
-            .attribute_filter(|element, attribute, value| match (element, attribute) {
-                // A `data:` link can carry an executable document (e.g. data:text/html);
-                // links may only point at real http(s)/mailto/tel targets, and a `tel:` one only
-                // at a number the open gate would dial.
-                ("a", "href") if is_data_uri(value) || is_refused_number(value) => None,
-                _ => Some(value.into()),
-            });
+            ]);
         builder
-    })
+    }
+}
+
+/// The attribute filter every sanitiser starts from: a `data:` link can carry an executable
+/// document (e.g. data:text/html); links may only point at real http(s)/mailto/tel targets, and a
+/// `tel:` one only at a number the open gate would dial.
+pub(crate) fn link_filter<'v>(element: &str, attribute: &str, value: &'v str) -> Option<&'v str> {
+    match (element, attribute) {
+        ("a", "href") if is_data_uri(value) || is_refused_number(value) => None,
+        _ => Some(value),
+    }
 }
 
 /// Whether a link the user clicked in a rendered message should be handed to the OS default

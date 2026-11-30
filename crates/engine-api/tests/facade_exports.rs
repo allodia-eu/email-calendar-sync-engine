@@ -1,10 +1,11 @@
-//! Every calendar-write intent a host states must be **nameable** through `engine_api`.
+//! Every calendar-write intent a host states, and every helper it calls, must be **nameable**
+//! through `engine_api`.
 //!
-//! Nothing here asserts behaviour. The gate is the compile: `engine-api` re-exports the
-//! types a host passes to the facade, and a type left off that list makes the variant that
-//! carries it unconstructable — `PatchTarget` was exported while `Occurrence` was not, so
-//! `PatchTarget::Instance` could not be built at all, and every behavioural test still
-//! passed because none of them named it.
+//! Nothing here asserts more behaviour than shows the name is the right one. The gate is the
+//! compile: `engine-api` re-exports the types a host passes to the facade, and a type left off
+//! that list makes the variant that carries it unconstructable — `PatchTarget` was exported while
+//! `Occurrence` was not, so `PatchTarget::Instance` could not be built at all, and every
+//! behavioural test still passed because none of them named it.
 //!
 //! So: `use engine_api::…` only. Reaching into `engine_provider` or `engine_core` here
 //! would defeat the point.
@@ -96,4 +97,28 @@ fn what_one_occurrence_changed_can_be_read_off_the_series() {
         panic!("expected a patch");
     };
     assert_eq!(patch.get("title").and_then(|v| v.as_str()), Some("Moved"));
+}
+
+#[test]
+fn an_html_only_reply_can_be_shown_as_text_through_the_facade() {
+    let reply = engine_api::AutoReply::default()
+        .with_html("<p>Away until Monday.</p><p>For urgent matters, call the office.</p>");
+    let text = engine_api::html_to_text(reply.html.as_deref().unwrap());
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines,
+        ["Away until Monday.", "For urgent matters, call the office."]
+    );
+}
+
+#[test]
+fn an_out_of_office_reply_s_html_can_be_made_inert_without_pictures_through_the_facade() {
+    let reply = engine_api::AutoReply::default().with_html(
+        "<p style=\"background: url(https://example.com/bg.png); color: red\">Away\
+         <img src=\"data:image/png;base64,iVBORw0KGgo=\"> until Monday.</p><script>x()</script>",
+    );
+    assert_eq!(
+        engine_api::sanitize_inert_without_media(reply.html.as_deref().unwrap()),
+        "<p style=\"color: red\">Away until Monday.</p>"
+    );
 }

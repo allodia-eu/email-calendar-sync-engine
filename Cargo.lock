@@ -451,6 +451,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "engine-core",
+ "engine-html",
  "engine-http",
  "engine-ical",
  "engine-mime",
@@ -598,6 +599,7 @@ name = "engine-sieve"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "engine-mime",
 ]
 
 [[package]]
