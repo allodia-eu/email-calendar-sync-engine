@@ -100,7 +100,7 @@ pub(crate) async fn labels(
         }
     }
     nest_labels(&mut mailboxes);
-    crate::label_counts::fill(client, &mut mailboxes).await;
+    crate::label_counts::fill(client, &mut mailboxes).await?;
     mailboxes.push(all_mail_mailbox());
     Ok((mailboxes, keyword_labels))
 }

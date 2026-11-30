@@ -97,3 +97,41 @@ async fn a_label_list_without_any_get_route_still_lists() {
     let mailboxes = labels(&client, &[]).await.unwrap().0;
     assert!(mailboxes.iter().all(|m| m.total_count.is_none()));
 }
+
+#[tokio::test]
+async fn an_authentication_failure_on_one_get_fails_the_list_like_the_list_call_would() {
+    let mut routes = routes();
+    routes.insert(
+        0,
+        (
+            "/labels/Label_3?",
+            Err((401, json(r#"{"error":{"code":401}}"#))),
+        ),
+    );
+    let (client, _) = recording_client(routes);
+    let err = labels(&client, &[]).await.unwrap_err();
+    assert_eq!(
+        err.failure_class(),
+        engine_core::error::FailureClass::Authentication
+    );
+}
+
+#[tokio::test]
+async fn a_label_id_is_a_path_segment_not_path_syntax() {
+    let list = json(r#"{"labels":[{"id":"a/b?c","name":"Odd","type":"user"}]}"#);
+    let (client, log) = recording_client(vec![
+        (
+            "/labels/a%2Fb%3Fc?",
+            Ok(json(r#"{"messagesTotal":4,"messagesUnread":2}"#)),
+        ),
+        ("/labels", Ok(list)),
+    ]);
+    let mailboxes = labels(&client, &[]).await.unwrap().0;
+    assert_eq!(find(&mailboxes, "a/b?c").total_count, Some(4));
+    let log = log.lock().unwrap();
+    assert!(
+        log.iter()
+            .any(|r| r.url.contains("/labels/a%2Fb%3Fc?fields=")),
+        "{log:?}"
+    );
+}
