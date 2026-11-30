@@ -75,6 +75,85 @@ impl<C: Clock> SqliteStore<C> {
     }
 }
 
+impl<C: Clock> SqliteStore<C> {
+    /// Every account id the store holds any row for: the accounts of its sync scopes and of
+    /// every account-keyed table (outbox, cached bodies and sources, recipient history,
+    /// contact photos, ...), sorted. A row left under an account that has no scope any more
+    /// (an id the host no longer derives, an account removed while the app was not running)
+    /// still names it here.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`engine_store::StoreError::Backend`] on a backend failure.
+    pub async fn stored_accounts(&self) -> Result<Vec<AccountId>> {
+        self.call(|conn| {
+            stored_account_ids(conn)?
+                .iter()
+                .map(|id| account_id(id))
+                .collect()
+        })
+        .await
+    }
+
+    /// Purges every stored account that is not in `keep`, with [`forget_account`]'s purge,
+    /// and returns the ids it purged, sorted. A host passes the accounts it still has;
+    /// whatever else the store holds (rows under an account's earlier id, an account removed
+    /// while the app was not running) is garbage-collected.
+    ///
+    /// An **empty** `keep` purges nothing and returns no ids: a caller that lost its account
+    /// list would otherwise erase the store. To empty it on purpose, call `forget_account` for
+    /// each [`stored_accounts`](Self::stored_accounts) entry. Each account is purged in its
+    /// own transaction, so a failure part-way leaves the earlier ones purged and the rest
+    /// intact; calling again finishes the job. Like [`forget_account`] this takes no lease:
+    /// run it with no sync in flight, then
+    /// [`sweep_unreferenced_blobs`](Self::sweep_unreferenced_blobs).
+    ///
+    /// [`forget_account`]: Self::forget_account
+    ///
+    /// # Errors
+    ///
+    /// Returns [`engine_store::StoreError::Backend`] on a backend failure.
+    pub async fn forget_accounts_except(&self, keep: &[AccountId]) -> Result<Vec<AccountId>> {
+        if keep.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keep: Vec<String> = keep.iter().map(|a| a.as_str().to_owned()).collect();
+        self.call(move |conn| {
+            let mut purged = Vec::new();
+            for account in stored_account_ids(conn)? {
+                if keep.contains(&account) {
+                    continue;
+                }
+                purge_account(conn, &account)?;
+                purged.push(account_id(&account)?);
+            }
+            Ok(purged)
+        })
+        .await
+    }
+}
+
+/// Parses a stored account id back; a malformed one is store corruption.
+fn account_id(id: &str) -> Result<AccountId> {
+    AccountId::try_from(id)
+        .map_err(|_| engine_store::StoreError::Backend("a stored account id is malformed".into()))
+}
+
+/// The distinct account ids across `sync_scope` and [`ACCOUNT_TABLES`], sorted, as stored.
+fn stored_account_ids(conn: &Connection) -> Result<Vec<String>> {
+    let sql = std::iter::once("sync_scope")
+        .chain(ACCOUNT_TABLES.iter().copied())
+        .map(|table| format!("SELECT account FROM {table}"))
+        .collect::<Vec<_>>()
+        .join(" UNION ")
+        + " ORDER BY account";
+    let mut stmt = conn.prepare(&sql).map_err(backend)?;
+    stmt.query_map([], |r| r.get::<_, String>(0))
+        .map_err(backend)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(backend)
+}
+
 /// Deletes every row belonging to `account` across the scope-keyed and account-keyed
 /// tables in one transaction, `sync_scope` last so the scope-keyed sub-selects still
 /// resolve against it.

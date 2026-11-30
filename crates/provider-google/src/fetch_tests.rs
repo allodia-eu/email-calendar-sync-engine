@@ -54,13 +54,13 @@ fn message_routes() -> Vec<(&'static str, serde_json::Value)> {
 async fn labels_map_roles_and_append_all_mail() {
     let client = fake_client(vec![("/labels", json(LABELS))]);
     let mailboxes = labels(&client, &[]).await.unwrap().0;
-    // The keyword-only labels are excluded; All Mail is appended.
+    // The keyword-only labels are excluded; the archive home is appended.
     assert!(!mailboxes.iter().any(|m| m.id.as_str() == "STARRED"));
     assert!(mailboxes.iter().any(|m| m.role == Some(MailboxRole::Inbox)));
     assert!(
         mailboxes
             .iter()
-            .any(|m| m.role == Some(MailboxRole::All) && m.id.as_str() == "ALL_MAIL")
+            .any(|m| m.role == Some(MailboxRole::Archive) && m.id.as_str() == "ALL_MAIL")
     );
 }
 

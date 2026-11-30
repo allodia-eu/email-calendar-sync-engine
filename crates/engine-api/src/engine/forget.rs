@@ -31,6 +31,61 @@ impl Engine {
         Ok(())
     }
 
+    /// Purges every account the store holds that is **not** in `keep`, and returns the ids
+    /// it purged, sorted. [`forget_account`](Self::forget_account) removes one account the
+    /// host names; this is its garbage collector. A host passes the accounts it has now, and
+    /// whatever else the store still carries (scopes and objects under an account's earlier
+    /// id after the host changed how it derives ids, an account removed while the app was not
+    /// running, cached bodies or queued writes whose scopes are already gone) is purged the
+    /// same way. Run it at start-up, after the live accounts are known.
+    ///
+    /// The same preconditions as `forget_account` apply: no sync of a purged account in
+    /// flight (no lease is taken), and a
+    /// [`sweep_unreferenced_blobs`](Self::sweep_unreferenced_blobs) afterwards to reclaim the
+    /// files. When it purged anything, the unified people index (which the purge clears
+    /// wholesale) is rebuilt from the contacts the kept accounts hold, as
+    /// [`forget_account_domain`](Self::forget_account_domain) does for contacts.
+    ///
+    /// An **empty** `keep` is refused rather than read as "keep nothing": a host that lost
+    /// its account list by mistake would otherwise erase the whole store. To empty the store
+    /// on purpose, call `forget_account` for each [`stored_accounts`](Self::stored_accounts)
+    /// entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiError::InvalidInput`] for an empty `keep`, [`ApiError::Store`] on a
+    /// backend failure, or [`ApiError::Sync`] if the people index cannot be rebuilt; the purge
+    /// itself has then already been committed. A failure part-way leaves the accounts already
+    /// purged purged and the rest intact; calling again finishes the job.
+    pub async fn forget_unlisted_accounts(
+        &self,
+        keep: &[AccountId],
+    ) -> Result<Vec<AccountId>, ApiError> {
+        if keep.is_empty() {
+            return Err(ApiError::InvalidInput(
+                "forget_unlisted_accounts needs at least one account to keep".to_owned(),
+            ));
+        }
+        let purged = self.store.forget_accounts_except(keep).await?;
+        if !purged.is_empty() {
+            rebuild_people_index(&self.store)
+                .await
+                .map_err(map_sync_error)?;
+        }
+        Ok(purged)
+    }
+
+    /// Every account the store holds any row for, sorted: the accounts of its sync scopes
+    /// and of its account-keyed caches and queues, including ones whose scopes are already
+    /// gone. What [`forget_unlisted_accounts`](Self::forget_unlisted_accounts) chooses from.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiError::Store`] on a backend failure.
+    pub async fn stored_accounts(&self) -> Result<Vec<AccountId>, ApiError> {
+        Ok(self.store.stored_accounts().await?)
+    }
+
     /// Purges one `domain` of `account` (its mail, its calendars or its contacts) and leaves
     /// the other two as they are: their objects, scopes and cursors, so their next sync is
     /// the delta it would have been. The host calls this when it stops syncing that domain

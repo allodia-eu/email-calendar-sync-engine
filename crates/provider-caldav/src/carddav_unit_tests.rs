@@ -170,3 +170,18 @@ async fn a_relative_redirect_after_an_origin_change_stays_on_the_new_origin() {
     assert_eq!(seen[1].1, "https://dav.example.net/principals/u/");
     assert_eq!(seen[2].1, "https://dav.example.net/books/u/");
 }
+
+#[test]
+fn a_card_removed_then_listed_again_is_not_tombstoned() {
+    // The same Stalwart report shape as for events (#340): a 404, then a 200 for one href.
+    let body = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/dav/books/alice/team/a.vcf</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response><D:response><D:href>/dav/books/alice/team/a.vcf</D:href><D:propstat><D:prop><D:getetag>\"v2\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/books/alice/team/b.vcf</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response></D:multistatus>";
+    let report = crate::dav::parse_multistatus(body).unwrap();
+    let book = engine_core::ids::AddressBookId::try_from("/dav/books/alice/team/").unwrap();
+    let update = crate::carddav_ops::contact_update(&report, &book, true, false);
+    let removed: Vec<&str> = update
+        .removed()
+        .iter()
+        .map(engine_core::ids::ProviderKey::as_str)
+        .collect();
+    assert_eq!(removed, ["/dav/books/alice/team/b.vcf"]);
+}

@@ -94,7 +94,7 @@ impl NamedLabels {
         }
     }
 
-    /// The memberships without the named labels, falling back to All Mail as the normalizer
+    /// The memberships without the named labels, falling back to the archive home as the normalizer
     /// does, and the keywords those labels stand for. `None` when none is named.
     fn split(
         &self,

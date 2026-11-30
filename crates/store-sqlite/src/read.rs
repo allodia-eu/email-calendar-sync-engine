@@ -4,6 +4,8 @@
 //! Split from the writer/lease/outbox half in `write.rs`,
 //! mirroring how the in-memory reference store separates `mem/read.rs` from `mem/write.rs`.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
@@ -13,12 +15,14 @@ use engine_core::{
     write::PendingOpId,
 };
 use engine_store::{
-    Clock, IndexRowCounts, MailListRow, MailSelector, OccurrenceRow, PendingOpRow, PendingOpState,
-    Result, SchemaStatus, StoreRead,
+    Clock, IndexRowCounts, MailListRow, MailSelector, MailboxCounts, OccurrenceRow, PendingOpRow,
+    PendingOpState, Result, SchemaStatus, StoreRead,
 };
 use serde_json::Value;
 
-use crate::{SqliteStore, convert::scope_key, derived_ops, mail_ops, outbox_ops, scope_ops};
+use crate::{
+    SqliteStore, convert::scope_key, derived_ops, mail_ops, object_ops, outbox_ops, scope_ops,
+};
 
 #[async_trait]
 impl<C: Clock> StoreRead for SqliteStore<C> {
@@ -65,6 +69,17 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
             .await
     }
 
+    async fn object_payloads(
+        &self,
+        scope: &SyncScope,
+        keys: &[ProviderKey],
+    ) -> Result<Vec<(ProviderKey, Value)>> {
+        let scope = scope_key(scope);
+        let keys: Vec<String> = keys.iter().map(|key| key.as_str().to_owned()).collect();
+        self.read(move |conn| object_ops::object_payloads(conn, &scope, &keys))
+            .await
+    }
+
     async fn scope_objects(&self, scope: &SyncScope) -> Result<Vec<(ProviderKey, Value)>> {
         let key = scope_key(scope);
         self.read(move |conn| scope_ops::scope_objects(conn, &key))
@@ -101,6 +116,15 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
         let account = account.clone();
         let mailbox = mailbox.clone();
         self.read(move |conn| mail_ops::mailbox::oldest_in_mailbox(conn, &account, &mailbox))
+            .await
+    }
+
+    async fn mailbox_counts(
+        &self,
+        account: &AccountId,
+    ) -> Result<BTreeMap<MailboxId, MailboxCounts>> {
+        let account = account.clone();
+        self.read(move |conn| mail_ops::mailbox::mailbox_counts(conn, &account))
             .await
     }
 

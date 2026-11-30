@@ -68,16 +68,17 @@ const UNFILED_LABELS: &[&str] = &[
 
 /// Whether `id` is a Gmail system label that is not a place a user files mail in: an inbox
 /// category, `CHAT` or a superstar. It is neither a mailbox nor a membership, so a message
-/// carrying only such labels is in All Mail, as Gmail shows it. `IMPORTANT` is not one: it
+/// carrying only such labels is archived. `IMPORTANT` is not one: it
 /// has a role of its own.
 pub(crate) fn is_unfiled_label(id: &str) -> bool {
     id.starts_with("CATEGORY_") || UNFILED_LABELS.contains(&id)
 }
 
 /// The synthetic mailbox id every message with no other label falls back into — Gmail's
-/// implicit "All Mail" (an archived message carries no folder-like label, but the engine's
-/// [`Memberships`] must be non-empty). Gmail exposes no label id for All Mail, so the adapter
-/// reserves this one and emits the matching mailbox in the label list ([`crate::fetch::labels`]).
+/// archive (an archived message carries no folder-like label, but the engine's [`Memberships`]
+/// must be non-empty). Gmail exposes no label id for it, so the adapter reserves this one and
+/// emits the matching mailbox, role `Archive`, in the label list ([`crate::fetch::labels`]).
+/// The id keeps the name it was stored under: renaming it would orphan every stored membership.
 pub(crate) const ALL_MAIL_ID: &str = "ALL_MAIL";
 
 /// The header set the metadata fetch requests (`metadataHeaders`) — exactly the fields
@@ -181,13 +182,17 @@ fn nearest_parent(name: &str, by_name: &HashMap<String, MailboxId>) -> Option<(M
     }
 }
 
-/// The synthetic "All Mail" mailbox the label list appends (see [`ALL_MAIL_ID`]).
+/// The synthetic mailbox the label list appends (see [`ALL_MAIL_ID`]), presented as Gmail's
+/// **archive**: the home of a message with no place label, which is what archiving leaves
+/// (removing `INBOX`). It is not Gmail's own "All Mail" view, which also holds the inbox and
+/// every labelled message, so it neither carries the `All` role nor that name; a host that
+/// offers a whole-mailbox view under that name then shows two different rows.
 pub(crate) fn all_mail_mailbox() -> Mailbox {
     let mut mailbox = Mailbox::new(
         MailboxId::try_from(ALL_MAIL_ID).expect("reserved id is valid"),
-        "All Mail",
+        "Archive",
     );
-    mailbox.role = Some(MailboxRole::All);
+    mailbox.role = Some(MailboxRole::Archive);
     mailbox.accepts_children = false;
     mailbox
 }
@@ -281,7 +286,7 @@ pub(crate) fn label_ids(value: &Value) -> Vec<String> {
 }
 
 /// The membership mailboxes for a label set: every label that is neither keyword-only nor
-/// unfiled ([`is_unfiled_label`]), falling back to the synthetic All Mail when none remain (an
+/// unfiled ([`is_unfiled_label`]), falling back to the synthetic archive home when none remain (an
 /// archived message) so the non-empty [`Memberships`] invariant holds.
 pub(crate) fn memberships_of(labels: &[String]) -> Result<Memberships<MailboxId>, GoogleError> {
     let mut ids = Vec::new();

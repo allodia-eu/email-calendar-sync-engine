@@ -197,6 +197,14 @@ impl<S: StoreRead> StoreRead for BeforeClaim<S> {
         self.inner.object_payload(scope, key).await
     }
 
+    async fn object_payloads(
+        &self,
+        scope: &SyncScope,
+        keys: &[ProviderKey],
+    ) -> Result<Vec<(ProviderKey, Value)>> {
+        self.inner.object_payloads(scope, keys).await
+    }
+
     async fn scope_objects(&self, scope: &SyncScope) -> Result<Vec<(ProviderKey, Value)>> {
         self.inner.scope_objects(scope).await
     }
@@ -220,6 +228,13 @@ impl<S: StoreRead> StoreRead for BeforeClaim<S> {
         mailbox: &MailboxId,
     ) -> Result<Option<UtcDateTime>> {
         self.inner.oldest_in_mailbox(account, mailbox).await
+    }
+
+    async fn mailbox_counts(
+        &self,
+        account: &AccountId,
+    ) -> Result<std::collections::BTreeMap<MailboxId, engine_store::MailboxCounts>> {
+        self.inner.mailbox_counts(account).await
     }
 
     async fn scope_occurrences(

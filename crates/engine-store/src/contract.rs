@@ -183,6 +183,8 @@ where
     let (store, clock) = make();
     scope_cases::a_mailbox_span_reads_one_mailbox_between_two_instants(&store, &clock).await;
     let (store, clock) = make();
+    scope_cases::mailbox_counts_total_and_unread_per_mailbox(&store, &clock).await;
+    let (store, clock) = make();
     scope_cases::a_resent_object_keeps_the_columns_no_provider_supplies(&store, &clock).await;
     let (store, clock) = make();
     scope_cases::a_reply_joins_its_original_across_scopes(&store, &clock).await;

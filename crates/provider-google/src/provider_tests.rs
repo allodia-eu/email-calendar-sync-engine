@@ -79,7 +79,7 @@ async fn sync_mailboxes_snapshots_labels_with_roles_and_all_mail() {
     let roles: std::collections::BTreeSet<MailboxRole> =
         objects.iter().filter_map(|m| m.role.clone()).collect();
     assert!(roles.contains(&MailboxRole::Inbox));
-    assert!(roles.contains(&MailboxRole::All)); // the synthetic All Mail
+    assert!(roles.contains(&MailboxRole::Archive)); // the synthetic archive home
     // Present set covers every emitted label (full snapshot each pass).
     assert_eq!(present.len(), objects.len());
 }

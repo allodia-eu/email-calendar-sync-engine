@@ -164,7 +164,7 @@ async fn move_to_a_label_replaces_membership_leaving_state_intact() {
 #[tokio::test]
 async fn move_to_all_mail_archives_by_removing_place_labels_and_adds_none() {
     // Archiving in Gmail is the *absence* of INBOX, not a place: there is no Archive
-    // label, and `ALL_MAIL` is an id this adapter invented for the synthetic All-Mail
+    // label, and `ALL_MAIL` is an id this adapter invented for the synthetic archive
     // mailbox (`normalize::ALL_MAIL_ID`). Sending it to `messages.modify` as a label is a
     // real `400 invalidArgument` from Gmail — captured in
     // `tests/fixtures/error/invalid_label.json`, which is what this used to send. So a

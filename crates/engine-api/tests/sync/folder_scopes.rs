@@ -20,6 +20,8 @@ use super::*;
 struct FolderProvider {
     folder: &'static str,
     message: Message,
+    /// Further messages the folder holds beside `message`.
+    others: Vec<Message>,
 }
 
 impl FolderProvider {
@@ -28,7 +30,21 @@ impl FolderProvider {
         let mut message = message("msg-1", folder, "Quarterly report");
         message.received_at = Some("2026-06-01T09:00:00Z".parse().unwrap());
         message.last_modified = Some(modified.parse().unwrap());
-        Self { folder, message }
+        Self {
+            folder,
+            message,
+            others: Vec::new(),
+        }
+    }
+
+    /// Also holds one message per key in `keys`, none of them the shared `msg-1`.
+    fn and(mut self, keys: &[&str]) -> Self {
+        for key in keys {
+            let mut message = message(key, self.folder, "Another message");
+            message.received_at = Some("2026-06-01T09:00:00Z".parse().unwrap());
+            self.others.push(message);
+        }
+        self
     }
 }
 
@@ -77,11 +93,14 @@ impl Provider for FolderProvider {
     ) -> EmailStream<'a> {
         let chunk = EmailChunk {
             mode: PassMode::Additive,
-            changed: vec![self.message.clone()],
+            changed: [self.message.clone()]
+                .into_iter()
+                .chain(self.others.clone())
+                .collect(),
             patched: Vec::new(),
             removed: Vec::new(),
             present: Vec::new(),
-            total: Some(1),
+            total: Some(1 + self.others.len()),
             advance_to: Some(SyncState::new(format!("{}-cursor-1", self.folder))),
         };
         Box::pin(futures_util::stream::iter(vec![Ok(chunk)]))
@@ -174,4 +193,61 @@ async fn one_key_in_two_folder_scopes_reads_back_as_one_message_in_the_newer_fol
 #[tokio::test]
 async fn the_fresher_row_wins_whichever_way_the_two_scope_keys_sort() {
     move_in_flight_reads_as_one_message_in("folder-archive", "folder-inbox").await;
+}
+
+/// A batch of keys spread over two scopes resolves to one message per key that exists: a key held
+/// by both scopes once (the fresher row), a key held by one scope from that scope, and a key held
+/// by none nowhere. Asking twice for a key, or for nothing, changes nothing.
+///
+/// Pins what `messages_by_keys` returned when it probed key by key and scope by scope, so the
+/// batched read that replaced the probes is held to the same answers.
+#[tokio::test]
+async fn a_batch_of_keys_over_two_scopes_resolves_each_existing_key_once() {
+    let engine = Engine::open_in_memory().unwrap();
+    let inbox =
+        FolderProvider::holding("folder-inbox", "2026-06-01T09:00:00Z").and(&["only-inbox"]);
+    let archive =
+        FolderProvider::holding("folder-archive", "2026-06-02T10:00:00Z").and(&["only-archive"]);
+    for provider in [&inbox, &archive] {
+        engine
+            .sync_mail(
+                core::slice::from_ref(provider),
+                &account(),
+                StreamTuning::responsive(),
+                &IgnoreCommits,
+            )
+            .await;
+    }
+
+    let key = |value: &str| ProviderKey::new(value).unwrap();
+    let wanted = [
+        key("msg-1"),
+        key("only-archive"),
+        key("absent"),
+        key("only-inbox"),
+        key("only-inbox"),
+    ];
+    let mut resolved = engine.messages_by_keys(&account(), &wanted).await.unwrap();
+    resolved.sort_by(|a, b| a.id.key().cmp(b.id.key()));
+    let placed: Vec<(&str, Vec<&str>)> = resolved
+        .iter()
+        .map(|m| {
+            (
+                m.id.key().as_str(),
+                m.mailboxes.iter().map(MailboxId::as_str).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        placed,
+        vec![
+            ("msg-1", vec!["folder-archive"]),
+            ("only-archive", vec!["folder-archive"]),
+            ("only-inbox", vec!["folder-inbox"]),
+        ]
+    );
+    assert_eq!(
+        engine.messages_by_keys(&account(), &[]).await.unwrap(),
+        vec![]
+    );
 }

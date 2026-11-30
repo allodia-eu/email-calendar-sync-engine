@@ -126,8 +126,8 @@ each over its own `GraphClient` on the same token. The mail layers:
   one child and lists none: `tests/fixtures/mail/mailfolders_children_hidden.json`), so
   neither the folder list nor this role reaches them. Gmail's chats (`CHAT`) are the same
   thing and do **not** behave alike: the Gmail adapter treats `CHAT` as a label that files
-  nothing (`NORMALIZER_VERSION` 12), so a chat appears only in the synthetic All Mail (role
-  `All`) and nothing marks it as a chat. A host that leaves `ChatHistory` out still copies
+  nothing (`NORMALIZER_VERSION` 12), so a chat appears only in the synthetic archive home (role
+  `Archive`) and nothing marks it as a chat. A host that leaves `ChatHistory` out still copies
   Gmail's chats. They are two roles, not one, because a host may treat stored chats
   differently from bookkeeping and cannot tell them apart by their localized names
   ("Synchronisatieproblemen", "Gesprekgeschiedenis"). Over IMAP the same Exchange folders

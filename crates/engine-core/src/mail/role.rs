@@ -54,8 +54,8 @@ pub enum MailboxRole {
     ///
     /// Gmail's chats (its `CHAT` label) are the same thing, but no Gmail folder carries this
     /// role today: the Gmail adapter treats `CHAT` as a label that files nothing, so a chat
-    /// appears only in the synthetic All Mail ([`All`](Self::All)) and nothing marks it as a
-    /// chat. Leaving this role out does not leave Gmail's chats out.
+    /// appears only in the synthetic archive ([`Archive`](Self::Archive)) and nothing marks it
+    /// as a chat. Leaving this role out does not leave Gmail's chats out.
     ///
     /// No registry names it either: no IMAP SPECIAL-USE attribute and no IANA JMAP role; its
     /// name, `chat-history`, is the engine's own.

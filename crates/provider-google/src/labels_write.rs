@@ -14,9 +14,9 @@
 //! - a delete is `labels.delete` of the folder and every label beneath it. Gmail keeps the mail in
 //!   All Mail, so nothing is destroyed.
 //!
-//! A system label (`INBOX`, `TRASH`, …) and the synthetic All Mail are not the user's to change,
-//! and refusing them here means nothing is sent that Gmail would refuse anyway. For the same
-//! reason no create gives a label a role: Gmail's role folders are its system labels, which
+//! A system label (`INBOX`, `TRASH`, …) and the synthetic archive home are not the user's to
+//! change, and refusing them here means nothing is sent that Gmail would refuse anyway. For the
+//! same reason no create gives a label a role: Gmail's role folders are its system labels, which
 //! exist already, so a create that asks for one is refused before any request
 //! ([`MailboxEdit::role_as`], on the provider's own capabilities).
 
@@ -262,7 +262,7 @@ fn subtree<'a>(all: &'a [Label], label: &'a Label) -> Vec<&'a Label> {
     labels
 }
 
-/// A user label the edit may change: gone is a conflict, a system label (and the All Mail this
+/// A user label the edit may change: gone is a conflict, a system label (and the archive home this
 /// adapter synthesizes, which Gmail has no label for) is refused.
 fn user_label<'a>(all: &'a [Label], id: &MailboxId) -> ProviderResult<&'a Label> {
     if id.as_str() == ALL_MAIL_ID {
