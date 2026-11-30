@@ -1,4 +1,4 @@
-//! Listing a tenant's mailboxes and what kind each is: [`GraphClient::list_mailboxes`].
+//! Listing a tenant's mailboxes and what kind each is: [`GraphClient::list_directory_mailboxes`].
 //!
 //! A transfer host's discovery step, under **application** access. The directory's users come
 //! from `GET /users` (`User.Read.All`), and each one's kind from
@@ -12,36 +12,46 @@
 //! |---|---|---|
 //! | `/users?$select=…` | `200`, entries whose `mail` may be `null`; `@odata.nextLink` when paged | an entry, or skipped without `mail` |
 //! | `userPurpose` | `200`, `value` of `user`, `shared` or `others` | [`MailboxKind::User`], `Shared`, `Others` |
-//! | `userPurpose`, a user without an Exchange mailbox | `404`, `MailboxNotEnabledForRESTAPI` | [`MailboxKind::NoMailbox`] |
+//! | `userPurpose`, a user without an Exchange mailbox (two guests did) | `404`, `MailboxNotEnabledForRESTAPI` | [`MailboxKind::NoMailbox`] |
 //!
 //! `linked`, `room` and `equipment` are documented values this tenant had none of. Any other
-//! value reads as [`MailboxKind::Unknown`]. Every other failure of a kind lookup, a throttle or a
-//! refused credential included, ends the listing with its own class: a listing that guessed a
-//! kind would be one an operator picks sources from.
+//! value reads as [`MailboxKind::Unknown`]. Any `404` on a lookup is `NoMailbox`: it also covers a
+//! user deleted since the page was read. A `403 ErrorAccessDenied` is [`MailboxKind::NoAccess`]:
+//! an application scoped to a group by an application access policy or RBAC for Applications is
+//! refused the mailboxes outside it. That answer was not observed (the tenant has no such scope);
+//! its test uses the body of a captured `ErrorAccessDenied`. The same code answers a grant that
+//! lacks `MailboxSettings.Read`, so a listing in which every lookup is denied fails as
+//! `Authentication`. Trade-off: that setup mistake costs one fast `403` per user before the error
+//! (the deploy guide prevents it, and a `$batch` read would cut the cost), where giving up early
+//! would fail a tenant that scopes the application to a pilot group. Every other failure of a
+//! lookup, a throttle included, ends the listing at once with its own class: a listing that
+//! guessed a kind would be one an operator picks sources from.
 //!
 //! `/users` is not read as the optional source `contact.rs` treats it as: there a bare `401`
 //! means "this account has no directory", while here the directory is what was asked for, so a
 //! refusal is an error.
 
 use engine_provider::{ProviderError, ProviderResult};
-use futures_util::{StreamExt as _, stream};
+use futures_util::{TryStreamExt as _, stream};
 use serde_json::Value;
 
 use crate::{
     error::GraphError,
     principal::{MailboxAddress, encode_segment},
+    provider::MAX_CONCURRENT_SOURCE_FETCHES,
     transport::GraphClient,
 };
 
 /// The directory read: what a listing shows, and `id` to ask the kind with.
-const USERS: &str = "/users?$select=id,mail,displayName,userPrincipalName&$top=999";
+const USERS: &str = "/users?$select=id,mail,displayName&$top=999";
 
-/// Kind lookups in flight at once: enough to list a large tenant in reasonable time without
-/// asking Exchange for more than it answers concurrently.
-const LOOKUPS_IN_FLIGHT: usize = 8;
+/// Kind lookups the listing keeps in flight. The transport's gate for the account
+/// ([`MAX_CONCURRENT_SOURCE_FETCHES`]) is what really bounds them: a higher number would only
+/// queue behind it.
+const LOOKUPS_IN_FLIGHT: usize = MAX_CONCURRENT_SOURCE_FETCHES;
 
-/// The code Graph gives a user who has no Exchange Online mailbox.
-const NOT_ENABLED: &str = "MailboxNotEnabledForRESTAPI";
+/// The code of a `403` that scopes the application out of one mailbox.
+const ACCESS_DENIED: &str = "ErrorAccessDenied";
 
 /// What a directory entry's mailbox is, from Graph's `userPurpose`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,9 +69,12 @@ pub enum MailboxKind {
     Equipment,
     /// Another kind of mailbox Graph names (`others`).
     Others,
-    /// A directory user with an address but no Exchange Online mailbox, which has nothing to
-    /// read.
+    /// A directory user with an address but no Exchange Online mailbox (a guest, for one), which
+    /// has nothing to read.
     NoMailbox,
+    /// A mailbox this application may not read: an access policy scopes it to others. It cannot
+    /// be migrated with this credential either.
+    NoAccess,
     /// A kind this adapter does not know (`unknownFutureValue`, or one added since).
     Unknown,
 }
@@ -129,17 +142,20 @@ impl GraphClient {
     ///
     /// Needs an application token holding `User.Read.All` and `MailboxSettings.Read`. Users
     /// without a usable `mail` address are left out. The client's principal does not matter: the
-    /// read is of the whole directory.
+    /// read is of the whole directory. The first failure ends the listing: no lookup is started
+    /// after it.
     ///
     /// # Errors
     ///
     /// The class of the first failed request: a refused credential or missing permission is
-    /// `Authentication`, a throttle `RateLimited`, an outage `Retryable`. A user without an
-    /// Exchange mailbox is not a failure ([`MailboxKind::NoMailbox`]).
-    pub async fn list_mailboxes(&self) -> ProviderResult<Vec<DirectoryMailbox>> {
+    /// `Authentication` (so is a listing every lookup of which was denied, module docs), a
+    /// throttle `RateLimited`, an outage `Retryable`. A user without an Exchange mailbox or one
+    /// the application may not read is not a failure ([`MailboxKind::NoMailbox`],
+    /// [`MailboxKind::NoAccess`]).
+    pub async fn list_directory_mailboxes(&self) -> ProviderResult<Vec<DirectoryMailbox>> {
         let entries = self.directory_entries().await.map_err(refused)?;
-        let listed: Vec<Result<DirectoryMailbox, GraphError>> = stream::iter(entries)
-            .map(|entry| async move {
+        let mut lookups = stream::iter(entries.into_iter().map(Ok::<_, GraphError>))
+            .map_ok(|entry| async move {
                 let kind = self.kind_of(&entry.id).await?;
                 Ok(DirectoryMailbox::new(
                     entry.address,
@@ -147,31 +163,24 @@ impl GraphClient {
                     kind,
                 ))
             })
-            .buffered(LOOKUPS_IN_FLIGHT)
-            .collect()
-            .await;
-        listed
-            .into_iter()
-            .collect::<Result<_, _>>()
-            .map_err(refused)
+            .try_buffered(LOOKUPS_IN_FLIGHT);
+        let mut listed = Vec::new();
+        while let Some(mailbox) = lookups.try_next().await.map_err(refused)? {
+            listed.push(mailbox);
+        }
+        // Every lookup denied: the grant falls short, which a scoped tenant never looks like.
+        if !listed.is_empty() && listed.iter().all(|m| m.kind == MailboxKind::NoAccess) {
+            return Err(not_covered());
+        }
+        Ok(listed)
     }
 
     /// The directory's users that have an address, across its pages.
     async fn directory_entries(&self) -> Result<Vec<Entry>, GraphError> {
-        let mut entries = Vec::new();
-        let mut url = self.global_url(USERS);
-        loop {
-            let page = self.get(&url).await?;
-            let users = page
-                .get("value")
-                .and_then(Value::as_array)
-                .ok_or_else(|| GraphError::protocol("user list missing value array"))?;
-            entries.extend(users.iter().filter_map(Entry::of));
-            match page.get("@odata.nextLink").and_then(Value::as_str) {
-                Some(next) => next.clone_into(&mut url),
-                None => return Ok(entries),
-            }
-        }
+        let users = self
+            .all_values(&self.global_url(USERS), "user list")
+            .await?;
+        Ok(users.iter().filter_map(Entry::of).collect())
     }
 
     async fn kind_of(&self, id: &str) -> Result<MailboxKind, GraphError> {
@@ -184,25 +193,30 @@ impl GraphClient {
                 .get("value")
                 .and_then(Value::as_str)
                 .map_or(MailboxKind::Unknown, MailboxKind::of_purpose)),
+            Err(GraphError::Status { status: 404, .. }) => Ok(MailboxKind::NoMailbox),
             Err(GraphError::Status {
-                status: 404,
+                status: 403,
                 code: Some(code),
                 ..
-            }) if code == NOT_ENABLED => Ok(MailboxKind::NoMailbox),
+            }) if code == ACCESS_DENIED => Ok(MailboxKind::NoAccess),
             Err(error) => Err(error),
         }
     }
+}
+
+/// The grant falls short of the route: consent repairs it.
+fn not_covered() -> ProviderError {
+    ProviderError::authentication(
+        "this credential's grant does not cover the directory read \
+         (User.Read.All and MailboxSettings.Read, application)",
+    )
 }
 
 /// A `403` is the credential's grant falling short of the route, which consent repairs, so it
 /// is `Authentication` as in `crate::shared`; anything else keeps its own class.
 fn refused(error: GraphError) -> ProviderError {
     match error {
-        GraphError::Status { status: 403, .. } => ProviderError::authentication(
-            "this credential's grant does not cover the directory read \
-             (User.Read.All and MailboxSettings.Read, application)",
-        )
-        .with_source(error),
+        GraphError::Status { status: 403, .. } => not_covered().with_source(error),
         error => error.into(),
     }
 }

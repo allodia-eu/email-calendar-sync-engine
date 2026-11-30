@@ -449,7 +449,7 @@ impl GraphClient {
     /// Rebases an absolute `graph.microsoft.com` URL onto a non-default base — a
     /// no-op in production (where `base` *is* the Graph root), so a proxy or a test
     /// replay server can catch the absolute `@odata` links Graph returns.
-    fn rebase(&self, url: &str) -> String {
+    pub(crate) fn rebase(&self, url: &str) -> String {
         match url.strip_prefix(GRAPH_BASE) {
             Some(rest) if self.base != GRAPH_BASE => format!("{}{rest}", self.base),
             _ => url.to_owned(),
