@@ -52,9 +52,10 @@ pub struct Mailbox {
     ///
     /// Server-side for the same reason as [`unread_count`](Mailbox::unread_count): beside
     /// it, this is what lets a host tell that older mail remains on the server when every
-    /// unread message is already local. All four mail transports report it: JMAP
-    /// `totalEmails`, IMAP `STATUS (MESSAGES)`, Gmail `messagesTotal`, Graph
-    /// `totalItemCount`. Counts **messages**, not conversations.
+    /// unread message is already local. JMAP `totalEmails`, IMAP `STATUS (MESSAGES)` and Graph
+    /// `totalItemCount` report it; Gmail's `messagesTotal` comes only from `labels.get`, which
+    /// the label listing does not call, so a Gmail label carries `None`. Counts **messages**,
+    /// not conversations.
     #[serde(default)]
     pub total_count: Option<u32>,
     /// What the caller may do in this collection.

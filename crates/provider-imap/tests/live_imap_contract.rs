@@ -168,17 +168,24 @@ async fn the_folder_list_carries_the_servers_total_for_each_folder() {
         }
 
         // An independent count: every message one unbounded pass over INBOX streams, which
-        // reads the folder by UID rather than through `STATUS`.
+        // reads the folder by UID rather than through `STATUS`. At least, not equal: `MESSAGES`
+        // also counts a message flagged `\Deleted` that is not expunged yet, which a pass may
+        // skip.
         let inbox = all
             .iter()
             .find(|mailbox| mailbox.role == Some(MailboxRole::Inbox))
             .expect("an inbox");
-        let streamed = streamed(&provider, SyncWindow::full()).await;
-        assert_eq!(
-            inbox.total_count,
-            u32::try_from(streamed).ok(),
-            "{}: the inbox's total is what streaming it yields",
+        let streamed = u32::try_from(streamed(&provider, SyncWindow::full()).await).unwrap();
+        assert!(
+            streamed > 0,
+            "{}: the seeded inbox streams mail",
             server.label
+        );
+        assert!(
+            inbox.total_count.is_some_and(|total| total >= streamed),
+            "{}: the inbox's total {:?} counts every message streaming it yields ({streamed})",
+            server.label,
+            inbox.total_count
         );
     }
 }
