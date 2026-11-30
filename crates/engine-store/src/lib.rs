@@ -134,4 +134,10 @@ pub use store::Store;
 ///   none. A stored card keeps the provider id posing as a UID (it loads as a valid one), and both
 ///   sources are read by token or delta, so an unchanged card would keep it indefinitely; the
 ///   re-snapshot re-reads every card without it.
-pub const NORMALIZER_VERSION: u32 = 18;
+/// - `19`: a calendar's [`is_visible`](engine_core::calendar::Calendar::is_visible) is an
+///   `Option<bool>`: `Some` where the provider reports it (JMAP `isVisible`, Google `selected` and
+///   `hidden`), `None` where it does not (Graph, CalDAV). A stored calendar's `true` loads as
+///   `Some(true)`, so every stored Graph and CalDAV calendar would claim it was reported shown, and
+///   the JMAP calendar list is a delta that never re-reads an unchanged calendar; the re-snapshot
+///   rewrites each one.
+pub const NORMALIZER_VERSION: u32 = 19;
