@@ -423,21 +423,14 @@ async fn discover_folders(client: &GraphClient) -> Result<Vec<AddressBook>, Grap
     let mut queue = VecDeque::from([
         client.url("/contactFolders?$select=id,displayName,parentFolderId&$top=100")
     ]);
-    while let Some(mut url) = queue.pop_front() {
-        loop {
-            let page = client.get(&url).await?;
-            for value in values(&page)? {
-                let book = contact_normalize::folder(value)?;
-                queue.push_back(client.url(&format!(
-                    "/contactFolders/{}/childFolders?$select=id,displayName,parentFolderId&$top=100",
-                    book.id.as_str()
-                )));
-                books.push(book);
-            }
-            let Some(next) = page.get("@odata.nextLink").and_then(Value::as_str) else {
-                break;
-            };
-            url = next.into();
+    while let Some(url) = queue.pop_front() {
+        for value in client.all_values(&url, "contact").await? {
+            let book = contact_normalize::folder(&value)?;
+            queue.push_back(client.url(&format!(
+                "/contactFolders/{}/childFolders?$select=id,displayName,parentFolderId&$top=100",
+                book.id.as_str()
+            )));
+            books.push(book);
         }
     }
     books.sort_by(|left, right| left.id.cmp(&right.id));

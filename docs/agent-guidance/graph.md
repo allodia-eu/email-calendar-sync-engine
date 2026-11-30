@@ -645,32 +645,43 @@ answers `200` (and does carry `userPurpose`) while `/users/{shared}/mailboxSetti
 `403 ErrorAccessDenied` even with Full Access — re-observed 2026-09-22, and reported upstream
 with the identical symptom in
 [OfficeDev/office-js#6057](https://github.com/OfficeDev/office-js/issues/6057). So the engine
-has no mailbox *kind* and cannot have one on this credential model; that would need an
-application permission, a different credential model and a separate decision.
+has no mailbox *kind* on this credential model. The application credential has one
+(`GraphClient::list_directory_mailboxes`, below).
 
 An **application** token is another matter (observed 2026-11-24, client credentials with the one
 application permission `MailboxSettings.Read`): `/users/{address}/mailboxSettings` answers `200`
 for a user's mailbox and for a shared one, `userPurpose` reading `user` and `shared`. That is the
 transfer host's path ("Mail rules and the out-of-office reply" below).
 
-### Listing a tenant's mailboxes (`GraphClient::list_mailboxes`)
-
-Under an **application** token with `User.Read.All` and `MailboxSettings.Read`, the client pages
-`GET /users?$select=id,mail,displayName,userPrincipalName&$top=999` and asks
-`GET /users/{id}/mailboxSettings/userPurpose` for each user with a `mail` address, eight at a
-time. The kind is `MailboxKind` (`#[non_exhaustive]`): `user`, `linked`, `shared`, `room`,
-`equipment`, `others`, `Unknown` for a value we do not name, and `NoMailbox` for a user whose
-lookup answers `404 MailboxNotEnabledForRESTAPI` (observed 2026-11-30). Any other failure ends the
-listing with its class, and a `403` is `Authentication` (consent repairs it). A bare `401` is an
-error here, unlike `contact.rs`, where it means "no directory for this account". Entries without
-`mail` are left out. `DirectoryMailbox` redacts its name and address in `Debug`. Fixtures:
-`tests/fixtures/directory/`; live: `tests/live_directory.rs`. `room`, `equipment` and `linked` were
-not on the test tenant, so their offline tests use bodies written to the documented shape.
-
 Graph grants Full Access all-or-nothing per mailbox and reports no folder rights, so a Graph
 folder is `MailboxAccess::owner()` (`modeling.md`). Folder-level Outlook delegation (one
 shared Inbox rather than the whole mailbox) is not reported by Graph at all — a documented
 limitation, not a silent one.
+
+### Listing a tenant's mailboxes (`GraphClient::list_directory_mailboxes`)
+
+Under an **application** token with `User.Read.All` and `MailboxSettings.Read`, the client pages
+`GET /users?$select=id,mail,displayName&$top=999` (`GraphClient::all_values`, the one reader of a
+`value` and `@odata.nextLink` collection, which refuses a `nextLink` seen twice) and asks
+`GET /users/{id}/mailboxSettings/userPurpose` for each user with a `mail` address. The transport's
+gate for the account (four requests) bounds the lookups in flight; the first failure ends the
+listing, so no lookup starts after it. The kind is `MailboxKind` (`#[non_exhaustive]`): `user`,
+`linked`, `shared`, `room`, `equipment`, `others`, `Unknown` for a value we do not name,
+`NoMailbox` for any `404` on the lookup (a guest answered `404 MailboxNotEnabledForRESTAPI`,
+observed 2026-11-30), and `NoAccess` for a `403 ErrorAccessDenied` (an application scoped to a group
+by an access policy or RBAC for Applications is refused the rest; not observed, the test uses a
+captured `ErrorAccessDenied` body). The same code answers a grant without `MailboxSettings.Read`,
+so a listing in which every lookup is denied fails as `Authentication`. Giving up earlier would
+fail a tenant that scopes the application to a pilot group whose members come late in the
+directory; the cost of the setup mistake, one fast `403` per user, is accepted (the deploy guide
+prevents it, #446 cuts it). Any other failure ends the listing with its class; a `403` elsewhere, and on
+`/users`, is `Authentication`. A bare `401` is an error here, unlike `contact.rs`, where it
+means "no directory for this account". Entries without `mail` are left out. `DirectoryMailbox`
+redacts its name and address in `Debug`. A `ProviderError`'s detail can carry Graph's body text:
+a host shows its class only. It costs one request per user: a large tenant waits for the whole
+list. Fixtures: `tests/fixtures/directory/`; live: `tests/live_directory.rs`. `room`, `equipment`
+and `linked` were not on the test tenant, so their offline tests use bodies written to the
+documented shape.
 
 ## Mail rules and the out-of-office reply
 

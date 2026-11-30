@@ -102,20 +102,9 @@ pub(crate) struct Listing {
 impl Listing {
     /// Reads every page of the rules.
     pub(crate) async fn read(client: &GraphClient) -> Result<Self, GraphError> {
-        let mut rules = Vec::new();
-        let mut url = client.url(RULES);
-        loop {
-            let page = client.get(&url).await?;
-            let values = page
-                .get("value")
-                .and_then(Value::as_array)
-                .ok_or_else(|| GraphError::protocol("messageRules response had no value array"))?;
-            rules.extend(values.iter().cloned());
-            match opt_str(&page, "@odata.nextLink") {
-                Some(next) => next.clone_into(&mut url),
-                None => break,
-            }
-        }
+        let rules = client
+            .all_values(&client.url(RULES), "messageRules")
+            .await?;
         Ok(Self::new(rules))
     }
 

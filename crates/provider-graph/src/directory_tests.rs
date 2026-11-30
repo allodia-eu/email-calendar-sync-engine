@@ -15,6 +15,8 @@ const PAGE_2: &str = include_str!("../tests/fixtures/directory/users_page2.json"
 const USER: &str = include_str!("../tests/fixtures/directory/purpose_user.json");
 const SHARED: &str = include_str!("../tests/fixtures/directory/purpose_shared.json");
 const OTHERS: &str = include_str!("../tests/fixtures/directory/purpose_others.json");
+const ACCESS_DENIED_BODY: &str =
+    include_str!("../tests/fixtures/error/shared_mailbox_access_denied.json");
 const NOT_ENABLED_BODY: &str =
     include_str!("../tests/fixtures/error/shared_mailbox_not_enabled.json");
 
@@ -54,7 +56,7 @@ fn captured() -> Vec<(u8, FakeRoute)> {
 
 #[tokio::test]
 async fn a_paged_directory_lists_every_mailbox_with_its_kind_and_skips_users_without_an_address() {
-    let listed = tenant(captured()).list_mailboxes().await.unwrap();
+    let listed = tenant(captured()).list_directory_mailboxes().await.unwrap();
     let seen: Vec<_> = listed
         .iter()
         .map(|m| (m.address.as_str(), m.display_name.as_deref(), m.kind))
@@ -94,13 +96,13 @@ async fn the_requests_are_gets_that_select_only_what_is_shown_and_ask_each_kind_
             .map(|(k, v)| (k.as_str(), v.clone()))
             .collect(),
     );
-    client.list_mailboxes().await.unwrap();
+    client.list_directory_mailboxes().await.unwrap();
     let log = log.lock().unwrap();
     assert!(log.iter().all(|(method, ..)| *method == "GET"));
     let urls: Vec<&str> = log.iter().map(|(_, url, _)| url.as_str()).collect();
     assert_eq!(
         urls[0],
-        "https://graph.test/users?$select=id,mail,displayName,userPrincipalName&$top=999"
+        "https://graph.test/users?$select=id,mail,displayName&$top=999"
     );
     assert!(urls[1].contains("skiptoken=opaque-token-1"));
     // One lookup per user with an address (four), none for the user without.
@@ -121,7 +123,7 @@ async fn the_documented_kinds_this_tenant_lacked_are_read_and_an_unknown_one_is_
         (5, purpose("unknownFutureValue")),
     ]);
     let kinds: Vec<_> = client
-        .list_mailboxes()
+        .list_directory_mailboxes()
         .await
         .unwrap()
         .into_iter()
@@ -142,7 +144,7 @@ async fn the_documented_kinds_this_tenant_lacked_are_read_and_an_unknown_one_is_
 async fn an_answer_without_a_value_is_an_unknown_kind() {
     let mut purposes = captured();
     purposes[0].1 = Ok(json!({}));
-    let listed = tenant(purposes).list_mailboxes().await.unwrap();
+    let listed = tenant(purposes).list_directory_mailboxes().await.unwrap();
     assert_eq!(listed[0].kind, MailboxKind::Unknown);
 }
 
@@ -156,28 +158,124 @@ async fn a_failed_kind_lookup_ends_the_listing_with_its_own_class() {
         ),
         (429, "ApplicationThrottled", FailureClass::RateLimited),
         (503, "ServiceUnavailable", FailureClass::Retryable),
-        // Only the one code means "no mailbox"; another 404 is not guessed at.
-        (404, "ErrorInvalidUser", FailureClass::Permanent),
     ] {
         let mut purposes = captured();
         purposes[1].1 = Err((status, json!({ "error": { "code": code, "message": "m" } })));
-        let err = tenant(purposes).list_mailboxes().await.unwrap_err();
+        let err = tenant(purposes)
+            .list_directory_mailboxes()
+            .await
+            .unwrap_err();
         assert_eq!(err.class(), class, "{status}");
     }
 }
 
 #[tokio::test]
-async fn a_refused_directory_read_is_an_error_not_an_absent_directory() {
-    // A bare 401, as `/users/delta` answers, is the credential failing here.
-    let client = fake_client_fallible(vec![("/users?$select=", Err((401, json!({}))))]);
-    let err = client.list_mailboxes().await.unwrap_err();
-    assert_eq!(err.class(), FailureClass::Authentication);
+async fn any_404_on_a_lookup_is_a_user_without_a_mailbox() {
+    // Also a user deleted since the page was read, and a guest.
+    let mut purposes = captured();
+    purposes[1].1 = Err((
+        404,
+        json!({ "error": { "code": "ErrorInvalidUser", "message": "m" } }),
+    ));
+    let listed = tenant(purposes).list_directory_mailboxes().await.unwrap();
+    assert_eq!(listed[1].kind, MailboxKind::NoMailbox);
+}
+
+#[tokio::test]
+async fn a_mailbox_the_application_is_scoped_out_of_is_listed_as_such() {
+    // An application access policy or RBAC for Applications scope answers this per mailbox. The
+    // body is a captured `ErrorAccessDenied`; the scoped answer itself was not observed.
+    let mut purposes = captured();
+    purposes[1].1 = Err((403, json(ACCESS_DENIED_BODY)));
+    let listed = tenant(purposes).list_directory_mailboxes().await.unwrap();
+    let kinds: Vec<_> = listed.iter().map(|m| m.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            MailboxKind::User,
+            MailboxKind::NoAccess,
+            MailboxKind::NoMailbox,
+            MailboxKind::Others
+        ]
+    );
+}
+
+/// `n` users, each with an address, over one page.
+fn crowd(n: usize) -> serde_json::Value {
+    let users: Vec<_> = (0..n)
+        .map(|i| json!({ "id": format!("u{i:03}"), "mail": format!("u{i}@example.test"), "displayName": "U" }))
+        .collect();
+    json!({ "value": users })
+}
+
+#[tokio::test]
+async fn the_first_failure_ends_the_listing_before_the_rest_are_asked() {
+    let (client, _, log) = fake_client_logged(vec![
+        (
+            "/users/u000/",
+            Err((429, json!({ "error": { "code": "ApplicationThrottled" } }))),
+        ),
+        ("/users/", Ok(json!({ "value": "user" }))),
+        ("/users?$select=", Ok(crowd(40))),
+    ]);
+    let err = client.list_directory_mailboxes().await.unwrap_err();
+    assert_eq!(err.class(), FailureClass::RateLimited);
+    let sent = log.lock().unwrap().len();
+    // The page, then at most the lookups in flight when the first answer came back.
+    assert!(sent <= 1 + LOOKUPS_IN_FLIGHT, "{sent} requests");
+}
+
+#[tokio::test]
+async fn a_grant_that_denies_every_lookup_is_a_failed_grant_not_a_tenant_of_no_access() {
+    let denied = || Err((403, json(ACCESS_DENIED_BODY)));
+    for users in [3, 60] {
+        let (client, _, log) = fake_client_logged(vec![
+            ("/users/", denied()),
+            ("/users?$select=", Ok(crowd(users))),
+        ]);
+        let err = client.list_directory_mailboxes().await.unwrap_err();
+        assert_eq!(err.class(), FailureClass::Authentication, "{users} users");
+        // The cost of not giving up early: the page, then one lookup for every user.
+        assert_eq!(log.lock().unwrap().len(), 1 + users, "{users} users");
+    }
+}
+
+#[tokio::test]
+async fn a_tenant_scoped_to_a_pilot_group_lists_even_when_the_first_users_are_outside_it() {
+    // 5 of 30 readable, the first 25 denied: the case the application scope exists for.
+    let mut routes = vec![("/users?$select=", Ok(crowd(30)))];
+    let readable: Vec<String> = (25..30).map(|i| format!("/users/u{i:03}/")).collect();
+    routes.splice(
+        0..0,
+        readable
+            .iter()
+            .map(|path| (path.as_str(), Ok(json!({ "value": "user" })))),
+    );
+    routes.push(("/users/", Err((403, json(ACCESS_DENIED_BODY)))));
+    let listed = fake_client_fallible(routes)
+        .list_directory_mailboxes()
+        .await
+        .unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .filter(|m| m.kind == MailboxKind::NoAccess)
+            .count(),
+        25
+    );
+    assert_eq!(
+        listed
+            .iter()
+            .filter(|m| m.kind == MailboxKind::User)
+            .count(),
+        5
+    );
 }
 
 #[tokio::test]
 async fn a_directory_answer_without_a_value_array_is_a_protocol_error() {
     let client = fake_client_fallible(vec![("/users?$select=", Ok(json!({})))]);
-    assert!(client.list_mailboxes().await.is_err());
+    assert!(client.list_directory_mailboxes().await.is_err());
 }
 
 #[test]

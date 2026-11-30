@@ -1,5 +1,5 @@
-//! Gated live check of [`GraphClient::list_mailboxes`] against a Microsoft 365 tenant, with an
-//! **application** token holding `User.Read.All` and `MailboxSettings.Read`. Read-only.
+//! Gated live check of [`GraphClient::list_directory_mailboxes`] against a Microsoft 365 tenant,
+//! with an **application** token holding `User.Read.All` and `MailboxSettings.Read`. Read-only.
 //!
 //! Asserts counts and shapes only, never a name or an address.
 //!
@@ -28,7 +28,10 @@ async fn a_tenants_mailboxes_are_listed_with_a_kind_each() {
         &engine_http::test_server::user_agent(),
     )
     .expect("a Graph client");
-    let listed = client.list_mailboxes().await.expect("the tenant lists");
+    let listed = client
+        .list_directory_mailboxes()
+        .await
+        .expect("the tenant lists");
     assert!(!listed.is_empty(), "a tenant has mailboxes");
     let count = |kind| listed.iter().filter(|m| m.kind == kind).count();
     eprintln!(

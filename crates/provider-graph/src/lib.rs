@@ -62,6 +62,7 @@ mod mailbox_write;
 mod mutate;
 mod normalize;
 mod normalize_state;
+mod paging;
 mod principal;
 mod provider;
 mod report;
