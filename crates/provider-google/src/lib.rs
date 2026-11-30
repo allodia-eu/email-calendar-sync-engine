@@ -52,6 +52,7 @@ mod imap_labels;
 mod imap_mail;
 mod imap_pass;
 mod json;
+mod label_counts;
 mod labels_write;
 mod meet_meetings;
 mod mutate;

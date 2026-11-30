@@ -133,20 +133,20 @@ pub(crate) fn label_from_json(value: &Value) -> Result<Option<Mailbox>, GoogleEr
     // A nested label is a user label named under its parent, and a user label's name cannot
     // start with a system label's, so only a user label holds another (`labels_write`).
     mailbox.accepts_children = opt_str(value, "type") == Some("user");
-    // `users.labels.list` does not return counts — only `users.labels.get` does,
-    // which would be one request per label on every folder-list sync. So this reads
-    // the field where it is present and leaves it absent otherwise; Gmail folder
-    // counts stay unreported until that fan-out is worth its round trips. `messagesTotal`
-    // rides the same object, so it is exactly as present as `messagesUnread`.
-    mailbox.total_count = value
-        .get("messagesTotal")
-        .and_then(Value::as_u64)
-        .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
-    mailbox.unread_count = value
-        .get("messagesUnread")
-        .and_then(Value::as_u64)
-        .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+    // `users.labels.list` returns no counts, so a listed label has none here;
+    // `crate::label_counts` reads them off `users.labels.get` where it asks. Read where
+    // present, so the parser stays right for either object.
+    mailbox.total_count = label_count(value, "messagesTotal");
+    mailbox.unread_count = label_count(value, "messagesUnread");
     Ok(Some(mailbox))
+}
+
+/// A message count of a `labels` object, `None` where the field is absent.
+pub(crate) fn label_count(value: &Value, field: &str) -> Option<u32> {
+    value
+        .get(field)
+        .and_then(Value::as_u64)
+        .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
 }
 
 /// Recovers the label hierarchy Gmail reports flat.
