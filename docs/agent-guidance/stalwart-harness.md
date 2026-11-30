@@ -336,6 +336,26 @@ What `smoke_shared_stores.rs` pins, both directions each:
 The SabreDAV fixture carries the same two stores as calendar-proxy delegations, which
 Stalwart does not implement (`docker/sabredav/README.md`).
 
+## Mail submitted to port 25 lands in the INBOX (#108)
+
+A message a test submits over the plaintext SMTP port is, to Stalwart, an unauthenticated one from
+a remote server. The harness has no DNS, so with Stalwart's defaults every such message (a) waited
+out three 12 s DNS timeouts (SPF on `EHLO` and on `MAIL FROM`, then DMARC), a submission of about
+40 s, and (b) was scored by the spam filter on those failures and filed in **Junk Mail**. The
+`250 Message queued` was true and the INBOX stayed empty; a JMAP `Email/query` without an
+`inMailbox` filter found the message, which is why the reply suites that did so never noticed.
+The queue was never the problem (`x:QueuedMessage` is empty a moment after the `250`; the trace
+shows `Delivery completed`, then `Possible spam message ingested`).
+
+The entrypoint now switches off the SPF, DKIM, DMARC and reverse-IP verifications (`x:SenderAuth`)
+and the inbound spam filter (`x:MtaStageData.enableSpamFilter`), then reloads
+(`deliver_inbound_plainly`). A submission takes under a second and lands in INBOX. Authenticated
+submission on 587/465 never ran the spam filter. A test that wants a sender-authentication result
+needs its own server. Pinned by `crates/stalwart-harness/tests/smoke_smtp_delivery.rs` (it asks
+the INBOX by mailbox, not the whole account). To see why mail went missing: add an
+`x:Tracer` of `@type` `Stdout` at level `trace` and read `docker compose logs`
+(`x:Trace` is Enterprise-only).
+
 ## Rate limiters are disarmed on purpose
 
 The entrypoint raises Stalwart's **inbound rate limiters** at bootstrap and logs
