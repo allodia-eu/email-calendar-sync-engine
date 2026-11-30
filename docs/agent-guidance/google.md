@@ -72,6 +72,17 @@ Auth-Code+PKCE loopback flow and captures fixtures — the exact mirror of
   token, or due its reconcile.
 - **`pass`**: the pass each cursor calls for: a delta, a backfill a page at a time with a
   delta before each page, or the list-only reconcile.
+- **`label_counts`**: a mailbox's `total_count`/`unread_count`, from `users.labels.get`
+  (`messagesTotal`, `messagesUnread`; the list call returns neither). One `GET` per listed label
+  on every folder-list pass, sent at the fan-out width (20) and not as a batch (see the batch
+  note under Backfill), `fields`-limited to the two counts and costing 1 quota unit each: 60
+  labels are 60 requests in three rounds. A failed `get` leaves `None` for that label and does not fail
+  the list, so a transient `429`/`5xx` that outlasts the retries makes that label's badge vanish
+  until the next pass (a flicker, accepted over carrying a stale count); only an authentication
+  failure fails the list, as `labels.list` would. The label id is percent-encoded as a path
+  segment. The workspace has no logging facade, so the dropped failure is not logged. The synthetic archive home is not asked (it is no label, and "all mail less
+  what is filed" is no figure Gmail reports). Fixtures `mail/label_get_*.json`;
+  `tests/live_label_counts.rs`.
 - **`quota`**: what each Gmail call costs, and the pace that keeps an account under the
   per-user quota (`http-throttling.md`).
 - **`imap_pass`**, **`imap_cursor`**, **`imap_labels`**, **`imap_mail`**: the message sync

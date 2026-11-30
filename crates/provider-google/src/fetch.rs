@@ -46,7 +46,7 @@ use crate::{
 };
 
 /// The Gmail user-scoped API root (`/gmail/v1/users/me`).
-const USERS_ME: &str = "/gmail/v1/users/me";
+pub(crate) const USERS_ME: &str = "/gmail/v1/users/me";
 
 /// How many `messages.get` calls a page keeps in flight.
 ///
@@ -100,6 +100,7 @@ pub(crate) async fn labels(
         }
     }
     nest_labels(&mut mailboxes);
+    crate::label_counts::fill(client, &mut mailboxes).await?;
     mailboxes.push(all_mail_mailbox());
     Ok((mailboxes, keyword_labels))
 }
