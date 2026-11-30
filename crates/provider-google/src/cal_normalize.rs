@@ -63,7 +63,7 @@ pub(crate) fn calendar_from_json(value: &Value) -> Result<Calendar, GoogleError>
     // `selected` is "whether the calendar content shows up in the calendar UI" (default false:
     // an unselected entry omits it); `hidden` is sent, as true, only for a calendar hidden from
     // the list.
-    calendar.is_visible = bool_field(value, "selected") && !bool_field(value, "hidden");
+    calendar.is_visible = Some(bool_field(value, "selected") && !bool_field(value, "hidden"));
     // The primary calendar's id is the account's own address.
     if calendar.is_default {
         calendar.owner = opt_str(value, "id").map(str::to_owned);

@@ -100,10 +100,10 @@ pub struct Calendar {
     pub sort_order: u32,
     /// Whether the user is subscribed to (wants to see) this calendar.
     pub is_subscribed: bool,
-    /// Whether the calendar is currently shown. Read where the provider reports it (JMAP
-    /// `isVisible`, Google `selected` and `hidden`); `true` where it does not (Graph, CalDAV), so
-    /// `true` also means "not reported" (`calendar-semantics.md`, "A calendar's visibility").
-    pub is_visible: bool,
+    /// Whether the calendar is currently shown, or `None` where the provider does not say (Graph,
+    /// CalDAV). Read from JMAP `isVisible` and Google `selected` and `hidden`
+    /// (`calendar-semantics.md`, "A calendar's visibility").
+    pub is_visible: Option<bool>,
     /// Whether this is the default calendar for new events.
     pub is_default: bool,
     /// The owner's address, if shared with the user by someone.
@@ -140,7 +140,7 @@ impl Calendar {
             color: None,
             sort_order: 0,
             is_subscribed: true,
-            is_visible: true,
+            is_visible: None,
             is_default: false,
             owner: None,
             time_zone: None,
@@ -167,7 +167,7 @@ mod tests {
         let cal = Calendar::new(id(), "Work");
         assert!(cal.access.may_write);
         assert!(cal.is_subscribed);
-        assert!(cal.is_visible);
+        assert_eq!(cal.is_visible, None);
         assert!(!cal.is_default);
     }
 

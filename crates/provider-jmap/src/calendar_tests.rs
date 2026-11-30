@@ -381,8 +381,8 @@ fn floating_calendar_and_bad_calendar_timezone() {
 }
 
 #[test]
-fn a_calendar_is_visible_unless_the_server_says_isvisible_false() {
-    // JMAP Calendars: `isVisible` defaults to true; it is not `isSubscribed`.
+fn a_calendar_is_visible_as_the_server_says_and_unknown_where_it_does_not() {
+    // JMAP Calendars: `isVisible` is not `isSubscribed`; absent is unreported.
     let visible = |extra: serde_json::Value| {
         let mut object = serde_json::json!({ "id": "c", "isSubscribed": true });
         object
@@ -391,14 +391,20 @@ fn a_calendar_is_visible_unless_the_server_says_isvisible_false() {
             .extend(extra.as_object().unwrap().clone());
         calendar_from_json(&object).unwrap().is_visible
     };
-    assert!(visible(serde_json::json!({})));
-    assert!(visible(serde_json::json!({ "isVisible": true })));
-    assert!(!visible(serde_json::json!({ "isVisible": false })));
+    assert_eq!(visible(serde_json::json!({})), None);
+    assert_eq!(
+        visible(serde_json::json!({ "isVisible": true })),
+        Some(true)
+    );
+    assert_eq!(
+        visible(serde_json::json!({ "isVisible": false })),
+        Some(false)
+    );
     let hidden_but_subscribed = calendar_from_json(
         &serde_json::json!({ "id": "c", "isSubscribed": true, "isVisible": false }),
     )
     .unwrap();
-    assert!(hidden_but_subscribed.is_subscribed && !hidden_but_subscribed.is_visible);
+    assert!(hidden_but_subscribed.is_subscribed && hidden_but_subscribed.is_visible == Some(false));
 }
 
 #[test]

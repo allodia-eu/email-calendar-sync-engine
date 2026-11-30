@@ -826,17 +826,16 @@ sees:
 
 ## A calendar's visibility
 
-`Calendar::is_visible` says whether the user has the calendar shown. `is_subscribed` is a separate
-fact (JMAP keeps both). Each transport answers differently; the field is a plain `bool`, so
-**`true` is also what it reads where the transport does not say**. A host cannot tell "shown"
-from "unreported" (a model change to `Option<bool>` was left to the maintainer).
+`Calendar::is_visible` is an `Option<bool>`: whether the user has the calendar shown, or `None`
+where the transport does not say. `is_subscribed` is a separate fact (JMAP keeps both). A host
+must not read `None` as hidden or as shown.
 
-| Provider | What it reports | Read into `is_visible` |
+| Provider | What it reports | `is_visible` |
 |---|---|---|
-| JMAP | `Calendar.isVisible` (default true) | yes, as sent; absent is `true` |
-| Google | `calendarList` `selected` (default false, sent only when true) and `hidden` (sent only as true) | `selected && !hidden`. Hidden calendars are not listed unless `showHidden=true`, which the adapter does not ask: they do not reach a host at all |
-| Graph | nothing: a `calendar` resource has no visibility property (`canEdit`, `isDefaultCalendar`, `isRemovable`, ... only) | no; stays `true` |
-| CalDAV | nothing standard; vendor extensions only (Nextcloud's `oc:calendar-enabled`) | no; stays `true` |
+| JMAP | `Calendar.isVisible` | `Some` as sent; `None` if the server omits it |
+| Google | `calendarList` `selected` (default false, sent only when true) and `hidden` (sent only as true) | `Some(selected && !hidden)`. Hidden calendars are not listed unless `showHidden=true`, which the adapter does not ask: they do not reach a host at all |
+| Graph | nothing: a `calendar` resource has no visibility property (`canEdit`, `isDefaultCalendar`, `isRemovable`, ... only) | `None` |
+| CalDAV | nothing standard; vendor extensions only (Nextcloud's `oc:calendar-enabled`, not read) | `None` |
 
 ## Supported recurrence subset
 

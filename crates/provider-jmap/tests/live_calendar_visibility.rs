@@ -63,7 +63,7 @@ async fn live_calendar_visibility_follows_is_visible() {
     let provider = connect(&harness).await;
     let before = calendars(&provider).await;
     assert!(
-        before.iter().all(|c| c.is_visible),
+        before.iter().all(|c| c.is_visible == Some(true)),
         "seeded calendars are shown"
     );
     let work = before
@@ -81,7 +81,7 @@ async fn live_calendar_visibility_follows_is_visible() {
     let outcome = AssertUnwindSafe(async {
         let hidden = calendars(&provider).await;
         let entry = hidden.iter().find(|c| c.id.as_str() == id).unwrap();
-        assert!(!entry.is_visible, "hidden");
+        assert_eq!(entry.is_visible, Some(false), "hidden");
         assert_eq!(
             entry.is_subscribed, work.is_subscribed,
             "apart from isSubscribed"
@@ -90,7 +90,7 @@ async fn live_calendar_visibility_follows_is_visible() {
             hidden
                 .iter()
                 .filter(|c| c.id.as_str() != id)
-                .all(|c| c.is_visible),
+                .all(|c| c.is_visible == Some(true)),
             "the others are untouched"
         );
     })
@@ -100,5 +100,10 @@ async fn live_calendar_visibility_follows_is_visible() {
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
-    assert!(calendars(&provider).await.iter().all(|c| c.is_visible));
+    assert!(
+        calendars(&provider)
+            .await
+            .iter()
+            .all(|c| c.is_visible == Some(true))
+    );
 }

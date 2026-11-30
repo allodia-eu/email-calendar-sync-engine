@@ -59,14 +59,19 @@ fn a_calendar_is_visible_where_calendar_list_selects_it_and_has_not_hidden_it() 
     // `calendarList.selected`: "whether the calendar content shows up in the calendar UI",
     // default false; `hidden`: only sent, as true, for a calendar hidden from the list.
     let visible = |entry: serde_json::Value| calendar_from_json(&entry).unwrap().is_visible;
-    assert!(visible(serde_json::json!({ "id": "a", "selected": true })));
-    assert!(!visible(
-        serde_json::json!({ "id": "a", "selected": false })
-    ));
-    assert!(!visible(serde_json::json!({ "id": "a" })));
-    assert!(!visible(
-        serde_json::json!({ "id": "a", "selected": true, "hidden": true })
-    ));
+    assert_eq!(
+        visible(serde_json::json!({ "id": "a", "selected": true })),
+        Some(true)
+    );
+    assert_eq!(
+        visible(serde_json::json!({ "id": "a", "selected": false })),
+        Some(false)
+    );
+    assert_eq!(visible(serde_json::json!({ "id": "a" })), Some(false));
+    assert_eq!(
+        visible(serde_json::json!({ "id": "a", "selected": true, "hidden": true })),
+        Some(false)
+    );
     // The observed list: both entries were selected.
     let doc: Value = serde_json::from_str(CALENDARS).unwrap();
     assert!(
@@ -74,7 +79,7 @@ fn a_calendar_is_visible_where_calendar_list_selects_it_and_has_not_hidden_it() 
             .as_array()
             .unwrap()
             .iter()
-            .all(|c| calendar_from_json(c).unwrap().is_visible)
+            .all(|c| calendar_from_json(c).unwrap().is_visible == Some(true))
     );
 }
 

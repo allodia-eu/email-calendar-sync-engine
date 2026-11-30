@@ -55,13 +55,21 @@ async fn live_calendar_visibility_follows_selected_and_hidden() {
     };
     let before = listed(&token).await;
     let primary = before.iter().find(|c| c.is_default).expect("a primary");
-    assert!(primary.is_visible, "the primary calendar is selected");
+    assert_eq!(
+        primary.is_visible,
+        Some(true),
+        "the primary calendar is selected"
+    );
     let holiday = before
         .iter()
         .find(|c| !c.is_default && c.id.as_str().contains("#holiday"))
         .expect("the subscribed holiday calendar");
     let id = holiday.id.as_str().to_owned();
-    assert!(holiday.is_visible, "it is checked in the list as found");
+    assert_eq!(
+        holiday.is_visible,
+        Some(true),
+        "it is checked in the list as found"
+    );
 
     let outcome = AssertUnwindSafe(async {
         assert_eq!(
@@ -73,7 +81,7 @@ async fn live_calendar_visibility_follows_selected_and_hidden() {
             .iter()
             .find(|c| c.id.as_str() == id)
             .expect("listed");
-        assert!(!entry.is_visible, "unchecked in the list");
+        assert_eq!(entry.is_visible, Some(false), "unchecked in the list");
         assert!(entry.is_subscribed, "still on the list");
 
         assert_eq!(
@@ -93,11 +101,12 @@ async fn live_calendar_visibility_follows_selected_and_hidden() {
         std::panic::resume_unwind(panic);
     }
     let after = listed(&token).await;
-    assert!(
+    assert_eq!(
         after
             .iter()
             .find(|c| c.id.as_str() == id)
             .unwrap()
-            .is_visible
+            .is_visible,
+        Some(true)
     );
 }
