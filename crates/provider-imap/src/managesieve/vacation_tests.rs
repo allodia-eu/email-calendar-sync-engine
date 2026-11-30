@@ -291,6 +291,27 @@ async fn a_reply_the_account_cannot_hold_is_refused_before_anything_is_stored() 
 }
 
 #[tokio::test]
+async fn a_reply_with_no_body_is_refused_before_anything_is_stored_on_or_off() {
+    let no_body = VacationResponse::default().with_reply(AutoReply::default().with_subject("Away"));
+    assert!(
+        Vacation::vocabulary(&scripted(&[&capability(EXTENSIONS), LOGOUT]).0, &account())
+            .await
+            .unwrap()
+            .requires_body()
+    );
+    for reply in [no_body.clone(), no_body.turned_on()] {
+        let (sieve, sessions) = scripted(&[&capability(EXTENSIONS), &listing(&[]), LOGOUT]);
+        let err = sieve
+            .set_vacation(&account(), VacationPrecondition::Unconditional, &reply)
+            .await
+            .unwrap_err();
+        assert!(err.is_item_unavailable(), "{err:?}");
+        assert!(err.to_string().contains("body"), "{err}");
+        assert!(!sent(&sessions).contains("PUTSCRIPT"));
+    }
+}
+
+#[tokio::test]
 async fn a_server_that_lists_no_vacation_keeps_no_reply() {
     use std::sync::Arc;
 

@@ -975,7 +975,10 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
 - **Rules and reply.** `managesieve::state` picks the script (as JMAP does) and hashes the list and
   the script into the version; `rules` and `vacation` implement the traits over
   `engine_sieve::dialect`, the reply as Roundcube's reply rule (`dialect::reply`), an HTML reply
-  as `vacation :mime` with a `multipart/alternative` of a text and an HTML part. The guard is
+  as `vacation :mime` with a `multipart/alternative` of a text and an HTML part. Its
+  vocabulary says a body is required (`requires_body`, `VacationPart::Body`): a reply with neither
+  text nor HTML, on or off, is refused by `refuse_unheld_vacation` before the script is read,
+  as `ReplyRefusal::NoText` would refuse it at render. The guard is
   `Absent`; a stale base is refused in the write's own session. The receipt says whether the
   rules written run (`RulesReceipt::activation`): a write never switches the script on or off.
   **No rule files by id here**: `fileinto :mailboxid` names an RFC 8474 `MAILBOXID`, and this

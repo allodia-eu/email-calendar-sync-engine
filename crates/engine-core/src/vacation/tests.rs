@@ -295,3 +295,40 @@ fn a_window_that_ends_at_or_before_its_start_runs_at_no_instant() {
     assert!(!start.is_empty());
     assert!(!VacationWindow::default().is_empty());
 }
+
+#[test]
+fn a_transport_that_needs_a_body_loses_a_reply_with_none_whether_it_is_on_or_off() {
+    let sieve = jmap().with_required_body();
+    let none = VacationResponse::default().with_reply(AutoReply::default().with_subject("Away"));
+    assert_eq!(sieve.lost_parts(&none), [VacationPart::Body]);
+    assert_eq!(
+        sieve.lost_parts(&none.clone().turned_on()),
+        [VacationPart::Body]
+    );
+    // Either body is one, and a body of no words is still one a rule can carry.
+    for part in [
+        AutoReply::default().with_text("Away"),
+        AutoReply::default().with_html("<p>Away</p>"),
+        AutoReply::default().with_text(""),
+    ] {
+        assert_eq!(
+            sieve.lost_parts(&VacationResponse::default().with_reply(part)),
+            []
+        );
+    }
+    // The outside reply is a reply too.
+    let outside = VacationResponse::default()
+        .with_reply(AutoReply::default().with_text("Away"))
+        .with_outside_reply(AutoReply::default());
+    assert_eq!(
+        sieve.clone().with_outside_reply().lost_parts(&outside),
+        [VacationPart::Body]
+    );
+    // Every other vocabulary holds a reply with no body, as before.
+    let empty = VacationResponse::default();
+    assert_eq!(jmap().lost_parts(&empty), []);
+    assert_eq!(graph().lost_parts(&empty), []);
+    assert!(sieve.requires_body());
+    assert!(!jmap().requires_body());
+    assert_eq!(VacationPart::Body.to_string(), "body");
+}

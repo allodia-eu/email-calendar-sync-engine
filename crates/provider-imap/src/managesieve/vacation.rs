@@ -118,8 +118,9 @@ fn refuse_unlisted<T: AsyncRead + AsyncWrite + Unpin + Send>(
     Err(ProviderError::item_unavailable(UNLISTED))
 }
 
-/// What the rule can hold: a subject and a text and an HTML body, to everyone, and a window where
-/// the server lists `date` and `relational`, the extensions its tests need.
+/// What the rule can hold: a subject and a text and an HTML body (one of them required), to
+/// everyone, and a window where the server lists `date` and `relational`, the extensions its tests
+/// need.
 fn vocabulary(capabilities: &Capabilities) -> VacationVocabulary {
     let window = if capabilities.lists("date") && capabilities.lists("relational") {
         WindowSupport::EitherEnd
@@ -130,6 +131,9 @@ fn vocabulary(capabilities: &Capabilities) -> VacationVocabulary {
         .with_window(window)
         .with_subject()
         .with_text_and_html()
+        // The rule is written with `vacation`'s reason, which a reply with neither body lacks, on
+        // or off (`engine_sieve::dialect::ReplyRefusal::NoText`).
+        .with_required_body()
 }
 
 /// The reply `state`'s script holds: off where there is none, or where the script holding it does
