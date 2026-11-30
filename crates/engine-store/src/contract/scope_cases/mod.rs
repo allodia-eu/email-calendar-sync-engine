@@ -8,6 +8,7 @@ mod forget;
 mod lease;
 mod mail;
 mod mailbox;
+mod mailbox_window;
 mod occurrences;
 mod read;
 mod state_change;
@@ -39,6 +40,10 @@ pub(super) use self::{
     mailbox::{
         a_mailbox_span_reads_one_mailbox_between_two_instants,
         mailbox_counts_total_and_unread_per_mailbox,
+    },
+    mailbox_window::{
+        filed_in_orders_ties_and_scopes_exactly_like_newest,
+        the_newest_mail_filed_in_chosen_mailboxes_is_one_ordered_window,
     },
     occurrences::{
         scope_occurrences_keep_overrides_and_drop_with_the_event,

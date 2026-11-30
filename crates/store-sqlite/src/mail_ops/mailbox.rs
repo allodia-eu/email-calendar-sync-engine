@@ -78,6 +78,100 @@ pub(crate) fn in_mailbox(
     raw.into_iter().map(MailListRow::try_from).collect()
 }
 
+/// The key-only walk of one mailbox in one scope: `membership_mailbox_date` read backwards, a
+/// covering index scan with `value` and `scope_key` by equality and the date and key in the order
+/// `ORDER` names, so the plan has no sort and stops after `limit` rows. The scope is bound because
+/// a mailbox id is the account's own, and `membership` knows scopes, not accounts.
+///
+/// The index is named for the reason [`ordering_index`] names its own: left to itself SQLite may
+/// prefer `membership_lookup` and sort the whole folder.
+pub(super) const WALK_SQL: &str = "SELECT d.date_utc, d.provider_key FROM membership d \
+     INDEXED BY membership_mailbox_date \
+     WHERE d.kind = 'mailbox' AND d.value = ?1 AND d.scope_key = ?2 \
+     ORDER BY d.date_utc DESC, d.provider_key DESC LIMIT ?3";
+
+/// The projection of one candidate, by the message's primary key.
+pub(super) fn one_row_sql() -> String {
+    format!("SELECT {COLUMNS} FROM message m WHERE m.scope_key = ?1 AND m.provider_key = ?2")
+}
+
+/// One message a walk found: what `ORDER` ranks it by, in the order of its fields so the derived
+/// `Ord` is that ranking read ascending (`None`, an undated message, sorts lowest).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Candidate {
+    date: Option<String>,
+    account: String,
+    scope: String,
+    key: String,
+}
+
+/// The newest `limit` rows filed in any of `pairs`, among `accounts`, newest first.
+///
+/// Two steps, so the projection (with its correlated membership sub-selects) is paid for the
+/// rows returned and not for every walk's `limit`. First one key-only walk per pair and per scope
+/// of the pair's account ([`WALK_SQL`]; an account has a handful, looked up once, and scopes that
+/// file no mail seek to nothing), each cut at `limit`; they are merged in the order `ORDER`
+/// gives, `(date, account, scope, key)` descending, de-duplicated on `(account, scope, key)` (a
+/// message filed in several named mailboxes is found by each walk; the same key in two scopes of
+/// an account is two rows, as in `Newest`) and cut at `limit`. Then the survivors are projected
+/// by primary key.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Backend`](engine_store::StoreError::Backend) on a backend failure or a
+/// corrupt stored key, instant or id.
+pub(crate) fn newest_filed_in(
+    conn: &Connection,
+    accounts: &[AccountId],
+    pairs: &[(AccountId, MailboxId)],
+    limit: usize,
+) -> Result<Vec<MailListRow>> {
+    let mut scopes: BTreeMap<&AccountId, Vec<String>> = BTreeMap::new();
+    let mut found: Vec<Candidate> = Vec::new();
+    for (account, mailbox) in pairs.iter().filter(|(a, _)| accounts.contains(a)) {
+        let held = match scopes.entry(account) {
+            std::collections::btree_map::Entry::Occupied(held) => held.into_mut(),
+            std::collections::btree_map::Entry::Vacant(slot) => slot.insert(sql::query_all(
+                conn,
+                "SELECT scope_key FROM sync_scope WHERE account = ?1",
+                [account.as_str()],
+                |row| row.get::<_, String>(0),
+            )?),
+        };
+        for scope in held.iter() {
+            let walked = sql::query_all(
+                conn,
+                WALK_SQL,
+                (mailbox.as_str(), scope.as_str(), sql_limit(limit)),
+                |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?)),
+            )?;
+            found.extend(walked.into_iter().map(|(date, key)| Candidate {
+                date,
+                account: account.as_str().to_owned(),
+                scope: scope.clone(),
+                key,
+            }));
+        }
+    }
+    found.sort_by(|a, b| b.cmp(a));
+    found.dedup();
+    found.truncate(limit);
+    let sql = one_row_sql();
+    let mut rows = Vec::with_capacity(found.len());
+    for candidate in &found {
+        let raw = sql::query_all(
+            conn,
+            &sql,
+            (candidate.scope.as_str(), candidate.key.as_str()),
+            read_row,
+        )?;
+        for row in raw {
+            rows.push(MailListRow::try_from(row)?);
+        }
+    }
+    Ok(rows)
+}
+
 /// The date of the oldest message `account` holds in `mailbox`, or `None` when it holds no
 /// dated mail there.
 ///

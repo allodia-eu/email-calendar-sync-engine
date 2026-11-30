@@ -176,11 +176,14 @@ fn mailbox_unread_count_reads_emails_not_threads() {
     }))
     .unwrap();
     assert_eq!(counted.unread_count, Some(545));
+    // `totalEmails`, again not the thread form.
+    assert_eq!(counted.total_count, Some(1200));
 
     // A server that reports nothing leaves it absent — a host must be able to
     // tell "nothing unread" from "nobody counted".
     let silent = mailbox_from_json(&serde_json::json!({ "id": "inbox", "name": "Inbox" })).unwrap();
     assert_eq!(silent.unread_count, None);
+    assert_eq!(silent.total_count, None);
 
     // Zero is a real answer and survives as one.
     let read = mailbox_from_json(
@@ -188,6 +191,10 @@ fn mailbox_unread_count_reads_emails_not_threads() {
     )
     .unwrap();
     assert_eq!(read.unread_count, Some(0));
+    let empty =
+        mailbox_from_json(&serde_json::json!({ "id": "inbox", "name": "Inbox", "totalEmails": 0 }))
+            .unwrap();
+    assert_eq!(empty.total_count, Some(0));
 }
 
 #[test]

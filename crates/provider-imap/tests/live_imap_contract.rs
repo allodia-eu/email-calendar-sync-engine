@@ -140,6 +140,57 @@ async fn the_folder_list_carries_its_unread_counts() {
 }
 
 #[tokio::test]
+async fn the_folder_list_carries_the_servers_total_for_each_folder() {
+    for server in &SERVERS {
+        let Some(provider) = connect(
+            server,
+            "the_folder_list_carries_the_servers_total_for_each_folder",
+        )
+        .await
+        else {
+            continue;
+        };
+        let all = folders(&provider).await;
+
+        // The total rides the same `STATUS` as the unread count, so it is asked for or it is
+        // absent; and a folder cannot hold fewer messages than it holds unread ones.
+        for mailbox in &all {
+            let total = mailbox.total_count.unwrap_or_else(|| {
+                panic!("{} left {} without a total", server.label, mailbox.name)
+            });
+            assert!(
+                mailbox.unread_count.is_some_and(|unread| total >= unread),
+                "{}: {} holds {total} but {:?} unread",
+                server.label,
+                mailbox.name,
+                mailbox.unread_count
+            );
+        }
+
+        // An independent count: every message one unbounded pass over INBOX streams, which
+        // reads the folder by UID rather than through `STATUS`. At least, not equal: `MESSAGES`
+        // also counts a message flagged `\Deleted` that is not expunged yet, which a pass may
+        // skip.
+        let inbox = all
+            .iter()
+            .find(|mailbox| mailbox.role == Some(MailboxRole::Inbox))
+            .expect("an inbox");
+        let streamed = u32::try_from(streamed(&provider, SyncWindow::full()).await).unwrap();
+        assert!(
+            streamed > 0,
+            "{}: the seeded inbox streams mail",
+            server.label
+        );
+        assert!(
+            inbox.total_count.is_some_and(|total| total >= streamed),
+            "{}: the inbox's total {:?} counts every message streaming it yields ({streamed})",
+            server.label,
+            inbox.total_count
+        );
+    }
+}
+
+#[tokio::test]
 async fn no_mailbox_is_invented_from_a_completion_line() {
     for server in &SERVERS {
         let Some(provider) = connect(server, "no_mailbox_is_invented_from_a_completion_line").await

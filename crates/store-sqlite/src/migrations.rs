@@ -81,6 +81,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(schema::V21),
     Migration::sql(schema::V22),
     Migration::sql(schema::V23),
+    Migration::sql(schema::V24),
 ];
 
 /// Brings `conn` up to the latest schema version.
@@ -139,3 +140,5 @@ fn run(conn: &mut Connection, migrations: &[Migration]) -> Result<SchemaStatus> 
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_mailbox_date;

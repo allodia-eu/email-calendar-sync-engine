@@ -374,6 +374,7 @@ fn a_label_carries_an_unread_count_only_where_the_api_returns_one() {
     .unwrap()
     .unwrap();
     assert_eq!(detailed.unread_count, Some(7));
+    assert_eq!(detailed.total_count, Some(90));
 
     // …`users.labels.list`, the call the folder sync makes, does not. Absent rather
     // than zero, so a host shows no badge instead of a wrong one.
@@ -383,6 +384,7 @@ fn a_label_carries_an_unread_count_only_where_the_api_returns_one() {
     .unwrap()
     .unwrap();
     assert_eq!(listed.unread_count, None);
+    assert_eq!(listed.total_count, None);
 }
 
 #[test]

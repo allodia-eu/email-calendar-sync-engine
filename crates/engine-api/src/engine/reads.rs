@@ -206,7 +206,8 @@ impl Engine {
     /// answer per account merged by the host. Messages with no known date sort last, entering the
     /// window only if dated ones do not fill it. Pair with [`Engine::mail_on_threads`] to pull a
     /// shown conversation's older members and [`Engine::mail_by_keys`] to resolve a specific
-    /// message the window omits.
+    /// message the window omits. **Not a folder's list** (a quiet folder can be absent from it):
+    /// read one folder, or a unified inbox, with [`Engine::mailbox_window`].
     ///
     /// # Errors
     ///

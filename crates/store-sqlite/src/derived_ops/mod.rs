@@ -392,7 +392,7 @@ fn count_for_key(
     usize::try_from(count).map_err(convert::backend)
 }
 
-mod mail;
+pub(crate) mod mail;
 mod threading;
 
 use mail::apply_state_change;
@@ -400,3 +400,5 @@ pub(crate) use mail::{replace_kind, upsert_message};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_membership_date;

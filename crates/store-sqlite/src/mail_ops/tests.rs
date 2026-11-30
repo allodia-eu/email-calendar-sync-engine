@@ -44,9 +44,9 @@ pub(super) fn seed(
     .expect("message");
     for mailbox in mailboxes {
         conn.execute(
-            "INSERT INTO membership (scope_key, provider_key, kind, value)
-             VALUES (?1, ?2, 'mailbox', ?3)",
-            (scope, key, *mailbox),
+            "INSERT INTO membership (scope_key, provider_key, kind, value, date_utc)
+             VALUES (?1, ?2, 'mailbox', ?3, ?4)",
+            (scope, key, *mailbox, date),
         )
         .expect("membership");
     }

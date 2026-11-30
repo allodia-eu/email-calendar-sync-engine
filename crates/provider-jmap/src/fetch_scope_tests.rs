@@ -11,7 +11,7 @@ use engine_provider::{CalendarSync, ContactSourceSync, ContactsProvider, Provide
 use super::{
     JmapProvider,
     bounded_server::{BoundedServer, card, event, mailbox},
-    provider_test_support::account,
+    provider_test_support::{FakeExecutor, account},
 };
 
 const LIMIT: usize = 500;
@@ -298,4 +298,37 @@ fn whole() -> engine_core::time::Horizon {
         "2100-01-01T00:00:00Z".parse().unwrap(),
     )
     .unwrap()
+}
+
+/// `Mailbox/get` carries the server's `totalEmails` only when it is not told which properties
+/// to return, so the request must name none. A property list added later for the badge's sake
+/// would silently drop the total, and the canned response would still parse.
+#[tokio::test]
+async fn mailbox_sync_asks_for_every_property() {
+    let response = serde_json::json!({ "methodResponses": [
+        ["Mailbox/query", { "queryState": "q1", "position": 0, "total": 1, "ids": ["m1"] }, "0"],
+        ["Mailbox/get", {
+            "accountId": "c", "state": "s1", "notFound": [],
+            "list": [{ "id": "m1", "name": "Inbox", "role": "inbox",
+                       "totalEmails": 1200, "unreadEmails": 545 }]
+        }, "1"]
+    ] });
+    let exec = Arc::new(FakeExecutor::new(vec![response]));
+    let provider = JmapProvider::with_executor(Box::new(exec.clone()));
+
+    let sync = provider.sync_mailboxes(&account(), None).await.unwrap();
+
+    let request = exec.requests.lock().unwrap()[0].clone();
+    let get = request["methodCalls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|call| call[0] == "Mailbox/get")
+        .unwrap_or_else(|| panic!("no Mailbox/get in {request}"));
+    assert!(get[1].get("properties").is_none(), "{request}");
+    let SyncUpdate::Snapshot { objects, .. } = &sync.update else {
+        panic!("a first pass is a snapshot");
+    };
+    assert_eq!(objects[0].total_count, Some(1200));
+    assert_eq!(objects[0].unread_count, Some(545));
 }

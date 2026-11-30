@@ -156,6 +156,7 @@ fn folder_carries_the_unread_count_the_default_projection_returns() {
     )
     .unwrap();
     assert_eq!(counted.unread_count, Some(545));
+    assert_eq!(counted.total_count, Some(1200));
 
     // A payload without the property leaves it absent — not zero, which would
     // claim the folder had been counted and found empty.
@@ -165,6 +166,7 @@ fn folder_carries_the_unread_count_the_default_projection_returns() {
     )
     .unwrap();
     assert_eq!(uncounted.unread_count, None);
+    assert_eq!(uncounted.total_count, None);
 }
 
 #[test]

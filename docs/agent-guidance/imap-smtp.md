@@ -413,16 +413,17 @@ is authoritative for the `provider-caldav` calendar client.
   attributes. `list_command` builds the clause, and asks for `SPECIAL-USE` only where the
   capability was advertised: an unadvertised return option is a `BAD`, which costs the
   whole folder list rather than only its roles.
-- **Unread counts** (`Mailbox::unread_count`, `listing.rs`/`unseen.rs`). `LIST` carries none,
-  so the folder-list sync asks for `UNSEEN` too: one round trip via
-  `LIST "" "*" RETURN (SPECIAL-USE STATUS (UNSEEN))` where the server advertised
-  **LIST-STATUS** (RFC 5819), else one `STATUS <mailbox> (UNSEEN)` per selectable mailbox — capped at
+- **Unread and total counts** (`Mailbox::unread_count`, `Mailbox::total_count`,
+  `listing.rs`/`unseen.rs`). `LIST` carries none, so the folder-list sync asks for `MESSAGES`
+  and `UNSEEN` in the same `STATUS` — the total costs no round trip of its own: one round trip via
+  `LIST "" "*" RETURN (SPECIAL-USE STATUS (MESSAGES UNSEEN))` where the server advertised
+  **LIST-STATUS** (RFC 5819), else one `STATUS <mailbox> (MESSAGES UNSEEN)` per selectable mailbox — capped at
   `MAX_STATUS_PROBES`, so a pathological account cannot turn a folder list into a
   minutes-long stall. `\Noselect` containers are never probed (`STATUS` on one is an
   error, not a zero); a mailbox the server refuses (`NO`/`BAD`) is left uncounted
   rather than failing the whole list; a transport error still propagates, because
   every later probe would go down a dead connection. A mailbox with no answer keeps
-  `unread_count: None` — **absent is not zero**, and a host must not render it as one.
+  `unread_count: None` and `total_count: None` — **absent is not zero**, and a host must not render it as one.
   Note `UNSEEN` in a `STATUS` response is a *count*, while the same word in a `SELECT`
   response code is the first unseen message's sequence number; only the former is read.
   Both parsers read **untagged lines only** (`Response::untagged`, never `into_all_lines`,

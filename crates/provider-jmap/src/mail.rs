@@ -106,9 +106,14 @@ pub(crate) fn mailbox_from_json(value: &Value) -> Result<Mailbox, JmapError> {
     {
         mailbox.accepts_children = may;
     }
-    // RFC 8621 §2: `unreadEmails`, deliberately not `unreadThreads` — the engine's
-    // count is of messages, the only form every transport reports. A `Mailbox/get`
-    // with no `properties` returns the whole object, so nothing is asked for here.
+    // RFC 8621 §2: `unreadEmails` and `totalEmails`, deliberately not the `…Threads`
+    // forms — the engine's count is of messages, the only form every transport reports.
+    // A `Mailbox/get` with no `properties` returns the whole object, so nothing is asked
+    // for here (`mailbox_sync_asks_for_every_property`).
+    mailbox.total_count = value
+        .get("totalEmails")
+        .and_then(Value::as_u64)
+        .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
     mailbox.unread_count = value
         .get("unreadEmails")
         .and_then(Value::as_u64)
