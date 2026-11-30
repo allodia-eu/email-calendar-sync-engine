@@ -132,6 +132,31 @@ async fn run(label: &str, config: &ImapConfig, marker: &str) {
         html_only.reply,
         "{label}"
     );
+
+    // A reply with no body is refused, switched off as well as on, before the script is touched:
+    // the vocabulary says a body is required, so the refusal is the check's and the stored reply
+    // stays as it was.
+    let html_read = reply.read_vacation(&id).await.unwrap();
+    for no_body in [
+        html_only.clone().with_reply(AutoReply::default()),
+        html_only.turned_off().with_reply(AutoReply::default()),
+    ] {
+        let err = reply
+            .set_vacation(&id, VacationPrecondition::IfUnchanged(&html_read), &no_body)
+            .await
+            .unwrap_err();
+        assert!(err.is_item_unavailable(), "{label}: {err:?}");
+        assert!(err.to_string().contains("body"), "{label}: {err}");
+    }
+    assert_eq!(
+        reply.read_vacation(&id).await.unwrap(),
+        html_read,
+        "{label}"
+    );
+    assert!(
+        reply.vocabulary(&id).await.unwrap().requires_body(),
+        "{label}"
+    );
     eprintln!("{label}: an HTML reply round-tripped");
 }
 
