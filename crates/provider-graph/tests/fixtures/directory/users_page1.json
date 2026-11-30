@@ -1,0 +1,24 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users(id,mail,displayName,userPrincipalName)",
+  "@odata.nextLink": "https://graph.microsoft.com/v1.0/users?$select=id%2cmail%2cdisplayName%2cuserPrincipalName&$top=3&$skiptoken=opaque-token-1",
+  "value": [
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "mail": "fixture-user@example.test",
+      "displayName": "Fixture User",
+      "userPrincipalName": "fixture-user@example.test"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000002",
+      "mail": "fixture-shared@example.test",
+      "displayName": "Fixture Shared",
+      "userPrincipalName": "fixture-shared@example.test"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000003",
+      "mail": null,
+      "displayName": "Fixture No Address",
+      "userPrincipalName": "fixture-no-address@example.test"
+    }
+  ]
+}

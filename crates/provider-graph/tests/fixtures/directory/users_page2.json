@@ -1,0 +1,17 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users(id,mail,displayName,userPrincipalName)",
+  "value": [
+    {
+      "id": "00000000-0000-0000-0000-000000000004",
+      "mail": "fixture-nomailbox@example.test",
+      "displayName": "Fixture No Mailbox",
+      "userPrincipalName": "fixture-nomailbox@example.test"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000005",
+      "mail": "fixture-others@example.test",
+      "displayName": "Fixture Others",
+      "userPrincipalName": "fixture-others@example.test"
+    }
+  ]
+}

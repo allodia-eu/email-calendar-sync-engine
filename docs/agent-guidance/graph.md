@@ -653,6 +653,20 @@ application permission `MailboxSettings.Read`): `/users/{address}/mailboxSetting
 for a user's mailbox and for a shared one, `userPurpose` reading `user` and `shared`. That is the
 transfer host's path ("Mail rules and the out-of-office reply" below).
 
+### Listing a tenant's mailboxes (`GraphClient::list_mailboxes`)
+
+Under an **application** token with `User.Read.All` and `MailboxSettings.Read`, the client pages
+`GET /users?$select=id,mail,displayName,userPrincipalName&$top=999` and asks
+`GET /users/{id}/mailboxSettings/userPurpose` for each user with a `mail` address, eight at a
+time. The kind is `MailboxKind` (`#[non_exhaustive]`): `user`, `linked`, `shared`, `room`,
+`equipment`, `others`, `Unknown` for a value we do not name, and `NoMailbox` for a user whose
+lookup answers `404 MailboxNotEnabledForRESTAPI` (observed 2026-11-30). Any other failure ends the
+listing with its class, and a `403` is `Authentication` (consent repairs it). A bare `401` is an
+error here, unlike `contact.rs`, where it means "no directory for this account". Entries without
+`mail` are left out. `DirectoryMailbox` redacts its name and address in `Debug`. Fixtures:
+`tests/fixtures/directory/`; live: `tests/live_directory.rs`. `room`, `equipment` and `linked` were
+not on the test tenant, so their offline tests use bodies written to the documented shape.
+
 Graph grants Full Access all-or-nothing per mailbox and reports no folder rights, so a Graph
 folder is `MailboxAccess::owner()` (`modeling.md`). Folder-level Outlook delegation (one
 shared Inbox rather than the whole mailbox) is not reported by Graph at all — a documented

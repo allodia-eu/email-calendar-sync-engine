@@ -49,6 +49,7 @@ mod contact;
 mod contact_normalize;
 mod contact_photo;
 mod contact_write;
+mod directory;
 mod drafts;
 mod drafts_attachments;
 mod drafts_patch;
@@ -87,6 +88,7 @@ mod write_outcome_tests;
 
 pub use calendar::GraphCalendarProvider;
 pub use contact::{GraphContactProvider, GraphContactSource};
+pub use directory::{DirectoryMailbox, MailboxKind};
 pub use error::GraphError;
 pub use principal::{MailboxAddress, MailboxPrincipal};
 pub use provider::GraphProvider;
