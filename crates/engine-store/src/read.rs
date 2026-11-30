@@ -377,6 +377,19 @@ pub trait StoreRead: Send + Sync {
         account: &AccountId,
     ) -> Result<BTreeMap<MailboxId, MailboxCounts>>;
 
+    /// The counts [`mailbox_counts`](Self::mailbox_counts) gives `mailbox` alone, at the cost of
+    /// that mailbox's size rather than the account's. A mailbox that holds nothing has zero counts
+    /// (not an absent entry), as does an account the store has never seen.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn mailbox_counts_of(
+        &self,
+        account: &AccountId,
+        mailbox: &MailboxId,
+    ) -> Result<MailboxCounts>;
+
     /// The materialized occurrences in a scope that overlap `window`, ascending by
     /// `(start, end, event)`.
     ///

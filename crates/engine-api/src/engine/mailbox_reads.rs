@@ -133,4 +133,26 @@ impl Engine {
     ) -> Result<BTreeMap<MailboxId, MailboxCounts>, ApiError> {
         Ok(self.store.mailbox_counts(account).await?)
     }
+
+    /// The counts [`mailbox_counts`](Self::mailbox_counts) gives `mailbox`, read for that one
+    /// mailbox: the cost is the mailbox's size, not the account's, so a host that shows one
+    /// folder (a folder switch comparing its held count with the server's) uses this and a host
+    /// that draws every badge uses [`mailbox_counts`](Self::mailbox_counts).
+    ///
+    /// The numbers mean the same: unread follows
+    /// [`Message::is_unread`](engine_core::mail::Message::is_unread), a message filed in several
+    /// mailboxes counts in each, and the counts are of the mail this device holds. Unlike the
+    /// map, a mailbox that holds nothing (or an account the store has never seen) answers
+    /// `0 / 0`, not a miss.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiError::Store`] on a backend failure.
+    pub async fn mailbox_counts_of(
+        &self,
+        account: &AccountId,
+        mailbox: &MailboxId,
+    ) -> Result<MailboxCounts, ApiError> {
+        Ok(self.store.mailbox_counts_of(account, mailbox).await?)
+    }
 }

@@ -398,6 +398,8 @@ pub(crate) mod mailbox;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_counts;
+#[cfg(test)]
 mod tests_filed_in;
 #[cfg(test)]
 mod tests_mailbox;

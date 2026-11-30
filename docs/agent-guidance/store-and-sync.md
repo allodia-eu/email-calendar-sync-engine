@@ -1373,7 +1373,10 @@ without reading the mail around it, beside `oldest_in_mailbox`, how far back the
 mailbox, and `mailbox_counts`, each mailbox's total and unread count: one grouped read of the
 `message` rows joined to their mailbox memberships, grouped by the `flags` bits so the unread rule
 stays `MailFlags::is_unread`; a message in two mailboxes counts in both and an empty mailbox has
-no entry) backs the contract suite and the read path.
+no entry), and `mailbox_counts_of`, the same count for one mailbox (a seek of
+`membership_mailbox_date` per scope of the account and a primary-key probe per hit for the `flags`,
+so it costs the mailbox, not the account; zero counts for an empty mailbox) backs the contract
+suite and the read path.
 
 Supporting types (abbreviated):
 
