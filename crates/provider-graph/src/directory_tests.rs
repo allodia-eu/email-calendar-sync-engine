@@ -241,6 +241,47 @@ async fn a_grant_that_denies_every_lookup_is_a_failed_grant_not_a_tenant_of_no_a
 }
 
 #[tokio::test]
+async fn guests_beside_members_who_are_all_denied_are_still_a_failed_grant() {
+    // Guests answer 404 whatever the grant is, so they must not hide that no lookup succeeded.
+    let guest = Err((404, json(NOT_ENABLED_BODY)));
+    let denied = Err((403, json(ACCESS_DENIED_BODY)));
+    let client = fake_client_fallible(vec![
+        ("/users/u000/", guest.clone()),
+        ("/users/u001/", guest),
+        ("/users/", denied),
+        ("/users?$select=", Ok(crowd(8))),
+    ]);
+    let err = client.list_directory_mailboxes().await.unwrap_err();
+    assert_eq!(err.class(), FailureClass::Authentication);
+}
+
+#[tokio::test]
+async fn one_readable_mailbox_among_denied_ones_is_a_scoped_tenant() {
+    let client = fake_client_fallible(vec![
+        ("/users/u003/", Ok(json!({ "value": "user" }))),
+        ("/users/u000/", Err((404, json(NOT_ENABLED_BODY)))),
+        ("/users/", Err((403, json(ACCESS_DENIED_BODY)))),
+        ("/users?$select=", Ok(crowd(8))),
+    ]);
+    let listed = client.list_directory_mailboxes().await.unwrap();
+    let count = |kind| listed.iter().filter(|m| m.kind == kind).count();
+    assert_eq!(count(MailboxKind::User), 1);
+    assert_eq!(count(MailboxKind::NoMailbox), 1);
+    assert_eq!(count(MailboxKind::NoAccess), 6);
+}
+
+#[tokio::test]
+async fn a_tenant_where_no_one_has_a_mailbox_lists_them_all_as_such() {
+    // Nothing was denied, so nothing is wrong with the grant.
+    let client = fake_client_fallible(vec![
+        ("/users/", Err((404, json(NOT_ENABLED_BODY)))),
+        ("/users?$select=", Ok(crowd(3))),
+    ]);
+    let listed = client.list_directory_mailboxes().await.unwrap();
+    assert!(listed.iter().all(|m| m.kind == MailboxKind::NoMailbox));
+}
+
+#[tokio::test]
 async fn a_tenant_scoped_to_a_pilot_group_lists_even_when_the_first_users_are_outside_it() {
     // 5 of 30 readable, the first 25 denied: the case the application scope exists for.
     let mut routes = vec![("/users?$select=", Ok(crowd(30)))];

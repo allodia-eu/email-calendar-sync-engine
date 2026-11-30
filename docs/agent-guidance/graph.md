@@ -671,7 +671,8 @@ listing, so no lookup starts after it. The kind is `MailboxKind` (`#[non_exhaust
 observed 2026-11-30), and `NoAccess` for a `403 ErrorAccessDenied` (an application scoped to a group
 by an access policy or RBAC for Applications is refused the rest; not observed, the test uses a
 captured `ErrorAccessDenied` body). The same code answers a grant without `MailboxSettings.Read`,
-so a listing in which every lookup is denied fails as `Authentication`. Giving up earlier would
+so a listing in which no lookup succeeded and at least one was denied fails as `Authentication`
+(guests answer `404` whatever the grant is, so they do not count as a success). Giving up earlier would
 fail a tenant that scopes the application to a pilot group whose members come late in the
 directory; the cost of the setup mistake, one fast `403` per user, is accepted (the deploy guide
 prevents it, #446 cuts it). Any other failure ends the listing with its class; a `403` elsewhere, and on
