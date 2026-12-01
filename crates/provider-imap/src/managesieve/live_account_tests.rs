@@ -12,13 +12,13 @@ use engine_core::{
     vacation::{AutoReply, VacationResponse},
 };
 use engine_provider::{ConnectService, ConnectStep, Credential, VacationPrecondition};
+use engine_sieve::dialect::scripts::{Choice, Listed, rules_script};
 use tokio::io::AsyncWriteExt;
 
 use super::{
     dial,
-    live_jmap::{jmap, jmap_chooses, jmap_scripts, reply_name},
     live_provider_tests::{connector, subject_rule, unplaced},
-    live_tests::{ONE_AT_A_TIME, address, clean},
+    live_tests::{ONE_AT_A_TIME, REPLY_NAMES, address, clean, reply_name},
     name::ScriptName,
     reach::PROBE_DEADLINE,
 };
@@ -158,6 +158,58 @@ fn observed(imap: &str, sieve: &str) -> (ImapConfig, Steps) {
     (config, steps)
 }
 
+/// carol's Sieve scripts as JMAP lists them: name, active, blob.
+fn jmap_scripts(harness: &stalwart_harness::Harness, account: &str) -> Vec<(String, bool, String)> {
+    let listed = jmap(
+        harness,
+        "urn:ietf:params:jmap:sieve",
+        &format!(
+            "[\"SieveScript/get\",{{\"accountId\":\"{account}\",\"ids\":null,\
+             \"properties\":[\"name\",\"isActive\",\"blobId\"]}},\"0\"]"
+        ),
+    );
+    listed["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|script| {
+            (
+                script["name"].as_str().unwrap().to_owned(),
+                script["isActive"].as_bool().unwrap(),
+                script["blobId"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The script the JMAP adapter takes for the rules': it knows the server's reply by its name.
+fn jmap_chooses(scripts: &[(String, bool, String)]) -> Option<usize> {
+    let listed: Vec<Listed<'_>> = scripts
+        .iter()
+        .map(|(name, active, _)| Listed {
+            name,
+            active: *active,
+            server_reply: Some(REPLY_NAMES.contains(&name.as_str())),
+        })
+        .collect();
+    match rules_script(&listed) {
+        Choice::Script(at) => Some(at),
+        _ => None,
+    }
+}
+
+/// One JMAP call as carol, answering its result's arguments.
+fn jmap(harness: &stalwart_harness::Harness, using: &str, call: &str) -> serde_json::Value {
+    let body = format!(
+        "{{\"using\":[\"urn:ietf:params:jmap:core\",\"{using}\"],\"methodCalls\":[{call}]}}"
+    );
+    let response = harness
+        .jmap_post_as(("carol@test.local", "harness-carol-pw"), body.as_bytes())
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&response.body_text()).unwrap();
+    value["methodResponses"][0][1].clone()
+}
+
 #[tokio::test]
 async fn beside_a_jmap_server_s_reply_rules_go_in_a_script_that_includes_it() {
     let _alone = ONE_AT_A_TIME.lock().await;
@@ -202,7 +254,11 @@ async fn beside_a_jmap_server_s_reply_rules_go_in_a_script_that_includes_it() {
         "{\"isEnabled\":true,\"fromDate\":\"2030-01-02T09:00:00Z\",\"textBody\":\"Away.\"}",
     );
     assert!(on["updated"].is_object(), "{on}");
-    let reply_name = reply_name(&jmap_scripts(&harness, &account));
+    let reply_name = reply_name(
+        jmap_scripts(&harness, &account)
+            .iter()
+            .map(|s| s.0.as_str()),
+    );
     let reply = ScriptName::new(&reply_name).unwrap();
     let rules = ScriptName::new("rules").unwrap();
     let ours = admin.get_script(&reply).await.unwrap();
@@ -393,7 +449,7 @@ async fn beside_stalwart_s_reply_script_both_adapters_take_the_user_s_one_script
 
     let scripts = jmap_scripts(&harness, &account);
     let jmap_name = jmap_chooses(&scripts).map(|at| scripts[at].0.clone());
-    let reply_name = reply_name(&scripts);
+    let reply_name = reply_name(scripts.iter().map(|s| s.0.as_str()));
     let handle = ImapAccount::connect(&config, connector()).await.unwrap();
     let provider = handle.provider(MailboxId::try_from("INBOX").unwrap());
     let rules_of = engine_provider::Provider::mail_rules(&provider).unwrap();

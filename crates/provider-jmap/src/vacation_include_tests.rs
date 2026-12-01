@@ -436,3 +436,56 @@ async fn off_is_refused_before_anything_is_written_where_the_include_cannot_be_t
     assert!(!err.requires_confirmation(), "{err:?}");
     assert_eq!(exec.request_count(), 1);
 }
+
+#[tokio::test]
+async fn a_first_request_that_leaves_no_known_state_or_a_refused_upload_writes_no_include() {
+    // The rules made the active one again from a state the words did not leave: something came
+    // between the two, so the include is not composed over what it may have changed.
+    let mut broken = first(true);
+    broken["methodResponses"][1][1]["oldState"] = json!("later");
+    let (provider, exec) = over(vec![rules_running(), broken], WITHOUT);
+    let err = provider
+        .set_vacation(
+            &account(),
+            VacationPrecondition::IfUnchanged(&read_at("steaq")),
+            &away(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("text was stored"), "{err}");
+    assert_eq!(exec.uploads.lock().unwrap().len(), 0);
+    // The include composed once the words are in, and its upload refused: the same.
+    let exec = Arc::new(
+        FakeExecutor::from_session(&session(), vec![rules_running(), first(true)])
+            .with_download_body(WITHOUT.as_bytes()),
+    );
+    let provider = JmapProvider::with_executor(Box::new(exec.clone()));
+    let err = provider
+        .set_vacation(
+            &account(),
+            VacationPrecondition::IfUnchanged(&read_at("steaq")),
+            &away(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.requires_confirmation(), "{err:?}");
+    assert_eq!(exec.request_count(), 2, "no include written");
+}
+
+#[tokio::test]
+async fn where_the_counters_are_apart_the_words_alone_carry_the_reply_s_version() {
+    let mut apart = rules_running();
+    apart["methodResponses"][1][1]["state"] = json!("elsewhere");
+    let mut words = first(true);
+    words["methodResponses"][0][1]["oldState"] = json!("elsewhere");
+    let (provider, _) = over(vec![apart, words], WITH);
+    let receipt = provider
+        .set_vacation(
+            &account(),
+            VacationPrecondition::IfUnchanged(&read_at("elsewhere")),
+            &away(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(receipt.version, Some(VacationVersion::new("stiaq")));
+}

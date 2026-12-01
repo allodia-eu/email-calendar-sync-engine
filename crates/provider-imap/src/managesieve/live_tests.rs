@@ -40,6 +40,15 @@ pub(super) const SERVERS: [(&str, &str, &str, &str, &str); 2] = [
 /// moment would make a write look stale. The test binary runs its tests on several threads.
 pub(super) static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// The names Stalwart keeps its reply's script under: `vacation` before 1.2, `managed` from 1.2.
+pub(super) const REPLY_NAMES: [&str; 2] = ["managed", "vacation"];
+
+/// The name of Stalwart's reply script among `names`.
+pub(super) fn reply_name<'a>(mut names: impl Iterator<Item = &'a str>) -> String {
+    let name = names.find(|name| REPLY_NAMES.contains(name));
+    name.expect("Stalwart's reply script").to_owned()
+}
+
 /// The address in `var` where the suite for that server is to run, as every live suite of the
 /// engine gates: skipped, and said so, where it is unset, and on Stalwart where the harness's own
 /// gate (`STALWART_HTTP_ADDR`) is unset too.
