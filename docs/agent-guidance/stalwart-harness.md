@@ -349,7 +349,10 @@ shows `Delivery completed`, then `Possible spam message ingested`).
 The entrypoint now switches off the SPF, DKIM, DMARC and reverse-IP verifications (`x:SenderAuth`)
 and the inbound spam filter (`x:MtaStageData.enableSpamFilter`), then reloads
 (`deliver_inbound_plainly`). A submission takes under a second and lands in INBOX. Authenticated
-submission on 587/465 never ran the spam filter. A test that wants a sender-authentication result
+submission on 587/465 skips the sender checks, but the spam filter scored its copy delivered to a
+local account as well: a message alice sends herself used to reach her Junk Mail and now reaches
+her INBOX. **A test that submits mail addresses it to `bob@test.local`, never to the seeded
+account**, whose INBOX later suites count exactly (eight messages). A test that wants a sender-authentication result
 needs its own server. Pinned by `crates/stalwart-harness/tests/smoke_smtp_delivery.rs` (it asks
 the INBOX by mailbox, not the whole account). To see why mail went missing: add an
 `x:Tracer` of `@type` `Stdout` at level `trace` and read `docker compose logs`

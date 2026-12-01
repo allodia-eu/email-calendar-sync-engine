@@ -273,7 +273,8 @@ raise_per_account_limits() {
 # Mail**, not INBOX (#108: the message "never arrived" for a test that looked only in INBOX;
 # JMAP queries without a mailbox filter found it). Neither check says anything about a mail
 # client, so both are switched off: the verifications in `SenderAuth` and the spam filter at
-# `MtaStageData`. Authenticated submission (587, 465) was never affected. Idempotent;
+# `MtaStageData`. Authenticated submission (587, 465) skips the sender checks, but its copy
+# delivered to a local account was scored by the spam filter too. Idempotent;
 # `reload_settings` applies them (without it the old values go on running).
 deliver_inbound_plainly() {
   resp=$(jmap '["x:SenderAuth/set",{"update":{"singleton":{"dkimVerify":{"match":{},"else":"disable"},"spfEhloVerify":{"match":{},"else":"disable"},"spfFromVerify":{"match":{},"else":"disable"},"dmarcVerify":{"match":{},"else":"disable"},"reverseIpVerify":{"match":{},"else":"disable"}}}},"c0"]')

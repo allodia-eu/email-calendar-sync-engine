@@ -81,7 +81,9 @@ async fn the_filed_copy_carries_the_keywords_the_send_asked_for() {
     let draft = Draft::new(
         message_id.clone(),
         EmailAddress::new(harness.account.as_str()),
-        vec![EmailAddress::new(harness.account.as_str())],
+        // Not the account itself: the harness delivers to the INBOX, whose eight seeded
+        // messages later suites count exactly (`live_imap_tls.rs`).
+        vec![EmailAddress::new("bob@test.local")],
         "Sent copy keywords over IMAP",
         "The filed copy of this message carries a keyword.",
     )
