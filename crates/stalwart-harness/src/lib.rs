@@ -339,6 +339,22 @@ impl Harness {
         smtp::banner(&self.smtp_addr)
     }
 
+    /// Submits a plain message from `from` to `to` over the plaintext SMTP port, unauthenticated,
+    /// as a remote server would. Returns once the server has queued it; where it landed is the
+    /// recipient's to look up
+    /// ([`inbox_emails_with_subject_as`](Self::inbox_emails_with_subject_as)).
+    ///
+    /// # Errors
+    /// Propagates [`HarnessError`] on transport or protocol mismatch.
+    pub fn deliver_over_smtp(
+        &self,
+        from: &str,
+        to: &str,
+        subject: &str,
+    ) -> Result<(), HarnessError> {
+        smtp::deliver(&self.smtp_addr, from, to, subject)
+    }
+
     /// `PROPFIND` a CalDAV path (Depth 1) as the seeded account.
     ///
     /// # Errors

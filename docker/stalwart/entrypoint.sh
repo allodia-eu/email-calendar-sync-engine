@@ -264,6 +264,32 @@ raise_per_account_limits() {
   log "raised the per-account request and upload limits"
 }
 
+# Deliver mail that arrives over the plaintext SMTP port to the recipient's INBOX, at once.
+#
+# The harness has no DNS and no public sender: every message a test submits to port 25 is an
+# unauthenticated one from a "remote" client, so Stalwart (a) ran the SPF, DKIM, DMARC and
+# reverse-IP checks, each a DNS lookup that times out after 12 s here (a submission took ~40 s),
+# and (b) scored the message with the spam filter on those failures and filed it in **Junk
+# Mail**, not INBOX (#108: the message "never arrived" for a test that looked only in INBOX;
+# JMAP queries without a mailbox filter found it). Neither check says anything about a mail
+# client, so both are switched off: the verifications in `SenderAuth` and the spam filter at
+# `MtaStageData`. Authenticated submission (587, 465) skips the sender checks, but its copy
+# delivered to a local account was scored by the spam filter too. Idempotent;
+# `reload_settings` applies them (without it the old values go on running).
+deliver_inbound_plainly() {
+  resp=$(jmap '["x:SenderAuth/set",{"update":{"singleton":{"dkimVerify":{"match":{},"else":"disable"},"spfEhloVerify":{"match":{},"else":"disable"},"spfFromVerify":{"match":{},"else":"disable"},"dmarcVerify":{"match":{},"else":"disable"},"reverseIpVerify":{"match":{},"else":"disable"}}}},"c0"]')
+  if ! printf '%s' "$resp" | grep -q '"updated"'; then
+    log "FAILED to switch off inbound sender authentication: $resp"
+    return 1
+  fi
+  resp=$(jmap '["x:MtaStageData/set",{"update":{"singleton":{"enableSpamFilter":{"match":{},"else":"false"}}}},"c0"]')
+  if ! printf '%s' "$resp" | grep -q '"updated"'; then
+    log "FAILED to switch off the inbound spam filter: $resp"
+    return 1
+  fi
+  log "inbound mail skips sender authentication and the spam filter"
+}
+
 # Have the running server apply the settings written above. A settings `set` is stored and
 # answered `updated`, but the server goes on enforcing the old value until it reloads or
 # restarts (measured on v1.0.2: `rateLimitAuthenticated` lowered to 1000/minute, then 1,100
@@ -320,6 +346,7 @@ ensure_account dave "Dave Tester" "${HARNESS_DAVE_PW:-harness-dave-pw}"
 relax_inbound_throttles
 relax_anonymous_http_limit
 raise_per_account_limits
+deliver_inbound_plainly
 reload_settings
 
 # The shared-mailbox fixture's first half: a credential-less group mailbox alice belongs

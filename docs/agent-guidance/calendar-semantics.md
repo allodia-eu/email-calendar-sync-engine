@@ -824,6 +824,20 @@ sees:
     link does not make it an event conversation, so Talk's event retention never removes it.
     `live_talk` runs against the Nextcloud harness, whose hook installs a pinned Talk.
 
+## A calendar's visibility
+
+`Calendar::is_visible` is an `Option<bool>`: whether the user has the calendar shown, or `None`
+where the transport does not say. `is_subscribed` is a separate fact (JMAP keeps both). A host
+must not read `None` as hidden or as shown. A calendar stored before `NORMALIZER_VERSION` 19 holds a
+`bool`, which loads as `Some`; the version bump's re-snapshot rewrites every stored calendar.
+
+| Provider | What it reports | `is_visible` |
+|---|---|---|
+| JMAP | `Calendar.isVisible` | `Some` as sent; `None` if the server omits it |
+| Google | `calendarList` `selected` (default false, sent only when true) and `hidden` (sent only as true) | `Some(selected && !hidden)`. Hidden calendars are not listed unless `showHidden=true`, which the adapter does not ask: they do not reach a host at all |
+| Graph | nothing: a `calendar` resource has no visibility property (`canEdit`, `isDefaultCalendar`, `isRemovable`, ... only) | `None` |
+| CalDAV | nothing standard; vendor extensions only (Nextcloud's `oc:calendar-enabled`, not read) | `None` |
+
 ## Supported recurrence subset
 
 The model stores recurrence structurally (all of RFC 5545 `RRULE`), but the

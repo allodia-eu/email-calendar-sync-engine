@@ -18,11 +18,11 @@ use super::{AutoReply, ReplyAudience, VacationResponse};
 /// | Graph | both ends | no | one (HTML) | everyone, organization, organization and contacts | yes |
 /// | Gmail | either end | yes | one (text or HTML) | everyone, contacts; organization and contacts in organization on Workspace | no |
 ///
-/// Where a body is required ([`requires_body`](Self::requires_body)), a reply with neither text
-/// nor HTML is lost even when it is switched off, because the rule that holds it cannot be written
-/// without one. Every transport can switch a reply on and off and carry at least one body. Built
-/// with [`everyone`](Self::everyone) and the `with_*` methods, and read through its accessors, so a
-/// capability added later breaks no caller.
+/// Where a body is required ([`requires_body`](Self::requires_body)), a reply that is on with
+/// neither text nor HTML is lost, because the rule that holds it cannot be written without one. A
+/// reply that is off is never sent, so it needs none. Every transport can switch a reply on and off
+/// and carry at least one body. Built with [`everyone`](Self::everyone) and the `with_*` methods,
+/// and read through its accessors, so a capability added later breaks no caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct VacationVocabulary {
@@ -110,16 +110,15 @@ impl VacationVocabulary {
         self
     }
 
-    /// Needs a reply to carry a body, a text or an HTML one, whether it is on or off
-    /// (builder-style).
+    /// Needs a reply that is on to carry a body, a text or an HTML one (builder-style).
     #[must_use]
     pub fn with_required_body(mut self) -> Self {
         self.requires_body = true;
         self
     }
 
-    /// Whether a reply must carry a body, on or off. Where it need not, a reply with none is held
-    /// as it is (an empty message).
+    /// Whether a reply that is on must carry a body. Where it need not, a reply with none is held
+    /// as it is (an empty message). A reply that is off never needs one.
     #[must_use]
     pub fn requires_body(&self) -> bool {
         self.requires_body
@@ -159,11 +158,11 @@ impl VacationVocabulary {
     /// empty when it holds all of it.
     ///
     /// A part counts only when the reply uses it: a window the transport cannot express, a
-    /// subject on either reply, no body at all where one is needed, separate text and HTML bodies
-    /// on either reply where one body is kept, an audience the transport lacks, an outside reply at
-    /// all. Dropping any of them would change who gets what, and an audience dropped would reply to
-    /// senders the user chose not to answer, so an edit refuses a reply with a lost part instead of
-    /// writing the rest.
+    /// subject on either reply, no body at all where one is needed and the reply is on, separate
+    /// text and HTML bodies on either reply where one body is kept, an audience the transport
+    /// lacks, an outside reply at all. Dropping any of them would change who gets what, and an
+    /// audience dropped would reply to senders the user chose not to answer, so an edit refuses a
+    /// reply with a lost part instead of writing the rest.
     #[must_use]
     pub fn lost_parts(&self, reply: &VacationResponse) -> Vec<VacationPart> {
         let replies = || core::iter::once(&reply.reply).chain(reply.outside_reply.as_ref());
@@ -183,6 +182,7 @@ impl VacationVocabulary {
             (
                 VacationPart::Body,
                 self.requires_body
+                    && reply.enabled
                     && replies().any(|part| part.text.is_none() && part.html.is_none()),
             ),
             (

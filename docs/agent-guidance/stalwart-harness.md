@@ -187,9 +187,8 @@ These were confirmed before/with implementation; do not relitigate without cause
   - `Calendar/get` with `properties` omitted now returns `isVisible`,
     `includeInAvailability`, `shareWith` and the two `defaultAlerts*` maps as well
     (`AddressBook/get` gains `shareWith`) — the v0.16.21 "return every property" fix. The
-    neutral `Calendar` already has an `is_visible` field that **no** provider populates, so
-    this is newly-available data rather than a defect; tracked separately, because filling it
-    is a cross-provider question, not a JMAP one.
+    neutral `Calendar`'s `is_visible` is now filled from `isVisible` (and from Google's
+    `selected`/`hidden`; the survey is in `calendar-semantics.md` → "A calendar's visibility").
   - A `CalendarEvent/set` carrying JSCalendar `version` went from `invalidProperties` to
     accepted-and-silently-dropped. The "do not send it" conclusion is unchanged (`jmap.md`).
 
@@ -335,6 +334,29 @@ What `smoke_shared_stores.rs` pins, both directions each:
 
 The SabreDAV fixture carries the same two stores as calendar-proxy delegations, which
 Stalwart does not implement (`docker/sabredav/README.md`).
+
+## Mail submitted to port 25 lands in the INBOX (#108)
+
+A message a test submits over the plaintext SMTP port is, to Stalwart, an unauthenticated one from
+a remote server. The harness has no DNS, so with Stalwart's defaults every such message (a) waited
+out three 12 s DNS timeouts (SPF on `EHLO` and on `MAIL FROM`, then DMARC), a submission of about
+40 s, and (b) was scored by the spam filter on those failures and filed in **Junk Mail**. The
+`250 Message queued` was true and the INBOX stayed empty; a JMAP `Email/query` without an
+`inMailbox` filter found the message, which is why the reply suites that did so never noticed.
+The queue was never the problem (`x:QueuedMessage` is empty a moment after the `250`; the trace
+shows `Delivery completed`, then `Possible spam message ingested`).
+
+The entrypoint now switches off the SPF, DKIM, DMARC and reverse-IP verifications (`x:SenderAuth`)
+and the inbound spam filter (`x:MtaStageData.enableSpamFilter`), then reloads
+(`deliver_inbound_plainly`). A submission takes under a second and lands in INBOX. Authenticated
+submission on 587/465 skips the sender checks, but the spam filter scored its copy delivered to a
+local account as well: a message alice sends herself used to reach her Junk Mail and now reaches
+her INBOX. **A test that submits mail addresses it to `bob@test.local`, never to the seeded
+account**, whose INBOX later suites count exactly (eight messages). A test that wants a sender-authentication result
+needs its own server. Pinned by `crates/stalwart-harness/tests/smoke_smtp_delivery.rs` (it asks
+the INBOX by mailbox, not the whole account). To see why mail went missing: add an
+`x:Tracer` of `@type` `Stdout` at level `trace` and read `docker compose logs`
+(`x:Trace` is Enterprise-only).
 
 ## Rate limiters are disarmed on purpose
 

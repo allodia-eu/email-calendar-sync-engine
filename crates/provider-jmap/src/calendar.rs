@@ -50,6 +50,11 @@ pub(crate) fn calendar_from_json(value: &Value) -> Result<Calendar, JmapError> {
     if let Some(subscribed) = value.get("isSubscribed").and_then(Value::as_bool) {
         calendar.is_subscribed = subscribed;
     }
+    // `isVisible` is whether the calendar's events are shown now, which the user
+    // chooses apart from `isSubscribed`.
+    if let Some(visible) = value.get("isVisible").and_then(Value::as_bool) {
+        calendar.is_visible = Some(visible);
+    }
     if let Some(default) = value.get("isDefault").and_then(Value::as_bool) {
         calendar.is_default = default;
     }
@@ -478,3 +483,7 @@ fn str_list(value: &Value, key: &str) -> Vec<String> {
 #[cfg(test)]
 #[path = "calendar_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "calendar_visibility_tests.rs"]
+mod visibility_tests;

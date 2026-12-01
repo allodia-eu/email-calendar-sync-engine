@@ -291,7 +291,7 @@ async fn a_reply_the_account_cannot_hold_is_refused_before_anything_is_stored() 
 }
 
 #[tokio::test]
-async fn a_reply_with_no_body_is_refused_before_anything_is_stored_on_or_off() {
+async fn a_reply_with_no_body_is_refused_before_anything_is_stored_when_on() {
     let no_body = VacationResponse::default().with_reply(AutoReply::default().with_subject("Away"));
     assert!(
         Vacation::vocabulary(&scripted(&[&capability(EXTENSIONS), LOGOUT]).0, &account())
@@ -299,7 +299,7 @@ async fn a_reply_with_no_body_is_refused_before_anything_is_stored_on_or_off() {
             .unwrap()
             .requires_body()
     );
-    for reply in [no_body.clone(), no_body.turned_on()] {
+    for reply in [no_body.clone().turned_on()] {
         let (sieve, sessions) = scripted(&[&capability(EXTENSIONS), &listing(&[]), LOGOUT]);
         let err = sieve
             .set_vacation(&account(), VacationPrecondition::Unconditional, &reply)
@@ -330,4 +330,29 @@ async fn a_server_that_lists_no_vacation_keeps_no_reply() {
     let sieve = ManageSieve::new(dial, Arc::new(OneSlot(Arc::new(Semaphore::new(1)))), true);
     let err = sieve.read_vacation(&account()).await.unwrap_err();
     assert!(err.is_item_unavailable(), "{err:?}");
+}
+
+#[tokio::test]
+async fn turning_off_a_reply_the_account_never_had_writes_nothing_and_succeeds() {
+    let off = VacationResponse::default();
+    for answers in [
+        // No script at all, and a script without a reply rule.
+        vec![listing(&[]), LOGOUT.to_vec()],
+        vec![listing(&[("rules", true)]), script(RULE), LOGOUT.to_vec()],
+    ] {
+        let mut all = vec![capability(EXTENSIONS)];
+        all.extend(answers);
+        let refs: Vec<&[u8]> = all.iter().map(Vec::as_slice).collect();
+        let (sieve, sessions) = scripted(&refs);
+        let receipt = sieve
+            .set_vacation(&account(), VacationPrecondition::Unconditional, &off)
+            .await
+            .unwrap();
+        assert!(receipt.version.is_some());
+        let sent = sent(&sessions);
+        assert!(
+            !sent.contains("PUTSCRIPT") && !sent.contains("SETACTIVE"),
+            "{sent}"
+        );
+    }
 }

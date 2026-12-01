@@ -139,6 +139,41 @@ impl Harness {
             .collect())
     }
 
+    /// The ids of every email in `auth`'s **INBOX** whose subject contains `text`: unlike
+    /// [`emails_with_subject_as`](Self::emails_with_subject_as), which searches every mailbox
+    /// (Junk Mail too), this says where a delivered message landed.
+    ///
+    /// # Errors
+    /// Returns [`HarnessError::Protocol`] on a malformed response or an account with no INBOX.
+    pub fn inbox_emails_with_subject_as(
+        &self,
+        auth: (&str, &str),
+        text: &str,
+    ) -> Result<Vec<String>, HarnessError> {
+        let account = self.mail_account_as(auth)?;
+        let inbox = self.call_as(
+            auth,
+            "Mailbox/query",
+            &json!({"accountId": account, "filter": {"role": "inbox"}}),
+        )?;
+        let inbox = inbox["ids"][0]
+            .as_str()
+            .ok_or_else(|| HarnessError::protocol("jmap", format!("no inbox: {inbox}")))?;
+        let found = self.call_as(
+            auth,
+            "Email/query",
+            &json!({"accountId": account, "filter": {"inMailbox": inbox, "subject": text}}),
+        )?;
+        let ids = found["ids"]
+            .as_array()
+            .ok_or_else(|| HarnessError::protocol("jmap", format!("no ids: {found}")))?;
+        Ok(ids
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Destroys the emails named by `ids` in `auth`'s account.
     ///
     /// # Errors

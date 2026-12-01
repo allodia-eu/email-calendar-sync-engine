@@ -75,3 +75,49 @@ fn read_line(stream: &mut TcpStream, addr: &str) -> Result<String, HarnessError>
     }
     Ok(String::from_utf8_lossy(&line).trim_end().to_owned())
 }
+
+/// Submits one plain message from `from` to `to` over the plaintext SMTP port `addr`, as another
+/// server delivering mail would (no authentication), and returns once the server has queued it.
+///
+/// The server's `250` after the message means *queued*, not *delivered*; a caller polls the
+/// recipient's INBOX.
+pub(crate) fn deliver(addr: &str, from: &str, to: &str, subject: &str) -> Result<(), HarnessError> {
+    let mut stream = TcpStream::connect(addr).map_err(|s| io(addr, s))?;
+    let message = format!(
+        "From: <{from}>\r\nTo: <{to}>\r\nSubject: {subject}\r\n\
+         Message-ID: <{}@test.local>\r\n\r\nHello.\r\n.\r\n",
+        subject.replace(' ', "-"),
+    );
+    // The banner, then each command answered in turn (no pipelining, so one reply per command).
+    expect(&mut stream, addr, "220")?;
+    for (command, code) in [
+        ("EHLO test.local\r\n".to_owned(), "250"),
+        (format!("MAIL FROM:<{from}>\r\n"), "250"),
+        (format!("RCPT TO:<{to}>\r\n"), "250"),
+        ("DATA\r\n".to_owned(), "354"),
+        (message, "250"),
+    ] {
+        stream
+            .write_all(command.as_bytes())
+            .map_err(|s| io(addr, s))?;
+        expect(&mut stream, addr, code)?;
+    }
+    let _ = stream.write_all(b"QUIT\r\n");
+    Ok(())
+}
+
+/// Reads one (possibly multi-line) reply and checks its code.
+fn expect(stream: &mut TcpStream, addr: &str, code: &str) -> Result<(), HarnessError> {
+    loop {
+        let line = read_line(stream, addr)?;
+        if !line.starts_with(code) {
+            return Err(HarnessError::protocol(
+                "smtp",
+                format!("expected {code}, got {line:?}"),
+            ));
+        }
+        if line.as_bytes().get(3) != Some(&b'-') {
+            return Ok(());
+        }
+    }
+}

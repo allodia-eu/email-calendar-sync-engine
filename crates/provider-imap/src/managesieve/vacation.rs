@@ -131,8 +131,9 @@ fn vocabulary(capabilities: &Capabilities) -> VacationVocabulary {
         .with_window(window)
         .with_subject()
         .with_text_and_html()
-        // The rule is written with `vacation`'s reason, which a reply with neither body lacks, on
-        // or off (`engine_sieve::dialect::ReplyRefusal::NoText`).
+        // The rule is written with `vacation`'s reason, which a reply that is on with neither body
+        // lacks (`engine_sieve::dialect::ReplyRefusal::NoText`). One that is off has none to write
+        // where there is no rule, and keeps its words where there is.
         .with_required_body()
 }
 
@@ -181,6 +182,13 @@ async fn write<T: AsyncRead + AsyncWrite + Unpin + Send>(
         return Err(ProviderError::item_unavailable(
             "turning the out-of-office reply on would switch on the account's stored mail rules, \
              which do not run now",
+        ));
+    }
+    // Nothing to write: a reply that is off, where the script holds none.
+    if text == state.text && !switch_on {
+        return Ok(VacationReceipt::new(
+            Some(VacationVersion::new(state.version())),
+            RulesEffect::Untouched,
         ));
     }
     let created = store(session, &state, &text).await?;

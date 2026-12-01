@@ -432,7 +432,7 @@ pub struct VacationResponse {
 #[non_exhaustive]                      // private fields, read through accessors
 pub struct VacationVocabulary { window: WindowSupport, subject: bool, bodies: ReplyBodies,
     audiences: BTreeSet<ReplyAudience>, outside_reply: bool,
-    requires_body: bool }                // Sieve's `vacation` needs a reason, on or off
+    requires_body: bool }                // Sieve's `vacation` needs a reason, when the reply is on
 pub enum WindowSupport { None, EitherEnd, BothEnds }   // Graph's `scheduled` needs both ends
 pub enum ReplyBodies { One, TextAndHtml }              // Graph keeps one HTML string per message
 // lost_parts(&reply) -> Vec<VacationPart>  // Window | Subject | Body | Bodies | Audience | OutsideReply
