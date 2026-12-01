@@ -54,6 +54,7 @@
 
 mod expand;
 mod rule;
+mod transitions;
 mod zone;
 
 // The window the expander materializes within lives in the tzdata-free value layer, so the
@@ -65,6 +66,7 @@ use engine_core::time::{
 };
 pub use engine_store::{OccurrenceRow, TzdataVersion};
 pub use expand::expand;
+pub use transitions::{ZoneTransition, zone_transitions};
 
 /// Resolves a wall-clock value through `zone_id` to its absolute UTC instant.
 fn resolve_local(local: &LocalDateTime, zone_id: &TimeZoneId) -> Result<UtcDateTime, ExpandError> {

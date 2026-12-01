@@ -15,9 +15,13 @@
 //! Keys are **JSCalendar** (RFC 8984), because that is what the expander reads and what
 //! JMAP's pass-through produces — so an override reads the same whichever door it came in.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 
-use super::{Location, RecurrenceOverride};
+use super::{
+    Alert, FreeBusyStatus, Location, Participant, Privacy, RecurrenceOverride, jscalendar,
+};
 use crate::{
     patch::{PatchError, PatchObject},
     time::{CalendarDateTime, Duration, LocalDateTime},
@@ -112,17 +116,9 @@ impl OverrideBuilder {
     /// which is the one thing this builder exists to prevent.
     #[must_use]
     pub fn location(mut self, location: &Location) -> Self {
-        let mut entry = serde_json::Map::new();
-        entry.insert("@type".to_owned(), json!("Location"));
-        if let Some(name) = &location.name {
-            entry.insert("name".to_owned(), json!(name));
-        }
-        if let Some(coordinates) = &location.coordinates {
-            entry.insert("coordinates".to_owned(), json!(coordinates));
-        }
         self.fields.push((
             "locations".to_owned(),
-            json!({ PROJECTED_LOCATION_ID: Value::Object(entry) }),
+            json!({ PROJECTED_LOCATION_ID: jscalendar::location(location) }),
         ));
         self
     }
@@ -135,6 +131,60 @@ impl OverrideBuilder {
     #[must_use]
     pub fn cancelled(mut self) -> Self {
         self.fields.push(("status".to_owned(), json!("cancelled")));
+        self
+    }
+
+    /// Who takes part in the occurrence, with each one's answer for it.
+    ///
+    /// An invitee can answer one occurrence differently from the series, and somebody can be
+    /// invited to one occurrence only, so an occurrence that states its parties keeps them.
+    #[must_use]
+    pub fn participants(mut self, participants: &[Participant]) -> Self {
+        self.fields.push((
+            "participants".to_owned(),
+            jscalendar::id_map("p", participants.iter().map(jscalendar::participant)),
+        ));
+        self
+    }
+
+    /// Whether the occurrence blocks time.
+    #[must_use]
+    pub fn free_busy_status(mut self, status: &FreeBusyStatus) -> Self {
+        self.fields
+            .push(("freeBusyStatus".to_owned(), json!(status.as_str())));
+        self
+    }
+
+    /// Who may see the occurrence's details.
+    #[must_use]
+    pub fn privacy(mut self, privacy: &Privacy) -> Self {
+        self.fields
+            .push(("privacy".to_owned(), json!(privacy.as_str())));
+        self
+    }
+
+    /// The occurrence's priority, 0 (undefined) to 9.
+    #[must_use]
+    pub fn priority(mut self, priority: u8) -> Self {
+        self.fields.push(("priority".to_owned(), json!(priority)));
+        self
+    }
+
+    /// The occurrence's categories.
+    #[must_use]
+    pub fn categories(mut self, categories: &BTreeSet<String>) -> Self {
+        self.fields
+            .push(("categories".to_owned(), jscalendar::set(categories)));
+        self
+    }
+
+    /// The occurrence's own reminders; an empty list is none at all.
+    #[must_use]
+    pub fn alerts(mut self, alerts: &[Alert]) -> Self {
+        self.fields.push((
+            "alerts".to_owned(),
+            jscalendar::id_map("a", alerts.iter().map(jscalendar::alert)),
+        ));
         self
     }
 

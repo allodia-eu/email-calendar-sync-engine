@@ -431,6 +431,12 @@ the user's `calendar-home-set` never names. It is offered through the neutral
   extension. Stalwart's JMAP shares already carry contacts (the shared accounts list
   `urn:ietf:params:jmap:contacts`), but no harness store shares an address book, so nothing
   here would be tested against a real server yet.
+- **Provenance of a calendar** (`Calendar::provenance`, `calendar-semantics.md`, "Calendar
+  provenance"): `CS:subscribed` in the `resourcetype` is a subscribed feed, `CS:shared` or a
+  `DAV:owner` that is not the account's principal is shared, and a collection the account holds
+  no write privilege on is taken for shared too (all SabreDAV says of a read-only share); the
+  rest is the account's own. `Generated` is never answered: no standard property marks a
+  server's holiday or birthday calendar, and no fixed href is special-cased.
 
 ## CalDAV writes
 
@@ -631,7 +637,9 @@ the user's `calendar-home-set` never names. It is offered through the neutral
 
 `CalDavProvider` is a `CalendarImporter` (behind this crate's `import` feature) and a
 `CalendarCollections` (`docs/design/calendar-and-contact-import.md` has the design and the live
-survey; `providers.md` → "Import" the contract).
+survey; `providers.md` → "Import" the contract). An event from a source that holds no
+iCalendar (Microsoft 365, Google's API, JMAP) is imported as `engine_ical::ical_document` writes
+it (`calendar-semantics.md`, "Writing an event as iCalendar").
 
 - **Creating a calendar** is one `MKCALENDAR` (`calendar_create.rs`) with `displayname`,
   `calendar-description` and the Apple `calendar-color` (all three servers keep all three), under a

@@ -280,7 +280,7 @@ lookup and a collection's properties answer), with what a card changes:
 | `UID` already there | linked: importing a file twice stores nothing twice | linked: a retried or taken-over batch stores nothing twice | linked |
 | Cursor | not needed (the outbox and sync reconcile) | recorded before each batch's first write; a takeover reads the delta from it | not needed |
 | Silence | importing a file of meetings sends no invitations | the whole point (safety invariant 1 of the transfer host) | the same as the sync host |
-| What it still needs | a splitter for a multi-event `.ics` and a multi-card `.vcf` (one object per item here); the outbox op if the import should be durable | nothing more for CalDAV/CardDAV targets; an event-to-iCalendar writer that builds `VTIMEZONE` from tzdb (not yet in the engine) for Graph sources; a vCard writer that converts between versions (not yet in the engine) for converting cards | the splitter |
+| What it still needs | a splitter for a multi-event `.ics` and a multi-card `.vcf` (one object per item here); the outbox op if the import should be durable | nothing more for CalDAV/CardDAV targets (a source without iCalendar is written by `engine_ical::ical_document`); a vCard writer that converts between versions (not yet in the engine) for converting cards | the splitter |
 
 ## Graph and Google later
 

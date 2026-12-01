@@ -11,7 +11,10 @@
 //! JSCalendar override without a `start` follows the series; one the user moved keeps the time
 //! they gave it.
 
-use engine_core::calendar::{RecurrenceRule, SeriesShift, parse_rrule};
+use engine_core::{
+    calendar::{RecurrenceRule, SeriesShift},
+    time::CalendarDateTime,
+};
 use engine_provider::{EventPatch, RecurrenceEdit};
 
 use super::{
@@ -23,7 +26,7 @@ use super::{
     },
     vevent::{Resource, Vevent, property_name},
 };
-use crate::error::IcalError;
+use crate::{error::IcalError, recur::parse_series_rrule};
 
 /// Queues the edits that move the series' exclusions and overrides to the slots `patch` moves
 /// them to. Nothing, when the patch moves no slot.
@@ -41,16 +44,16 @@ pub(super) fn shift_slots(
     let Some(to) = patch.start_edit() else {
         return Ok(());
     };
-    let rules = match patch.recurrence_edit() {
-        // The rule goes, and its overrides with it (`set_recurrence`): there is nothing to move.
-        Some(RecurrenceEdit::Clear) => return Ok(()),
-        Some(RecurrenceEdit::Set(draft)) => vec![draft.rule.clone()],
-        None => rules_of(doc, master),
-    };
     let from = master
         .date_time(doc, "DTSTART")
         .transpose()?
         .ok_or_else(|| IcalError::new("event has no DTSTART"))?;
+    let rules = match patch.recurrence_edit() {
+        // The rule goes, and its overrides with it (`set_recurrence`): there is nothing to move.
+        Some(RecurrenceEdit::Clear) => return Ok(()),
+        Some(RecurrenceEdit::Set(draft)) => vec![draft.rule.clone()],
+        None => rules_of(doc, master, &from),
+    };
     let Some(shift) = SeriesShift::between(&from, to, &rules) else {
         return Ok(());
     };
@@ -99,7 +102,7 @@ pub(super) fn shift_slots(
 
 /// The series' own rules; one that will not parse names no slot and is left out, as the read
 /// path leaves it out.
-fn rules_of(doc: &Document, master: &Vevent) -> Vec<RecurrenceRule> {
+fn rules_of(doc: &Document, master: &Vevent, start: &CalendarDateTime) -> Vec<RecurrenceRule> {
     master
         .own
         .iter()
@@ -107,7 +110,7 @@ fn rules_of(doc: &Document, master: &Vevent) -> Vec<RecurrenceRule> {
         .filter(|logical| property_name(logical).eq_ignore_ascii_case("RRULE"))
         .filter_map(|logical| {
             let (_, value) = split_once_unquoted(&logical, ':')?;
-            parse_rrule(value.trim()).ok()
+            parse_series_rrule(value.trim(), start).ok()
         })
         .collect()
 }

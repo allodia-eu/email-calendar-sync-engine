@@ -73,17 +73,7 @@ pub fn import_object(text: &str) -> Result<ImportObject, IcalError> {
     let uid = one_event_uid(calendar)?;
     let document = Document::parse(text);
     let mut edits = Edits::new();
-    for line in &calendar.properties {
-        if line.name == "METHOD" {
-            edits.insert(
-                line.index,
-                Edit {
-                    before: String::new(),
-                    line: LineEdit::Remove,
-                },
-            );
-        }
-    }
+    drop_method(calendar, &mut edits);
     let mut parties = BTreeSet::new();
     let mut alarm_parties = BTreeSet::new();
     for (component, line) in properties(calendar) {
@@ -119,6 +109,33 @@ pub fn import_object(text: &str) -> Result<ImportObject, IcalError> {
         uid,
         ical: RawIcal::new(ical),
     })
+}
+
+/// Queues the removal of the calendar's `METHOD`.
+fn drop_method(calendar: &Component, edits: &mut Edits) {
+    for line in &calendar.properties {
+        if line.name == "METHOD" {
+            edits.insert(
+                line.index,
+                Edit {
+                    before: String::new(),
+                    line: LineEdit::Remove,
+                },
+            );
+        }
+    }
+}
+
+/// `text` without its calendar's `METHOD`, every other byte kept (an object that is not one
+/// `VCALENDAR` is returned as it is): what [`import_object`] does to that line, on its own.
+pub(crate) fn without_method(text: &str) -> String {
+    let tree = parse_tree(text);
+    let [calendar] = tree.roots.as_slice() else {
+        return text.to_owned();
+    };
+    let mut edits = Edits::new();
+    drop_method(calendar, &mut edits);
+    Document::parse(text).render(&edits)
 }
 
 /// The `UID` of the event a stored calendar object holds, read without rewriting anything: what

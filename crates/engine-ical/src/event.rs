@@ -20,6 +20,7 @@ use engine_core::{
 };
 
 use super::{
+    alarm::parse_alarms,
     component::Component,
     party::{parse_conferences, parse_locations, parse_participants, vendor_conference_uris},
     recurrence::parse_recurrence,
@@ -109,6 +110,7 @@ pub(crate) fn event_from_vevent(
         },
     );
     event.categories = category_set(vevent);
+    event.alerts = parse_alarms(vevent);
     event.color = nonempty(vevent.value("COLOR")).map(str::to_owned);
     event.created = opt_utc(vevent, "CREATED")?;
     event.updated = opt_utc(vevent, "LAST-MODIFIED")?;
@@ -144,7 +146,7 @@ fn event_duration(vevent: &Component, start: &CalendarDateTime) -> Result<Durati
 }
 
 /// The set of `CATEGORIES` (each property may carry a comma-separated list).
-fn category_set(vevent: &Component) -> BTreeSet<String> {
+pub(super) fn category_set(vevent: &Component) -> BTreeSet<String> {
     vevent
         .all_properties("CATEGORIES")
         .flat_map(|line| line.value.split(','))
@@ -172,7 +174,7 @@ fn map_status(value: &str) -> EventStatus {
 }
 
 /// Maps `TRANSP` to [`FreeBusyStatus`] (`TRANSPARENT` frees time; `OPAQUE` blocks).
-fn map_transp(value: &str) -> FreeBusyStatus {
+pub(super) fn map_transp(value: &str) -> FreeBusyStatus {
     if value.trim().eq_ignore_ascii_case("TRANSPARENT") {
         FreeBusyStatus::Free
     } else {
@@ -181,7 +183,7 @@ fn map_transp(value: &str) -> FreeBusyStatus {
 }
 
 /// Maps `CLASS` to [`Privacy`] (`CONFIDENTIAL` → `secret`).
-fn map_class(value: &str) -> Privacy {
+pub(super) fn map_class(value: &str) -> Privacy {
     match value.trim().to_ascii_uppercase().as_str() {
         "PUBLIC" => Privacy::Public,
         "PRIVATE" => Privacy::Private,
@@ -196,12 +198,12 @@ fn parse_u32(value: Option<&str>) -> u32 {
 }
 
 /// Parses a `u8` property (`PRIORITY`), defaulting to 0.
-fn parse_u8(value: Option<&str>) -> u8 {
+pub(super) fn parse_u8(value: Option<&str>) -> u8 {
     value.and_then(|v| v.trim().parse().ok()).unwrap_or(0)
 }
 
 /// Treats a present-but-empty (or whitespace-only) property value as absent.
-fn nonempty(value: Option<&str>) -> Option<&str> {
+pub(super) fn nonempty(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.trim().is_empty())
 }
 

@@ -1,0 +1,22 @@
+{
+  "@odata.etag": "W/\"fixture-etag-organizer\"",
+  "id": "AAMkAGZpeHR1cmUorganizer4AAA=",
+  "start": {
+    "dateTime": "2023-08-11T13:00:00.0000000",
+    "timeZone": "W. Europe Standard Time"
+  },
+  "end": {
+    "dateTime": "2023-08-11T14:30:00.0000000",
+    "timeZone": "W. Europe Standard Time"
+  },
+  "cancelledOccurrences": [
+    "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-08-25",
+    "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-09-15",
+    "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-09-22",
+    "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-10-06",
+    "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-11-10",
+    "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-12-08",
+    "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-12-15",
+    "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-12-29"
+  ]
+}

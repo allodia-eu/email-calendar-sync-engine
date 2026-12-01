@@ -1197,6 +1197,11 @@ the shares the user has **subscribed** to, so a share appears there once accepte
   arrives `isSubscribed: false`, read into `Calendar::is_subscribed`, which no host reads yet.
   `isVisible` (JMAP Calendars; Stalwart returns it unasked since v0.16.21) is read
   into `Calendar::is_visible` (`Option<bool>`), apart from `isSubscribed`: a calendar can be subscribed and hidden.
+- **A calendar's provenance** (`Calendar::provenance`, `calendar-semantics.md`, "Calendar
+  provenance") is shared when the client is bound to an account with `isPersonal: false`, else
+  the credential's own. `isSubscribed` says whether the user shows the calendar, not where it
+  came from (the own default calendar arrives `false` on Stalwart), so it is not read for this;
+  JMAP Calendars has no feed, so `subscribed` and `generated` are never answered.
 - **Binding is unchanged by calendars**, and a host dials only the domains `domains` names: the
   bound client's capabilities still come from the overclaiming `accountCapabilities`, so a
   client bound to dave's account advertises mail it will be refused.

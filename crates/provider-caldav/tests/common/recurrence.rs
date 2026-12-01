@@ -126,7 +126,7 @@ pub(crate) async fn an_until_is_written_in_utc(provider: &OnCalendar, account: &
         "a zoned UNTIL with no resolved instant must be refused, not guessed"
     );
 
-    // 23:59:59 in Europe/Amsterdam is 22:59:59Z on that date (CEST, UTC+2).
+    // 23:59:59 in Europe/Amsterdam is 22:59:59Z on that date (CET, UTC+1).
     let created = provider
         .create_event(
             account,
@@ -141,9 +141,8 @@ pub(crate) async fn an_until_is_written_in_utc(provider: &OnCalendar, account: &
     let made = require(provider, account, "live-caldav-recurring-until@test.local").await;
     assert_eq!(
         made.recurrence.as_ref().unwrap().rules[0].bound,
-        RecurrenceBound::Until("2026-10-26T22:59:59".parse().unwrap()),
-        "the UNTIL round-trips as the UTC instant it was written as — the parser reads the \
-         stored clock, so a host wanting the authored 23:59:59 re-resolves through the zone"
+        RecurrenceBound::Until("2026-10-26T23:59:59".parse().unwrap()),
+        "the UTC UNTIL is stored, and reads back as the authored wall clock in the series' zone"
     );
 
     let mut base = made.clone();

@@ -179,6 +179,59 @@ pub(crate) fn to_local(
     .map_err(|_| ExpandError::OutOfRange)
 }
 
+/// The transitions deciding `zone`'s offset over `[from, until]`
+/// ([`crate::zone_transitions`]).
+///
+/// # Errors
+///
+/// Returns [`ExpandError::OutOfRange`] if an instant falls outside representable time.
+pub(crate) fn transitions(
+    zone: &TimeZone,
+    from: UtcDateTime,
+    until: UtcDateTime,
+) -> Result<Vec<crate::ZoneTransition>, ExpandError> {
+    let from = utc_to_timestamp(from)?;
+    let until = utc_to_timestamp(until)?;
+    let one_second = SignedDuration::from_secs(1);
+    // `preceding` is strictly before its argument, so a transition exactly at `from` counts.
+    let after_from = from
+        .checked_add(one_second)
+        .map_err(|_| ExpandError::OutOfRange)?;
+    let first = zone.preceding(after_from).next();
+    let start = first
+        .as_ref()
+        .map_or(from, jiff::tz::TimeZoneTransition::timestamp);
+    let mut found = Vec::new();
+    if first.is_none() {
+        let info = zone.to_offset_info(from);
+        found.push(crate::ZoneTransition {
+            at: timestamp_to_utc(from)?,
+            offset_before: info.offset().seconds(),
+            offset_after: info.offset().seconds(),
+            abbreviation: info.abbreviation().to_owned(),
+            is_dst: info.dst().is_dst(),
+        });
+    }
+    let rest = first.into_iter().chain(
+        zone.following(start)
+            .take_while(|transition| transition.timestamp() <= until),
+    );
+    for transition in rest {
+        let before = transition
+            .timestamp()
+            .checked_sub(one_second)
+            .map_err(|_| ExpandError::OutOfRange)?;
+        found.push(crate::ZoneTransition {
+            at: timestamp_to_utc(transition.timestamp())?,
+            offset_before: zone.to_offset(before).seconds(),
+            offset_after: transition.offset().seconds(),
+            abbreviation: transition.abbreviation().to_owned(),
+            is_dst: transition.dst().is_dst(),
+        });
+    }
+    Ok(found)
+}
+
 /// Parses an engine [`UtcDateTime`] into a jiff [`Timestamp`] through its canonical
 /// `…Z` text form — the inverse of [`timestamp_to_utc`], and the only bridge into
 /// jiff's instant type, so the round-trip stays lossless in one place.

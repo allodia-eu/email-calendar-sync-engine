@@ -185,6 +185,15 @@ async fn the_shared_stores_are_found_and_open_as_their_owners(server: Server) {
             Some(owner) => assert_eq!(calendar.owner.as_deref(), Some(owner), "{calendar:?}"),
             None => assert_eq!(calendar.owner, None, "{calendar:?}"),
         }
+        // Provenance: a calendar in another's home is shared; in the account's own, one it may
+        // not write is a share too (SabreDAV's `bob-readonly`), the rest are its own.
+        let shared = calendar.owner.is_some() || !calendar.access.may_write;
+        let want = if shared {
+            engine_core::calendar::CalendarProvenance::Shared
+        } else {
+            engine_core::calendar::CalendarProvenance::Own
+        };
+        assert_eq!(calendar.provenance, want, "{calendar:?}");
     }
 }
 

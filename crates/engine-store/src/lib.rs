@@ -140,4 +140,16 @@ pub use store::Store;
 ///   `Some(true)`, so every stored Graph and CalDAV calendar would claim it was reported shown, and
 ///   the JMAP calendar list is a delta that never re-reads an unchanged calendar; the re-snapshot
 ///   rewrites each one.
-pub const NORMALIZER_VERSION: u32 = 19;
+/// - `20`: an event carries its reminders
+///   ([`Event::alerts`](engine_core::calendar::Event::alerts)), read from iCalendar `VALARM`s and
+///   Graph's `isReminderOn`, and a Graph event its importance as a priority; an overridden
+///   occurrence carries its own parties, free/busy, privacy, priority, categories and reminders,
+///   from a `RECURRENCE-ID` component and a Graph exception alike; an iCalendar participant its
+///   `CUTYPE`; and a series read from iCalendar ends at the wall clock its UTC `UNTIL` is in the
+///   series' zone (Google's `RRULE`s too, read through the same function); an override restates its
+///   instance, so one without `VALARM`, `ATTENDEE`, `CLASS`, `PRIORITY` or `CATEGORIES` reads as
+///   having none; a Graph reminder after the start or in part minutes is read, and a Graph series
+///   in a legacy custom zone is kept in that zone (unexpandable); and a calendar carries its
+///   [`provenance`](engine_core::calendar::Calendar::provenance). A stored event or calendar lacks
+///   these until the re-snapshot re-reads it.
+pub const NORMALIZER_VERSION: u32 = 20;

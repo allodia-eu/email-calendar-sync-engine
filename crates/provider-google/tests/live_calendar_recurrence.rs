@@ -86,13 +86,11 @@ async fn live_calendar_creates_a_recurring_event() {
     let stored_rule = &stored.recurrence.as_ref().unwrap().rules[0];
     assert_eq!(stored_rule.frequency, rule.frequency);
     assert_eq!(stored_rule.by_day, rule.by_day);
-    // Google echoes the UNTIL back as the UTC instant it was sent, which the shared parser
-    // reads as that instant's own wall clock — so the round trip lands on 22:59:59, not on
-    // the 23:59:59 Amsterdam clock it was authored from. Pinning it keeps the asymmetry
-    // visible: a host that wants the authored clock re-resolves through the event's zone.
+    // Google echoes the UNTIL back as the UTC instant it was sent, which reads back as the
+    // Amsterdam wall clock it was authored from.
     assert_eq!(
         stored_rule.bound,
-        RecurrenceBound::Until("2026-10-26T22:59:59".parse().unwrap()),
+        RecurrenceBound::Until("2026-10-26T23:59:59".parse().unwrap()),
     );
 
     let mut base = engine_core::calendar::Event::new(

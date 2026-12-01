@@ -80,13 +80,39 @@ impl Default for CalendarAccess {
     }
 }
 
+open_enum! {
+    /// Whose calendar this is to the account, and how it got there: what a host decides
+    /// whether to offer a calendar for editing, sharing or removal from, and what a migration
+    /// decides whether to copy. Each adapter fills it from what its server says
+    /// (`calendar-semantics.md`, "Calendar provenance"); [`Calendar::access`] is a separate
+    /// answer, what the account may do.
+    #[derive(Default)]
+    CalendarProvenance {
+        /// The account's own: it made the calendar, or the server made it for the account as
+        /// its default.
+        #[default]
+        Own => "own",
+        /// Another account's calendar, shared with this one.
+        Shared => "shared",
+        /// A read-only feed the account subscribed to (an ICS URL), kept up to date by the
+        /// server.
+        Subscribed => "subscribed",
+        /// Made and kept by the service itself (holidays, birthdays), not by anyone.
+        Generated => "generated",
+    }
+}
+
 /// A calendar collection (JSCalendar/JMAP `Calendar`, CalDAV calendar
 /// collection, Google `calendarList` entry).
 ///
 /// A calendar carries access rights, subscription/visibility, owner, default
 /// reminders, timezone, and color — not only event membership (`modeling.md`).
 /// Default reminders are split into timed and all-day sets, as JMAP requires.
+///
+/// Built with [`Calendar::new`] and the fields set on it: the type is `non_exhaustive`, so a
+/// field added later does not break a host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Calendar {
     /// The collection's stable id.
     pub id: CalendarId,
@@ -108,6 +134,10 @@ pub struct Calendar {
     pub is_default: bool,
     /// The owner's address, if shared with the user by someone.
     pub owner: Option<String>,
+    /// Whose calendar this is to the account. A calendar stored before it was read is
+    /// [`Own`](CalendarProvenance::Own) until the next sync.
+    #[serde(default)]
+    pub provenance: CalendarProvenance,
     /// The calendar's default timezone, used to resolve floating/all-day values.
     pub time_zone: Option<TimeZoneId>,
     /// Default alerts inherited by timed events that opt in.
@@ -143,6 +173,7 @@ impl Calendar {
             is_visible: None,
             is_default: false,
             owner: None,
+            provenance: CalendarProvenance::Own,
             time_zone: None,
             default_alerts_with_time: Vec::new(),
             default_alerts_without_time: Vec::new(),
@@ -169,6 +200,27 @@ mod tests {
         assert!(cal.is_subscribed);
         assert_eq!(cal.is_visible, None);
         assert!(!cal.is_default);
+    }
+
+    #[test]
+    fn provenance_is_an_open_set_and_a_stored_calendar_without_one_is_own() {
+        let mut cal = Calendar::new(id(), "Feed");
+        assert_eq!(cal.provenance, CalendarProvenance::Own);
+        cal.provenance = CalendarProvenance::Subscribed;
+        let json = serde_json::to_value(&cal).unwrap();
+        assert_eq!(json["provenance"], "subscribed");
+        assert_eq!(
+            serde_json::from_value::<Calendar>(json.clone()).unwrap(),
+            cal
+        );
+        let mut stored = json;
+        stored.as_object_mut().unwrap().remove("provenance");
+        let read: Calendar = serde_json::from_value(stored).unwrap();
+        assert_eq!(read.provenance, CalendarProvenance::Own);
+        assert_eq!(
+            CalendarProvenance::from_wire("delegated"),
+            CalendarProvenance::Other("delegated".into())
+        );
     }
 
     #[test]

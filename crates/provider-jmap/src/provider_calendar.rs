@@ -8,7 +8,7 @@
 
 use async_trait::async_trait;
 use engine_core::{
-    calendar::Event,
+    calendar::{CalendarProvenance, Event},
     ids::{AccountId, CalendarId},
     sync::SyncState,
     time::Horizon,
@@ -33,13 +33,27 @@ impl CalendarSync for JmapProvider {
         cursor: Option<&SyncState>,
     ) -> ProviderResult<CalendarListing> {
         let account = self.calendar_account()?;
+        // JMAP lists the calendars of the account the client addresses: another user's when
+        // it is bound to an account shared with the credential (`isPersonal: false`), else the
+        // credential's own. It has no subscribed or generated calendar.
+        let shared = self
+            .executor
+            .session()
+            .bound_account()
+            .is_some_and(|bound| !bound.personal);
         Ok(fetch_scope::container_sync(
             self.executor.as_ref(),
             &account,
             &[capability::CORE, capability::CALENDARS],
             "Calendar",
             cursor,
-            calendar_from_json,
+            move |value| {
+                let mut calendar = calendar_from_json(value)?;
+                if shared {
+                    calendar.provenance = CalendarProvenance::Shared;
+                }
+                Ok(calendar)
+            },
         )
         .await?
         .into())

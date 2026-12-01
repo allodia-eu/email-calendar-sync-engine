@@ -77,6 +77,8 @@ mod transport;
 mod vacation;
 
 #[cfg(test)]
+mod cal_export_tests;
+#[cfg(test)]
 mod contact_fixture_tests;
 #[cfg(test)]
 mod contact_tests;

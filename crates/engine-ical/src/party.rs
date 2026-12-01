@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use engine_core::calendar::{
     Conference, ConferenceFeature, ConferenceUri, FlatEntry, Location, Participant,
-    ParticipantRole, ParticipationStatus, group_flat,
+    ParticipantKind, ParticipantRole, ParticipationStatus, group_flat,
 };
 
 use super::{
@@ -118,6 +118,12 @@ fn add_party(
     }
     if participant.name.is_none() {
         participant.name = name;
+    }
+    if participant.kind.is_none() {
+        participant.kind = line
+            .param("CUTYPE")
+            .filter(|kind| !kind.trim().is_empty())
+            .map(|kind| ParticipantKind::from_wire(&kind.trim().to_ascii_lowercase()));
     }
     if let Some(role) = role {
         participant.roles.insert(role);
