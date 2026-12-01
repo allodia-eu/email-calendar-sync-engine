@@ -4,7 +4,9 @@
 use engine_sieve::dialect::{
     include::{compose, include_command, included_scripts, includes_script, without_include},
     read_rules,
-    scripts::{Choice, Listed, choose_rules_script, plainly_server_reply, rules_script},
+    scripts::{
+        Choice, Listed, choose_rules_script, holds_reply_off, plainly_server_reply, rules_script,
+    },
 };
 
 fn listed(scripts: &[(&'static str, bool, bool)]) -> Vec<Listed<'static>> {
@@ -202,6 +204,112 @@ fn only_a_script_in_the_shape_stalwart_writes_is_taken_for_a_server_s_reply() {
         "if \"unterminated { vacation \"x\"; }"
     ));
     assert!(!plainly_server_reply(""));
+}
+
+/// Stalwart's `managed` script from 1.2, holding the reply alone, on and then switched off, in
+/// every window shape (`fixtures/stalwart/README.md`).
+const MANAGED: [(&str, &str); 4] = [
+    (
+        include_str!("fixtures/stalwart/managed_none.sieve"),
+        include_str!("fixtures/stalwart/managed_none_off.sieve"),
+    ),
+    (
+        include_str!("fixtures/stalwart/managed_start.sieve"),
+        include_str!("fixtures/stalwart/managed_start_off.sieve"),
+    ),
+    (
+        include_str!("fixtures/stalwart/managed_end.sieve"),
+        include_str!("fixtures/stalwart/managed_end_off.sieve"),
+    ),
+    (
+        include_str!("fixtures/stalwart/managed_both.sieve"),
+        include_str!("fixtures/stalwart/managed_both_off.sieve"),
+    ),
+];
+/// The same script holding a server-side rule beside the reply, the reply on and off.
+const MANAGED_RULE: [&str; 2] = [
+    include_str!("fixtures/stalwart/managed_rule.sieve"),
+    include_str!("fixtures/stalwart/managed_rule_off.sieve"),
+];
+
+#[test]
+fn stalwart_s_managed_script_holding_the_reply_alone_is_a_server_s_reply_on_or_off() {
+    for (on, off) in MANAGED {
+        assert!(plainly_server_reply(on), "{on}");
+        assert!(plainly_server_reply(off), "{off}");
+    }
+    // Its rules beside the reply: the server's, but not plainly a reply.
+    for script in MANAGED_RULE {
+        assert!(!plainly_server_reply(script), "{script}");
+    }
+    let (none, _) = MANAGED[0];
+    let (both, both_off) = MANAGED[3];
+    let mut changed_any = 0;
+    for (from, to) in [
+        // Without the variables it opens with, or naming another rule.
+        ("set \"d\" \"$\";\r\n", ""),
+        ("set \"d\" \"$\";", "set \"d\" \"%\";"),
+        ("\"1 vacation 1\"", "\"1 2 0 1 Read\""),
+        // Without the spam guard, or with a guard of another kind.
+        (
+            "if not spamtest :percent :value \"ge\" :comparator \"i;ascii-numeric\" \"50\" {\r\n",
+            "{\r\n",
+        ),
+        ("if not spamtest", "if not virustest"),
+        // An extension the reply alone does not need, and a rule name the user's dialect writes.
+        (
+            "\"vacation\", \"variables\"",
+            "\"imap4flags\", \"vacation\", \"variables\"",
+        ),
+        ("if not spamtest", "# rule:[Away]\r\nif not spamtest"),
+        // The window in an order Stalwart never writes.
+        ("\"ge\" \"iso8601\"", "\"lt\" \"iso8601\""),
+    ] {
+        for script in [none, both] {
+            if script.contains(from) {
+                changed_any += 1;
+                let changed = script.replacen(from, to, 1);
+                assert!(!plainly_server_reply(&changed), "{changed}");
+            }
+        }
+    }
+    assert_eq!(
+        changed_any, 15,
+        "every change but the window's applies to both"
+    );
+    // Held off by anything but `false`: not what it writes.
+    let held = both_off.replacen("if false {", "if true {", 1);
+    assert!(!plainly_server_reply(&held), "{held}");
+    // Stalwart's script before 1.2 under 1.2's variables: neither shape.
+    let mixed = STALWART[0].replacen(
+        "\r\n\r\nvacation",
+        "\r\nset \"d\" \"$\";\r\nset \"rule\" \"1 vacation 1\";\r\nvacation",
+        1,
+    );
+    assert!(!plainly_server_reply(&mixed), "{mixed}");
+}
+
+#[test]
+fn only_a_reply_under_if_false_is_held_off() {
+    for (on, off) in MANAGED {
+        assert!(!holds_reply_off(on), "{on}");
+        assert!(holds_reply_off(off), "{off}");
+    }
+    assert!(!holds_reply_off(MANAGED_RULE[0]));
+    assert!(holds_reply_off(MANAGED_RULE[1]), "its rules beside it");
+    // Before 1.2 the script holds the reply only while it is on.
+    for script in STALWART {
+        assert!(!holds_reply_off(script), "{script}");
+    }
+    // Something else under `if false`, and a reply under any other test.
+    assert!(!holds_reply_off(
+        "require \"fileinto\";\r\nif false {\r\nfileinto \"X\";\r\n}\r\n"
+    ));
+    assert!(!holds_reply_off(
+        "require \"vacation\";\r\nif true {\r\nvacation \"Away.\";\r\n}\r\n"
+    ));
+    assert!(!holds_reply_off("if \"unterminated { vacation \"x\"; }"));
+    assert!(!holds_reply_off(""));
 }
 
 #[test]

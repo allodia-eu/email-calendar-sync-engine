@@ -42,6 +42,8 @@ pub(crate) struct FakeExecutor {
     /// *shape*, since the canned response is served regardless.
     pub(crate) requests: Mutex<Vec<Value>>,
     download_body: Option<Vec<u8>>,
+    /// Bodies served for one blob each, before `download_body`: `(blob id, body)`.
+    blob_bodies: Vec<(String, Vec<u8>)>,
     pub(crate) download_urls: Mutex<Vec<String>>,
     /// Canned `blobId`s returned by successive `upload` calls (FIFO); records the
     /// (url, media_type, bytes) it was asked to upload for assertions.
@@ -111,6 +113,7 @@ impl FakeExecutor {
             responses: Mutex::new(parsed),
             requests: Mutex::new(Vec::new()),
             download_body: None,
+            blob_bodies: Vec::new(),
             download_urls: Mutex::new(Vec::new()),
             upload_blob_ids: Mutex::new(VecDeque::new()),
             uploads: Mutex::new(Vec::new()),
@@ -153,6 +156,12 @@ impl FakeExecutor {
         self
     }
 
+    /// Serves `body` for the blob `blob` alone, every other blob getting `with_download_body`'s.
+    pub(crate) fn with_blob_body(mut self, blob: &str, body: &[u8]) -> Self {
+        self.blob_bodies.push((blob.to_owned(), body.to_vec()));
+        self
+    }
+
     /// Serves `blob_ids` (FIFO) as the results of successive `upload` calls.
     pub(crate) fn with_upload_blob_ids(
         self,
@@ -178,8 +187,12 @@ impl Executor for FakeExecutor {
 
     async fn download(&self, url: &str) -> Result<Vec<u8>, JmapError> {
         self.download_urls.lock().unwrap().push(url.to_owned());
-        self.download_body
-            .clone()
+        let blob = |id: &str| url.contains(&format!("/{id}/"));
+        self.blob_bodies
+            .iter()
+            .find(|(id, _)| blob(id))
+            .map(|(_, body)| body.clone())
+            .or_else(|| self.download_body.clone())
             .ok_or_else(|| JmapError::status(404, "no blob"))
     }
 

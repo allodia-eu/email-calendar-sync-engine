@@ -287,9 +287,10 @@ async fn exercise(vacation: &dyn Vacation, client: &JmapClient, prior: &[(String
         .expect_err("a script write moves the reply's state");
     assert_eq!(err.class(), FailureClass::Conflict);
 
-    // On again, over the user's running script: written with the server's flag off and run by
-    // the user's script including the reply's, so the user's rules keep running
-    // (`crate::vacation_include`). The receipt says nothing was switched off.
+    // On again, over the user's running script: written with the server's flag on, the user's
+    // script made the active one again in the same request, and the reply run by that script's
+    // include of the reply's, so the user's rules keep running (`crate::vacation_include`). The
+    // receipt says nothing was switched off.
     let read = vacation.read_vacation(&account()).await.unwrap();
     let receipt = vacation
         .set_vacation(&account(), IfUnchanged(&read), &away("Away"))

@@ -3,7 +3,8 @@
 //! proves, by delivering mail, what the design rests on (`filters-and-out-of-office.md`,
 //! "Settled by live tests"):
 //!
-//! - the server keeps the reply in a script named `vacation`, the name the adapter includes;
+//! - the server keeps the reply in a script of its own, named `vacation` before Stalwart 1.2 and
+//!   `managed` from 1.2, the name the adapter includes;
 //! - rules written while the reply runs keep it running: the rules script runs, includes the
 //!   reply's first, and a message a rule stops at or discards is still answered;
 //! - the reply set while the rules run is written into the reply's script and switched on by the
@@ -160,7 +161,7 @@ async fn exercise(run: &Run<'_>, prior: &[sieve_common::Listed]) {
     );
     let m = &run.marker;
 
-    // The reply's script is called `vacation`, the name the adapter includes.
+    // The reply's script is called `vacation` or `managed`, the names the adapter includes.
     run.set_reply(&away(&format!("{m}-away1"))).await;
     let (listed, _) = scripts(run.carol_raw).await;
     let active: Vec<&str> = listed
@@ -168,11 +169,14 @@ async fn exercise(run: &Run<'_>, prior: &[sieve_common::Listed]) {
         .filter(|s| s.2)
         .map(|s| s.1.as_str())
         .collect();
-    assert_eq!(
-        active,
-        ["vacation"],
-        "the reply runs as a script named vacation"
+    let [reply_script] = active[..] else {
+        panic!("the reply runs as one script: {active:?}");
+    };
+    assert!(
+        ["managed", "vacation"].contains(&reply_script),
+        "the reply runs as a script named vacation or managed: {reply_script}"
     );
+    let reply_script = reply_script.to_owned();
 
     // Rules written while the reply runs: the rules script runs, the reply's first in it.
     let seen = Keyword::system(SystemKeyword::Seen);
@@ -240,15 +244,17 @@ async fn exercise(run: &Run<'_>, prior: &[sieve_common::Listed]) {
     assert!(
         first[1]
             .command()
-            .starts_with("include :personal :optional \"vacation\""),
+            .starts_with(&format!("include :personal :optional \"{reply_script}\"")),
         "the reply's script is included first: {script}"
     );
     let reply = run.vacation().read_vacation(&account()).await.unwrap();
     assert!(reply.enabled, "the reply reads as on");
+    // Before 1.2 the server's flag says off, and only the include runs the reply; from 1.2 the
+    // server reads its reply as on where the running script includes it.
     assert_eq!(
         reply_object(run.carol_raw).await["isEnabled"],
-        false,
-        "the server's flag says off"
+        reply_script == "managed",
+        "the server's flag, with the reply's script `{reply_script}`"
     );
     assert_eq!(
         rules.read_rules(&account()).await.unwrap().rules.len(),

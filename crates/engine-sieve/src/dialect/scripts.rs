@@ -2,10 +2,10 @@
 //! them (JMAP's `SieveScript/get`, ManageSieve's `LISTSCRIPTS`).
 //!
 //! Each adapter says which scripts are a server's own reply script with what its transport can
-//! see: JMAP knows the RFC 9661 §4 script by its name (`vacation` on Stalwart), ManageSieve only by
-//! its text, in the exact shape Stalwart writes ([`plainly_server_reply`]). On
-//! Stalwart both point at the same script. Where they would not (a user's script named
-//! `vacation` over JMAP; a server's reply script under another name over ManageSieve), the two
+//! see: JMAP knows the RFC 9661 §4 script by its name (`vacation` or `managed` on Stalwart),
+//! ManageSieve only by its text, in the exact shape Stalwart writes ([`plainly_server_reply`]). On
+//! Stalwart both point at the same script. Where they would not (a user's script under one of
+//! those names over JMAP; a server's reply script under another name over ManageSieve), the two
 //! adapters can choose differently.
 
 use crate::{Token, TokenKind, segment::SegmentKind};
@@ -102,18 +102,40 @@ pub fn choose_rules_script<E>(
     Ok(Choice::Create)
 }
 
-/// The extensions a server's own reply script requires, in every window shape: Stalwart requires
-/// all three even with no window.
+/// The extensions Stalwart's reply script requires before 1.2, in every window shape: all three
+/// even with no window.
 const SERVER_REPLY_REQUIRES: [&str; 3] = ["vacation", "relational", "date"];
 
-/// Whether `script` is plainly a server's own reply script, in exactly the shape Stalwart writes
-/// for its JMAP `VacationResponse` (captured live in every window shape: none, a start, an end,
-/// both; `tests/fixtures/stalwart/`):
+/// The extensions Stalwart's `managed` script (from 1.2) requires where it holds the reply alone;
+/// `date` joins them where the reply has a window.
+const MANAGED_REPLY_REQUIRES: [&str; 6] = [
+    "comparator-i;ascii-numeric",
+    "relational",
+    "spamtest",
+    "spamtestplus",
+    "vacation",
+    "variables",
+];
+
+/// Whether `script` is plainly a server's own reply script, in exactly a shape Stalwart writes for
+/// its JMAP `VacationResponse` (captured live in every window shape: none, a start, an end, both;
+/// `tests/fixtures/stalwart/`). Before 1.2 the script is named `vacation`:
 ///
 /// - one `require` of exactly `vacation`, `relational` and `date`;
 /// - one top-level command no `# rule:[…]` name marks: up to two nested `if currentdate :value
 ///   "ge"|"le" "iso8601" "…" {`, the start outside the end, with no `else`, around one `vacation`
 ///   that carries `:mime`;
+/// - nothing else.
+///
+/// From 1.2 it is named `managed` and also holds the account's server-side rules; one holding the
+/// reply alone is plainly the server's:
+///
+/// - one `require` of exactly `comparator-i;ascii-numeric`, `relational`, `spamtest`,
+///   `spamtestplus`, `vacation` and `variables`, with `date` or without;
+/// - `set "d" "$";`, then a `set "rule"` naming the reply (`"1 vacation 1"`);
+/// - one command no `# rule:[…]` name marks: `if false {` where the reply is off, around the window
+///   as above, around `if not spamtest :percent :value "ge" :comparator "i;ascii-numeric" "…" {`,
+///   around one `vacation` that carries `:mime`;
 /// - nothing else.
 ///
 /// Any other script is someone's rules: a user's own reply script (`vacation :days 7 "Away";`),
@@ -127,26 +149,126 @@ pub fn plainly_server_reply(script: &str) -> bool {
     let mut requires = segments
         .iter()
         .filter(|segment| segment.kind() == SegmentKind::Require);
-    let mut commands = segments
+    let commands: Vec<_> = segments
         .iter()
-        .filter(|segment| segment.kind() == SegmentKind::Command);
-    let (Some(require), None, Some(command), None) = (
-        requires.next(),
-        requires.next(),
-        commands.next(),
-        commands.next(),
-    ) else {
+        .filter(|segment| segment.kind() == SegmentKind::Command)
+        .collect();
+    let (Some(require), None) = (requires.next(), requires.next()) else {
         return false;
     };
     let Ok(mut names) = crate::require::capabilities(require) else {
         return false;
     };
     names.sort_unstable();
-    let mut expected = SERVER_REPLY_REQUIRES.map(str::to_owned);
-    expected.sort_unstable();
-    super::read::name(command.leading()).is_none()
-        && names == expected
-        && windowed_mime_vacation(&spoken(command.tokens()))
+    if commands
+        .iter()
+        .any(|command| super::read::name(command.leading()).is_some())
+    {
+        return false;
+    }
+    match commands.as_slice() {
+        [command] => {
+            names == sorted(&SERVER_REPLY_REQUIRES)
+                && windowed_mime_vacation(&spoken(command.tokens()), false)
+        }
+        [variable, rule, command] => {
+            let mut dated = MANAGED_REPLY_REQUIRES.to_vec();
+            dated.push("date");
+            (names == sorted(&MANAGED_REPLY_REQUIRES) || names == sorted(&dated))
+                && sets(&spoken(variable.tokens()), "d", |value| value == "$")
+                && sets(&spoken(rule.tokens()), "rule", |value| {
+                    value.split_whitespace().nth(1) == Some("vacation")
+                })
+                && windowed_mime_vacation(held_off(&spoken(command.tokens())).1, true)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a server's own script holds its reply switched off: Stalwart (from 1.2) keeps the
+/// reply in its `managed` script under `if false {` while the reply is off, so including that
+/// script runs nothing of the reply. `false` for a script that cannot be split, and for
+/// Stalwart's script before 1.2, whose reply is off only by not running.
+#[must_use]
+pub fn holds_reply_off(script: &str) -> bool {
+    let Ok(segments) = crate::segment(script) else {
+        return false;
+    };
+    segments
+        .iter()
+        .filter(|segment| segment.kind() == SegmentKind::Command)
+        .any(|segment| {
+            let tokens = spoken(segment.tokens());
+            let (off, inside) = held_off(&tokens);
+            off && inside.iter().any(|token| token.is_identifier("vacation"))
+        })
+}
+
+/// `names` sorted, as owned strings.
+fn sorted(names: &[&str]) -> Vec<String> {
+    let mut names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+    names.sort_unstable();
+    names
+}
+
+/// Whether `tokens` are `set "<variable>" "<value>";`, with a value `value` accepts.
+fn sets(tokens: &[Token<'_>], variable: &str, value: impl Fn(&str) -> bool) -> bool {
+    match tokens {
+        [set, name, text, end] => {
+            set.is_identifier("set")
+                && crate::string::value(name).as_deref() == Some(variable)
+                && crate::string::value(text).is_some_and(|text| value(&text))
+                && end.kind() == TokenKind::Semicolon
+        }
+        _ => false,
+    }
+}
+
+/// `tokens` without a leading `if false {`, and whether there was one.
+fn held_off<'t, 'a>(tokens: &'t [Token<'a>]) -> (bool, &'t [Token<'a>]) {
+    match tokens {
+        [if_, test, open, rest @ ..]
+            if if_.is_identifier("if")
+                && test.is_identifier("false")
+                && open.kind() == TokenKind::LeftBrace =>
+        {
+            (true, rest)
+        }
+        _ => (false, tokens),
+    }
+}
+
+/// `tokens` inside Stalwart's spam guard around its reply (from 1.2), `if not spamtest :percent
+/// :value "ge" :comparator "i;ascii-numeric" "…" {`; `None` where they do not open with it.
+fn unguarded<'t, 'a>(tokens: &'t [Token<'a>]) -> Option<&'t [Token<'a>]> {
+    match tokens {
+        [
+            if_,
+            not,
+            test,
+            percent,
+            value,
+            ge,
+            comparator,
+            numeric,
+            score,
+            open,
+            rest @ ..,
+        ] if if_.is_identifier("if")
+            && not.is_identifier("not")
+            && test.is_identifier("spamtest")
+            && percent.is_tag("percent")
+            && value.is_tag("value")
+            && crate::string::value(ge).as_deref() == Some("ge")
+            && comparator.is_tag("comparator")
+            && crate::string::value(numeric).as_deref() == Some("i;ascii-numeric")
+            && score.kind() == TokenKind::QuotedString
+            && open.kind() == TokenKind::LeftBrace =>
+        {
+            Some(rest)
+        }
+        _ => None,
+    }
 }
 
 /// `tokens` without white space; a comment stays, so that it fails Stalwart's shape.
@@ -159,8 +281,9 @@ fn spoken<'a>(tokens: &[Token<'a>]) -> Vec<Token<'a>> {
 }
 
 /// Whether `tokens` are Stalwart's window around its reply: up to two `currentdate` bounds, the
-/// start (`ge`) outside the end (`le`), then a `vacation` with `:mime`, then the closing braces.
-fn windowed_mime_vacation(tokens: &[Token<'_>]) -> bool {
+/// start (`ge`) outside the end (`le`), then, where `guarded`, the spam guard it writes from 1.2,
+/// then a `vacation` with `:mime`, then the closing braces.
+fn windowed_mime_vacation(tokens: &[Token<'_>], guarded: bool) -> bool {
     if tokens.iter().any(|token| token.kind().is_trivia()) {
         return false;
     }
@@ -168,6 +291,7 @@ fn windowed_mime_vacation(tokens: &[Token<'_>]) -> bool {
     let mut bounds = Vec::new();
     while let [if_, test, value, comparator, format, date, open, after @ ..] = rest
         && if_.is_identifier("if")
+        && !(guarded && test.is_identifier("not"))
     {
         let comparator = crate::string::value(comparator);
         let bound = matches!(comparator.as_deref(), Some("ge" | "le"));
@@ -191,6 +315,12 @@ fn windowed_mime_vacation(tokens: &[Token<'_>]) -> bool {
             .as_slice(),
         [] | [Some("ge" | "le")] | [Some("ge"), Some("le")]
     );
+    if guarded {
+        let Some(inside) = unguarded(rest) else {
+            return false;
+        };
+        rest = inside;
+    }
     let Some(end) = rest
         .iter()
         .position(|token| token.kind() == TokenKind::Semicolon)

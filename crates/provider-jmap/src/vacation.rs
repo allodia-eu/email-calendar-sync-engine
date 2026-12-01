@@ -12,10 +12,11 @@
 //!   ([`vocabulary`]).
 //! - **While the user's rules run, the reply runs through them** (`crate::vacation_include`): where
 //!   a script of the user's runs and the condition holds (`jmap.md`, "the condition"), the words
-//!   are written with `isEnabled: false`, which activates nothing, and the rules script's `include`
-//!   of the reply's script switches it on and off, so the user's rules keep running
-//!   ([`RulesEffect::Untouched`]). A read lists the scripts in the same request and reads the reply
-//!   as on where that include runs it.
+//!   are written with the flag as asked and the rules script made the active one again in the same
+//!   request, and the rules script's `include` of the reply's script switches it on and off, so the
+//!   user's rules keep running ([`RulesEffect::Untouched`]). A read lists the scripts in the same
+//!   request and reads the reply as on where that include runs it and the reply's script does not
+//!   hold it off.
 //! - **Otherwise the server's own flag, and what it did to the rules is observed, not assumed.**
 //!   Where the account also has JMAP Sieve, the same request lists the scripts before and after the
 //!   update, and an effect is claimed only where the two listings' states are the write's
@@ -118,10 +119,10 @@ pub(crate) async fn set(
     // While the user's rules run, through their include where it can be; otherwise with the
     // server's own flag, as without rules (`crate::vacation_include::path`).
     match crate::vacation_include::path(executor, new.enabled).await? {
-        crate::vacation_include::Path::Include { prepared, toggled } => {
+        crate::vacation_include::Path::Include { prepared, toggle } => {
             let account = vacation_account(executor.session())?;
             let body = to_json(new);
-            crate::vacation_include::write(executor, account, guard, &prepared, toggled, body).await
+            crate::vacation_include::write(executor, account, guard, &prepared, toggle, body).await
         }
         crate::vacation_include::Path::Flag { rules_running } => {
             // On by the flag, the reply's script becomes the one that runs, and the user's stops.
