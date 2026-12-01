@@ -16,7 +16,7 @@ use engine_core::{
 };
 use serde_json::Value;
 
-use crate::error::GraphError;
+use crate::{contact_details, error::GraphError};
 
 pub(crate) fn folder(value: &Value) -> Result<AddressBook, GraphError> {
     let id = text(value, "id")?;
@@ -111,15 +111,14 @@ pub(crate) fn card(
     if let Some(uri) = value.get("businessHomePage").and_then(Value::as_str)
         && uri.starts_with("http")
     {
-        card.urls.insert(
-            property_id("business-homepage")?,
-            ContactProperty::new(ContactResource {
-                uri: uri.into(),
-                kind: Some("work".into()),
-                ..ContactResource::default()
-            }),
-        );
+        let mut link = ContactProperty::new(ContactResource {
+            uri: uri.into(),
+            ..ContactResource::default()
+        });
+        link.contexts.insert("work".into());
+        card.urls.insert(property_id("business-homepage")?, link);
     }
+    contact_details::details(value, &mut card)?;
     // Every Graph contact and directory user has a photo *endpoint*, so the card
     // advertises the resource with an empty URI and the fetch path derives the URL
     // from the card id. Whether an image is actually stored there is only knowable by
@@ -160,16 +159,36 @@ fn contact_name(value: &Value) -> Option<ContactName> {
             components.push(NameComponent::new(kind, text));
         }
     }
+    // Outlook's yomi names are the phonetic forms of the given name and surname; a form with no
+    // name beside it keeps a component of its own.
+    for (key, kind) in [
+        ("yomiGivenName", NameComponentKind::Given),
+        ("yomiSurname", NameComponentKind::Surname),
+    ] {
+        let Some(form) = value
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+        else {
+            continue;
+        };
+        match components.iter_mut().find(|part| part.kind == kind) {
+            Some(part) => part.phonetic = Some(form.to_owned()),
+            None => components.push(NameComponent::new(kind, "").with_phonetic(form)),
+        }
+    }
     let full = value
         .get("displayName")
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
         .map(str::to_owned);
-    (full.is_some() || !components.is_empty()).then_some(ContactName {
+    let mut name = ContactName {
         full,
         components,
         ..ContactName::default()
-    })
+    };
+    name.declare_phonetic_script();
+    (name.full.is_some() || !name.components.is_empty()).then_some(name)
 }
 
 fn normalize_emails(value: &Value, card: &mut ContactCard) -> Result<(), GraphError> {
@@ -341,7 +360,7 @@ fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, GraphError> {
         .ok_or_else(|| GraphError::protocol(format!("contact missing {key}")))
 }
 
-fn property_id(value: &str) -> Result<PropertyId, GraphError> {
+pub(crate) fn property_id(value: &str) -> Result<PropertyId, GraphError> {
     PropertyId::new(value).map_err(|error| GraphError::protocol(error.to_string()))
 }
 

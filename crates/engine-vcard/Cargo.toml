@@ -1,0 +1,33 @@
+[package]
+name = "engine-vcard"
+description = "Transport-neutral vCard (RFC 6350, and 3.0 per RFC 2426) parser, writer and raw-preserving patcher over the engine's JSContact-shaped contact model."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+engine-core = { workspace = true }
+# `ContactsProvider`, for fetching the photos a card names by reference (`inline_photos`).
+engine-provider = { workspace = true }
+# The engine's one outbound base64 codec, for a fetched photo's `data:` URI.
+engine-rfc5322 = { workspace = true }
+# A field patch carries its value as JSON (`ContactPatch`); unmodelled properties are kept as
+# jCard arrays (RFC 7095) in the card's extensions.
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+# `engine_vcard::conformance`: what of a card a vCard carries, for the suites that check a round
+# trip (this crate's, and the adapters' live ones).
+conformance = []
+
+[dev-dependencies]
+engine-vcard = { path = ".", features = ["conformance"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+async-trait = { workspace = true }
+
+[lints]
+workspace = true

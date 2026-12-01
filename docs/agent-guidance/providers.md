@@ -305,7 +305,9 @@ it. An adapter that can import implements the trait; there is no capability flag
 - **Cards: `ContactImporter`**, the calendar half's shape for the same reasons. What a card
   adds is its vCard version: `ContactImportLimits` names the versions a book takes
   (`engine_core::contact::VcardVersion`), and `check` refuses a card in another rather than
-  converting it, since converting is the job of a vCard writer that converts between versions (not yet in the engine). Reached through
+  converting it: a host converts with `engine_vcard::parse` and `engine_vcard::write`, and a card
+  read from a source with no vCard (Graph, Google People) is written by `engine_vcard::write` in a
+  version the book takes (`contacts.md` → "vCard"). Reached through
   `Provider::contact_importer`. CardDAV implements it (`contacts.md` → "CardDAV").
 - **Creating a container is not import.** `CalendarCollections::create_calendar` (outside the
   `import` feature, reached through `Provider::calendar_collections`) makes a new calendar from a

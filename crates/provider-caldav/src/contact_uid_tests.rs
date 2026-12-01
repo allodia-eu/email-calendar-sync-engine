@@ -3,10 +3,7 @@
 use std::sync::Arc;
 
 use engine_core::{
-    contact::{
-        Anniversary, ContactCard, ContactDraft, ContactName, ContactPhone, ContactProperty,
-        PropertyId,
-    },
+    contact::{ContactCard, ContactDraft, ContactName, ContactPhone, ContactProperty, PropertyId},
     ids::{AddressBookId, ContactId, Uid},
     membership::Memberships,
 };
@@ -16,18 +13,16 @@ use crate::{
     CardDavProvider,
     carddav_tests::{BOOKS, PRINCIPAL, account},
     test_support::{Replay, ok, options, wrote},
-    vcard::parse_vcard,
 };
 
 const BOOK: &str = "/dav/addressbooks/alice/default/";
 
 fn read(uid_line: &str) -> Option<Uid> {
     let raw = format!("BEGIN:VCARD\r\nVERSION:4.0\r\n{uid_line}FN:Ada\r\nEND:VCARD\r\n");
-    let card = parse_vcard(
+    let card = engine_vcard::parse(
         &raw,
         ContactId::try_from("/book/ada.vcf").unwrap(),
         AddressBookId::try_from(BOOK).unwrap(),
-        true,
     )
     .expect("a card with a bad UID is still a card");
     assert_eq!(card.display_name().as_deref(), Some("Ada"));
@@ -46,7 +41,7 @@ fn a_uid_no_uid_type_takes_reads_as_none_and_keeps_the_card() {
     assert_eq!(read(&format!("UID:{long}\r\n")), None);
 }
 
-/// One rule decides a card's `UID` for a sync and an import (`vcard::card_uid`): the first `UID`
+/// One rule decides a card's `UID` for a sync and an import (`engine_vcard::uid`): the first `UID`
 /// property, whatever its group, its value after the first `:` outside a quoted parameter
 /// (RFC 6350 §3.3), unescaped and trimmed.
 #[test]
@@ -127,15 +122,10 @@ fn hex(digest: &[u8]) -> String {
     })
 }
 
-fn with_birthday(mut card: ContactCard) -> ContactCard {
-    card.anniversaries.insert(
-        PropertyId::new("birthday").unwrap(),
-        ContactProperty::new(Anniversary {
-            date: "1815-12-10".into(),
-            kind: Some("birth".into()),
-            place: None,
-        }),
-    );
+fn with_label(mut card: ContactCard) -> ContactCard {
+    for phone in card.phones.values_mut() {
+        phone.label = Some("Desk".into());
+    }
     card
 }
 
@@ -143,14 +133,14 @@ fn with_birthday(mut card: ContactCard) -> ContactCard {
 /// has none, so a create mints one from the whole draft (`engine_provider::content_uid_of`) and
 /// names the resource by the same hash: the same draft mints the same `UID` and name, so a
 /// retried create meets its own earlier write, and a card differing anywhere mints others, even
-/// in a field the vCard it sends leaves out (a birthday), so a second card is never mistaken for
+/// in a value the vCard it sends leaves out (a label), so a second card is never mistaken for
 /// a retry of the first.
 #[tokio::test]
 async fn a_card_without_a_uid_is_created_with_one_minted_from_the_whole_draft() {
     let writes = created(vec![
         named(Some("+1 555 0100")),
         named(Some("+1 555 0100")),
-        with_birthday(named(Some("+1 555 0100"))),
+        with_label(named(Some("+1 555 0100"))),
     ])
     .await;
     let (href, body) = &writes[0];
@@ -171,11 +161,10 @@ async fn a_card_without_a_uid_is_created_with_one_minted_from_the_whole_draft() 
     );
 
     // What the server stores reads back as that `UID`.
-    let stored = parse_vcard(
+    let stored = engine_vcard::parse(
         body,
         ContactId::try_from(href.as_str()).unwrap(),
         AddressBookId::try_from(BOOK).unwrap(),
-        true,
     )
     .unwrap();
     assert_eq!(stored.uid.as_ref(), Some(minted.uid()));
@@ -185,8 +174,8 @@ async fn a_card_without_a_uid_is_created_with_one_minted_from_the_whole_draft() 
         "the same draft mints the same UID and name"
     );
     assert!(
-        !writes[2].1.contains("BDAY"),
-        "the vCard a create sends leaves the birthday out"
+        !writes[2].1.contains("Desk"),
+        "the vCard a create sends leaves the label out"
     );
     assert_ne!(
         writes[2].0, writes[0].0,

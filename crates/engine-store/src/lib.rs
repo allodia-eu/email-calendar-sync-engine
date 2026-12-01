@@ -152,4 +152,11 @@ pub use store::Store;
 ///   in a legacy custom zone is kept in that zone (unexpandable); and a calendar carries its
 ///   [`provenance`](engine_core::calendar::Calendar::provenance). A stored event or calendar lacks
 ///   these until the re-snapshot re-reads it.
-pub const NORMALIZER_VERSION: u32 = 20;
+/// - `21`: a Graph contact carries every field of Graph's `contact` (nickname, instant messaging,
+///   the people it names, profession, timestamps, and the Outlook fields kept as `vCardProps`), and
+///   its home page is a link in the `work` context; a CardDAV card carries every property the model
+///   has a field for (`IMPP`, `RELATED`, `LANG`, `KEY`, the calendar and directory URIs, an
+///   address's label and country code, phone features by their JSContact names, dates in the
+///   model's form), with the rest in `vCardProps`. A stored card keeps the older reading until the
+///   re-snapshot re-reads it.
+pub const NORMALIZER_VERSION: u32 = 21;

@@ -4,8 +4,8 @@
 //!
 //! - **The card is stored as it is.** A vCard schedules nothing, so there is nothing to suppress,
 //!   and its version is the source's: a book that does not name it in `supported-address-data`
-//!   refuses it before anything is sent ([`ContactImportLimits::check`]); converting is the job of
-//!   a vCard writer that converts between versions (not yet in the engine), not an import.
+//!   refuses it before anything is sent ([`ContactImportLimits::check`]); converting is the host's,
+//!   with `engine_vcard::parse` and `engine_vcard::write`, not an import's.
 //! - **The `UID` is looked up with `addressbook-query`**, `match-type="equals"` (RFC 6352 §10.5.4),
 //!   and the answer still checked, before the `PUT`. Stalwart and Nextcloud refuse a second card
 //!   with a `UID` and name the first (`403` and `409` `no-uid-conflict`), which reads the same as
@@ -42,7 +42,6 @@ use crate::{
     href::{collection_href, hashed_name, resource_name},
     request::{CONTACT_IMPORT_PROPFIND, card_uid_query},
     transport::{DavExecutor, DavMethod, Precondition, WriteRequest},
-    vcard::{card_uid, unfold},
 };
 
 #[async_trait]
@@ -187,7 +186,7 @@ impl CardDavProvider {
 
 /// What the one vCard a text holds is named by.
 enum OneCard {
-    /// Its `UID`, read as a sync reads it ([`card_uid`]).
+    /// Its `UID`, read as a sync reads it ([`engine_vcard::uid`]).
     Uid(Uid),
     /// Nothing: it has no `UID` (optional in vCard 3.0), or one no `Uid` takes.
     NoUid,
@@ -195,17 +194,8 @@ enum OneCard {
 
 /// The one vCard `text` holds, or `None` when the text is not exactly one vCard.
 fn one_card(text: &str) -> Option<OneCard> {
-    let lines = unfold(text);
-    let count = |marker: &str| {
-        lines
-            .iter()
-            .filter(|line| line.trim().eq_ignore_ascii_case(marker))
-            .count()
-    };
-    if count("BEGIN:VCARD") != 1 || count("END:VCARD") != 1 {
-        return None;
-    }
-    Some(card_uid(&lines).map_or(OneCard::NoUid, OneCard::Uid))
+    engine_vcard::is_single_card(text)
+        .then(|| engine_vcard::uid(text).map_or(OneCard::NoUid, OneCard::Uid))
 }
 
 /// The address book's import properties, parsed, and the body they came in, which holds the

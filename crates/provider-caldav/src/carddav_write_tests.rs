@@ -52,8 +52,10 @@ async fn direct_fetch_patch_delete_and_photos_use_exact_guards() {
     let multiget = replay.reads().last().unwrap().3.clone();
     assert!(multiget.contains("<d:href>/dav/addressbooks/alice/default/ada.vcf</d:href>"));
     assert!(
-        multiget.contains("<a:address-data/>"),
-        "the card is asked for as stored, never in a version the server may not convert to"
+        multiget.contains(r#"<a:address-data content-type="text/vcard" version="4.0"/>"#),
+        "the card is asked for in 4.0, as the sync asks: a request with no version asks for \
+         3.0 (RFC 6352 §10.4), and SabreDAV converts to it, so a patch would write the card \
+         back as 3.0"
     );
 
     let mut patch = ContactPatch::default();

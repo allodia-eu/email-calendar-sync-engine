@@ -4,10 +4,9 @@
 //! It is the calendar half's shape, for the same reasons (the `calendar` module): a card names
 //! itself by its `UID`, so one the book holds is [already there](ImportedContact::already_there);
 //! its state is all inside the vCard, so there is no `kept` until a target that keeps less of it
-//! (Graph, Google People, or a vCard writer that converts between versions, not yet in the
-//! engine) is built. What a card adds is its **version**: an
-//! address book names the vCard versions it takes, and a card in another is refused rather than
-//! converted, since converting is a writer's job, not an import's.
+//! (Graph, Google People) is built. What a card adds is its **version**: an address book names
+//! the vCard versions it takes, and a card in another is refused rather than converted, since
+//! converting is the writer's job (`engine_vcard::write`), not an import's.
 
 use std::{collections::BTreeSet, num::NonZeroU64, sync::Arc};
 
@@ -47,8 +46,8 @@ impl ContactImport {
     }
 
     /// The version the card states in its `VERSION`, if it states one this engine knows. Read with
-    /// a line scan of its own: the engine's vCard parser lives in the CardDAV adapter, which this
-    /// crate does not depend on, and `VERSION` takes no parameters to misread.
+    /// a line scan of its own: the engine's vCard parser (`engine-vcard`) depends on this crate,
+    /// and `VERSION` takes no parameters to misread.
     #[must_use]
     pub fn version(&self) -> Option<VcardVersion> {
         self.vcard

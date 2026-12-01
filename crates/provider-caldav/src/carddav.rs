@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use engine_core::{
     contact::{
         AddressBook, ContactCard, ContactDraft, ContactPatch, ContactResource, ContactSourceClass,
+        VcardVersion,
     },
     error::FailureClass,
     ids::{AccountId, AddressBookId, ContactId},
@@ -27,9 +28,8 @@ use crate::{
     ctag_sync::{is_ctag_cursor, refuses_sync_collection},
     error::CalDavError,
     multiget::{Multigets, fill_bodies},
-    request::{addressbook_multiget_as_stored, addressbook_multiget_report},
+    request::addressbook_multiget_report,
     transport::{DavClient, DavExecutor, DavMethod, Precondition, WriteRequest},
-    vcard_write,
 };
 
 const LIST_CURSOR: &str = "carddav-address-book-list";
@@ -344,7 +344,9 @@ impl ContactsProvider for CardDavProvider {
         _account: &AccountId,
         contact: &ContactId,
     ) -> ProviderResult<ContactCard> {
-        let body = addressbook_multiget_as_stored(&[contact.as_str().to_owned()]);
+        // In 4.0, as the sync asks: a request with no version asks for 3.0 (RFC 6352 §10.4), and
+        // SabreDAV and Nextcloud convert a stored 4.0 card to it.
+        let body = addressbook_multiget_report(&[contact.as_str().to_owned()]);
         let report = self
             .executor
             .send(DavMethod::Report, self.href(), "1", body)
@@ -371,13 +373,17 @@ impl ContactsProvider for CardDavProvider {
         // One naming rule for every create, an event's and an import's included.
         let (uid, name) = new_card(draft);
         let href = format!("{}{name}.vcf", self.href());
+        let mut card = draft.card.clone();
+        card.uid = Some(uid);
+        let body = engine_vcard::write(&card, VcardVersion::V4)
+            .map_err(|err| CalDavError::protocol(err.to_string()))?;
         self.executor
             .send_write(WriteRequest {
                 method: DavMethod::Put,
                 href: href.clone(),
                 content_type: Some("text/vcard; charset=utf-8"),
                 precondition: Precondition::IfNoneMatch,
-                body: vcard_write::build_vcard(&draft.card, &uid),
+                body: body.as_str().to_owned(),
             })
             .await?
             .into_write_etag()?;
@@ -396,13 +402,19 @@ impl ContactsProvider for CardDavProvider {
             .etag
             .as_ref()
             .ok_or_else(|| CalDavError::protocol("CardDAV patch requires ETag"))?;
+        let raw = base
+            .raw_vcard
+            .as_ref()
+            .ok_or_else(|| CalDavError::protocol("CardDAV patch requires raw vCard"))?;
+        let patched = engine_vcard::patch(raw.as_str(), patch)
+            .map_err(|err| CalDavError::protocol(err.to_string()))?;
         self.executor
             .send_write(WriteRequest {
                 method: DavMethod::Put,
                 href: base.id.as_str().to_owned(),
                 content_type: Some("text/vcard; charset=utf-8"),
                 precondition: Precondition::IfMatch(etag.as_str().to_owned()),
-                body: vcard_write::patch_vcard(base, patch)?,
+                body: patched.as_str().to_owned(),
             })
             .await?
             .into_write_etag()?;

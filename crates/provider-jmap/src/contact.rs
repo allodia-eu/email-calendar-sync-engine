@@ -140,9 +140,19 @@ fn normalize_name(value: Option<&Value>) -> Option<ContactName> {
             "credential" => NameComponentKind::Suffix,
             other => NameComponentKind::Other(other.to_owned()),
         };
-        name.components
-            .push(NameComponent::new(kind, component.get("value")?.as_str()?));
+        let mut part = NameComponent::new(kind, component.get("value")?.as_str()?);
+        part.phonetic = component
+            .get("phonetic")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        name.components.push(part);
     }
+    name.phonetic_system = value
+        .get("phoneticSystem")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    // A form with a script and no system (RFC 9553 §1.5.4 allows either).
+    name.declare_phonetic_script();
     Some(name)
 }
 

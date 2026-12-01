@@ -46,6 +46,7 @@ mod cal_write;
 mod calendar;
 mod categories;
 mod contact;
+mod contact_details;
 mod contact_normalize;
 mod contact_photo;
 mod contact_write;

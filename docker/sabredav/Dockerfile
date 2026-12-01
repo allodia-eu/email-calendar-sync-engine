@@ -1,4 +1,4 @@
-# SabreDAV CalDAV test fixture. PHP + Composer + sabre/dav over a SQLite backend,
+# SabreDAV CalDAV and CardDAV test fixture. PHP + Composer + sabre/dav over a SQLite backend,
 # served by the PHP built-in web server. The build context is `docker/` (set in
 # docker-compose.yml) so this image can reuse the shared calendar seed under
 # `docker/stalwart/seed/calendar` — one dataset validates both protocol fixtures.

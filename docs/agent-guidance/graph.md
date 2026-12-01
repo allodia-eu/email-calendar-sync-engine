@@ -1135,7 +1135,9 @@ providers. Personal root/folder contacts use per-collection delta links and are
 writable; contact folders are discovered recursively. Organizational contacts
 and directory users use global Graph endpoints and degrade to source-level
 `Unavailable` on missing optional permission, so personal contacts still sync.
-Every normalized card preserves raw JSON and `changeKey`.
+Every normalized card preserves raw JSON and `changeKey`. Personal contacts are read with every
+property of v1.0's `contact`; what each becomes, and the vCard a migration writes from it, is in
+`contacts.md` → "vCard".
 
 **The tenant sources do not answer `403` on a personal account.** A personal MSA
 refuses them by *shape*, not by permission: `/contacts/delta` answers

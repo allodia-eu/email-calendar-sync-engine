@@ -80,10 +80,6 @@ mod talk;
 mod test_support;
 mod throttle;
 mod transport;
-mod vcard;
-mod vcard_escape;
-mod vcard_property;
-mod vcard_write;
 mod write;
 mod write_refusal;
 
@@ -111,8 +107,6 @@ mod discovery_start_tests;
 mod double_encoding_tests;
 #[cfg(test)]
 mod new_event_id_tests;
-#[cfg(test)]
-mod vcard_tests;
 #[cfg(test)]
 mod write_outcome_tests;
 

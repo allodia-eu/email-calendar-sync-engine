@@ -1,7 +1,7 @@
 # SabreDAV protocol test harness
 
-A small, deterministic [SabreDAV](https://sabre.io/dav/) CalDAV server in Docker —
-the **second** CalDAV protocol fixture beside the Stalwart one
+A small, deterministic [SabreDAV](https://sabre.io/dav/) CalDAV and CardDAV server in Docker —
+the **second** CalDAV and CardDAV protocol fixture beside the Stalwart one
 ([`docker/stalwart/`](../stalwart/)). SabreDAV is the stack many real providers
 (Soverin, Fastmail-style hosts) run, and it diverges from Stalwart in exactly the
 ways that exercise the client: the **two-step RFC 6764 discovery** (the
@@ -53,9 +53,10 @@ a SQLite backend, served by the PHP built-in web server, seeded over CalDAV.
 - `Dockerfile` — `php:8.3` (pinned by digest) + `sabre/dav` installed from the
   committed `composer.lock`, plus the vendored SQL schema (`sql/`, since SabreDAV's
   composer dist omits `examples/`).
-- `server.php` — a minimal CalDAV server: **HTTP Basic** auth against one throwaway
-  account (the engine client uses Basic, not the stock PDO backend's Digest), the
-  PDO principal/calendar backends, and a `/.well-known/caldav` redirect.
+- `server.php` — a minimal CalDAV and CardDAV server: **HTTP Basic** auth against one
+  throwaway account (the engine client uses Basic, not the stock PDO backend's Digest), the
+  PDO principal, calendar and address-book backends, and the `/.well-known/caldav` and
+  `/.well-known/carddav` redirects.
 - `entrypoint.sh` — initializes the SQLite DB from the schema, seeds the principals
   (Alice, and Bob who owns the read-only share), runs `delegation.php`, starts the server,
   seeds the calendar via CalDAV, writes a readiness marker, then runs the server in the
@@ -63,7 +64,8 @@ a SQLite backend, served by the PHP built-in web server, seeded over CalDAV.
 - `delegation.php` — the proxy fixture: Dave's and Support's principals, their proxy groups
   with Alice in one each, and a calendar apiece, created through SabreDAV's own PDO backend
   (only Alice can authenticate, so they cannot be `PUT` as their owners).
-- `seed.sh` — `MKCALENDAR` + `PUT` the shared `../stalwart/seed/calendar/*.ics`.
+- `seed.sh` — `MKCALENDAR` + `PUT` the shared `../stalwart/seed/calendar/*.ics`, and an
+  extended `MKCOL` of Alice's empty `default` address book.
 - `docker-compose.yml` — the single service, health-gated on the post-seed marker.
 
 ## Running it
@@ -90,13 +92,14 @@ Without `SABREDAV_HTTP_ADDR` set, the gated test **skips**, so the offline
 
 | Item        | Value                                   |
 | ----------- | --------------------------------------- |
-| HTTP (CalDAV) | `127.0.0.1:18081` (Stalwart uses 18080) |
+| HTTP (CalDAV, CardDAV) | `127.0.0.1:18081` (Stalwart uses 18080) |
 | Account     | `alice@test.local`                      |
 | Password    | `sabredav-alice-pw` (throwaway)         |
 | Calendar    | `/calendars/alice@test.local/default/` — hers, writable |
 | Calendar    | `/calendars/alice@test.local/bob-readonly/` — Bob's, shared **read-only** |
 | Calendar    | `/calendars/dave@test.local/shared/` — Dave's; Alice is his **read** proxy |
 | Calendar    | `/calendars/support@test.local/default/` — Support's; Alice is its **write** proxy |
+| Address book | `/addressbooks/alice@test.local/default/` — hers, writable and empty |
 
 Only the writable `default` collection is seeded with events and is the one the
 provider binds by default; `bob-readonly` exists to be *listed*, so the privilege

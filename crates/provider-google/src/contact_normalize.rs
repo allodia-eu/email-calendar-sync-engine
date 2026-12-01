@@ -6,8 +6,7 @@ use engine_core::{
     contact::{
         Anniversary, ContactAddress, ContactCard, ContactEmail, ContactName, ContactNickname,
         ContactNote, ContactPhone, ContactProperty, ContactRelation, ContactResource,
-        ContactSourceClass, NameComponent, NameComponentKind, Organization, OrganizationUnit,
-        PropertyId, Title,
+        ContactSourceClass, NameComponent, Organization, OrganizationUnit, PropertyId, Title,
     },
     ids::{AddressBookId, ContactId},
     membership::Memberships,
@@ -256,17 +255,19 @@ fn name(value: &Value) -> ContactName {
             .map(str::to_owned),
         ..ContactName::default()
     };
-    for (field, kind) in [
-        ("honorificPrefix", NameComponentKind::Prefix),
-        ("givenName", NameComponentKind::Given),
-        ("middleName", NameComponentKind::Middle),
-        ("familyName", NameComponentKind::Surname),
-        ("honorificSuffix", NameComponentKind::Suffix),
-    ] {
-        if let Some(text) = value.get(field).and_then(Value::as_str) {
-            name.components.push(NameComponent::new(kind, text));
+    for (field, phonetic, kind) in crate::contact_write::NAME_FIELDS {
+        let text = value.get(field).and_then(Value::as_str);
+        let form = value
+            .get(phonetic)
+            .and_then(Value::as_str)
+            .filter(|form| !form.is_empty());
+        if text.is_some() || form.is_some() {
+            let mut part = NameComponent::new(kind, text.unwrap_or_default());
+            part.phonetic = form.map(str::to_owned);
+            name.components.push(part);
         }
     }
+    name.declare_phonetic_script();
     name
 }
 

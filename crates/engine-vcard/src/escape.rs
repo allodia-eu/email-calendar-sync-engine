@@ -1,7 +1,4 @@
 //! RFC 6350 §3.4 text escaping for vCard values.
-//!
-//! Split out of `vcard.rs` so the codec — the part with a round-trip invariant worth
-//! pinning — sits with its own tests, and to keep that file under the line limit.
 
 /// Decodes RFC 6350 §3.4 escaping in **one left-to-right pass**.
 ///
@@ -118,7 +115,7 @@ mod tests {
                 "round trip lost data for {original:?}"
             );
             // Idempotent across repeated read-modify-write cycles, which is what
-            // `patch_vcard`/`build_vcard` actually do.
+            // `patch` and `write` do.
             assert_eq!(unescape(&escape(&unescape(&escape(original)))), original);
         }
     }

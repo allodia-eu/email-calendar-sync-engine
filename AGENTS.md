@@ -15,7 +15,7 @@ Read the matching doc in `docs/agent-guidance/` before the work it covers:
 - `jmap.md`: the JMAP client (`engine-provider`, `provider-jmap`, `engine-sync`).
 - `imap-smtp.md`: the IMAP/SMTP client (`provider-imap`, the submission paths in `engine-provider`/`engine-sync`).
 - `caldav.md`: the CalDAV client (`provider-caldav`, the calendar sync path in `engine-provider`/`engine-sync`, `docker/sabredav/`).
-- `contacts.md`: contacts (`engine_core::contact`, contact scopes or provider code, the people index, recipient observations, contact-facing `engine-api` methods).
+- `contacts.md`: contacts (`engine_core::contact`, the vCard layer `engine-vcard`, contact scopes or provider code, the people index, recipient observations, contact-facing `engine-api` methods).
 - `graph.md`: Microsoft Graph mail (`provider-graph`, the Graph mail sync path, `tools/graph-oauth/`).
 - `google.md`: Gmail + Google Calendar (`provider-google`, the Gmail/Calendar sync paths, `tools/google-oauth/`).
 - `http-throttling.md`: how an HTTP provider answers a `429` (`engine-http`, a provider's transport send path, a host's throttle reporting).
@@ -115,7 +115,7 @@ practical, also tighten the offline fake to assert the shape it was sent.
 | Protocol | Real server | How |
 |---|---|---|
 | JMAP · IMAP · CalDAV · CardDAV | the Dockerized **Stalwart** harness (`docker/stalwart`) | `scripts/ci/stalwart-live.sh` / the `stalwart-live` skill; `crates/provider-{jmap,imap}/tests/live_*.rs` |
-| CalDAV (a second implementation) | the **SabreDAV** fixture (`docker/sabredav`) | `crates/provider-caldav/tests/live_sabredav.rs` |
+| CalDAV · CardDAV (a second implementation) | the **SabreDAV** fixture (`docker/sabredav`) | `crates/provider-caldav/tests/live_sabredav.rs`, `live_sabredav_contacts.rs` |
 | CalDAV · CardDAV (a real deployment) | the **Nextcloud** fixture (`docker/nextcloud`) | `crates/provider-caldav/tests/live_nextcloud.rs`, `live_nextcloud_contacts.rs` |
 | Gmail · Google Calendar · Google People | a **throwaway Google test account** | `tools/google-oauth` mints the token; `crates/provider-google/tests/live_*.rs` |
 | Microsoft Graph | a **test Microsoft account** | `tools/graph-oauth` mints the token; `crates/provider-graph/tests/live_*.rs` |

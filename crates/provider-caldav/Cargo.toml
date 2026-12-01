@@ -13,6 +13,8 @@ engine-core = { workspace = true }
 # transport-neutral (iMIP carries iCalendar over mail on accounts with no CalDAV in
 # the picture at all), so CalDAV is now one of its callers rather than its owner.
 engine-ical = { workspace = true }
+# The vCard parser, writer and patcher, transport-neutral for the same reason.
+engine-vcard = { workspace = true }
 # `http` enables `HttpVersion::from_http`, the one place a reqwest response's version is
 # mapped onto the engine's neutral `HttpVersion` (`ConnectionInfo`).
 engine-provider = { workspace = true, features = ["http"] }
@@ -64,6 +66,10 @@ engine-sync = { workspace = true }
 store-sqlite = { workspace = true }
 rustls = { workspace = true }
 provider-jmap = { path = "../provider-jmap" }
+# The live vCard round trip reads its cards through the Graph adapter, from Graph's fixtures, and
+# compares what comes back with what was sent (`engine_vcard::conformance`).
+provider-graph = { path = "../provider-graph" }
+engine-vcard = { workspace = true, features = ["conformance"] }
 
 [lints]
 workspace = true

@@ -160,10 +160,9 @@ pub(crate) fn addressbook_multiget_report(hrefs: &[String]) -> String {
     )
 }
 
-/// An `addressbook-multiget` REPORT for `hrefs` that asks for each card as the server stores it,
-/// with no `version`: the CTag fallback and a single card's refetch ask for nothing the server
-/// was not already asked for, and RFC 6352 requires a server to support vCard 3.0 only, so a
-/// server that cannot convert to 4.0 may refuse a request for it.
+/// An `addressbook-multiget` REPORT for `hrefs` with no `version`, for the CTag fallback, which
+/// asks a server without `sync-collection` for nothing it was not already asked for: RFC 6352
+/// requires a server to support vCard 3.0 only. A request with no version asks for 3.0 (§10.4).
 pub(crate) fn addressbook_multiget_as_stored(hrefs: &[String]) -> String {
     multiget(
         r#"<a:addressbook-multiget xmlns:d="DAV:" xmlns:a="urn:ietf:params:xml:ns:carddav">"#,

@@ -120,6 +120,7 @@ email-calendar-sync-engine/
 │   ├── engine-mime/          # MIME body extraction.
 │   ├── engine-rfc5322/       # Outbound message assembly.
 │   ├── engine-ical/          # iCalendar parse, serialize, patch.
+│   ├── engine-vcard/         # vCard parse, write (4.0 and 3.0), patch.
 │   ├── engine-html/          # Mail HTML made safe to render.
 │   ├── engine-sieve/         # Sieve scripts split at their commands.
 │   ├── engine-recurrence/    # Recurrence expansion (bundled tzdb).
