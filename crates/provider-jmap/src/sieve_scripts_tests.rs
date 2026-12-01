@@ -23,6 +23,20 @@ fn scripts(list: Vec<Script>) -> Scripts {
     }
 }
 
+/// Stalwart's reply script before 1.2, and from 1.2.
+const VACATION: &str = "vacation";
+const MANAGED: &str = "managed";
+
+/// Whether the reply runs, its script's text not read.
+fn runs(scripts: &Scripts, running_text: Option<&str>) -> bool {
+    reply_runs(scripts, running_text, None)
+}
+
+/// [`compose`] with the reply's script named as before Stalwart 1.2.
+fn composed(base: &str, rules: &[MailRule], on: bool) -> Result<String, ComposeError> {
+    compose(base, rules, VACATION, on)
+}
+
 const WITH_INCLUDE: &str =
     "require [\"include\"];\r\ninclude :personal :optional \"vacation\";\r\nkeep;\r\n";
 
@@ -49,52 +63,113 @@ fn a_captured_listing_reads_as_the_scripts_it_names() {
 #[test]
 fn the_reply_runs_where_its_script_is_active_or_the_running_rules_include_it() {
     // No scripts at all.
-    assert!(!reply_runs(&scripts(Vec::new()), None));
+    assert!(!runs(&scripts(Vec::new()), None));
     // The reply alone, active and not.
-    assert!(reply_runs(
-        &scripts(vec![script("v", REPLY_SCRIPT, true)]),
-        None
-    ));
-    assert!(!reply_runs(
-        &scripts(vec![script("v", REPLY_SCRIPT, false)]),
-        None
-    ));
+    assert!(runs(&scripts(vec![script("v", VACATION, true)]), None));
+    assert!(!runs(&scripts(vec![script("v", VACATION, false)]), None));
     // The rules alone, running, with no reply script.
     let rules_only = scripts(vec![script("r", RULES_SCRIPT, true)]);
-    assert!(!reply_runs(&rules_only, Some("keep;\r\n")));
+    assert!(!runs(&rules_only, Some("keep;\r\n")));
     // The include of a reply script someone destroyed: nothing to run.
-    assert!(!reply_runs(&rules_only, Some(WITH_INCLUDE)));
+    assert!(!runs(&rules_only, Some(WITH_INCLUDE)));
     // The rules running and including the reply's script.
     let both = scripts(vec![
-        script("v", REPLY_SCRIPT, false),
+        script("v", VACATION, false),
         script("r", RULES_SCRIPT, true),
     ]);
-    assert!(reply_runs(&both, Some(WITH_INCLUDE)));
-    assert!(!reply_runs(&both, Some("keep;\r\n")));
+    assert!(runs(&both, Some(WITH_INCLUDE)));
+    assert!(!runs(&both, Some("keep;\r\n")));
     // An include in a script that does not run starts nothing.
     let idle = scripts(vec![
-        script("v", REPLY_SCRIPT, false),
+        script("v", VACATION, false),
         script("r", RULES_SCRIPT, false),
     ]);
-    assert!(!reply_runs(&idle, Some(WITH_INCLUDE)));
+    assert!(!runs(&idle, Some(WITH_INCLUDE)));
+}
+
+/// Stalwart's `managed` script (from 1.2) holding the reply alone, switched on and off.
+const MANAGED_ON: &str =
+    include_str!("../../engine-sieve/tests/fixtures/stalwart/managed_none.sieve");
+const MANAGED_OFF: &str =
+    include_str!("../../engine-sieve/tests/fixtures/stalwart/managed_none_off.sieve");
+
+#[test]
+fn from_stalwart_1_2_the_reply_s_script_is_managed_and_runs_the_reply_only_where_it_is_on() {
+    let include = "require [\"include\"];\r\ninclude :personal :optional \"managed\";\r\nkeep;\r\n";
+    let both = scripts(vec![
+        script("m", MANAGED, false),
+        script("r", RULES_SCRIPT, true),
+    ]);
+    assert_eq!(both.reply().map(|s| s.id.as_str()), Some("m"));
+    assert_eq!(both.rules_running().map(|s| s.id.as_str()), Some("r"));
+    assert!(includes_reply(include));
+    assert!(server_script_runs(&both, Some(include)));
+    assert!(reply_runs(&both, Some(include), Some(MANAGED_ON)));
+    // Held off under `if false`: the script runs, the reply in it does not.
+    assert!(!reply_runs(&both, Some(include), Some(MANAGED_OFF)));
+    // Active for the server's own rules, its reply off.
+    let alone = scripts(vec![script("m", MANAGED, true)]);
+    assert!(
+        alone.rules_running().is_none(),
+        "the server's, not the user's"
+    );
+    assert!(server_script_runs(&alone, None));
+    assert!(!reply_runs(&alone, None, Some(MANAGED_OFF)));
+    assert!(reply_runs(&alone, None, Some(MANAGED_ON)));
+    // Before 1.2 the reply's script holds it only while it is on.
+    let before = scripts(vec![script("v", VACATION, true)]);
+    assert!(reply_runs(
+        &before,
+        None,
+        Some("require \"vacation\";\r\nvacation :mime \"x\";\r\n")
+    ));
+}
+
+#[test]
+fn an_account_holding_both_names_answers_for_the_one_a_server_uses_now_and_drops_the_other() {
+    let listed = scripts(vec![
+        script("v", VACATION, false),
+        script("m", MANAGED, false),
+        script("r", RULES_SCRIPT, true),
+    ]);
+    assert_eq!(listed.reply().map(|s| s.id.as_str()), Some("m"));
+    assert_eq!(reply_name(&listed), MANAGED);
+    assert_eq!(
+        reply_name(&scripts(Vec::new())),
+        MANAGED,
+        "where none is listed yet"
+    );
+    assert_eq!(listed.rules().map(|s| s.id.as_str()), Some("r"));
+    // An include of the old name is no rule of the user's, and a write names the reply's script
+    // as the server does now.
+    let rules = user_rules(WITH_INCLUDE);
+    assert_eq!(rules.len(), 1, "only the keep");
+    assert_eq!(
+        compose(WITH_INCLUDE, &rules, MANAGED, true).unwrap(),
+        "require [\"include\"];\r\ninclude :personal :optional \"managed\";\r\nkeep;\r\n"
+    );
+    assert_eq!(
+        compose(WITH_INCLUDE, &rules, MANAGED, false).unwrap(),
+        "require [\"include\"];\r\nkeep;\r\n"
+    );
 }
 
 #[test]
 fn the_rules_script_is_the_running_one_else_the_engine_s_or_the_only_other() {
     let running = scripts(vec![
-        script("v", REPLY_SCRIPT, false),
+        script("v", VACATION, false),
         script("a", "mine", true),
         script("r", RULES_SCRIPT, false),
     ]);
     assert_eq!(running.rules().map(|s| s.id.as_str()), Some("a"));
     let reply_runs_alone = scripts(vec![
-        script("v", REPLY_SCRIPT, true),
+        script("v", VACATION, true),
         script("a", "mine", false),
         script("r", RULES_SCRIPT, false),
     ]);
     assert_eq!(reply_runs_alone.rules().map(|s| s.id.as_str()), Some("r"));
     let one_other = scripts(vec![
-        script("v", REPLY_SCRIPT, true),
+        script("v", VACATION, true),
         script("a", "mine", false),
     ]);
     assert_eq!(one_other.rules().map(|s| s.id.as_str()), Some("a"));
@@ -130,19 +205,19 @@ fn an_include_of_the_reply_is_one_of_the_user_s_own_scripts_and_only_at_the_top(
 fn the_include_is_no_rule_of_the_user_s_and_compose_puts_it_first_or_takes_it_out() {
     let rules = user_rules(WITH_INCLUDE);
     assert_eq!(rules.len(), 1, "only the keep");
-    let on = compose(WITH_INCLUDE, &rules, true).unwrap();
+    let on = composed(WITH_INCLUDE, &rules, true).unwrap();
     assert_eq!(
         on, WITH_INCLUDE,
         "an include already there is copied as it was"
     );
-    let off = compose(WITH_INCLUDE, &rules, false).unwrap();
+    let off = composed(WITH_INCLUDE, &rules, false).unwrap();
     assert_eq!(off, "require [\"include\"];\r\nkeep;\r\n");
-    let added = compose("keep;\r\n", &user_rules("keep;\r\n"), true).unwrap();
+    let added = composed("keep;\r\n", &user_rules("keep;\r\n"), true).unwrap();
     assert_eq!(
         added,
         "require [\"include\"];\r\ninclude :personal :optional \"vacation\";\r\nkeep;\r\n"
     );
-    assert!(compose("if true {", &[], true).is_err());
+    assert!(composed("if true {", &[], true).is_err());
 }
 
 #[test]
@@ -168,12 +243,14 @@ fn a_refusal_names_the_rule_handed_in_not_one_shifted_by_the_include() {
         ),
     ];
     let base = "require \"variables\";\r\n";
-    let err = compose(base, &rules, true).unwrap_err();
+    let err = composed(base, &rules, true).unwrap_err();
     assert!(err.to_string().starts_with("rule 1 "), "{err}");
-    let err = compose(base, &rules, false).unwrap_err();
+    let err = composed(base, &rules, false).unwrap_err();
     assert!(err.to_string().starts_with("rule 1 "), "{err}");
     assert_eq!(
-        compose("if true {", &rules, false).unwrap_err().to_string(),
+        composed("if true {", &rules, false)
+            .unwrap_err()
+            .to_string(),
         "the script cannot be edited rule by rule"
     );
 }

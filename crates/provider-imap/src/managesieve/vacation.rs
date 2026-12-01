@@ -15,10 +15,10 @@
 //!   there.
 //! - **Only where the reply rule is the only reply.** A script that runs another through `include`,
 //!   or holds a `vacation` outside the reply rule, may answer from there: a JMAP server that runs
-//!   its own reply script (Stalwart's `vacation`, included by the rules or active itself) is one
-//!   such account. The engine cannot read that reply as the account's, and writing one beside it
-//!   could make two, so both the read and the write are refused ([`reply_elsewhere`]). The rules
-//!   stay readable and writable.
+//!   its own reply script (Stalwart's `vacation`, `managed` from 1.2, included by the rules or
+//!   active itself) is one such account. The engine cannot read that reply as the account's, and
+//!   writing one beside it could make two, so both the read and the write are refused
+//!   ([`reply_elsewhere`]). The rules stay readable and writable.
 //! - **A text and an HTML body.** A reply with HTML is written as `vacation :mime`, its reason a
 //!   `multipart/alternative` of a text and an HTML part (`engine_sieve::dialect::reply`), part of
 //!   the base `vacation` extension (RFC 5230 §4.4), so every server that lists `vacation` holds

@@ -18,7 +18,7 @@ use tokio::io::AsyncWriteExt;
 use super::{
     dial,
     live_provider_tests::{connector, subject_rule, unplaced},
-    live_tests::{ONE_AT_A_TIME, address, clean},
+    live_tests::{ONE_AT_A_TIME, REPLY_NAMES, address, clean, reply_name},
     name::ScriptName,
     reach::PROBE_DEADLINE,
 };
@@ -189,7 +189,7 @@ fn jmap_chooses(scripts: &[(String, bool, String)]) -> Option<usize> {
         .map(|(name, active, _)| Listed {
             name,
             active: *active,
-            server_reply: Some(name == "vacation"),
+            server_reply: Some(REPLY_NAMES.contains(&name.as_str())),
         })
         .collect();
     match rules_script(&listed) {
@@ -248,13 +248,18 @@ async fn beside_a_jmap_server_s_reply_rules_go_in_a_script_that_includes_it() {
             ),
         )
     };
-    // The reply switched on over JMAP: Stalwart writes and activates a `vacation` script of its
-    // own.
+    // The reply switched on over JMAP: Stalwart writes and activates a script of its own,
+    // `vacation` before 1.2 and `managed` from 1.2.
     let on = set_reply(
         "{\"isEnabled\":true,\"fromDate\":\"2030-01-02T09:00:00Z\",\"textBody\":\"Away.\"}",
     );
     assert!(on["updated"].is_object(), "{on}");
-    let reply = ScriptName::new("vacation").unwrap();
+    let reply_name = reply_name(
+        jmap_scripts(&harness, &account)
+            .iter()
+            .map(|s| s.0.as_str()),
+    );
+    let reply = ScriptName::new(&reply_name).unwrap();
     let rules = ScriptName::new("rules").unwrap();
     let ours = admin.get_script(&reply).await.unwrap();
     // ManageSieve may not write that script: it is the reply's (RFC 9661 §4).
@@ -323,7 +328,7 @@ async fn beside_a_jmap_server_s_reply_rules_go_in_a_script_that_includes_it() {
         .unwrap()
         .body_text();
     let jmap_rules: Vec<MailRule> =
-        engine_sieve::dialect::include::without_include(&jmap_text, "vacation")
+        engine_sieve::dialect::include::without_include(&jmap_text, &reply_name)
             .into_iter()
             .map(|mut rule| {
                 rule.origin = None;
@@ -356,7 +361,7 @@ async fn beside_a_jmap_server_s_reply_rules_go_in_a_script_that_includes_it() {
         "{scripts:?}"
     );
     assert!(
-        engine_sieve::dialect::include::includes_script(&jmap_text, "vacation"),
+        engine_sieve::dialect::include::includes_script(&jmap_text, &reply_name),
         "{jmap_text}"
     );
     assert_eq!(
@@ -376,7 +381,7 @@ async fn beside_a_jmap_server_s_reply_rules_go_in_a_script_that_includes_it() {
     );
     assert_eq!(emptied.reply, engine_core::rules::ReplyEffect::Untouched);
     assert!(
-        engine_sieve::dialect::include::includes_script(&left_rules, "vacation"),
+        engine_sieve::dialect::include::includes_script(&left_rules, &reply_name),
         "the include survives a write of no rules: {left_rules}"
     );
     assert_eq!(
@@ -444,6 +449,7 @@ async fn beside_stalwart_s_reply_script_both_adapters_take_the_user_s_one_script
 
     let scripts = jmap_scripts(&harness, &account);
     let jmap_name = jmap_chooses(&scripts).map(|at| scripts[at].0.clone());
+    let reply_name = reply_name(scripts.iter().map(|s| s.0.as_str()));
     let handle = ImapAccount::connect(&config, connector()).await.unwrap();
     let provider = handle.provider(MailboxId::try_from("INBOX").unwrap());
     let rules_of = engine_provider::Provider::mail_rules(&provider).unwrap();
@@ -467,19 +473,17 @@ async fn beside_stalwart_s_reply_script_both_adapters_take_the_user_s_one_script
 
     let mut listed_sorted = listed;
     listed_sorted.sort();
-    assert_eq!(
-        listed_sorted,
-        [
-            ("myrules".to_owned(), false),
-            ("vacation".to_owned(), false)
-        ]
-    );
+    let mut expected = [("myrules".to_owned(), false), (reply_name.clone(), false)];
+    expected.sort();
+    assert_eq!(listed_sorted, expected);
     assert_eq!(jmap_name.as_deref(), Some("myrules"), "{scripts:?}");
     assert_eq!(unplaced(&base), [first], "ManageSieve reads myrules too");
     assert!(written.is_ok(), "{written:?}");
     let mut after_sorted = after;
     after_sorted.sort();
-    assert_eq!(after_sorted, ["myrules", "vacation"], "no `rules` created");
+    let mut expected = ["myrules".to_owned(), reply_name];
+    expected.sort();
+    assert_eq!(after_sorted, expected, "no `rules` created");
     assert!(stored.contains("zlive-myrules-second"), "{stored}");
 }
 

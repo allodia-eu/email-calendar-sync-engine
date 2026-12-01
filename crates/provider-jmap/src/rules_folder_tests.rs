@@ -79,7 +79,7 @@ fn round_trip(mailbox: RuleMailbox, vocabulary: &RuleVocabulary) -> RuleMailbox 
         }],
     );
     let plan = plan_rules(&[rule], vocabulary, PlanMode::Edit);
-    let text = sieve_scripts::compose("", &plan.written(), false).expect("written");
+    let text = sieve_scripts::compose("", &plan.written(), "managed", false).expect("written");
     let read = sieve_scripts::user_rules(&text);
     let [rule] = read.as_slice() else {
         panic!("one rule read back");

@@ -583,19 +583,24 @@ as `Conflict`, which narrows the race to one round trip and does not close it. T
 as JMAP chooses it, by one function (`engine_sieve::dialect::scripts::rules_script`: the active
 one, else `rules`, else the only one, never a server's own reply script); a new one is `rules`,
 stored with `PUTSCRIPT` and switched on with `SETACTIVE`. JMAP knows the server's reply script by
-its name (`vacation`), ManageSieve by its text, in exactly the shape Stalwart writes
-(`scripts::plainly_server_reply`, pinned by live captures of every window shape in
-`engine-sieve/tests/fixtures/stalwart/`): a `require` of exactly `vacation`, `relational` and
-`date`, then up to two nested `if currentdate :value "ge"|"le" "iso8601"` around one unnamed
-`vacation :mime`, and nothing else. `:mime` and that `require` are what a user's own script does
-not write. Any other script with an unnamed `vacation` (SOGo's, or a user's plain
-`vacation :days 7 "Away";`) is someone's rules, refused rather than rewritten or routed around.
+its name (`vacation` before Stalwart 1.2, `managed` from 1.2), ManageSieve by its text, in exactly
+a shape Stalwart writes (`scripts::plainly_server_reply`, pinned by live captures of every window
+shape in `engine-sieve/tests/fixtures/stalwart/`). Before 1.2: a `require` of exactly `vacation`,
+`relational` and `date`, then up to two nested `if currentdate :value "ge"|"le" "iso8601"` around
+one unnamed `vacation :mime`, and nothing else. From 1.2: its `require`, the two `set` commands it
+opens with, then the same window inside `if false {` where the reply is off, around its spam guard
+(`if not spamtest :percent …`), around one unnamed `vacation :mime`. `:mime` and those commands
+are what a user's own script does not write. A 1.2 `managed` script that also holds the account's
+server-side rules (`x:MailRule`) is not plainly a reply: over ManageSieve it is someone's rules,
+and a write into it is refused by the server, which keeps it read-only. Any other script with an
+unnamed `vacation` (SOGo's, or a user's plain `vacation :days 7 "Away";`) is someone's rules,
+refused rather than rewritten or routed around.
 ManageSieve reads only the scripts the choice asks about: the active one, `rules`, every
 candidate left where several are (so a server's inactive reply beside one user script leaves
 that script, as JMAP chooses), and one the chosen script includes. One removed in between is a
 `Conflict`, and a script whose name RFC 5804 forbids still counts but is never read. So the two
-can choose differently only for a user's script named `vacation` or a server's reply script under
-another name; on Stalwart they agree, which the live suite pins (the reply's script active, and
+can choose differently only for a user's script named `vacation` or `managed`, a server's reply
+script under another name, or a 1.2 `managed` script holding server-side rules; on Stalwart they agree, which the live suite pins (the reply's script active, and
 inactive beside a user's `myrules`). Where a
 server's reply script runs, as the active one or through the rules' `include`, ManageSieve writes
 the rules as JMAP does: the include is kept first, and a new `rules` script includes the running
@@ -1133,26 +1138,49 @@ then by `provider-jmap/tests/live_vacation.rs` (2026-11-23). Captured, scrubbed,
   `vacation` action fires, and the rules run beside it. The include is first, so a matched rule's
   `stop`, or a `discard`, still leaves the message answered (delivered and seen). `:optional` keeps
   a reply script someone destroyed (STALWART-3) from failing delivery.
-- **The server's flag is not the off switch under the include.** The reply's script keeps its
-  `vacation` action when `VacationResponse/set` turns it off; only the script stops being active.
-  A rules script that includes it runs the reply all the same: a delivery after
+- **The server's flag is not the off switch under the include (before 1.2).** The reply's script
+  keeps its `vacation` action when `VacationResponse/set` turns it off; only the script stops
+  being active. A rules script that includes it runs the reply all the same: a delivery after
   `isEnabled: false` was answered. So the engine turns the reply on and off by adding and removing
-  the include, and writes its words with `isEnabled: false`, which stores them and activates
-  nothing. A first such write creates the reply's script too (observed).
-- **What another JMAP client sees.** On such an account `VacationResponse/get` answers
-  `isEnabled: false` while the reply runs, and switching it off there does nothing. Switching it on
-  there switches the user's rules off, as before. Rendering the reply into the rules script would
+  the include. A first write creates the reply's script too (observed). From 1.2 the flag is an
+  off switch as well (below), so the engine writes it as asked and makes the rules script the
+  active one again where the flag switched it off.
+- **What another JMAP client sees.** Before 1.2, on such an account `VacationResponse/get`
+  answers `isEnabled: false` while the reply runs, and switching it off there does nothing;
+  switching it on there switches the user's rules off, as before. From 1.2 it answers
+  `isEnabled: true`, switching it off holds the reply off, and switching it on switches no script. Rendering the reply into the rules script would
   show another client exactly the same, so it did not decide between the two. The include keeps
   the reply's words in the one object every JMAP client reads, and gives the reply one home rather
-  than two. The engine's own read answers on where the reply's script is active, or the running
-  rules script includes it: one function (`sieve_scripts::reply_runs`) for the reply and the rules.
-- **The reply's script is called `vacation`.** RFC 9661 names none; Stalwart's first
-  `VacationResponse/set` creates it under that name. `live_rules_reply` pins it, so a server that
-  renames it turns the suite red instead of silently losing replies.
+  than two. The engine's own read answers on where the reply's script runs, active or included by
+  the running rules script, and does not hold the reply off: one function
+  (`sieve_scripts::reply_runs`) for the reply and the rules.
+- **The reply's script is called `vacation`, and from 1.2 `managed`.** RFC 9661 names none;
+  Stalwart's first `VacationResponse/set` creates it under that name. `live_rules_reply` pins it,
+  so a server that renames it turns the suite red instead of silently losing replies.
 - **The two writes cannot share one request.** Stalwart ignores a result reference for `ifInState`
-  (STALWART-7), so the include toggle goes in a second request, guarded by the `newState` the
-  reply's write answered. If the first lands and the second does not, the words are stored and
-  whether the reply runs is as it was: `requires_confirmation`, read before writing again.
+  (STALWART-7), so the include toggle goes in a second request, guarded by the state the first
+  left. If the first lands and the second does not, the words are stored and the include is as it
+  was: `requires_confirmation`, read before writing again.
+
+**Settled for Stalwart 1.2**, live against v1.2.1 as `carol@` on 2026-12-01, by
+`provider-jmap/tests/live_vacation.rs`, `live_rules_reply.rs` (delivered mail) and the
+ManageSieve live suite, with the same suites passing on v1.0.2. Captured as
+`engine-sieve/tests/fixtures/stalwart/managed_*.sieve`.
+
+- **The reply's script is `managed`, and holds the account's server-side rules too.** Stalwart 1.2
+  compiles the reply and its own rule objects (`x:MailRule`) into one read-only script named
+  `managed`, active while the reply is on or a rule of its own is enabled. The reply comes first,
+  under a spam guard; each server-side rule follows it.
+- **A reply switched off is held off under `if false`.** `VacationResponse/set {isEnabled: false}`
+  rewrites the reply inside `if false { … }`, so a rules script that includes `managed` runs
+  nothing of it, unlike before 1.2. The engine therefore writes the flag as the reply should be
+  and, where that switched the user's rules off, makes them the active one again in the same
+  request; a read takes a reply held off as off (`scripts::holds_reply_off`), and a rules write
+  keeps the include wherever `managed` runs, so Stalwart's own rules keep running with it.
+- **The server follows the include.** Where the active script includes `managed`, `isEnabled`
+  answers `true` for a reply that is on, and `VacationResponse/set {isEnabled: true}` switches no
+  script. Without the include, turning the reply on still activates `managed` and switches the
+  user's script off, as before.
 - **`SieveScript/set` is atomic, so nothing validates first.** An invalid create asking to be
   activated stored and activated nothing and left the state; an invalid update of the running
   script left its bytes and its flag (and Stalwart's validate cannot see a blob uploaded in the
@@ -1189,9 +1217,10 @@ Pigeonhole (as `alice@`), by hand and then by `provider-imap/src/managesieve/liv
 - **An endpoint that does not answer leaves mail working**: `127.0.0.1:1` as the endpoint connects
   the account, reports `Unavailable` with `Retryable`, and offers neither trait.
 - **An account a JMAP client also manages may reply from elsewhere.** On Stalwart, a reply switched
-  on over JMAP is Stalwart's own `vacation` script (a `currentdate` test around `vacation :mime`,
-  nested for two ends), active; the JMAP adapter's rules script instead runs it through `include`.
-  ManageSieve may not write that script: `PUTSCRIPT "vacation"` is refused with no code. Over
+  on over JMAP is Stalwart's own `vacation` script (`managed` from 1.2; a `currentdate` test
+  around `vacation :mime`, nested for two ends), active; the JMAP adapter's rules script instead
+  runs it through `include`. ManageSieve may not write that script: `PUTSCRIPT` is refused with no
+  code. Over
   ManageSieve the engine neither reads nor writes the reply where the script it would use runs
   `include`, or holds a `vacation` outside the reply rule
   (`managesieve::vacation::reply_elsewhere`): it cannot read that reply as the account's, and one
@@ -1334,7 +1363,8 @@ Each claim below is asserted by those suites, not only printed. Captured as
   (`RuleSet::activation`); the engine never activates a script the user left off, as it never
   reactivates one the reply switched off. A host that wants to offer "switch your rules on" needs
   a deliberate verb for it, not yet designed.
-- **The reply's script name.** The include names `vacation`, Stalwart's; RFC 9661 names none.
+- **The reply's script name.** The include names Stalwart's (`vacation`, `managed` from 1.2);
+  RFC 9661 names none.
   Another JMAP server with a reply script of another name leaves the include naming nothing
   (`:optional`) until its name is known; the condition the adapter checks is in `jmap.md`.
 

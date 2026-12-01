@@ -37,6 +37,7 @@ use engine_core::{
 use engine_provider::{
     MailRules, ProviderError, ProviderResult, TargetRefusal, WriteGuard, guard_version,
 };
+use engine_sieve::dialect::scripts::holds_reply_off;
 use serde_json::{Value, json};
 
 use crate::{
@@ -46,7 +47,7 @@ use crate::{
     request::{Request, capability},
     session::Session,
     session_accounts::JmapAccountId,
-    sieve_scripts::{self, RULES_SCRIPT, Scripts, reply_runs},
+    sieve_scripts::{self, RULES_SCRIPT, Scripts, server_script_runs},
 };
 
 /// Whether the session gives this client an account with Sieve scripts.
@@ -214,14 +215,17 @@ async fn write(
     };
     let target = scripts.rules();
     let running = target.is_some_and(|script| script.active);
-    let reply_ran = reply_runs(scripts, running.then_some(base_text.as_str()));
+    let server_ran = server_script_runs(scripts, running.then_some(base_text.as_str()));
     // Keeping an include the running script has needs nothing more; adding one needs the
-    // condition. So the write keeps exactly what a read reports (`reply_runs`).
-    let include =
-        reply_ran && (sieve_scripts::includes_reply(&base_text) || listing.include_usable(session));
-    let text = sieve_scripts::compose(&base_text, &plan.written(), include).map_err(|err| {
-        ProviderError::item_unavailable(format!("the rules cannot be written as Sieve: {err}"))
-    })?;
+    // condition. So the write keeps the server's script running where it ran, with whatever it
+    // holds.
+    let include = server_ran
+        && (sieve_scripts::includes_reply(&base_text) || listing.include_usable(session));
+    let reply = sieve_scripts::reply_name(scripts);
+    let text =
+        sieve_scripts::compose(&base_text, &plan.written(), reply, include).map_err(|err| {
+            ProviderError::item_unavailable(format!("the rules cannot be written as Sieve: {err}"))
+        })?;
     if let Some(max) = session
         .sieve
         .as_ref()
@@ -234,9 +238,15 @@ async fn write(
         )));
     }
     // The reply stops where it ran through what this write replaces or switches off, and the
-    // written script cannot include it.
+    // written script cannot include it. Whether it ran is read from the server's script only
+    // then: one that cannot be read counts as running.
     let reply_script_runs = scripts.reply().is_some_and(|reply| reply.active) && target.is_some();
-    let reply_stops = reply_ran && !include && !reply_script_runs;
+    let reply_stops = server_ran
+        && !include
+        && !reply_script_runs
+        && sieve_scripts::reply_text(executor, scripts)
+            .await
+            .is_none_or(|text| !holds_reply_off(&text));
     if reply_stops && stops == WhenItStops::Refuse {
         return Err(ProviderError::item_unavailable(
             "writing these rules would stop the account's running out-of-office reply, which the \

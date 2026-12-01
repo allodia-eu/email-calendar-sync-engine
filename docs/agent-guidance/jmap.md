@@ -252,23 +252,32 @@ the group's.
   though the account has other scripts, it is `StillDeactivated`. A listing that fails, states
   that do not bracket the write, or no Sieve, is `Unknown`, and never fails the write.
 - **What Stalwart does underneath** (live, `tests/live_vacation.rs`; the design note's "Settled
-  by live tests"): the reply is a Sieve script named `vacation` that the first write creates and
-  activates; `VacationResponse` and `SieveScript` share one state; turning the reply on
-  deactivates the user's own script and turning it off does not reactivate it; `isEnabled` reads
-  whether the `vacation` script is the active one; that script cannot be updated through
-  `SieveScript/set` but can be destroyed once inactive (`spec-deviations.md`, STALWART-3); its
-  `toDate` test is inclusive (STALWART-4), in UTC.
+  by live tests"): the reply is a Sieve script of the server's own that the first write creates
+  and activates, named `vacation` before 1.2 and `managed` from 1.2, where it also holds the
+  account's server-side rules (`x:MailRule`) and keeps a reply switched off under `if false`;
+  `VacationResponse` and `SieveScript` share one state; turning the reply on deactivates the
+  user's own script, unless from 1.2 that script includes the reply's, and turning it off does not
+  reactivate it; `isEnabled` reads whether the reply's script is the active one, and from 1.2 also
+  whether the active script includes it; that script cannot be updated through `SieveScript/set`
+  but can be destroyed once inactive (`spec-deviations.md`, STALWART-3); its `toDate` test is
+  inclusive (STALWART-4), in UTC.
 - **While the user's rules run, the reply runs through them** (`src/vacation_include.rs`). Stalwart
-  keeps the reply in a script named `vacation` and runs one script at a time, so the server's own
-  flag would switch the rules off. Where a script of the user's runs, a write lists the scripts
-  first, then sends `VacationResponse/set` with the words and `isEnabled: false` (which stores them
-  in the reply's script and activates nothing), then, in a second request guarded by the
-  `newState` the first answered, updates the rules script with its `include` of the reply added
-  (on) or taken out (off). Two requests, because Stalwart ignores a result reference for
-  `ifInState` (`docs/spec-deviations.md`, STALWART-7). If the first lands and the second does not, the words
-  are stored and whether it runs is as it was: `requires_confirmation`. A read lists the scripts
-  in the same request and answers on where the reply's script is active, or the running rules
-  script includes it: `sieve_scripts::reply_runs`, the one answer the reply and the rules share.
+  keeps the reply in a script of its own and runs one script at a time, so the server's own flag
+  would switch the rules off. Where a script of the user's runs, a write lists the scripts first,
+  then sends `VacationResponse/set` with the words and the flag as asked, where that is on a
+  `SieveScript/set` making the rules script the active one again, and a `SieveScript/get`; then,
+  in a second request guarded by the state the first left, updates the rules script with its
+  `include` of the reply's script, by the name that listing gives it, added (on) or taken out
+  (off). The flag is written as asked because from 1.2 Stalwart holds a reply switched off under
+  `if false`, which an include runs as nothing; before 1.2 an included reply ran whatever its flag
+  said. Two requests, because Stalwart ignores a result reference for `ifInState`
+  (`docs/spec-deviations.md`, STALWART-7). If the first lands and the second does not, the words
+  are stored and the include is as it was: `requires_confirmation`; where the rules script is not
+  the active one again after the first, the same, saying so. A read lists the scripts in the same
+  request and answers on where the reply's script runs, active or included by the running rules
+  script, and does not hold the reply off: `sieve_scripts::reply_runs`, the one answer the reply
+  and the rules share. A rules write keeps the include wherever the server's script runs
+  (`sieve_scripts::server_script_runs`), which keeps Stalwart's own rules in it running too.
 
   **The condition**, checked on every request, not by server name, gates *adding* an include:
   where it fails, a reply turned on is written with the server's own flag, as without rules, and
@@ -280,13 +289,13 @@ the group's.
   A read, and a rules write, take "the running script includes the reply" as on, whatever the
   counters, because that is what the server does at delivery.
 
-  | Fact | How it is checked | On Stalwart v1.0.2 | Where it does not hold |
+  | Fact | How it is checked | On Stalwart v1.0.2 and v1.2.1 | Where it does not hold |
   |---|---|---|---|
   | A script of the user's runs | the listing | when the user has rules | the flag: nothing to keep running |
   | The account lists `include` | the session's `sieveExtensions` | yes | the flag |
   | `VacationResponse` and `SieveScript` are one counter | both states, read in one response, equal | yes (live) | the flag |
   | The running script can be read, and rewritten where the reply's state changes | its blob downloads as UTF-8, and the dialect can write it | for scripts it can split | the flag |
-  | The reply's script is named `vacation` | **not checkable**: the constant `REPLY_SCRIPT`, observed, pinned by `live_rules_reply` | yes (live) | a server that names it otherwise: the include names nothing (`:optional`). Its reply script, while active, is taken for the user's rules: `replace_rules` writing over it is refused `forbidden` (RFC 9661 §4; `Permanent`), and `set_vacation` lands its words, then has the include refused, answering `requires_confirmation`. Nothing is lost, Stalwart is unaffected, and `live_rules_reply` turns red on a rename |
+  | The reply's script is named `vacation` or `managed` | **not checkable**: the constant `REPLY_SCRIPTS`, observed, pinned by `live_rules_reply` | yes (live: `vacation` on v1.0.2, `managed` on v1.2.1) | a server that names it otherwise: the include names nothing (`:optional`). Its reply script, while active, is taken for the user's rules: `replace_rules` writing over it is refused `forbidden` (RFC 9661 §4; `Permanent`), and `set_vacation` lands its words, then has the include refused, answering `requires_confirmation`. Nothing is lost, Stalwart is unaffected, and `live_rules_reply` turns red on a rename |
 
   The same surface on the other transports, for the "provider-neutral" survey: ManageSieve (slice
   3) keeps the reply and the rules in one script the engine writes, so there is no second script
@@ -297,12 +306,14 @@ the group's.
   **What the include path rewrites.** It writes over whatever user script is running, another
   client's included, adds `include` to its `require` (and keeps it there when the reply goes off:
   a require never drops a name), and when the reply goes off removes every top-level
-  `include :personal "vacation"` it finds, a hand-written one too.
+  `include :personal` of a reply's script it finds, under either name, a hand-written one too.
 
-  **What another client sees.** On such an account `VacationResponse/get` answers
+  **What another client sees.** Before 1.2, on such an account `VacationResponse/get` answers
   `isEnabled: false` while the reply runs, and switching it off there does nothing: the include,
-  not the flag, runs it. Switching it on there activates the reply's script and switches the
-  user's rules off, as without the engine. Rendering the reply into the rules script instead
+  not the flag, runs it; switching it on there activates the reply's script and switches the
+  user's rules off, as without the engine. From 1.2 the server follows the include: it answers
+  `isEnabled: true`, switching the reply off there holds it off, and switching it on there
+  switches no script. Rendering the reply into the rules script instead
   would show another client the same, so this did not decide between the two; the include keeps
   the reply's words in the one object every JMAP client reads.
 
@@ -391,7 +402,7 @@ Live: `tests/live_rules.rs` (rules written, read back typed, guarded both ways, 
 the vocabulary the server's), `tests/live_rules_import.rs` (a Graph-shaped set imported after a
 rule of the account's own, which stays byte for byte; the redirect disabled and on the preflight
 list; a folder the server does not have lost; a reply imported, again for nothing, refused over
-another) and `tests/live_rules_reply.rs` (the reply's script named `vacation`;
+another) and `tests/live_rules_reply.rs` (the reply's script named `vacation` or `managed`;
 rules and reply running together, proven by delivering mail through a rule that stops, one that
 discards and one that files; the reply on and off through the include) run as `carol@`, Bob
 sending, and restore both.
