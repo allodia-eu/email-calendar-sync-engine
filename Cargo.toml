@@ -102,7 +102,7 @@ tempfile = "3.27.0"
 # host's `/usr/share/zoneinfo`/`TZDIR`/system zone: expansion must be identical
 # across a user's devices (`calendar-semantics.md`). `jiff_tzdb::VERSION` is the
 # pinned release recorded on each occurrence.
-jiff = { version = "0.2.29", default-features = false, features = ["std", "tzdb-bundle-always"] }
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
 jiff-tzdb = "0.1.6"
 # Product HTTP stack for JMAP, CalDAV, and Graph. `rustls-no-provider` gives the
 # rustls integration WITHOUT aws-lc-rs and without reqwest's own platform-verifier
