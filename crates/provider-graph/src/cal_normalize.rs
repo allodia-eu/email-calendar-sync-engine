@@ -151,11 +151,7 @@ pub(crate) fn event_from_json(value: &Value, calendar: &CalendarId) -> Result<Ev
     let uid = Uid::new(uid_raw).map_err(|e| GraphError::protocol(format!("bad event uid: {e}")))?;
 
     let all_day = bool_field(value, "isAllDay");
-    let start = parse_endpoint(value, "start", all_day)?;
-    let end = parse_endpoint(value, "end", all_day)?;
-    let duration = start
-        .duration_until(&end)
-        .map_err(|e| GraphError::protocol(format!("bad event start/end: {e}")))?;
+    let (start, duration) = crate::cal_zone::parse_span(value, all_day)?;
 
     let mut event = Event::new(id, uid, Memberships::of_one(calendar.clone()), start);
     event.duration = duration;

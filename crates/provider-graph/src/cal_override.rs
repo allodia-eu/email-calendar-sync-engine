@@ -31,8 +31,8 @@ use engine_core::{
 use serde_json::Value;
 
 use crate::{
-    cal_conference,
-    cal_normalize::{self, parse_endpoint},
+    cal_conference, cal_normalize,
+    cal_zone::parse_span,
     error::GraphError,
     json::{bool_field, opt_str, req_str},
 };
@@ -118,11 +118,7 @@ fn occurrence_date(occurrence_id: &str) -> Result<CalendarDate, GraphError> {
 /// rather than a patch, so what is read here is what the instance *is*.
 fn patch_of(entry: &Value) -> Result<RecurrenceOverride, GraphError> {
     let all_day = bool_field(entry, "isAllDay");
-    let start = parse_endpoint(entry, "start", all_day)?;
-    let end = parse_endpoint(entry, "end", all_day)?;
-    let duration = start
-        .duration_until(&end)
-        .map_err(|e| GraphError::protocol(format!("bad override start/end: {e}")))?;
+    let (start, duration) = parse_span(entry, all_day)?;
 
     let mut builder = OverrideBuilder::new().start(&start).duration(duration);
     if let Some(title) = opt_str(entry, "subject") {

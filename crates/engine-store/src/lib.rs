@@ -159,4 +159,8 @@ pub use store::Store;
 ///   address's label and country code, phone features by their JSContact names, dates in the
 ///   model's form), with the rest in `vCardProps`. A stored card keeps the older reading until the
 ///   re-snapshot re-reads it.
-pub const NORMALIZER_VERSION: u32 = 21;
+/// - `22`: a timed Graph event is stored in the zone it was authored in (`originalStartTimeZone`),
+///   as the same instants, when the bundled tzdb places that zone, rather than in the zone the sync
+///   read it in. A stored non-recurring event keeps the display zone's name until the re-snapshot
+///   re-reads it.
+pub const NORMALIZER_VERSION: u32 = 22;

@@ -567,10 +567,11 @@ the user's `calendar-home-set` never names. It is offered through the neutral
     the event vanished.
 
   `CalDavProvider::event_href` mints the conventional `<collection>/<uid>.ics` resource href
-  for a create (percent-encoding the `UID` as one path segment, its `@` left as it is) from the
-  draft's `UID`; a patch/delete reuses the stored `EventId`. The `@` stays because Stalwart,
-  SabreDAV and Nextcloud all list an object `PUT` to `uid%40example.com.ics` as
-  `uid@example.com.ics` (observed live), so the id a create answers is the id sync reports. A
+  for a create (percent-encoding the `UID` as one path segment, its `@`, `:`, `(` and `)` left as
+  they are) from the draft's `UID`; a patch/delete reuses the stored `EventId`. Those stay because
+  Stalwart, SabreDAV and Nextcloud all list an object `PUT` to `uid%40example.com.ics` as
+  `uid@example.com.ics`, and `%3A`, `%28` and `%29` likewise (observed live), so the id a create
+  answers is the id sync reports. A
   name longer than 255 bytes is replaced by `sha256-<hex>` of the `UID`: Nextcloud stores a
   255-byte name and answers a 260-byte one `500` (measured), while Stalwart and the SabreDAV fixture
   took 1,004 (`href::resource_name`). A host that holds a `dyn Provider` asks the same rule

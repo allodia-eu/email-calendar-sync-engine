@@ -255,3 +255,32 @@ fn an_occurrence_id_with_an_unparseable_date_is_a_protocol_error() {
     let doc = sjson!({ "cancelledOccurrences": [format!("OID.{MASTER}.not-a-date")] });
     assert!(cancellations(&master_key(), &doc).is_err());
 }
+
+#[test]
+fn an_exception_read_in_the_display_zone_is_stored_in_the_series_zone() {
+    let mut entry = exception_entry();
+    for (key, at) in [
+        ("start", "2026-08-10T09:00:00.0000000"),
+        ("end", "2026-08-10T09:30:00.0000000"),
+    ] {
+        entry[key] = sjson!({ "dateTime": at, "timeZone": "UTC" });
+    }
+    entry["originalStartTimeZone"] = "W. Europe Standard Time".into();
+    entry["originalEndTimeZone"] = "W. Europe Standard Time".into();
+
+    let mut events = [weekly_master()];
+    fold_into(&mut events, vec![pending_override(&entry).unwrap()]);
+
+    let overrides = &events[0].recurrence.as_ref().unwrap().overrides;
+    let RecurrenceOverride::Patch(patch) = &overrides[&local("2026-08-10T09:00:00")] else {
+        panic!("expected a patch");
+    };
+    assert_eq!(
+        patch.get("start").and_then(Value::as_str),
+        Some("2026-08-10T11:00:00")
+    );
+    assert_eq!(
+        patch.get("timeZone").and_then(Value::as_str),
+        Some("Europe/Berlin")
+    );
+}

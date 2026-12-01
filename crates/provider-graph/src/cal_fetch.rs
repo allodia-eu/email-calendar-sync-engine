@@ -210,7 +210,7 @@ pub(crate) async fn events_page(
 }
 
 /// Graph's name for UTC in `originalStartTimeZone`.
-const GRAPH_UTC: &str = "tzone://Microsoft/Utc";
+pub(crate) const GRAPH_UTC: &str = "tzone://Microsoft/Utc";
 
 /// Re-reads each series master in its own zone, up to [`MAX_CONCURRENT_MASTER_READS`] at a
 /// time, returning each with the occurrences it says were removed.

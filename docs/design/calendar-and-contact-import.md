@@ -47,6 +47,8 @@ removed afterwards.
 | ... matching a substring of a `UID` | yes (§9.7.5 says substring) | yes | yes |
 | Partial `calendar-data` (only `UID`) on a listing | honoured | ignored: whole objects | ignored: whole objects |
 | How an object `PUT` to `uid%40example.com.ics` is listed afterwards | `uid@example.com.ics` | `uid@example.com.ics` | `uid@example.com.ics` |
+| ... and `%3A`, `%28`, `%29` | `:`, `(`, `)` | `:`, `(`, `)` | `:`, `(`, `)` |
+| ... and the other sub-delims (`%2B`, say) | as sent: `+` | lower-case: `%2b` | lower-case: `%2b` |
 | Time per `UID` lookup, calendar of 1,000 | ~10 ms | ~65 ms, linear in the calendar | ~390 ms, the same as on an empty calendar (per-request cost) |
 
 The two bold departures are recorded in `docs/spec-deviations.md` (SABREDAV-1, STALWART-2).
@@ -81,6 +83,7 @@ drops the parameter on save gets server scheduling back.
 | Not a vCard | **`412`** `supported-address-data` | `415` |
 | `addressbook-query`, `UID` `text-match` with `match-type="equals"` | exact | exact |
 | How a card `PUT` to `uid%40example.com.vcf` is listed | `uid@example.com.vcf` | `uid@example.com.vcf` |
+| ... to `urn%3Auuid%3A….vcf` | `urn:uuid:….vcf` | `urn:uuid:….vcf` |
 
 The SabreDAV fixture serves no CardDAV.
 
@@ -206,9 +209,12 @@ Per event:
 
 Two findings changed the shared create path too:
 
-- **An object's `@` is left unencoded in its name**, since all three servers list
-  `uid@example.com.ics` for a `PUT` to `uid%40example.com.ics`. Minted the way it is listed, the id
-  a write answers is the id every later read reports (the live suite asserts it).
+- **An object's `@`, `:`, `(` and `)` are left unencoded in its name**, since all three servers
+  list `uid@example.com.ics` for a `PUT` to `uid%40example.com.ics`, and the same for the other
+  three (a minted `urn:uuid:` UID has colons). Minted the way it is listed, the id a write answers
+  is the id every later read reports (the live suites assert it for events and cards). The other
+  sub-delims are listed differently by Stalwart and by SabreDAV and Nextcloud, so no spelling
+  matches every server; they stay encoded.
 - **A name longer than 255 bytes is replaced by the `UID`'s SHA-256.** Measured: Nextcloud 35 on
   PostgreSQL stores a 255-byte name and answers a 260-byte one `500`, which would read as
   retryable; Stalwart and the SabreDAV fixture took 1,004 bytes. An Outlook meeting `UID`, about
@@ -302,8 +308,8 @@ None of these is implemented; the types leave room for them without a breaking c
 None to a public API: the new traits, types and accessors are additive, and every accessor has a
 default. Behaviour that changes on existing paths:
 
-- a CalDAV create names an object with its `UID`'s `@` unencoded, and a `UID` whose name would
-  pass 255 bytes by its hash, so the id in the receipt is the id sync reports;
+- a CalDAV create names an object with its `UID`'s `@`, `:`, `(` and `)` unencoded, and a `UID`
+  whose name would pass 255 bytes by its hash, so the id in the receipt is the id sync reports;
 - a write Stalwart refuses with `412` naming a precondition is `Permanent`, no longer the
   `Conflict` a bare `412` is.
 

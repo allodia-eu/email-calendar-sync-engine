@@ -105,21 +105,28 @@ fn with_trailing_slash(href: &str) -> String {
 const MAX_VERBATIM_NAME: usize = 251;
 
 /// The resource name (without `.ics`) a new object with `uid` is stored under: the `UID`
-/// percent-encoded as one segment with its `@` left as it is, or `sha256-` and the hex SHA-256
-/// of the `UID` when that would exceed [`MAX_VERBATIM_NAME`], so a server with a 255-byte name
-/// column refuses nothing for its length (and does not answer `500`, which reads as retryable).
+/// percent-encoded as one segment with its `@`, `:`, `(` and `)` left as they are, or `sha256-` and
+/// the hex SHA-256 of the `UID` when that would exceed [`MAX_VERBATIM_NAME`], so a server with a
+/// 255-byte name column refuses nothing for its length (and does not answer `500`, which reads as
+/// retryable).
 ///
 /// One rule for every write that creates an object, so a create and an import of the same `UID`
 /// name the same resource, and a retried one meets its own earlier write (`If-None-Match`).
 ///
-/// The `@` is a `pchar` (RFC 3986 §3.3) and is left unencoded because that is how the servers
-/// list the object afterwards: Stalwart, SabreDAV and Nextcloud each answer a `PUT` to
+/// Those four are `pchar`s (RFC 3986 §3.3) and are left unencoded because that is how the
+/// servers list the object afterwards: Stalwart, SabreDAV and Nextcloud each answer a `PUT` to
 /// `uid%40example.com.ics` by listing `uid@example.com.ics` in `sync-collection`, `PROPFIND` and
-/// `calendar-query` alike (observed live). Named the way it is listed, the object's id from the
-/// write is the id every later read reports. (Stalwart does encode the `@` of an account in the
-/// home's own segment, which the listing supplies.)
+/// `calendar-query` alike, and the same for `%3A`, `%28` and `%29` (observed live; a minted
+/// `urn:uuid:` UID has colons). Named the way it is listed, the object's id from the write is the
+/// id every later read reports. The other sub-delims are listed as sent by Stalwart and in
+/// lower-case `%xx` by SabreDAV and Nextcloud, so no one spelling matches every server. (Stalwart
+/// does encode the `@` of an account in the home's own segment, which the listing supplies.)
 pub(crate) fn resource_name(uid: &str) -> String {
-    let encoded = encode_path_segment(uid).replace("%40", "@");
+    let encoded = encode_path_segment(uid)
+        .replace("%40", "@")
+        .replace("%3A", ":")
+        .replace("%28", "(")
+        .replace("%29", ")");
     if encoded.len() <= MAX_VERBATIM_NAME {
         return encoded;
     }
