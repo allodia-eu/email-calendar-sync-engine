@@ -122,9 +122,10 @@ async fn steps(
     assert!(limits.max_card_size().is_some());
     let cursor = importer.import_cursor(account, book).await.expect("cursor");
 
+    // A `urn:uuid:` UID, as a host mints for a card that has none: its colons are in the name.
     let (person, legacy) = (
         "live-import-rich@example.com",
-        "live-import-three@example.com",
+        "urn:uuid:5e1f0c2a-7d3b-4c1e-9a6f-000000000003",
     );
     let anonymous = three("x").replace("UID:x\r\n", "");
     let batch = [
@@ -207,6 +208,19 @@ async fn steps(
         4,
         "the rich, the 3.0, the anonymous and the foreign card"
     );
+    // The id the import answered is the id the server lists: what a host records is what it will
+    // read back.
+    for (answer, uid) in answers.iter().zip([person, legacy]) {
+        let listed = cards
+            .iter()
+            .find(|card| card.uid.as_ref().map(engine_core::ids::Uid::as_str) == Some(uid))
+            .expect("listed");
+        assert_eq!(
+            answer.as_ref().unwrap().key.as_ref(),
+            Some(&listed.id),
+            "{uid}"
+        );
+    }
     let stored = cards
         .iter()
         .find(|card| card.uid.as_ref().map(engine_core::ids::Uid::as_str) == Some(person))

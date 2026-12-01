@@ -952,6 +952,17 @@ Layers: `cal_fetch` (calendar list + `calendarView/delta` paging), `cal_normaliz
   the IANA name), which the adapter stores. Windows zone names (a read without the header)
   still map through the CLDR `windowsZones` table (`windows_zones`, CLDR 49); an unknown
   or `tzone://Microsoft/Custom` zone is preserved as a custom zone, never guessed.
+- **A timed event is stored in the zone it was authored in.** Every endpoint comes back in
+  the display zone, whatever zone the event was written in, so `event_from_json` (and an
+  exception, which shares `cal_zone::parse_span`) moves a timed event to the same instants in its
+  `originalStartTimeZone` when the bundled tzdb places that zone (Graph's own UTC name, a
+  Windows name through `resolve_zone_name`, an IANA name). The end follows the start into that
+  zone, so the duration is measured on one zone's wall clock; `originalEndTimeZone` is not
+  used. Nothing is requested for it. The endpoints stay as read for a zone the tzdb cannot place
+  (a legacy `tzone://Microsoft/Custom`, an unknown name), for one with the same offsets as the
+  zone read in (a Windows name is one IANA zone of its territory: `W. Europe Standard Time` is
+  `Europe/Berlin`, and an Amsterdam host keeps `Europe/Amsterdam`), and for an all-day event.
+  A series master is re-read in its own zone (below), so it already agrees.
 - **Bodies as text via `Prefer: outlook.body-content-type="text"`.** The delta carries it
   beside the zone. Exchange then renders each body itself: whole, line by line, each link's
   target kept as `label<url>`. Without it an HTML body (every body Outlook writes) reaches the
@@ -1072,11 +1083,6 @@ Layers: `cal_fetch` (calendar list + `calendarView/delta` paging), `cal_normaliz
 
 ### Calendar limitations (documented, not bugs)
 
-- **One display zone per provider — except a series master.** All events are read in the
-  provider's `display_zone` (Outlook's own behavior), so a *non-recurring* event authored in
-  another zone is correct to the instant but carries the display zone's name. A
-  `seriesMaster` is re-read in its own `originalStartTimeZone` (above), so a recurring event
-  expands in the zone it was written in and its DST transitions are its own.
 - **Windowed coverage.** Sync covers the window the cursor was opened over; events outside
   it are not synced until a host reaches them (`Engine::reach_calendar`, which reopens the
   cursor over the union and records it). The window does not roll forward by itself: a host

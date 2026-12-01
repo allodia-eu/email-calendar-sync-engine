@@ -43,6 +43,7 @@ mod cal_override;
 mod cal_recur;
 mod cal_recur_render;
 mod cal_write;
+mod cal_zone;
 mod calendar;
 mod categories;
 mod contact;

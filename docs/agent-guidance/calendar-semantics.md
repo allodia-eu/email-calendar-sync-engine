@@ -714,11 +714,10 @@ document. (An occurrence whose own notes were removed therefore reads with the s
 ⚠️ **Graph's occurrence names are in the series' own zone, and the master is read in it.**
 `OID.<master>.<date>` does not follow `Prefer: outlook.timezone` while the event's `start`
 does, so a series read in one zone and named in another keys its overrides on the wrong day —
-by a whole day, for anything near midnight. No adapter can reconcile that itself (none carries
-tzdata, and a removed occurrence `404`s), so `provider-graph` asks for the master in its own
-`originalStartTimeZone` and the two agree by construction. The side effect is worth knowing:
-a recurring Graph event is stored in the zone it was **authored** in, unlike every
-non-recurring one, which carries the provider's display zone.
+by a whole day, for anything near midnight. A removed occurrence `404`s, so
+`provider-graph` asks for the master in its own `originalStartTimeZone` and the two agree by
+construction. Every other timed Graph event is moved to its authoring zone too, from the
+bundled tzdb (`graph.md`, "A timed event is stored in the zone it was authored in").
 
 ## Conferences
 
