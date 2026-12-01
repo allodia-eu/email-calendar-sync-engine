@@ -8,8 +8,9 @@
 //! what the server does with a Card sent *without* one, both directions are pinned with raw calls,
 //! so the answer cannot come from a request that never asked: a card created with a `uid` and one
 //! created without, each read back with `properties` left null (every property) and with
-//! `["uid"]` named. Nothing about a card is printed but whether it has a `uid`. Stalwart stores a
-//! card sent without one as it is, with no `uid` (`docs/spec-deviations.md`, STALWART-11).
+//! `["uid"]` named. Nothing about a card is printed but whether it has a `uid`. From 1.2.0 Stalwart
+//! gives a card sent without one a `uid` of its own; before, it stored the card with none
+//! (`docs/spec-deviations.md`, STALWART-11, resolved).
 
 use serde_json::{Value, json};
 use stalwart_harness::Harness;
@@ -69,7 +70,7 @@ fn writable_book(harness: &Harness, account: &str) -> String {
 }
 
 #[test]
-fn a_card_created_without_a_uid_is_stored_without_one_and_one_created_with_keeps_it() {
+fn a_card_created_without_a_uid_is_given_one_and_one_created_with_keeps_it() {
     let Some(harness) = Harness::from_env() else {
         eprintln!("skipping contact uid probe: STALWART_HTTP_ADDR unset");
         return;
@@ -133,11 +134,12 @@ fn a_card_created_without_a_uid_is_stored_without_one_and_one_created_with_keeps
     // The control: a `uid` the card was given is kept, and both reads return it.
     assert_eq!(all[1].as_deref(), Some(explicit.as_str()));
     assert_eq!(named[1].as_deref(), Some(explicit.as_str()));
-    // A card sent without one is stored without one: the server neither refuses the create nor
-    // assigns a `uid`, by either read (`docs/spec-deviations.md`, STALWART-11).
-    assert!(!created_reports_uid);
-    assert_eq!(all[0], None);
-    assert_eq!(named[0], None);
+    // A card sent without one is given one: `created` reports it, as RFC 8620 §5.3 asks of a
+    // property the server set, and both reads return the same one (STALWART-11, resolved).
+    assert!(created_reports_uid);
+    assert!(all[0].is_some());
+    assert_eq!(all[0], named[0]);
+    assert_ne!(all[0].as_deref(), Some(explicit.as_str()));
 }
 
 /// What a second card with a `uid` the account already holds meets. RFC 9610 §3: "there MUST NOT

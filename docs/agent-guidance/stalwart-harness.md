@@ -99,7 +99,7 @@ These were confirmed before/with implementation; do not relitigate without cause
   **A bump is its own PR.** The pin decides what *every* live test in this repo is
   evidence about, so it must not ride along inside a change that is really about
   something else — a provider fix and a server change landing together leave neither
-  attributable. Currently pinned: **v1.0.2**. What a bump owes:
+  attributable. Currently pinned: **v1.2.1**. What a bump owes:
 
   1. Re-resolve the **index** digest (`docker buildx imagetools inspect
      stalwartlabs/stalwart:<tag>` → the top-level `Digest:`, not a per-platform one, or
@@ -117,6 +117,36 @@ These were confirmed before/with implementation; do not relitigate without cause
      Stalwart's — `provider-jmap` had simply never sent `sendSchedulingMessages`, and two
      version bumps were taken partly in the hope of fixing a defect that did not exist
      (#102).
+
+  **The v1.0.2 → v1.2.1 bump** (through v1.0.3, v1.1.0–1 and v1.2.0). Every release note was
+  read. The entrypoint's fields kept their names, and a volume first started on v1.0.2 gains the
+  permissions later releases add to the default roles (`STALWART_UPDATE_ROLE_PERMISSIONS`; CI
+  always starts empty). What changed for this repo:
+
+  - **The reply's Sieve script** is `managed` from v1.2.0 (it was `vacation`), holds the
+    account's server-side rules (`x:MailRule`) too, and keeps a reply switched off under
+    `if false`. The engine learned both shapes in the change below this one (the design note's
+    "Settled for Stalwart 1.2"); on v1.0.2 the same suites still pass.
+  - **`maxSizeScript` is 524,288 bytes** (102,400 before). The ManageSieve size test now writes
+    over 600 KB; `HAVESPACE` still answers `OK` whatever the size (STALWART-10).
+  - **A raw `Content-Type` on a body part is refused** (`invalidProperties`, v1.1.0), with or
+    without `type`, where it was accepted and duplicated. No shape carries iMIP's `method=`, so
+    JMAP still refuses to send a scheduling message (`live_imip.rs`).
+  - **Three departures resolved**: an invalid script is `invalidSieve` (STALWART-5), a `require`
+    of an extension the server does not know is refused (STALWART-8), and a card created without
+    a `uid` is given one (STALWART-11). Their live tests now pin the RFC's answer; the engine's
+    tolerance of the old answers stays, for servers not yet upgraded.
+
+  Read, and needing no change here: the IMAP `IDLE` and `EXISTS` ordering
+  fixes, `Mailbox/changes` on a new account, `/get` listing a repeated id once, draft saves no
+  longer pushed as new mail, `EmailSubmission` to non-public TLDs, the Exchange protocols and
+  MDN (RFC 9007), calendar availability, passkeys and the new OAuth scopes. The shipped
+  per-account limits are unchanged (1,000 signed-in requests and 2,000 IMAP commands a minute).
+
+  `live_concurrency`'s rate arm cannot meet its rate on a Windows host, whose timer paces the
+  400/s block at about 80/s, so there it refused nothing on v1.2.1; a burst of 2,400
+  unpaced requests against the shipped limit drew 1,514 `429`s on v1.2.1. CI's Linux run is the
+  evidence.
 
   **The v0.16.24 → v1.0.2 bump** (through v0.16.25–27 and v1.0.0–1). v1 is a major release
   with a new database layout and a renamed settings schema; neither touches the harness beyond
@@ -419,7 +449,7 @@ A migration host copies a whole mailbox into one account, and three of Stalwart'
 limits stop that long before the copy is done. The entrypoint raises them, the same way, and logs
 `raised the per-account request and upload limits`:
 
-| Setting | As shipped (v1.0.2) | On the harness |
+| Setting | As shipped (v1.0.2, v1.2.1) | On the harness |
 | --- | --- | --- |
 | `x:Http.rateLimitAuthenticated` | 1,000 signed-in requests a minute per account | 1,000,000 a minute |
 | `x:Jmap.uploadQuota` / `maxUploadCount` | 50 MB or 1,000 blobs per account, counted for an hour (`uploadTtl`), imported or not | 1 TB / 1,000,000 blobs |

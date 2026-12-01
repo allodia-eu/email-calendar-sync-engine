@@ -1074,7 +1074,7 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   decision. v0.16.11–v0.16.13 parsed it and never compared it (a stale-state `/set` was applied
   and returned a fresh `newState`, where RFC 8620 §5.3 requires a `stateMismatch`; a *malformed*
   state string still `400`s, so it was parsed, just never checked). v0.16.14 fixed it, and the
-  harness now pins **v1.0.2**, which still enforces it, so enforcement is what our live runs meet: a stale-but-
+  harness now pins **v1.2.1**, which still enforces it, so enforcement is what our live runs meet: a stale-but-
   well-formed token is refused with `stateMismatch` and the write does not land. That only
   sharpens reason 2 — the probe's state had moved because of an edit to a *different* property
   of a *different* event, which is precisely the spurious rejection a per-event guard must not
@@ -1086,7 +1086,7 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
 
   Be precise about what that test can and cannot catch. It drives the **adapter**, which sends
   no precondition, so server-side `ifInState` enforcement can never fail it — and did not: it
-  passes unchanged on v0.16.15, v0.16.21, v0.16.24 and v1.0.2. It is a tripwire for *the writes we
+  passes unchanged on v0.16.15, v0.16.21, v0.16.24, v1.0.2 and v1.2.1. It is a tripwire for *the writes we
   actually send* losing their ability to clobber, which is what `WriteGuard::Absent` claims;
   it is **not** a tripwire for Stalwart gaining a precondition. A host that must not lose a concurrent edit has to detect it
   above the engine. The one thing that must not happen is a neutral write API that *looks* like

@@ -49,8 +49,8 @@ const MODELLED_PROPERTIES: &[&str] = &[
 /// own gets [`engine_provider::content_uid_of`], minted from the whole draft. That is a fallback,
 /// not an identity: a retried create of the same draft sends the same `uid`, which RFC 9610 §3
 /// forbids a second card to hold ("there MUST NOT be more than one ContactCard with the same uid
-/// in an Account"), but an edited draft sends another. Stalwart stores a Card sent without a
-/// `uid` as it is, with none (`docs/spec-deviations.md`, STALWART-11).
+/// in an Account"), but an edited draft sends another. Stalwart before 1.2.0 stored a Card sent
+/// without a `uid` as it is, with none (`docs/spec-deviations.md`, STALWART-11, resolved).
 pub(crate) fn create_object(draft: &ContactDraft) -> Map<String, Value> {
     let mut object = writable_object(&draft.card);
     object.insert(

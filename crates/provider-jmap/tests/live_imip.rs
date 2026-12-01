@@ -15,9 +15,12 @@
 //! It does not. This test issues all three possible `Email/set` shapes over **raw JMAP**
 //! (`Harness::jmap_post`, whose own docs reserve it for wire-level behaviour no adapter
 //! surface expresses — the adapter deliberately has no code path that builds these), and
-//! reads back the `Content-Type` fields the server stored. Every shape is **accepted**,
-//! which is the whole problem: a naive adapter would report success and deliver something
-//! unprocessable.
+//! reads back the `Content-Type` fields the server stored. From 1.1, Stalwart refuses a raw
+//! `Content-Type` on a body part, with or without `type`, as `invalidProperties`, and stores
+//! `type` alone as a media type without parameters: no shape carries `method=`. Before 1.1 it
+//! accepted the raw field and added its own `text/plain` one after it, which a parser taking
+//! the last instance reads as plain text; a naive adapter would have reported success and
+//! delivered something unprocessable.
 //!
 //! It is a *server* limitation rather than a protocol one. Stalwart is the only JMAP mail
 //! server this repo can drive (`jmap.md`), so the refusal follows from the only evidence
@@ -93,7 +96,8 @@ fn mail_context(harness: &Harness) -> (String, String) {
 }
 
 /// Creates a draft whose second body part is `part`, then reads back **every**
-/// `Content-Type` field the server stored on that part, and destroys the draft.
+/// `Content-Type` field the server stored on that part, and destroys the draft; the
+/// `SetError` where the server refused the draft.
 ///
 /// `header:Content-Type:all` is the load-bearing property: it returns the field as an
 /// array of instances, so a server that emitted two is distinguishable from one that
@@ -104,7 +108,7 @@ fn stored_content_types(
     account_id: &str,
     drafts: &str,
     part: &Value,
-) -> Vec<String> {
+) -> Result<Vec<String>, Value> {
     let response = jmap(
         harness,
         &json!([[
@@ -129,14 +133,13 @@ fn stored_content_types(
             "s"
         ]]),
     );
-    let created = &response["methodResponses"][0][1]["created"]["d"];
-    assert!(
-        !created.is_null(),
-        "the server ACCEPTED nothing — if it now rejects these shapes with \
-         invalidProperties, the refusal has a better justification and this test should say \
-         so: {}",
-        response["methodResponses"][0][1]
-    );
+    let answer = &response["methodResponses"][0][1];
+    let created = &answer["created"]["d"];
+    if created.is_null() {
+        let refused = answer["notCreated"]["d"].clone();
+        assert!(refused.is_object(), "neither created nor refused: {answer}");
+        return Err(refused);
+    }
     let id = created["id"].as_str().expect("a created id").to_owned();
 
     let response = jmap(
@@ -169,7 +172,17 @@ fn stored_content_types(
             "z"
         ]]),
     );
-    stored
+    Ok(stored)
+}
+
+/// Whether `refusal` is the `invalidProperties` naming the part's raw `Content-Type`.
+fn refuses_the_raw_field(refusal: &Value) -> bool {
+    refusal["type"] == "invalidProperties"
+        && refusal["properties"].as_array().is_some_and(|properties| {
+            properties
+                .iter()
+                .any(|property| property == "bodyStructure/header:Content-Type")
+        })
 }
 
 #[tokio::test]
@@ -232,25 +245,19 @@ async fn live_jmap_cannot_put_the_method_parameter_on_a_body_part() {
         .expect("ready");
     let (account_id, drafts) = mail_context(&harness);
 
-    // ---- The raw header alone: the server writes ours AND generates its own. ----
+    // ---- The raw header alone: refused. ----
     let header_only = stored_content_types(
         &harness,
         &account_id,
         &drafts,
         &json!({ "partId": "cal", "header:Content-Type": RAW_CONTENT_TYPE }),
     );
-    assert_eq!(
-        header_only.len(),
-        2,
-        "expected the duplicate this refusal is based on, got {header_only:?}"
-    );
     assert!(
-        header_only[1].contains("text/plain"),
-        "the generated field defaults the part to text/plain, and a parser taking the last \
-         instance sees plain text: {header_only:?}"
+        header_only.as_ref().is_err_and(refuses_the_raw_field),
+        "a raw Content-Type on a body part is refused: {header_only:?}"
     );
 
-    // ---- `type` as well: still two fields, and the generated one has no method=. ----
+    // ---- `type` as well: refused too. ----
     let typed_and_header = stored_content_types(
         &harness,
         &account_id,
@@ -261,14 +268,9 @@ async fn live_jmap_cannot_put_the_method_parameter_on_a_body_part() {
             "header:Content-Type": RAW_CONTENT_TYPE,
         }),
     );
-    assert_eq!(
-        typed_and_header.len(),
-        2,
-        "expected two fields again, got {typed_and_header:?}"
-    );
     assert!(
-        !typed_and_header[1].to_ascii_lowercase().contains("method="),
-        "the server's own field carries no method=: {typed_and_header:?}"
+        typed_and_header.as_ref().is_err_and(refuses_the_raw_field),
+        "a raw Content-Type beside `type` is refused: {typed_and_header:?}"
     );
 
     // ---- `type` alone: one clean field, and no method= anywhere. ----
@@ -277,7 +279,8 @@ async fn live_jmap_cannot_put_the_method_parameter_on_a_body_part() {
         &account_id,
         &drafts,
         &json!({ "partId": "cal", "type": "text/calendar" }),
-    );
+    )
+    .expect("`type` alone is stored");
     assert_eq!(typed_only.len(), 1, "got {typed_only:?}");
     assert!(
         !typed_only[0].to_ascii_lowercase().contains("method="),

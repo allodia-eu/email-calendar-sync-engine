@@ -23,7 +23,7 @@ use crate::{Harness, HarnessError, http};
 /// file sets it, so another credential could only ever be refused.
 const ADMIN: (&str, &str) = ("admin", "harness-admin-pw");
 
-/// Signed-in requests a minute per account that Stalwart allows as shipped (v1.0.2,
+/// Signed-in requests a minute per account that Stalwart allows as shipped (v1.0.2 and v1.2.1,
 /// `x:Http.rateLimitAuthenticated`).
 pub const SHIPPED_REQUESTS_PER_MINUTE: u64 = 1_000;
 
