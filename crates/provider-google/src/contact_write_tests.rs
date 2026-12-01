@@ -28,7 +28,7 @@ fn comprehensive_card() -> ContactCard {
         full: Some("Dr Ada Lovelace".into()),
         components: vec![
             NameComponent::new(NameComponentKind::Prefix, "Dr"),
-            NameComponent::new(NameComponentKind::Given, "Ada"),
+            NameComponent::new(NameComponentKind::Given, "Ada").with_phonetic("Eida"),
             NameComponent::new(NameComponentKind::Middle, "M"),
             NameComponent::new(NameComponentKind::Surname, "Lovelace"),
             NameComponent::new(NameComponentKind::Suffix, "PhD"),
@@ -138,6 +138,8 @@ fn create_maps_every_advertised_google_field() {
     )
     .unwrap();
     assert_eq!(body["names"][0]["givenName"], "Ada");
+    assert_eq!(body["names"][0]["phoneticGivenName"], "Eida");
+    assert!(body["names"][0].get("phoneticFamilyName").is_none());
     assert_eq!(body["nicknames"][0]["value"], "Enchantress");
     assert_eq!(body["emailAddresses"][0]["metadata"]["primary"], true);
     assert_eq!(body["phoneNumbers"][0]["type"], "mobile");

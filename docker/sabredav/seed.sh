@@ -1,8 +1,9 @@
 #!/bin/sh
 # Seed the harness calendars: create the `default` and `work` collections, then PUT the
 # shared calendar fixtures over CalDAV (the same .ics the Stalwart harness uses, so both
-# fixtures validate one dataset). Idempotent: MKCALENDAR is ignored if the
-# collection already exists, and PUT is keyed by URL, so a re-run converges.
+# fixtures validate one dataset); and create the empty `default` address book. Idempotent:
+# MKCALENDAR and MKCOL are ignored if the collection already exists, and PUT is keyed by URL,
+# so a re-run converges.
 set -eu
 
 ADDR="127.0.0.1:8080"
@@ -43,3 +44,18 @@ make_calendar "$CAL"
 make_calendar "$WORK"
 put_all seed/calendar "$CAL"
 put_all seed/calendar/work "$WORK"
+
+# The address book: an extended MKCOL (RFC 5689), as a CardDAV client creates one. 201 =
+# created; 405 = already exists.
+BOOK="http://${ADDR}/addressbooks/${USER_ENC}/default/"
+status=$(curl -s -o /dev/null -w '%{http_code}' -u "$AUTH" -X MKCOL \
+    -H "Content-Type: application/xml; charset=utf-8" --data-binary \
+    '<?xml version="1.0" encoding="utf-8"?><D:mkcol xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><D:set><D:prop><D:resourcetype><D:collection/><C:addressbook/></D:resourcetype><D:displayname>Contacts</D:displayname></D:prop></D:set></D:mkcol>' \
+    "$BOOK")
+case "$status" in
+    201 | 405) echo "address book ${BOOK} ready" ;;
+    *)
+        echo "MKCOL ${BOOK} failed: HTTP ${status}" >&2
+        exit 1
+        ;;
+esac

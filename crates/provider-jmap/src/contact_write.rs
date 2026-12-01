@@ -153,3 +153,7 @@ pub(super) fn kind_name(kind: &ContactKind) -> &str {
 #[cfg(test)]
 #[path = "contact_write_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "contact_phonetic_tests.rs"]
+mod phonetic_tests;

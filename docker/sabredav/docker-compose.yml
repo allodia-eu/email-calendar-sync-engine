@@ -1,4 +1,4 @@
-# Deterministic SabreDAV CalDAV fixture for provider-caldav tests — the second
+# Deterministic SabreDAV CalDAV and CardDAV fixture for provider-caldav tests — the second
 # protocol fixture beside Stalwart (docker/stalwart/). It reuses the shared
 # calendar seed (hence build context `..` = docker/) so one dataset validates both
 # servers. Host port 18081 avoids clashing with Stalwart's 18080. See README.md.
@@ -13,7 +13,7 @@ services:
       HARNESS_USER: "alice@test.local"
       HARNESS_PASS: "sabredav-alice-pw"
     ports:
-      # Loopback-only, high port. CalDAV over plaintext HTTP.
+      # Loopback-only, high port. CalDAV and CardDAV over plaintext HTTP.
       - "127.0.0.1:18081:8080"
     healthcheck:
       # Healthy once seeding wrote its marker AND the server answers the

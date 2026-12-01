@@ -14,7 +14,7 @@ pub use model::{
     Anniversary, ContactAddress, ContactCard, ContactEmail, ContactKind, ContactLanguage,
     ContactMember, ContactName, ContactNickname, ContactNote, ContactOnlineService, ContactPhone,
     ContactRelation, ContactResource, ContactSourceClass, NameComponent, NameComponentKind,
-    Organization, OrganizationUnit, PersonalInfo, Title,
+    Organization, OrganizationUnit, PHONETIC_SYSTEM_SCRIPT, PersonalInfo, Title,
 };
 pub use property::{ContactProperty, PropertyId};
 pub use vcard_version::VcardVersion;

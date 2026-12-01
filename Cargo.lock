@@ -658,6 +658,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-vcard"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "engine-core",
+ "engine-provider",
+ "engine-rfc5322",
+ "engine-vcard",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1552,7 +1567,9 @@ dependencies = [
  "engine-store",
  "engine-sync",
  "engine-tls",
+ "engine-vcard",
  "futures-util",
+ "provider-graph",
  "provider-jmap",
  "quick-xml",
  "reqwest",
@@ -1603,6 +1620,7 @@ dependencies = [
  "engine-recurrence",
  "engine-rfc5322",
  "engine-tls",
+ "engine-vcard",
  "futures-util",
  "jiff",
  "provider-caldav",

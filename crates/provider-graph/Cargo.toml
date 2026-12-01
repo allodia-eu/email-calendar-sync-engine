@@ -15,6 +15,8 @@ engine-provider = { workspace = true, features = ["http"] }
 # The shared RFC 5322 / MIME assembler + base64 codec, for `sendMail` in MIME format
 # (submission preserves the caller's Message-ID and threading — see `submit`).
 engine-rfc5322 = { workspace = true }
+# The vCard properties an Outlook field with no JSContact property is kept as (`contact_details`).
+engine-vcard = { workspace = true }
 # One shared TLS trust policy across every provider (`docs/agent-guidance/tls.md`);
 # `reqwest` enables the preconfigured-client builder this HTTP transport uses.
 # One throttling answer for every HTTP provider (docs/agent-guidance/http-throttling.md).
@@ -43,6 +45,7 @@ time = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+engine-vcard = { workspace = true, features = ["conformance"] }
 # `macros`/`rt` for `#[tokio::test]` and `test-util` for the paused clock the offline
 # category tests run on; `time` for the gated live send test's delivery poll.
 tokio = { workspace = true, features = ["time", "macros", "rt", "test-util"] }

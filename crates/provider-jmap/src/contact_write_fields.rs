@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use engine_core::contact::{
     Anniversary, ContactAddress, ContactCard, ContactEmail, ContactField, ContactLanguage,
     ContactMember, ContactName, ContactNickname, ContactNote, ContactOnlineService, ContactPhone,
-    ContactProperty, ContactRelation, ContactResource, Organization, PersonalInfo, PropertyId,
-    Title,
+    ContactProperty, ContactRelation, ContactResource, Organization, PHONETIC_SYSTEM_SCRIPT,
+    PersonalInfo, PropertyId, Title,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -249,9 +249,19 @@ fn language_values(values: &BTreeMap<PropertyId, ContactProperty<ContactLanguage
 }
 
 fn name_value(name: &ContactName) -> Value {
+    // A component with no value names no part of the name, so its phonetic form has nothing to
+    // pronounce (a Graph or Google card can hold one); a separator may be empty (RFC 9553
+    // §2.2.1.2).
     let components = name
         .components
         .iter()
+        .filter(|component| {
+            !component.value.is_empty()
+                || matches!(
+                    &component.kind,
+                    engine_core::contact::NameComponentKind::Other(_)
+                )
+        })
         .map(|component| {
             let kind = match &component.kind {
                 engine_core::contact::NameComponentKind::Prefix => "title",
@@ -262,7 +272,11 @@ fn name_value(name: &ContactName) -> Value {
                 engine_core::contact::NameComponentKind::Suffix => "credential",
                 engine_core::contact::NameComponentKind::Other(value) => value,
             };
-            json!({"kind": kind, "value": component.value})
+            let mut part = json!({"kind": kind, "value": component.value});
+            if let Some(phonetic) = &component.phonetic {
+                part["phonetic"] = json!(phonetic);
+            }
+            part
         })
         .collect::<Vec<_>>();
     // A field the name does not have is left out: RFC 9553 gives none of these a null value, and
@@ -277,14 +291,57 @@ fn name_value(name: &ContactName) -> Value {
     if !components.is_empty() {
         value.insert("isOrdered".into(), Value::Bool(true));
     }
+    insert_phonetic_system(&mut value, name, &components);
     value.insert("components".into(), Value::Array(components));
     if !name.sort_as.is_empty() {
         value.insert("sortAs".into(), json!(name.sort_as));
     }
-    if let Some(system) = &name.phonetic_system {
-        value.insert("phoneticSystem".into(), json!(system));
-    }
     Value::Object(value)
+}
+
+/// RFC 9553 §2.2.1.1: a phonetic form needs a `phoneticSystem` or a `phoneticScript`. A form
+/// that names no system (`script`, or none) is sent with the script it is written in.
+fn insert_phonetic_system(
+    value: &mut Map<String, Value>,
+    name: &ContactName,
+    components: &[Value],
+) {
+    let forms: Vec<&str> = components
+        .iter()
+        .filter_map(|component| component.get("phonetic")?.as_str())
+        .collect();
+    if forms.is_empty() {
+        return;
+    }
+    match name.phonetic_system.as_deref() {
+        Some(system) if system != PHONETIC_SYSTEM_SCRIPT => {
+            value.insert("phoneticSystem".into(), json!(system));
+        }
+        _ => {
+            value.insert("phoneticScript".into(), json!(script_of(forms[0])));
+        }
+    }
+}
+
+/// The ISO 15924 code of the first letter of `text`'s script, `Zzzz` (unknown) when it has none
+/// of the scripts below. Kana is `Hrkt` (hiragana or katakana).
+fn script_of(text: &str) -> &'static str {
+    let Some(letter) = text.chars().find(|c| c.is_alphabetic()) else {
+        return "Zzzz";
+    };
+    match u32::from(letter) {
+        0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F => "Hrkt",
+        0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF => "Hang",
+        0x3400..=0x4DBF | 0x4E00..=0x9FFF => "Hani",
+        0x0400..=0x04FF => "Cyrl",
+        0x0370..=0x03FF => "Grek",
+        0x0590..=0x05FF => "Hebr",
+        0x0600..=0x06FF => "Arab",
+        0x0900..=0x097F => "Deva",
+        0x0E00..=0x0E7F => "Thai",
+        0x0041..=0x024F | 0x1E00..=0x1EFF => "Latn",
+        _ => "Zzzz",
+    }
 }
 
 fn bool_set(values: &BTreeSet<String>) -> Value {

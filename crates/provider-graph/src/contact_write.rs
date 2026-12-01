@@ -37,6 +37,9 @@ pub(crate) fn patch_body(patch: &ContactPatch) -> Result<Vec<u8>, GraphError> {
         match field {
             ContactField::Name => {
                 let name: ContactName = decode(value)?;
+                // A set replaces the name, so a phonetic form it does not carry is removed.
+                body.insert("yomiGivenName".into(), Value::Null);
+                body.insert("yomiSurname".into(), Value::Null);
                 insert_name(&mut body, &name);
             }
             ContactField::Emails => {
@@ -134,6 +137,14 @@ fn insert_name(body: &mut Map<String, Value>, name: &ContactName) {
             _ => continue,
         };
         body.insert(key.into(), json!(component.value));
+        let yomi = match component.kind {
+            engine_core::contact::NameComponentKind::Given => "yomiGivenName",
+            engine_core::contact::NameComponentKind::Surname => "yomiSurname",
+            _ => continue,
+        };
+        if let Some(phonetic) = &component.phonetic {
+            body.insert(yomi.into(), json!(phonetic));
+        }
     }
 }
 
@@ -227,6 +238,8 @@ fn clear_field(body: &mut Map<String, Value>, field: ContactField) {
             "middleName",
             "surname",
             "generation",
+            "yomiGivenName",
+            "yomiSurname",
         ][..],
         ContactField::Emails => &["emailAddresses"],
         ContactField::Phones => &["businessPhones", "homePhones", "mobilePhone"],
@@ -273,7 +286,7 @@ mod tests {
             full: Some("Dr Ada M Lovelace PhD".into()),
             components: vec![
                 NameComponent::new(NameComponentKind::Prefix, "Dr"),
-                NameComponent::new(NameComponentKind::Given, "Ada"),
+                NameComponent::new(NameComponentKind::Given, "Ada").with_phonetic("エイダ"),
                 NameComponent::new(NameComponentKind::Middle, "M"),
                 NameComponent::new(NameComponentKind::Surname, "Lovelace"),
                 NameComponent::new(NameComponentKind::Suffix, "PhD"),
@@ -362,6 +375,8 @@ mod tests {
             serde_json::from_slice(&create_body(&comprehensive_card()).unwrap()).unwrap();
         assert_eq!(body["displayName"], json!("Dr Ada M Lovelace PhD"));
         assert_eq!(body["givenName"], json!("Ada"));
+        assert_eq!(body["yomiGivenName"], json!("エイダ"));
+        assert!(body.get("yomiSurname").is_none());
         assert_eq!(body["emailAddresses"][0]["name"], json!("Work"));
         assert_eq!(body["businessPhones"], json!(["+1-work"]));
         assert_eq!(body["homePhones"], json!(["+1-home"]));
@@ -372,6 +387,22 @@ mod tests {
         assert_eq!(body["jobTitle"], json!("Programmer"));
         assert_eq!(body["personalNotes"], json!("first\nsecond"));
         assert_eq!(body["categories"], json!(["friend", "work"]));
+    }
+
+    #[test]
+    fn patching_a_name_without_phonetic_forms_removes_the_old_ones() {
+        let mut name = ContactName::default();
+        name.components
+            .push(NameComponent::new(NameComponentKind::Given, "Ada"));
+        let mut patch = ContactPatch::default();
+        patch.fields.insert(
+            ContactField::Name,
+            FieldPatch::Set(serde_json::to_value(&name).unwrap()),
+        );
+        let body: Value = serde_json::from_slice(&patch_body(&patch).unwrap()).unwrap();
+        assert_eq!(body["givenName"], json!("Ada"));
+        assert_eq!(body.get("yomiGivenName"), Some(&Value::Null));
+        assert_eq!(body.get("yomiSurname"), Some(&Value::Null));
     }
 
     #[test]
@@ -418,6 +449,8 @@ mod tests {
             patch.fields.insert(field, FieldPatch::Set(value));
         }
         let body: Value = serde_json::from_slice(&patch_body(&patch).unwrap()).unwrap();
+        assert_eq!(body["yomiGivenName"], json!("エイダ"));
+        assert_eq!(body.get("yomiSurname"), Some(&Value::Null));
         assert_eq!(body["jobTitle"], json!("Programmer"));
         assert_eq!(body["categories"], json!(["friend", "work"]));
 
@@ -437,6 +470,8 @@ mod tests {
         }
         let body: Value = serde_json::from_slice(&patch_body(&clear).unwrap()).unwrap();
         assert!(body["displayName"].is_null());
+        assert_eq!(body.get("yomiGivenName"), Some(&Value::Null));
+        assert_eq!(body.get("yomiSurname"), Some(&Value::Null));
         assert!(body["categories"].is_null());
         assert!(body.get("urls").is_none());
 

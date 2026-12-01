@@ -71,11 +71,16 @@ pub enum NameComponentKind {
 
 /// One structured name component.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NameComponent {
     /// Component kind.
     pub kind: NameComponentKind,
     /// Component text.
     pub value: String,
+    /// The component's phonetic form, in the system [`ContactName::phonetic_system`] names
+    /// (RFC 9553 §2.2.1.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phonetic: Option<String>,
 }
 
 impl NameComponent {
@@ -85,7 +90,15 @@ impl NameComponent {
         Self {
             kind,
             value: value.into(),
+            phonetic: None,
         }
+    }
+
+    /// Sets the phonetic form.
+    #[must_use]
+    pub fn with_phonetic(mut self, phonetic: impl Into<String>) -> Self {
+        self.phonetic = Some(phonetic.into());
+        self
     }
 }
 
@@ -99,13 +112,29 @@ pub struct ContactName {
     pub components: Vec<NameComponent>,
     /// Sort strings keyed by component kind/name.
     pub sort_as: BTreeMap<String, String>,
-    /// Phonetic transcription system, when declared.
+    /// The system the components' phonetic forms are in, when declared: an RFC 9553 §2.2.1.1
+    /// value (`ipa`, `jyut`, `piny`), or [`PHONETIC_SYSTEM_SCRIPT`] for a form that respells the
+    /// name in another script (kana for a kanji name) and names no system. RFC 9553 has no
+    /// default: a card with a phonetic form must say one of the two.
     pub phonetic_system: Option<String>,
     /// Unknown name data.
     pub extensions: ExtendedProperties,
 }
 
+/// The [`ContactName::phonetic_system`] of a phonetic form that is a script, not a system.
+pub const PHONETIC_SYSTEM_SCRIPT: &str = "script";
+
 impl ContactName {
+    /// Declares the phonetic forms as written in a script, when some component has one and no
+    /// system is declared.
+    pub fn declare_phonetic_script(&mut self) {
+        if self.phonetic_system.is_none()
+            && self.components.iter().any(|part| part.phonetic.is_some())
+        {
+            self.phonetic_system = Some(PHONETIC_SYSTEM_SCRIPT.to_owned());
+        }
+    }
+
     /// Returns a deterministic human-readable name.
     #[must_use]
     pub fn display(&self) -> Option<String> {

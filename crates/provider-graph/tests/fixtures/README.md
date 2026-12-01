@@ -290,6 +290,8 @@ contact ids → `contact-N`, folder ids → `contact-folder-*`, `changeKey`/`@od
 | `contacts/contacts_delta_changed.json` | replay the `deltaLink` after `PATCH jobTitle` | a changed entry — **full** object with an advanced `changeKey` (contacts have no lightweight-partial case, unlike mail Finding 4) |
 | `contacts/contacts_delta_removed.json` | replay after `DELETE` | `{ id, @removed:{reason}, @odata.type }` tombstone shape |
 | `contacts/contact_detail.json` | `GET /me/contacts/{id}` | the un-`$select`ed single-item shape (a **superset** of the delta fields) |
+| `contacts/contact_full.json` | none: `contact_detail.json`'s shape with every property filled in by hand (non-ASCII names, multi-line street and note, three addresses, two IM addresses, children), since neither test account holds such a contact and Microsoft 365 is read-only | every Graph field reaching the card and, written as vCard 4.0 and 3.0, coming back from the parser (`contact_details_tests.rs`) |
+| `contacts/contact_minimal.json` | none: the same shape cut to a name and one address | a card with almost nothing still writes and reads back |
 | `contacts/contact_created.json` | `POST /me/contacts` | the create echo — the `id` that becomes the write receipt |
 | `contacts/contact_patched.json` | `PATCH /me/contacts/{id}` | the patch echo with the advanced `changeKey` |
 | `contacts/contact_folders.json` | `GET /me/contactFolders?$select=…` | folder → `AddressBook`; `parentFolderId` is the contacts root |

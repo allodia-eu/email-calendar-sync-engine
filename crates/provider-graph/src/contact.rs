@@ -29,7 +29,13 @@ const ROOT_BOOK: &str = "graph-personal-root";
 const ORG_BOOK: &str = "graph-organizational-contacts";
 const DIRECTORY_BOOK: &str = "graph-directory-users";
 const FOLDER_CURSOR: &str = "graph-contact-folders";
-const CONTACT_SELECT: &str = "id,changeKey,displayName,givenName,middleName,surname,title,generation,emailAddresses,businessPhones,homePhones,mobilePhone,businessAddress,homeAddress,otherAddress,companyName,department,jobTitle,personalNotes,birthday,businessHomePage,categories";
+/// Every property of Graph v1.0's `contact` but the folder and the derived email slots
+/// (`primaryEmailAddress` and the next two repeat `emailAddresses`).
+const CONTACT_SELECT: &str = "id,changeKey,createdDateTime,lastModifiedDateTime,displayName,givenName,middleName,surname,title,generation,initials,nickName,fileAs,yomiGivenName,yomiSurname,yomiCompanyName,emailAddresses,imAddresses,businessPhones,homePhones,mobilePhone,businessAddress,homeAddress,otherAddress,companyName,department,jobTitle,profession,officeLocation,manager,assistantName,spouseName,children,personalNotes,birthday,businessHomePage,categories";
+/// What the organisational source has always asked of an `orgContact`, which has none of the
+/// Outlook fields the personal select adds (whether `orgContact` takes this list is unproven: the
+/// test accounts lack `OrgContact.Read.All`).
+const ORG_CONTACT_SELECT: &str = "id,changeKey,displayName,givenName,middleName,surname,title,generation,emailAddresses,businessPhones,homePhones,mobilePhone,businessAddress,homeAddress,otherAddress,companyName,department,jobTitle,personalNotes,birthday,businessHomePage,categories";
 const USER_SELECT: &str = "id,displayName,givenName,surname,mail,userPrincipalName,proxyAddresses,businessPhones,mobilePhone,officeLocation,companyName,department,jobTitle,userType";
 
 /// Which Graph contact source one adapter instance syncs.
@@ -144,7 +150,7 @@ impl GraphContactProvider {
                 .url(&format!("{path}/delta?$select={CONTACT_SELECT}")),
             GraphContactSource::Organizational => self
                 .client
-                .global_url(&format!("{path}/delta?$select={CONTACT_SELECT}")),
+                .global_url(&format!("{path}/delta?$select={ORG_CONTACT_SELECT}")),
             GraphContactSource::Directory => self
                 .client
                 .global_url(&format!("{path}/delta?$select={USER_SELECT}")),

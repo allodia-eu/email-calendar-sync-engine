@@ -206,6 +206,9 @@ engine-html = { path = "crates/engine-html" }
 # The iCalendar layer is transport-neutral: iMIP carries it over *mail* on every
 # account type, so it cannot live inside the CalDAV adapter (see the crate docs).
 engine-ical = { path = "crates/engine-ical" }
+# The vCard layer, transport-neutral for the same reason: a host exports and imports `.vcf`
+# files with no CardDAV in the picture.
+engine-vcard = { path = "crates/engine-vcard" }
 engine-store = { path = "crates/engine-store" }
 engine-search = { path = "crates/engine-search" }
 engine-recurrence = { path = "crates/engine-recurrence" }

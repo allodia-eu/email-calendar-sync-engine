@@ -1,7 +1,8 @@
 #!/bin/sh
 # PID 1 for the SabreDAV harness container: initialize the SQLite database from
 # SabreDAV's own schema, seed the principals and the read-only shared calendar,
-# start the PHP built-in server, seed the calendar over CalDAV, write a readiness
+# start the PHP built-in server, seed the calendar over CalDAV and an empty address book over
+# CardDAV, write a readiness
 # marker, then run the server in the foreground. Re-running against an existing data
 # volume skips init and re-seeds idempotently (a clean volume re-initializes).
 set -eu
@@ -22,6 +23,7 @@ if [ ! -f "$DB" ]; then
     # examples/). Load exactly the tables we use.
     cat "$SCHEMA/sqlite.principals.sql" \
         "$SCHEMA/sqlite.calendars.sql" \
+        "$SCHEMA/sqlite.addressbooks.sql" \
         "$SCHEMA/sqlite.propertystorage.sql" \
         "$SCHEMA/sqlite.locks.sql" | sqlite3 "$DB"
     # Two principals: the harness account (its calendars hang off it), and Bob, who

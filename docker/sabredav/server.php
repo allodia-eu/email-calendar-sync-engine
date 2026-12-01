@@ -1,7 +1,7 @@
 <?php
 
 /*
- * Minimal, deterministic SabreDAV CalDAV server for the PIM-engine test harness.
+ * Minimal, deterministic SabreDAV CalDAV and CardDAV server for the PIM-engine test harness.
  *
  * It is the second protocol fixture beside the Stalwart one (`docker/stalwart/`),
  * giving `provider-caldav` a different real CalDAV implementation to validate
@@ -75,11 +75,13 @@ $mode = match (true) {
 $authBackend = new HarnessBasicAuth();
 $authBackend->setRealm('SabreDAV harness');
 $calendarBackend = new Sabre\CalDAV\Backend\PDO($pdo);
+$addressBookBackend = new Sabre\CardDAV\Backend\PDO($pdo);
 $principalBackend = new Sabre\DAVACL\PrincipalBackend\PDO($pdo);
 
 $tree = [
     new Sabre\CalDAV\Principal\Collection($principalBackend),
     new Sabre\CalDAV\CalendarRoot($principalBackend, $calendarBackend),
+    new Sabre\CardDAV\AddressBookRoot($principalBackend, $addressBookBackend),
 ];
 
 $server = new Sabre\DAV\Server($tree);
@@ -101,6 +103,7 @@ if ('open' === $mode) {
 $server->addPlugin(new Sabre\DAV\Auth\Plugin($authBackend));
 $server->addPlugin($aclPlugin);
 $server->addPlugin(new Sabre\CalDAV\Plugin());
+$server->addPlugin(new Sabre\CardDAV\Plugin());
 // WebDAV-Sync (RFC 6578): the sync-token the engine syncs incrementally against.
 $server->addPlugin(new Sabre\DAV\Sync\Plugin());
 

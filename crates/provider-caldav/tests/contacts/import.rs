@@ -265,7 +265,7 @@ async fn put(server: &DavServer, href: &str, card: &str) {
 }
 
 /// `DELETE` of an address book, which no engine verb does.
-async fn remove(server: &DavServer, href: &str) {
+pub(crate) async fn remove(server: &DavServer, href: &str) {
     let answer = client(server, reqwest::Method::DELETE, href)
         .send()
         .await

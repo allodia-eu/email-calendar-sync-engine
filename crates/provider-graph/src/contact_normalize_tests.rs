@@ -151,3 +151,18 @@ fn proxy_addresses_and_malformed_required_ids_are_handled() {
         .is_err()
     );
 }
+
+#[test]
+fn a_yomi_name_alone_is_a_phonetic_form_in_a_script() {
+    let name = contact_name(&json!({"yomiGivenName": "エイダ"})).unwrap();
+    assert_eq!(name.components.len(), 1);
+    assert_eq!(name.components[0].value, "");
+    assert_eq!(name.components[0].phonetic.as_deref(), Some("エイダ"));
+    assert_eq!(name.phonetic_system.as_deref(), Some("script"));
+    assert_eq!(
+        contact_name(&json!({"givenName": "Ada"}))
+            .unwrap()
+            .phonetic_system,
+        None
+    );
+}

@@ -1010,6 +1010,7 @@ the preservation assertion is written. Observed against each:
 | `ETag` on `PUT` | Yes (create + update) | Yes (create + update) | Yes (create + update) |
 | Stale `If-Match` | `412` | `412` | `412` |
 | Master + `RECURRENCE-ID` in one resource | Accepted | Accepted | Accepted |
+| Address books | The seeded person and group cards; Bob's home for scratch books | Alice's empty `default` book; a card stored verbatim, converted to 3.0 when asked for with no version | The seeded `harness` book and two read-only ones |
 | Read-only collection | Dave's calendar, shared to Alice read-only and listed **in her home** beside her own (`live_shared_calendars.rs`) | **The privilege fixture**: Bob's calendar, shared to Alice read-only | Two **address books**: the instance's users and an app's recently contacted |
 | Another principal's home | Listed in the principal collection; a home she may not read answers `403` | Named in the proxy sets (`delegation.php`); a home she may not read answers `207` with everything `403` | Named in the proxy sets; the principal collections refuse listing `405` (observed by hand: the fixture has one user) |
 | Scheduling (RFC 6638) | **Full auto-schedule** — advertises `calendar-auto-schedule`, exposes `CALDAV:schedule-inbox-URL` | **None** — the fixture loads no `Schedule\Plugin`, so its `DAV:` header lists `calendar-access` and not `calendar-auto-schedule` | Advertises `calendar-auto-schedule` |

@@ -120,8 +120,8 @@ fn card_kinds_members_media_and_structured_name_variants_are_normalized() {
         "id": "group-1",
         "kind": "group",
         "addressBookIds": {"book-1": true, "ignored": false},
-        "name": {"components": [
-            {"kind": "title", "value": "Dr"},
+        "name": {"phoneticSystem": "ipa", "components": [
+            {"kind": "title", "value": "Dr", "phonetic": "ˈdɒktə"},
             {"kind": "given2", "value": "Middle"},
             {"kind": "surname2", "value": "Second"},
             {"kind": "credential", "value": "PhD"},
@@ -144,6 +144,10 @@ fn card_kinds_members_media_and_structured_name_variants_are_normalized() {
         "isReadOnly": true
     }))
     .unwrap();
+    let name = card.name.as_ref().unwrap();
+    assert_eq!(name.phonetic_system.as_deref(), Some("ipa"));
+    assert_eq!(name.components[0].phonetic.as_deref(), Some("ˈdɒktə"));
+    assert_eq!(name.components[1].phonetic, None);
     assert_eq!(
         card.name
             .unwrap()
@@ -201,4 +205,20 @@ fn a_uid_no_uid_type_takes_reads_as_none_and_keeps_the_card() {
         None
     );
     assert_eq!(read(serde_json::Value::Null), None);
+}
+
+#[test]
+fn a_phonetic_script_with_no_system_reads_as_a_script() {
+    let card = crate::contact::card(&json!({
+        "id": "c1",
+        "addressBookIds": {"book-1": true},
+        "name": {"phoneticScript": "Kana", "components": [
+            {"kind": "given", "value": "Ada", "phonetic": "エイダ"}
+        ]}
+    }))
+    .unwrap();
+    assert_eq!(
+        card.name.unwrap().phonetic_system.as_deref(),
+        Some("script")
+    );
 }

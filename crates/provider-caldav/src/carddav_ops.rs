@@ -3,9 +3,7 @@
 use std::collections::BTreeSet;
 
 use engine_core::{
-    contact::{
-        AddressBook, ContactCard, ContactDraft, ContactField, ContactFieldSet, ContactSourceClass,
-    },
+    contact::{AddressBook, ContactCard, ContactDraft, ContactFieldSet, ContactSourceClass},
     ids::{AddressBookId, ContactId, ProviderKey, Uid},
     sync::SyncUpdate,
     version::{ETag, RevisionTokens},
@@ -24,7 +22,6 @@ use crate::{
         addressbook_multiget_as_stored,
     },
     transport::{DavExecutor, DavMethod},
-    vcard,
 };
 
 /// What the CardDAV walk settled on: the address-book home, and the principal the server named
@@ -282,7 +279,8 @@ pub(crate) fn normalize_response(
 ) -> Option<ContactCard> {
     let raw = response.props.get("address-data")?;
     let id = ContactId::try_from(response.href()).ok()?;
-    let mut card = vcard::parse_vcard(raw, id, book.clone(), writable).ok()?;
+    let mut card = engine_vcard::parse(raw, id, book.clone()).ok()?;
+    card.is_writable = writable;
     if let Some(etag) = response.props.get("getetag") {
         card.revisions = RevisionTokens::from_etag(ETag::new(etag));
     }
@@ -351,18 +349,10 @@ fn decode_base64(value: &str) -> Result<Vec<u8>, CalDavError> {
     Ok(out)
 }
 
+/// Every field: a create writes the card whole and a patch rewrites any field
+/// (`engine_vcard::written_fields`).
 pub(crate) fn supported_fields() -> ContactFieldSet {
-    ContactFieldSet::from_fields([
-        ContactField::Kind,
-        ContactField::Name,
-        ContactField::Emails,
-        ContactField::Phones,
-        ContactField::Organizations,
-        ContactField::Titles,
-        ContactField::Notes,
-        ContactField::Urls,
-        ContactField::Keywords,
-    ])
+    engine_vcard::written_fields()
 }
 
 pub(crate) fn require_writable(writable: bool) -> ProviderResult<()> {

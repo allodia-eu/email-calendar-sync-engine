@@ -123,7 +123,8 @@ Where they differ, the data decides:
   recurrence, and a card's every property, are *inside* the document, which CalDAV and CardDAV
   store whole. Every surveyed server read back what it was given (the projection, for events; every
   property, for the rich card). A target that keeps less is the case `kept` exists for, so it is
-  added with the first adapter that has one: a Graph or Google target, or a vCard writer that converts between versions (not yet in the engine).
+  added with the first adapter that has one: a Graph or Google target. A card in another version is
+  converted by the host before it is imported (`engine_vcard::write`, which writes a card in either version from the model).
   The receipts are `#[non_exhaustive]`, so adding it breaks no caller.
 - **Identity is the `UID`.** A message is matched by fingerprint, by the host. An event and a card
   name themselves, so the importer answers "already there" for a `UID` the container holds and
@@ -156,9 +157,9 @@ share, as mail import shares `MailboxWrites::edit_mailbox` with folder edits.
 - Always a new container: a name is not an identity. The path segment is a fresh 128-bit token, so
   a lost answer is "may be stored", and the host finds the calendar in the list.
 - **No time zone yet.** A CalDAV calendar's time zone is a `VTIMEZONE` definition
-  (`calendar-timezone`); no harness server takes RFC 7809's bare id. Building one from tzdb is the
-  job of an event-to-iCalendar writer that builds `VTIMEZONE` from tzdb (not yet in the engine), so `NewCalendar` gains `time_zone` with it, rather than take an input no adapter
-  can honour. The events carry their own `VTIMEZONE`s, so they are unaffected.
+  (`calendar-timezone`); no harness server takes RFC 7809's bare id. `engine-ical` builds each
+  event's `VTIMEZONE` from tzdb; a calendar's own waits for a host that needs it. The events carry
+  their own `VTIMEZONE`s, so they are unaffected.
 - **No component set.** The engine models events alone, and every surveyed server's default set
   holds them; a `VEVENT`-only set would refuse a task a client adds later.
 
@@ -244,8 +245,8 @@ lookup and a collection's properties answer), with what a card changes:
 
 - The card is stored byte for byte: a vCard schedules nothing.
 - The book's limits add its vCard versions (`supported-address-data`); a card in another, or one
-  stating none, is `item_unavailable` before anything is sent. Converting is the job of
-  a vCard writer that converts between versions (not yet in the engine).
+  stating none, is `item_unavailable` before anything is sent. Converting is the host's job, with
+  `engine_vcard::parse` and `engine_vcard::write`.
 - The lookup is `addressbook-query` with `match-type="equals"`, its answer still checked. Both
   harness servers refuse a second `UID` themselves, so on them the lookup only saves a `PUT`; it
   is there for a server that does not (as SabreDAV's backend does not for events), which the
@@ -280,7 +281,7 @@ lookup and a collection's properties answer), with what a card changes:
 | `UID` already there | linked: importing a file twice stores nothing twice | linked: a retried or taken-over batch stores nothing twice | linked |
 | Cursor | not needed (the outbox and sync reconcile) | recorded before each batch's first write; a takeover reads the delta from it | not needed |
 | Silence | importing a file of meetings sends no invitations | the whole point (safety invariant 1 of the transfer host) | the same as the sync host |
-| What it still needs | a splitter for a multi-event `.ics` and a multi-card `.vcf` (one object per item here); the outbox op if the import should be durable | nothing more for CalDAV/CardDAV targets (a source without iCalendar is written by `engine_ical::ical_document`); a vCard writer that converts between versions (not yet in the engine) for converting cards | the splitter |
+| What it still needs | a splitter for a multi-event `.ics` and a multi-card `.vcf` (one object per item here); the outbox op if the import should be durable | nothing more for CalDAV/CardDAV targets (a source without iCalendar or vCard is written by `engine_ical::ical_document` or `engine_vcard::write`) | the splitter |
 
 ## Graph and Google later
 
@@ -290,7 +291,7 @@ lookup and a collection's properties answer), with what a card changes:
   live; its duplicate-`UID` answer is to be measured when the adapter is built.
 - **Graph** can create an event but not silently; a Graph `CalendarImporter` would have to import
   without attendees and say so in `kept`, or not be offered. Contacts import over Graph and Google
-  People converts the vCard first, with a vCard writer that converts between versions (not yet in the engine).
+  People would read the vCard with `engine_vcard::parse` and write the card through its contact writes.
 - **JMAP** `CalendarEvent/set` with `sendSchedulingMessages: false` and `ContactCard/set` (or
   `ContactCard/parse`, RFC 9610) fit the same traits.
 
@@ -317,7 +318,6 @@ default. Behaviour that changes on existing paths:
   import arm would prove nothing there. A SabreDAV fixture with its scheduling plugin (as S3 ran)
   would give that arm a control.
 - **A multi-event `.ics` splitter** belongs in `engine-ical` for the sync and direct hosts.
-- **A calendar's time zone** waits on an event-to-iCalendar writer that builds `VTIMEZONE` from tzdb (not yet in the engine).
 - **A short `UID` costs more to look up.** `text-match` matches substrings (RFC 4791 §9.7.5),
   so a short `UID` such as `1` returns every object whose `UID` contains it, each one read to
   compare; importing a calendar of such `UID`s grows with the square of its size.

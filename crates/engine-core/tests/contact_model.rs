@@ -309,3 +309,25 @@ fn a_stored_uid_that_is_no_uid_loads_as_none_and_never_fails_the_card() {
     assert_eq!(json["uid"], "urn:uuid:contact-1");
     assert_eq!(serde_json::from_value::<ContactCard>(json).unwrap(), card);
 }
+
+#[test]
+fn a_name_component_keeps_its_phonetic_form_and_reads_stored_rows_without_one() {
+    let component = NameComponent::new(NameComponentKind::Given, "太郎").with_phonetic("タロウ");
+    let json = serde_json::to_value(&component).unwrap();
+    assert_eq!(json["phonetic"], "タロウ");
+    assert_eq!(
+        serde_json::from_value::<NameComponent>(json).unwrap(),
+        component
+    );
+
+    let plain = NameComponent::new(NameComponentKind::Given, "Ada");
+    let json = serde_json::to_value(&plain).unwrap();
+    assert!(
+        json.get("phonetic").is_none(),
+        "an absent form is not stored"
+    );
+    assert_eq!(
+        serde_json::from_str::<NameComponent>(r#"{"kind":"given","value":"Ada"}"#).unwrap(),
+        plain
+    );
+}

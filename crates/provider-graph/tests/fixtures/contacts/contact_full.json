@@ -1,0 +1,99 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('testuser%40example.test')/contacts/$entity",
+  "@odata.etag": "W/\"change-key-full\"",
+  "assistantName": "Mary Somerville",
+  "birthday": "1815-12-10T11:59:00Z",
+  "businessAddress": {
+    "city": "Amsterdam",
+    "countryOrRegion": "Netherlands",
+    "postalCode": "1015 CJ",
+    "state": "Noord-Holland",
+    "street": "Keizersgracht 1\r\nFloor 2"
+  },
+  "businessHomePage": "https://example.test/ada",
+  "businessPhones": [
+    "+31 20 123 4567",
+    "+31 20 123 4568"
+  ],
+  "categories": [
+    "Fixture",
+    "Engineering"
+  ],
+  "changeKey": "change-key-full",
+  "children": [
+    "Byron King",
+    "Anne Isabella King"
+  ],
+  "companyName": "Analytical Engines BV",
+  "createdDateTime": "2026-07-27T12:15:27Z",
+  "department": "Research",
+  "displayName": "Ada Byron Lovelace",
+  "emailAddresses": [
+    {
+      "address": "ada.lovelace@example.test",
+      "name": "Ada Lovelace"
+    },
+    {
+      "address": "ada@home.example.test",
+      "name": "Ada (home)"
+    },
+    {
+      "address": "ada@other.example.test",
+      "name": "ada@other.example.test"
+    }
+  ],
+  "fileAs": "Lovelace, Ada",
+  "generation": "Jr.",
+  "givenName": "Ada",
+  "homeAddress": {
+    "city": "Zürich",
+    "countryOrRegion": "CH",
+    "postalCode": "8001",
+    "state": "",
+    "street": "Bahnhofstraße 3"
+  },
+  "homePhones": [
+    "+41 44 000 0000"
+  ],
+  "id": "contact-full",
+  "imAddresses": [
+    "sip:ada@example.test",
+    "ada.chat@example.test"
+  ],
+  "initials": "A.B.L.",
+  "jobTitle": "Chief Engineer",
+  "lastModifiedDateTime": "2026-11-30T10:15:00Z",
+  "manager": "Charles Babbage",
+  "middleName": "Byron",
+  "mobilePhone": "+31 6 1234 5678",
+  "nickName": "Enchantress of Numbers",
+  "officeLocation": "Building 4, room 2.17",
+  "otherAddress": {
+    "city": "Ōsaka",
+    "countryOrRegion": "Japan",
+    "postalCode": "530-0001",
+    "state": "大阪府",
+    "street": "梅田1-1"
+  },
+  "parentFolderId": "contact-folder-root",
+  "personalNotes": "First line of the note.\r\nSecond line; with a semicolon, and a comma.\r\n\r\nA paragraph after a blank line.",
+  "primaryEmailAddress": {
+    "address": "ada.lovelace@example.test",
+    "name": "Ada Lovelace"
+  },
+  "profession": "Mathematician",
+  "secondaryEmailAddress": {
+    "address": "ada@home.example.test",
+    "name": "Ada (home)"
+  },
+  "spouseName": "William King",
+  "surname": "Lovelace",
+  "title": "Dr.",
+  "yomiCompanyName": "アナリティカル エンジンズ",
+  "yomiGivenName": "エイダ",
+  "yomiSurname": "ラブレース",
+  "tertiaryEmailAddress": {
+    "address": "ada@other.example.test",
+    "name": "ada@other.example.test"
+  }
+}
