@@ -14,9 +14,18 @@ engine-core = { workspace = true }
 # transport, so depending on it keeps this crate transport-neutral (and there is no
 # cycle: `engine-provider` depends only on `engine-core`).
 engine-provider = { workspace = true }
+# The bundled tzdb, through the one crate that reads it: a written-out event defines each zone
+# it names (`VTIMEZONE`) and states its `UNTIL` in UTC, and asks the expander whether an
+# override names an occurrence the rules make.
+engine-recurrence = { workspace = true }
 # The recurrence-override fold round-trips the JSON-shaped patch payload.
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+
+[features]
+# `fidelity::differences`, comparing an event with a written-out copy's projection, for the
+# tests of this crate and of the adapters that export and import events.
+test-support = []
 
 [lints]
 workspace = true

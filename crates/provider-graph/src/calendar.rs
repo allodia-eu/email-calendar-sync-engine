@@ -20,8 +20,8 @@ use engine_core::{
 use engine_provider::{
     CalendarListing, CalendarSync, CalendarUserAddresses, CalendarWrites, Capabilities,
     ConnectionInfo, EventDeletion, EventDraft, EventEdit, EventRsvp, EventWriteReceipt,
-    OverrideSurvival, PageToken, Provider, ProviderResult, RsvpControls, ScopeSync, SharedAccount,
-    SharedAccounts, SyncKind, WriteGuard,
+    OverrideSurvival, PageToken, Provider, ProviderError, ProviderResult, RsvpControls, ScopeSync,
+    SharedAccount, SharedAccounts, SyncKind, WriteGuard,
 };
 
 use crate::{
@@ -172,10 +172,27 @@ impl CalendarSync for GraphCalendarProvider {
         cursor: Option<&SyncState>,
         window: Horizon,
     ) -> ProviderResult<ScopeSync<Event>> {
-        self.events(calendar, cursor, window.into()).await
+        let window = CalendarWindow::from(window);
+        // The limit is on opening a cursor; a cursor's link carries the window it was opened
+        // with, so one that is passed is followed whatever window the host names now.
+        if cursor.is_none() {
+            opens(window)?;
+        }
+        self.events(calendar, cursor, window).await
     }
 }
 impl engine_provider::MailboxWrites for GraphCalendarProvider {}
+
+/// Refuses a window `calendarView/delta` cannot open a cursor over.
+fn opens(window: CalendarWindow) -> ProviderResult<()> {
+    if window.opens() {
+        return Ok(());
+    }
+    Err(ProviderError::permanent(format!(
+        "Graph reads a calendar over at most {} years at once",
+        cal_fetch::MAX_WINDOW_YEARS
+    )))
+}
 
 impl GraphCalendarProvider {
     /// One events pass over `calendar`: a delta from `cursor`, or a snapshot opened over
@@ -215,6 +232,8 @@ impl GraphCalendarProvider {
                         && page_token.is_none()
                         && err.failure_class() == FailureClass::NeedsResync =>
                 {
+                    // A new cursor opens a window, which is bounded.
+                    opens(window)?;
                     cursor = None;
                     continue;
                 }

@@ -8,7 +8,7 @@
 //! their defaults for this read slice.
 
 use engine_core::{
-    calendar::{Calendar, CalendarAccess},
+    calendar::{Calendar, CalendarAccess, CalendarProvenance},
     ids::CalendarId,
     version::CollectionTag,
 };
@@ -38,7 +38,24 @@ pub(crate) fn calendar_from_response(response: &DavResponse) -> Result<Calendar,
         .map(str::to_owned);
     calendar.color = response.props.get("calendar-color").map(str::to_owned);
     calendar.access = access_from_privileges(&response.props);
+    calendar.provenance = provenance(&response.props);
     Ok(calendar)
+}
+
+/// Whose calendar this is, as far as the collection alone says (`caldav.md`, "Calendar
+/// provenance"): a `CS:subscribed` collection is a feed, a `CS:shared` one a share, and one the
+/// account may not write is taken for a share too, as the privileges are all a server like
+/// SabreDAV says of a read-only share. The owner decides the rest, where the listing names one
+/// ([`CalDavProvider::sync_calendars`](crate::CalDavProvider)): a calendar in another principal's
+/// home is shared whatever the account may write there.
+fn provenance(props: &Props) -> CalendarProvenance {
+    if props.is_subscription() {
+        CalendarProvenance::Subscribed
+    } else if props.is_shared_copy() || !props.grants_member_writes() {
+        CalendarProvenance::Shared
+    } else {
+        CalendarProvenance::Own
+    }
 }
 
 /// The collection's contents marker: its `DAV:sync-token` (RFC 6578 §4), which by definition
@@ -148,6 +165,39 @@ mod tests {
         let xml = "<D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\"><D:response><D:href>/dav/cal/u/work/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>";
         let calendar = mapped(xml, "/work/");
         assert_eq!(calendar.access, CalendarAccess::owner());
+    }
+
+    #[test]
+    fn a_subscription_a_share_and_a_calendar_of_ones_own_are_told_apart() {
+        let listing = |resourcetype: &str, privilege: &str| {
+            let xml = format!(
+                "<D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\" \
+                 xmlns:CS=\"http://calendarserver.org/ns/\"><D:response><D:href>/dav/cal/u/x/\
+                 </D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/>\
+                 {resourcetype}</D:resourcetype><D:current-user-privilege-set><D:privilege>\
+                 <D:{privilege}/></D:privilege></D:current-user-privilege-set></D:prop>\
+                 <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"
+            );
+            let response = &parse_multistatus(&xml).unwrap().responses[0];
+            calendar_from_response(response).unwrap().provenance
+        };
+        assert_eq!(listing("", "write"), CalendarProvenance::Own);
+        assert_eq!(
+            listing("<CS:subscribed/>", "read"),
+            CalendarProvenance::Subscribed
+        );
+        assert_eq!(listing("<CS:shared/>", "write"), CalendarProvenance::Shared);
+        assert_eq!(listing("", "read"), CalendarProvenance::Shared);
+    }
+
+    #[test]
+    fn the_sabredav_read_only_share_is_shared_and_its_own_calendar_is_own() {
+        let xml = include_str!("../tests/fixtures/calendar-home-sabredav.xml");
+        assert_eq!(
+            mapped(xml, "/bob-readonly/").provenance,
+            CalendarProvenance::Shared
+        );
+        assert_eq!(mapped(xml, "/default/").provenance, CalendarProvenance::Own);
     }
 
     #[test]

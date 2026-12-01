@@ -426,3 +426,24 @@ fn an_event_that_reports_no_uid_falls_back_to_the_ical_uid() {
     .unwrap();
     assert_eq!(event.uid.as_str(), "040000008200E00074C5B7101A82E008");
 }
+
+#[test]
+fn the_reminder_and_importance_are_read_as_an_alert_and_a_priority() {
+    let on = serde_json::json!({
+        "isReminderOn": true, "reminderMinutesBeforeStart": 1440, "importance": "low"
+    });
+    assert_eq!(
+        alerts(&on),
+        [Alert::display(Trigger::before_start(
+            "PT24H".parse().unwrap()
+        ))],
+        "Outlook's minutes are absolute, not a calendar day"
+    );
+    assert_eq!(priority(&on), 9);
+    let off = serde_json::json!({
+        "isReminderOn": false, "reminderMinutesBeforeStart": 15, "importance": "high"
+    });
+    assert_eq!(alerts(&off), []);
+    assert_eq!(priority(&off), 1);
+    assert_eq!(priority(&serde_json::json!({ "importance": "normal" })), 0);
+}

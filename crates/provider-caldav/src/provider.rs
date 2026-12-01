@@ -15,7 +15,7 @@
 
 use async_trait::async_trait;
 use engine_core::{
-    calendar::Event,
+    calendar::{CalendarProvenance, Event},
     ids::{AccountId, CalendarId, DavCollectionId, EventId, Uid},
     sync::{SyncScope, SyncState, SyncUpdate},
 };
@@ -335,6 +335,15 @@ impl CalendarSync for CalDavProvider {
             .collect();
         let mut calendars = Vec::with_capacity(listed.len());
         for (mut calendar, _, owner) in listed {
+            if calendar.provenance == CalendarProvenance::Own
+                && crate::owners::Owners::is_foreign(
+                    self.executor.as_ref(),
+                    owner.as_deref(),
+                    self.user.as_deref(),
+                )
+            {
+                calendar.provenance = CalendarProvenance::Shared;
+            }
             calendar.owner = self
                 .owners
                 .address_of(

@@ -1,0 +1,2188 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#Collection(event)",
+  "value": [
+    {
+      "@odata.etag": "W/\"fixture-etag-teams\"",
+      "id": "AAMkAGZpeHR1cmUteams0AAA=",
+      "createdDateTime": "2020-05-12T13:24:35.6632436Z",
+      "lastModifiedDateTime": "2024-04-06T15:01:35.6525788Z",
+      "changeKey": "fixture-change-teams",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000000",
+      "uid": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000000",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": true,
+      "hasAttachments": false,
+      "subject": "Fixture: teams series",
+      "bodyPreview": "Fixture notes for teams.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": false,
+      "isOrganizer": false,
+      "responseRequested": true,
+      "seriesMasterId": null,
+      "showAs": "busy",
+      "type": "seriesMaster",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUteams0AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": true,
+      "onlineMeetingProvider": "teamsForBusiness",
+      "allowNewTimeProposals": true,
+      "occurrenceId": null,
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2020-05-12T15:26:41.7832979+02:00"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for teams.\r\n\r\n________________________________________________________________________________\r\nMicrosoft Teams meeting\r\nJoin on your computer or mobile app\r\nClick here to join the meeting<https://teams.microsoft.com/l/meetup-join/19%3ameeting_FIXTURE0000000000000000000000000000%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%2c%22Oid%22%3a%2200000000-0000-0000-0000-000000000001%22%7d>\r\nLearn More<https://aka.ms/JoinTeamsMeeting> | Meeting options<https://teams.microsoft.com/meetingOptions/?organizerId=00000000-0000-0000-0000-000000000001&tenantId=00000000-0000-0000-0000-000000000000&threadId=19_meeting_FIXTURE@thread.v2&messageId=0&language=en-US>\r\n________________________________________________________________________________\r\n"
+      },
+      "start": {
+        "dateTime": "2020-05-26T11:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2020-05-26T12:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 1",
+        "locationType": "default",
+        "uniqueId": "location-room1",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 1",
+          "locationUri": "",
+          "locationType": "conferenceRoom",
+          "uniqueId": "location-room1",
+          "uniqueIdType": "directory",
+          "address": {},
+          "coordinates": {}
+        }
+      ],
+      "recurrence": {
+        "pattern": {
+          "type": "weekly",
+          "interval": 1,
+          "month": 0,
+          "dayOfMonth": 0,
+          "daysOfWeek": [
+            "tuesday"
+          ],
+          "firstDayOfWeek": "monday",
+          "index": "first"
+        },
+        "range": {
+          "type": "numbered",
+          "startDate": "2020-05-26",
+          "endDate": "0001-01-01",
+          "recurrenceTimeZone": "",
+          "numberOfOccurrences": 10
+        }
+      },
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 0",
+            "address": "person0@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 1",
+            "address": "person1@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "accepted",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 2",
+            "address": "person2@example.com"
+          }
+        },
+        {
+          "type": "optional",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 3",
+            "address": "person3@example.com"
+          }
+        },
+        {
+          "type": "resource",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 4",
+            "address": "person4@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 0",
+          "address": "person0@example.com"
+        }
+      },
+      "onlineMeeting": {
+        "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_FIXTURE0000000000000000000000000000%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%2c%22Oid%22%3a%2200000000-0000-0000-0000-000000000001%22%7d"
+      },
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-teamsx0\"",
+      "id": "AAMkAGZpeHR1cmUteamsx01AAA=",
+      "createdDateTime": "2020-06-22T10:47:16.68492Z",
+      "lastModifiedDateTime": "2026-10-29T07:20:05.1010625Z",
+      "changeKey": "fixture-change-teamsx0",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000001",
+      "uid": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000000",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": true,
+      "hasAttachments": false,
+      "subject": "Fixture: teams series (changed)",
+      "bodyPreview": "Fixture notes for teamsx0.",
+      "importance": "high",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": true,
+      "isOrganizer": false,
+      "responseRequested": true,
+      "seriesMasterId": "AAMkAGZpeHR1cmUteams0AAA=",
+      "showAs": "free",
+      "type": "exception",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUteamsx01AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": true,
+      "onlineMeetingProvider": "teamsForBusiness",
+      "allowNewTimeProposals": true,
+      "occurrenceId": "OID.AAMkAGZpeHR1cmUteams0AAA=.2020-05-26",
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2020-05-12T15:26:41.7832979+02:00"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for teamsx0.\r\n\r\n________________________________________________________________________________\r\nMicrosoft Teams meeting\r\nJoin on your computer or mobile app\r\nClick here to join the meeting<https://teams.microsoft.com/l/meetup-join/19%3ameeting_FIXTURE0000000000000000000000000000%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%2c%22Oid%22%3a%2200000000-0000-0000-0000-000000000001%22%7d>\r\nLearn More<https://aka.ms/JoinTeamsMeeting> | Meeting options<https://teams.microsoft.com/meetingOptions/?organizerId=00000000-0000-0000-0000-000000000001&tenantId=00000000-0000-0000-0000-000000000000&threadId=19_meeting_FIXTURE@thread.v2&messageId=0&language=en-US>\r\n________________________________________________________________________________\r\n"
+      },
+      "start": {
+        "dateTime": "2020-05-26T11:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2020-05-26T12:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 1",
+        "locationType": "default",
+        "uniqueId": "location-room1",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 1",
+          "locationUri": "",
+          "locationType": "conferenceRoom",
+          "uniqueId": "location-room1",
+          "uniqueIdType": "directory",
+          "address": {},
+          "coordinates": {}
+        }
+      ],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "optional",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 3",
+            "address": "person3@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 0",
+            "address": "person0@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 1",
+            "address": "person1@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "accepted",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 2",
+            "address": "person2@example.com"
+          }
+        },
+        {
+          "type": "resource",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 4",
+            "address": "person4@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 0",
+          "address": "person0@example.com"
+        }
+      },
+      "onlineMeeting": {
+        "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_FIXTURE0000000000000000000000000000%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%2c%22Oid%22%3a%2200000000-0000-0000-0000-000000000001%22%7d"
+      },
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-teamsx1\"",
+      "id": "AAMkAGZpeHR1cmUteamsx12AAA=",
+      "createdDateTime": "2020-06-22T10:47:17.1986501Z",
+      "lastModifiedDateTime": "2026-10-29T07:20:05.1191166Z",
+      "changeKey": "fixture-change-teamsx1",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000002",
+      "uid": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000000",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": true,
+      "hasAttachments": false,
+      "subject": "Fixture: teams series",
+      "bodyPreview": "Fixture notes for teamsx1.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": false,
+      "isOrganizer": false,
+      "responseRequested": true,
+      "seriesMasterId": "AAMkAGZpeHR1cmUteams0AAA=",
+      "showAs": "busy",
+      "type": "exception",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUteamsx12AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": true,
+      "onlineMeetingProvider": "teamsForBusiness",
+      "allowNewTimeProposals": true,
+      "occurrenceId": "OID.AAMkAGZpeHR1cmUteams0AAA=.2020-06-02",
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2020-05-29T15:18:00+02:00"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for teamsx1.\r\n\r\n________________________________________________________________________________\r\nMicrosoft Teams meeting\r\nJoin on your computer or mobile app\r\nClick here to join the meeting<https://teams.microsoft.com/l/meetup-join/19%3ameeting_FIXTURE0000000000000000000000000000%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%2c%22Oid%22%3a%2200000000-0000-0000-0000-000000000001%22%7d>\r\nLearn More<https://aka.ms/JoinTeamsMeeting> | Meeting options<https://teams.microsoft.com/meetingOptions/?organizerId=00000000-0000-0000-0000-000000000001&tenantId=00000000-0000-0000-0000-000000000000&threadId=19_meeting_FIXTURE@thread.v2&messageId=0&language=en-US>\r\n________________________________________________________________________________\r\n"
+      },
+      "start": {
+        "dateTime": "2020-06-02T14:30:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2020-06-02T15:30:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 1",
+        "locationType": "default",
+        "uniqueId": "location-room1",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 1",
+          "locationType": "default",
+          "uniqueId": "location-room1",
+          "uniqueIdType": "private"
+        }
+      ],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "optional",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 3",
+            "address": "person3@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 0",
+            "address": "person0@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 1",
+            "address": "person1@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "accepted",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 2",
+            "address": "person2@example.com"
+          }
+        },
+        {
+          "type": "resource",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 4",
+            "address": "person4@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 0",
+          "address": "person0@example.com"
+        }
+      },
+      "onlineMeeting": {
+        "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_FIXTURE0000000000000000000000000000%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%2c%22Oid%22%3a%2200000000-0000-0000-0000-000000000001%22%7d"
+      },
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-teamsx2\"",
+      "id": "AAMkAGZpeHR1cmUteamsx23AAA=",
+      "createdDateTime": "2020-06-22T10:47:17.7312984Z",
+      "lastModifiedDateTime": "2026-10-29T07:20:05.132695Z",
+      "changeKey": "fixture-change-teamsx2",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "tzone://Microsoft/Custom",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000003",
+      "uid": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000000",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": true,
+      "hasAttachments": false,
+      "subject": "Fixture: teams series",
+      "bodyPreview": "Fixture notes for teamsx2.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": false,
+      "isOrganizer": false,
+      "responseRequested": true,
+      "seriesMasterId": "AAMkAGZpeHR1cmUteams0AAA=",
+      "showAs": "busy",
+      "type": "exception",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUteamsx23AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": true,
+      "onlineMeetingProvider": "teamsForBusiness",
+      "allowNewTimeProposals": true,
+      "occurrenceId": "OID.AAMkAGZpeHR1cmUteams0AAA=.2020-06-09",
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2020-05-12T15:26:41.7832979+02:00"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for teamsx2.\r\n\r\n________________________________________________________________________________\r\nMicrosoft Teams meeting\r\nJoin on your computer or mobile app\r\nClick here to join the meeting<https://teams.microsoft.com/l/meetup-join/19%3ameeting_FIXTURE0000000000000000000000000000%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%2c%22Oid%22%3a%2200000000-0000-0000-0000-000000000001%22%7d>\r\nLearn More<https://aka.ms/JoinTeamsMeeting> | Meeting options<https://teams.microsoft.com/meetingOptions/?organizerId=00000000-0000-0000-0000-000000000001&tenantId=00000000-0000-0000-0000-000000000000&threadId=19_meeting_FIXTURE@thread.v2&messageId=0&language=en-US>\r\n________________________________________________________________________________\r\n"
+      },
+      "start": {
+        "dateTime": "2020-06-09T11:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2020-06-09T12:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 1",
+        "locationType": "default",
+        "uniqueId": "location-room1",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 1",
+          "locationUri": "",
+          "locationType": "conferenceRoom",
+          "uniqueId": "location-room1",
+          "uniqueIdType": "directory",
+          "address": {},
+          "coordinates": {}
+        }
+      ],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "optional",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 3",
+            "address": "person3@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 0",
+            "address": "person0@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "accepted",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 2",
+            "address": "person2@example.com"
+          }
+        },
+        {
+          "type": "resource",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 4",
+            "address": "person4@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 0",
+          "address": "person0@example.com"
+        }
+      },
+      "onlineMeeting": {
+        "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_FIXTURE0000000000000000000000000000%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%2c%22Oid%22%3a%2200000000-0000-0000-0000-000000000001%22%7d"
+      },
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-organizer\"",
+      "id": "AAMkAGZpeHR1cmUorganizer4AAA=",
+      "createdDateTime": "2023-08-03T10:09:49.0200853Z",
+      "lastModifiedDateTime": "2024-01-23T09:43:39.3849397Z",
+      "changeKey": "fixture-change-organizer",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000004",
+      "uid": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000004",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": true,
+      "hasAttachments": false,
+      "subject": "Fixture: organizer series",
+      "bodyPreview": "Fixture notes for organizer.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": false,
+      "isOrganizer": true,
+      "responseRequested": true,
+      "seriesMasterId": null,
+      "showAs": "busy",
+      "type": "seriesMaster",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUorganizer4AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": false,
+      "onlineMeetingProvider": "unknown",
+      "allowNewTimeProposals": true,
+      "occurrenceId": null,
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "organizer",
+        "time": "0001-01-01T00:00:00Z"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for organizer.\r\n"
+      },
+      "start": {
+        "dateTime": "2023-08-11T13:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2023-08-11T14:30:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 2",
+        "locationType": "default",
+        "uniqueId": "location-room2",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 2",
+          "locationType": "default",
+          "uniqueId": "location-room2",
+          "uniqueIdType": "private"
+        }
+      ],
+      "recurrence": {
+        "pattern": {
+          "type": "weekly",
+          "interval": 1,
+          "month": 0,
+          "dayOfMonth": 0,
+          "daysOfWeek": [
+            "friday"
+          ],
+          "firstDayOfWeek": "sunday",
+          "index": "first"
+        },
+        "range": {
+          "type": "endDate",
+          "startDate": "2023-08-11",
+          "endDate": "2024-02-02",
+          "recurrenceTimeZone": "W. Europe Standard Time",
+          "numberOfOccurrences": 0
+        }
+      },
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 5",
+            "address": "person5@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 6",
+            "address": "person6@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 7",
+            "address": "person7@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "accepted",
+            "time": "2023-08-07T10:57:55Z"
+          },
+          "emailAddress": {
+            "name": "Person 8",
+            "address": "person8@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 9",
+            "address": "person9@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 10",
+            "address": "person10@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 2",
+          "address": "person2@example.com"
+        }
+      },
+      "onlineMeeting": null,
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-organizerx0\"",
+      "id": "AAMkAGZpeHR1cmUorganizerx05AAA=",
+      "createdDateTime": "2023-08-08T16:41:32.4432603Z",
+      "lastModifiedDateTime": "2026-10-29T08:10:24.6106845Z",
+      "changeKey": "fixture-change-organizerx0",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000005",
+      "uid": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000004",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": true,
+      "hasAttachments": false,
+      "subject": "Fixture: organizer series",
+      "bodyPreview": "Fixture notes for organizerx0.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": false,
+      "isOrganizer": true,
+      "responseRequested": true,
+      "seriesMasterId": "AAMkAGZpeHR1cmUorganizer4AAA=",
+      "showAs": "busy",
+      "type": "exception",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUorganizerx05AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": false,
+      "onlineMeetingProvider": "unknown",
+      "allowNewTimeProposals": true,
+      "occurrenceId": "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-08-11",
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "organizer",
+        "time": "0001-01-01T00:00:00Z"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for organizerx0.\r\n"
+      },
+      "start": {
+        "dateTime": "2023-08-11T10:30:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2023-08-11T12:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 2",
+        "locationType": "default",
+        "uniqueId": "location-room2",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 2",
+          "locationType": "default",
+          "uniqueId": "location-room2",
+          "uniqueIdType": "private"
+        }
+      ],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "accepted",
+            "time": "2023-08-08T16:47:42Z"
+          },
+          "emailAddress": {
+            "name": "Person 8",
+            "address": "person8@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "accepted",
+            "time": "2023-08-08T17:14:56Z"
+          },
+          "emailAddress": {
+            "name": "Person 5",
+            "address": "person5@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 6",
+            "address": "person6@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 7",
+            "address": "person7@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 9",
+            "address": "person9@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 10",
+            "address": "person10@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 2",
+          "address": "person2@example.com"
+        }
+      },
+      "onlineMeeting": null,
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-organizerx1\"",
+      "id": "AAMkAGZpeHR1cmUorganizerx16AAA=",
+      "createdDateTime": "2023-08-17T07:15:04.4963471Z",
+      "lastModifiedDateTime": "2026-10-29T08:10:24.6278569Z",
+      "changeKey": "fixture-change-organizerx1",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000006",
+      "uid": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000004",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": true,
+      "hasAttachments": false,
+      "subject": "Fixture: organizer series",
+      "bodyPreview": "Fixture notes for organizerx1.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": false,
+      "isOrganizer": true,
+      "responseRequested": true,
+      "seriesMasterId": "AAMkAGZpeHR1cmUorganizer4AAA=",
+      "showAs": "busy",
+      "type": "exception",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUorganizerx16AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": false,
+      "onlineMeetingProvider": "unknown",
+      "allowNewTimeProposals": true,
+      "occurrenceId": "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-08-18",
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "organizer",
+        "time": "0001-01-01T00:00:00Z"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for organizerx1.\r\n"
+      },
+      "start": {
+        "dateTime": "2023-08-21T11:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2023-08-21T12:30:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 2",
+        "locationType": "default",
+        "uniqueId": "location-room2",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 2",
+          "locationType": "default",
+          "uniqueId": "location-room2",
+          "uniqueIdType": "private"
+        }
+      ],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "accepted",
+            "time": "2023-08-18T12:18:52Z"
+          },
+          "emailAddress": {
+            "name": "Person 5",
+            "address": "person5@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 6",
+            "address": "person6@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 7",
+            "address": "person7@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "accepted",
+            "time": "2023-08-18T13:57:52Z"
+          },
+          "emailAddress": {
+            "name": "Person 8",
+            "address": "person8@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 9",
+            "address": "person9@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 10",
+            "address": "person10@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 2",
+          "address": "person2@example.com"
+        }
+      },
+      "onlineMeeting": null,
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-organizerx2\"",
+      "id": "AAMkAGZpeHR1cmUorganizerx27AAA=",
+      "createdDateTime": "2023-09-05T07:44:41.2578381Z",
+      "lastModifiedDateTime": "2026-10-29T08:10:24.6396197Z",
+      "changeKey": "fixture-change-organizerx2",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000007",
+      "uid": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000004",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": true,
+      "hasAttachments": false,
+      "subject": "Fixture: organizer series",
+      "bodyPreview": "Fixture notes for organizerx2.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": false,
+      "isOrganizer": true,
+      "responseRequested": true,
+      "seriesMasterId": "AAMkAGZpeHR1cmUorganizer4AAA=",
+      "showAs": "busy",
+      "type": "exception",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUorganizerx27AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": false,
+      "onlineMeetingProvider": "unknown",
+      "allowNewTimeProposals": true,
+      "occurrenceId": "OID.AAMkAGZpeHR1cmUorganizer4AAA=.2023-09-08",
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "organizer",
+        "time": "0001-01-01T00:00:00Z"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for organizerx2.\r\n"
+      },
+      "start": {
+        "dateTime": "2023-09-07T13:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2023-09-07T14:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 2",
+        "locationType": "default",
+        "uniqueId": "location-room2",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 2",
+          "locationType": "default",
+          "uniqueId": "location-room2",
+          "uniqueIdType": "private"
+        }
+      ],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "accepted",
+            "time": "2023-09-05T15:35:32Z"
+          },
+          "emailAddress": {
+            "name": "Person 5",
+            "address": "person5@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 6",
+            "address": "person6@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 7",
+            "address": "person7@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "notResponded",
+            "time": "4501-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 8",
+            "address": "person8@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 9",
+            "address": "person9@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 10",
+            "address": "person10@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 2",
+          "address": "person2@example.com"
+        }
+      },
+      "onlineMeeting": null,
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-allday\"",
+      "id": "AAMkAGZpeHR1cmUallday8AAA=",
+      "createdDateTime": "2021-10-08T09:48:54.3931185Z",
+      "lastModifiedDateTime": "2024-04-06T14:47:08.434602Z",
+      "changeKey": "fixture-change-allday",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "Europe/Amsterdam",
+      "originalEndTimeZone": "Europe/Amsterdam",
+      "iCalUId": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000008",
+      "uid": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000009",
+      "reminderMinutesBeforeStart": 900,
+      "isReminderOn": true,
+      "hasAttachments": true,
+      "subject": "Fixture: allday",
+      "bodyPreview": "Fixture notes for allday.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": true,
+      "isCancelled": false,
+      "isOrganizer": false,
+      "responseRequested": true,
+      "seriesMasterId": null,
+      "showAs": "free",
+      "type": "singleInstance",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUallday8AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": false,
+      "onlineMeetingProvider": "unknown",
+      "allowNewTimeProposals": true,
+      "occurrenceId": null,
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2021-10-18T14:53:06.002624+02:00"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for allday.\r\n"
+      },
+      "start": {
+        "dateTime": "2021-10-29T00:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2021-10-30T00:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "",
+        "locationType": "default",
+        "uniqueIdType": "unknown",
+        "address": {},
+        "coordinates": {}
+      },
+      "locations": [],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 11",
+            "address": "person11@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 12",
+            "address": "person12@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 13",
+            "address": "person13@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 14",
+            "address": "person14@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 15",
+            "address": "person15@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 16",
+            "address": "person16@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 17",
+            "address": "person17@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 18",
+            "address": "person18@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 19",
+            "address": "person19@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 20",
+            "address": "person20@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 21",
+            "address": "person21@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 22",
+            "address": "person22@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 23",
+            "address": "person23@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 24",
+            "address": "person24@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 25",
+            "address": "person25@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 26",
+            "address": "person26@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 27",
+            "address": "person27@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 28",
+            "address": "person28@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 29",
+            "address": "person29@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 30",
+            "address": "person30@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 31",
+            "address": "person31@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 32",
+            "address": "person32@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 33",
+            "address": "person33@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 34",
+            "address": "person34@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 35",
+            "address": "person35@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 36",
+            "address": "person36@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 37",
+            "address": "person37@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 38",
+            "address": "person38@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 39",
+            "address": "person39@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 40",
+            "address": "person40@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 11",
+          "address": "person11@example.com"
+        }
+      },
+      "onlineMeeting": null,
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-cancelled\"",
+      "id": "AAMkAGZpeHR1cmUcancelled9AAA=",
+      "createdDateTime": "2020-05-29T13:00:33.6009797Z",
+      "lastModifiedDateTime": "2020-06-02T20:25:23.8683776Z",
+      "changeKey": "fixture-change-cancelled",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E008000000000000000000000000000000000000000000000000000000000000000A",
+      "uid": "040000008200E00074C5B7101A82E008000000000000000000000000000000000000000000000000000000000000000A",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": false,
+      "hasAttachments": false,
+      "subject": "Fixture: cancelled",
+      "bodyPreview": "",
+      "importance": "high",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": true,
+      "isOrganizer": false,
+      "responseRequested": true,
+      "seriesMasterId": null,
+      "showAs": "free",
+      "type": "singleInstance",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUcancelled9AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": false,
+      "onlineMeetingProvider": "unknown",
+      "allowNewTimeProposals": true,
+      "occurrenceId": null,
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2020-05-29T15:00:00+02:00"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for cancelled.\r\n"
+      },
+      "start": {
+        "dateTime": "2020-06-02T14:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2020-06-02T15:30:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 3",
+        "locationType": "default",
+        "uniqueId": "location-room3",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 3",
+          "locationUri": "",
+          "locationType": "conferenceRoom",
+          "uniqueId": "location-room3",
+          "uniqueIdType": "directory",
+          "address": {},
+          "coordinates": {}
+        }
+      ],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 1",
+            "address": "person1@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 0",
+            "address": "person0@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 2",
+            "address": "person2@example.com"
+          }
+        },
+        {
+          "type": "resource",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 41",
+            "address": "person41@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 1",
+          "address": "person1@example.com"
+        }
+      },
+      "onlineMeeting": null,
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-high\"",
+      "id": "AAMkAGZpeHR1cmUhigh10AAA=",
+      "createdDateTime": "2015-10-02T10:11:35.7100116Z",
+      "lastModifiedDateTime": "2017-12-28T00:58:49.7331155Z",
+      "changeKey": "fixture-change-high",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E008000000000000000000000000000000000000000000000000000000000000000B",
+      "uid": "040000008200E00074C5B7101A82E008000000000000000000000000000000000000000000000000000000000000000B",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": false,
+      "hasAttachments": false,
+      "subject": "Fixture: high",
+      "bodyPreview": "",
+      "importance": "high",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": false,
+      "isOrganizer": true,
+      "responseRequested": true,
+      "seriesMasterId": null,
+      "showAs": "busy",
+      "type": "singleInstance",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUhigh10AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": false,
+      "onlineMeetingProvider": "unknown",
+      "allowNewTimeProposals": true,
+      "occurrenceId": null,
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "organizer",
+        "time": "0001-01-01T00:00:00Z"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for high.\r\n"
+      },
+      "start": {
+        "dateTime": "2016-01-11T09:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2016-01-11T10:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "",
+        "locationType": "default",
+        "uniqueIdType": "unknown",
+        "address": {},
+        "coordinates": {}
+      },
+      "locations": [],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 42",
+            "address": "person42@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 43",
+            "address": "person43@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 2",
+          "address": "person2@example.com"
+        }
+      },
+      "onlineMeeting": null,
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-multiloc\"",
+      "id": "AAMkAGZpeHR1cmUmultiloc11AAA=",
+      "createdDateTime": "2021-02-08T13:54:21.6046845Z",
+      "lastModifiedDateTime": "2021-02-09T17:36:42.5066019Z",
+      "changeKey": "fixture-change-multiloc",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E008000000000000000000000000000000000000000000000000000000000000000C",
+      "uid": "040000008200E00074C5B7101A82E008000000000000000000000000000000000000000000000000000000000000000C",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": false,
+      "hasAttachments": false,
+      "subject": "Fixture: multiloc",
+      "bodyPreview": "Fixture notes for multiloc.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": false,
+      "isOrganizer": true,
+      "responseRequested": true,
+      "seriesMasterId": null,
+      "showAs": "busy",
+      "type": "singleInstance",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUmultiloc11AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": true,
+      "onlineMeetingProvider": "teamsForBusiness",
+      "allowNewTimeProposals": true,
+      "occurrenceId": null,
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "organizer",
+        "time": "0001-01-01T00:00:00Z"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for multiloc.\r\n\r\n________________________________________________________________________________\r\nMicrosoft Teams meeting\r\nJoin on your computer or mobile app\r\nClick here to join the meeting<https://teams.microsoft.com/l/meetup-join/19%3ameeting_FIXTURE0000000000000000000000000000%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%2c%22Oid%22%3a%2200000000-0000-0000-0000-000000000001%22%7d>\r\nLearn More<https://aka.ms/JoinTeamsMeeting> | Meeting options<https://teams.microsoft.com/meetingOptions/?organizerId=00000000-0000-0000-0000-000000000001&tenantId=00000000-0000-0000-0000-000000000000&threadId=19_meeting_FIXTURE@thread.v2&messageId=0&language=en-US>\r\n________________________________________________________________________________\r\n"
+      },
+      "start": {
+        "dateTime": "2021-02-09T10:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2021-02-09T12:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Microsoft Teams-vergadering; Room 4",
+        "locationType": "default",
+        "uniqueId": "location-microsoftteamsvergaderingroom4",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Microsoft Teams-vergadering",
+          "locationType": "default",
+          "uniqueId": "location-microsoftteamsvergadering",
+          "uniqueIdType": "private"
+        },
+        {
+          "displayName": "Room 4",
+          "locationType": "default",
+          "uniqueId": "location-room4",
+          "uniqueIdType": "private"
+        }
+      ],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 2",
+            "address": "person2@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 44",
+            "address": "person44@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 2",
+          "address": "person2@example.com"
+        }
+      },
+      "onlineMeeting": {
+        "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_FIXTURE0000000000000000000000000000%40thread.v2/0?context=%7b%22Tid%22%3a%2200000000-0000-0000-0000-000000000000%22%2c%22Oid%22%3a%2200000000-0000-0000-0000-000000000001%22%7d"
+      },
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-private\"",
+      "id": "AAMkAGZpeHR1cmUprivate12AAA=",
+      "createdDateTime": "2020-01-22T21:37:30.1503732Z",
+      "lastModifiedDateTime": "2020-01-26T19:05:27.0424212Z",
+      "changeKey": "fixture-change-private",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "Europe/Amsterdam",
+      "originalEndTimeZone": "Europe/Amsterdam",
+      "iCalUId": "040000008200E00074C5B7101A82E008000000000000000000000000000000000000000000000000000000000000000D",
+      "uid": "040000008200E00074C5B7101A82E008000000000000000000000000000000000000000000000000000000000000000D",
+      "reminderMinutesBeforeStart": 0,
+      "isReminderOn": false,
+      "hasAttachments": false,
+      "subject": "Fixture: private",
+      "bodyPreview": "Fixture notes for private.",
+      "importance": "normal",
+      "sensitivity": "private",
+      "isAllDay": true,
+      "isCancelled": false,
+      "isOrganizer": true,
+      "responseRequested": true,
+      "seriesMasterId": null,
+      "showAs": "free",
+      "type": "singleInstance",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUprivate12AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": false,
+      "onlineMeetingProvider": "unknown",
+      "allowNewTimeProposals": true,
+      "occurrenceId": null,
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "organizer",
+        "time": "0001-01-01T00:00:00Z"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for private.\r\n"
+      },
+      "start": {
+        "dateTime": "2020-01-25T00:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2020-01-26T00:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 5",
+        "locationUri": "",
+        "locationType": "default",
+        "uniqueId": "location-room5",
+        "uniqueIdType": "private",
+        "address": {},
+        "coordinates": {}
+      },
+      "locations": [
+        {
+          "displayName": "Room 5",
+          "locationUri": "",
+          "locationType": "default",
+          "uniqueId": "location-room5",
+          "uniqueIdType": "private",
+          "address": {},
+          "coordinates": {}
+        }
+      ],
+      "recurrence": null,
+      "attendees": [],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 2",
+          "address": "person2@example.com"
+        }
+      },
+      "onlineMeeting": null,
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-reminder\"",
+      "id": "AAMkAGZpeHR1cmUreminder13AAA=",
+      "createdDateTime": "2020-11-16T10:34:52.1162047Z",
+      "lastModifiedDateTime": "2024-04-06T14:54:40.1893479Z",
+      "changeKey": "fixture-change-reminder",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "tzone://Microsoft/Utc",
+      "originalEndTimeZone": "tzone://Microsoft/Utc",
+      "iCalUId": "040000008200E00074C5B7101A82E008000000000000000000000000000000000000000000000000000000000000000E",
+      "uid": "040000008200E00074C5B7101A82E008000000000000000000000000000000000000000000000000000000000000000F",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": true,
+      "hasAttachments": true,
+      "subject": "Fixture: reminder",
+      "bodyPreview": "Fixture notes for reminder.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": true,
+      "isOrganizer": false,
+      "responseRequested": true,
+      "seriesMasterId": null,
+      "showAs": "free",
+      "type": "singleInstance",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUreminder13AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": false,
+      "onlineMeetingProvider": "unknown",
+      "allowNewTimeProposals": true,
+      "occurrenceId": null,
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "accepted",
+        "time": "2020-11-16T11:34:00+01:00"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for reminder.\r\n"
+      },
+      "start": {
+        "dateTime": "2020-11-27T17:30:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2020-11-27T18:20:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 6",
+        "locationType": "default",
+        "uniqueId": "location-room6",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 6",
+          "locationType": "default",
+          "uniqueId": "location-room6",
+          "uniqueIdType": "private"
+        }
+      ],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 45",
+            "address": "person45@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 46",
+            "address": "person46@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 47",
+            "address": "person47@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 48",
+            "address": "person48@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 49",
+            "address": "person49@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 45",
+          "address": "person45@example.com"
+        }
+      },
+      "onlineMeeting": null,
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    },
+    {
+      "@odata.etag": "W/\"fixture-etag-tentative\"",
+      "id": "AAMkAGZpeHR1cmUtentative14AAA=",
+      "createdDateTime": "2015-04-21T10:14:26.2077686Z",
+      "lastModifiedDateTime": "2017-12-28T00:58:41.5450728Z",
+      "changeKey": "fixture-change-tentative",
+      "categories": [],
+      "transactionId": null,
+      "originalStartTimeZone": "W. Europe Standard Time",
+      "originalEndTimeZone": "W. Europe Standard Time",
+      "iCalUId": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000010",
+      "uid": "040000008200E00074C5B7101A82E0080000000000000000000000000000000000000000000000000000000000000010",
+      "reminderMinutesBeforeStart": 15,
+      "isReminderOn": false,
+      "hasAttachments": false,
+      "subject": "Fixture: tentative",
+      "bodyPreview": "Fixture notes for tentative.",
+      "importance": "normal",
+      "sensitivity": "normal",
+      "isAllDay": false,
+      "isCancelled": false,
+      "isOrganizer": false,
+      "responseRequested": true,
+      "seriesMasterId": null,
+      "showAs": "tentative",
+      "type": "singleInstance",
+      "webLink": "https://outlook.office365.com/owa/?itemid=AAMkAGZpeHR1cmUtentative14AAA=&exvsurl=1&path=/calendar/item",
+      "onlineMeetingUrl": null,
+      "isOnlineMeeting": false,
+      "onlineMeetingProvider": "unknown",
+      "allowNewTimeProposals": true,
+      "occurrenceId": null,
+      "isDraft": false,
+      "hideAttendees": false,
+      "responseStatus": {
+        "response": "notResponded",
+        "time": "0001-01-01T00:00:00Z"
+      },
+      "body": {
+        "contentType": "text",
+        "content": "Fixture notes for tentative.\r\n"
+      },
+      "start": {
+        "dateTime": "2015-05-26T09:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "end": {
+        "dateTime": "2015-05-26T10:00:00.0000000",
+        "timeZone": "Europe/Amsterdam"
+      },
+      "location": {
+        "displayName": "Room 7",
+        "locationType": "default",
+        "uniqueId": "location-room7",
+        "uniqueIdType": "private"
+      },
+      "locations": [
+        {
+          "displayName": "Room 7",
+          "locationType": "default",
+          "uniqueId": "location-room7",
+          "uniqueIdType": "private"
+        }
+      ],
+      "recurrence": null,
+      "attendees": [
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 50",
+            "address": "person50@example.com"
+          }
+        },
+        {
+          "type": "required",
+          "status": {
+            "response": "none",
+            "time": "0001-01-01T00:00:00Z"
+          },
+          "emailAddress": {
+            "name": "Person 42",
+            "address": "person42@example.com"
+          }
+        }
+      ],
+      "organizer": {
+        "emailAddress": {
+          "name": "Person 50",
+          "address": "person50@example.com"
+        }
+      },
+      "onlineMeeting": null,
+      "calendar@odata.associationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')/$ref",
+      "calendar@odata.navigationLink": "https://graph.microsoft.com/v1.0/users('person0@example.com')/calendars('calendar-1')"
+    }
+  ],
+  "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/calendars/calendar-1/calendarView/delta?$deltatoken=opaque-token-1"
+}

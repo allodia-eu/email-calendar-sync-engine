@@ -117,6 +117,18 @@ impl Props {
         self.resourcetype.contains("calendar")
     }
 
+    /// Whether `<resourcetype>` marked this collection a subscription to a feed
+    /// (`CS:subscribed`, the CalendarServer extension).
+    pub(crate) fn is_subscription(&self) -> bool {
+        self.resourcetype.contains("subscribed")
+    }
+
+    /// Whether `<resourcetype>` marked this collection a share of someone else's
+    /// (`CS:shared`, the CalendarServer sharing extension, which the sharee's copy carries).
+    pub(crate) fn is_shared_copy(&self) -> bool {
+        self.resourcetype.contains("shared")
+    }
+
     /// Whether `<resourcetype>` marked this collection a CardDAV address book.
     pub(crate) fn is_address_book(&self) -> bool {
         self.resourcetype.contains("addressbook")

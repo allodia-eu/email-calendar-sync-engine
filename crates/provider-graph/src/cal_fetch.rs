@@ -26,7 +26,7 @@ use engine_core::{
     calendar::{Calendar, Event},
     ids::{CalendarId, ProviderKey},
     sync::SyncState,
-    time::{CalendarDate, Horizon},
+    time::{CalendarDate, Horizon, resolve_zone_name},
 };
 use engine_provider::{PageToken, SyncKind, SyncPage};
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -67,7 +67,25 @@ impl CalendarWindow {
     pub(crate) fn new(start: CalendarDate, end: CalendarDate) -> Self {
         Self { start, end }
     }
+
+    /// Whether `calendarView/delta` opens a cursor over this window: one that ends at most
+    /// [`MAX_WINDOW_YEARS`] calendar years after it starts. Graph answers a wider one with
+    /// `500 ErrorInternalServerError`, the class of a passing fault, so it is refused before
+    /// it is sent. From 29 February the last day is 28 February a hundred years on, which has
+    /// no 29th.
+    #[must_use]
+    pub(crate) fn opens(self) -> bool {
+        let latest = (
+            self.start.year() + MAX_WINDOW_YEARS,
+            self.start.month(),
+            self.start.day(),
+        );
+        (self.end.year(), self.end.month(), self.end.day()) <= latest
+    }
 }
+
+/// The most calendar years one `calendarView/delta` window spans (`graph.md`, "Calendar").
+pub(crate) const MAX_WINDOW_YEARS: i32 = 100;
 
 impl From<Horizon> for CalendarWindow {
     /// The whole UTC days covering `horizon` ([`Horizon::covering_dates`]): the window the
@@ -191,6 +209,9 @@ pub(crate) async fn events_page(
     })
 }
 
+/// Graph's name for UTC in `originalStartTimeZone`.
+const GRAPH_UTC: &str = "tzone://Microsoft/Utc";
+
 /// Re-reads each series master in its own zone, up to [`MAX_CONCURRENT_MASTER_READS`] at a
 /// time, returning each with the occurrences it says were removed.
 async fn read_masters(
@@ -223,10 +244,25 @@ async fn read_master(
 ) -> Result<(Event, Vec<PendingOverride>), GraphError> {
     let key = entry_key(&entry)?;
     // A series with no authoring zone of its own has nothing to disagree with the display
-    // zone, so the header the rest of the pass uses stands.
-    let zone = opt_str(&entry, "originalStartTimeZone")
-        .unwrap_or(display_zone)
-        .to_owned();
+    // zone, so the header the rest of the pass uses stands. One authored in a zone with no name
+    // a reader can place (a legacy `tzone://Microsoft/Custom`) cannot be asked for: Graph
+    // refuses `Prefer` naming it (`400 TimeZoneNotSupportedException`, measured), which would
+    // fail the whole pass. Its recurrence pattern and its occurrence ids are in that zone and
+    // nothing here can read them there, so it is read in UTC (exact instants) and kept in its
+    // own zone's name: the expander refuses it (`UnsupportedZone`) and the sync report lists it
+    // as unexpandable, rather than the series being drawn on another zone's days.
+    // Graph's own name for UTC is a placeable zone: the header takes it (measured).
+    let own = opt_str(&entry, "originalStartTimeZone")
+        .map(|zone| if zone == GRAPH_UTC { "UTC" } else { zone });
+    let unplaceable = own
+        .filter(|zone| !resolve_zone_name(zone).is_ok_and(|zone| zone.is_iana()))
+        .map(str::to_owned);
+    let zone = match (&unplaceable, own) {
+        (Some(_), _) => "UTC",
+        (None, Some(zone)) => zone,
+        (None, None) => display_zone,
+    }
+    .to_owned();
     let doc = client
         .get_with_prefer(
             &client.url(&format!(
@@ -240,6 +276,9 @@ async fn read_master(
     for endpoint in ["start", "end"] {
         if let Some(value) = doc.get(endpoint) {
             entry[endpoint] = value.clone();
+            if let Some(own) = &unplaceable {
+                entry[endpoint]["timeZone"] = own.as_str().into();
+            }
         }
     }
     Ok((

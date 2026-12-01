@@ -24,6 +24,21 @@ use crate::{
 pub(crate) struct Owners(Mutex<BTreeMap<String, Option<String>>>);
 
 impl Owners {
+    /// Whether `owner` is a principal other than `user`: the calendar is in another's home. An
+    /// owner the listing does not name, or a user discovery did not find, is not known to be.
+    pub(crate) fn is_foreign(
+        exec: &dyn DavExecutor,
+        owner: Option<&str>,
+        user: Option<&str>,
+    ) -> bool {
+        match (owner, user) {
+            (Some(owner), Some(user)) => {
+                !same_resource(&exec.absolute(owner), &exec.absolute(user))
+            }
+            _ => false,
+        }
+    }
+
     /// The address of the calendar owner `owner`, or `None` when the calendar is the user's
     /// (`user`), names no owner, or its owner names no address.
     ///

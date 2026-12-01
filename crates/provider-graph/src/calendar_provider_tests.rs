@@ -288,3 +288,85 @@ async fn sync_events_opens_over_the_window_the_engine_names() {
         .unwrap();
     assert!(events.is_snapshot());
 }
+
+/// Graph opens a cursor over at most a hundred years and answers a wider window with a `500`,
+/// so the widest one opens and the next day is refused before anything is sent.
+#[tokio::test]
+async fn a_window_over_a_hundred_years_is_refused_before_it_is_sent() {
+    let widest = "startDateTime=1951-03-01T00:00:00Z&endDateTime=2051-03-01T00:00:00Z";
+    let client = fake_client(vec![
+        (widest, json(DELTA)),
+        ("$select=start,end,cancelledOccurrences", json(MASTER)),
+    ]);
+    let provider = provider(client);
+    let days = |from: &str, until: &str| {
+        Horizon::new(
+            format!("{from}T00:00:00Z").parse().unwrap(),
+            format!("{until}T00:00:00Z").parse().unwrap(),
+        )
+        .unwrap()
+    };
+    provider
+        .sync_events(
+            &account(),
+            &calendar(),
+            None,
+            days("1951-03-01", "2051-03-01"),
+        )
+        .await
+        .expect("a hundred years opens");
+    let refused = provider
+        .sync_events(
+            &account(),
+            &calendar(),
+            None,
+            days("1951-03-01", "2051-03-02"),
+        )
+        .await
+        .unwrap_err();
+    assert!(!refused.is_retryable(), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_cursor_is_followed_whatever_window_the_host_names_now() {
+    use crate::test_support::fake_client_fallible;
+    let cursor = engine_core::sync::SyncState::new("https://graph.test/me/cursor-token");
+    let client = fake_client_fallible(vec![
+        ("cursor-token", Ok(json(DELTA))),
+        ("$select=start,end,cancelledOccurrences", Ok(json(MASTER))),
+    ]);
+    let wide = Horizon::new(
+        "1900-01-01T00:00:00Z".parse().unwrap(),
+        "2200-01-01T00:00:00Z".parse().unwrap(),
+    )
+    .unwrap();
+    provider(client)
+        .sync_events(&account(), &calendar(), Some(&cursor), wide)
+        .await
+        .expect("the cursor's link carries its own window");
+}
+
+#[tokio::test]
+async fn a_window_from_a_leap_day_ends_on_the_28th_a_century_on() {
+    let client = fake_client(vec![
+        ("calendarView/delta", json(DELTA)),
+        ("$select=start,end,cancelledOccurrences", json(MASTER)),
+    ]);
+    let provider = provider(client);
+    let from_leap_day = |until: &str| {
+        Horizon::new(
+            "2000-02-29T00:00:00Z".parse().unwrap(),
+            format!("{until}T00:00:00Z").parse().unwrap(),
+        )
+        .unwrap()
+    };
+    provider
+        .sync_events(&account(), &calendar(), None, from_leap_day("2100-02-28"))
+        .await
+        .expect("28 February 2100 is a hundred years on");
+    let refused = provider
+        .sync_events(&account(), &calendar(), None, from_leap_day("2100-03-01"))
+        .await
+        .unwrap_err();
+    assert!(!refused.is_retryable(), "{refused:?}");
+}

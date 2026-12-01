@@ -91,6 +91,17 @@ pub(crate) fn escape_text(value: &str) -> String {
     out
 }
 
+/// An open-enum value (JSCalendar's `needs-action`, an unknown status) as an iCalendar token
+/// (`NEEDS-ACTION`), with every character a token cannot hold dropped so it cannot break the
+/// line; `None` when nothing is left.
+pub(crate) fn token(value: &str) -> Option<String> {
+    let token: String = value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    (!token.is_empty()).then(|| token.to_ascii_uppercase())
+}
+
 /// Removes control characters (CR/LF/NUL and the like) from an opaque identifier so it
 /// cannot inject extra iCalendar content lines. A valid UID contains none.
 pub(crate) fn strip_control(value: &str) -> String {

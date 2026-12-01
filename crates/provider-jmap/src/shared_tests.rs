@@ -439,3 +439,29 @@ mod calendar_user {
         assert_eq!(answer(&doc, SUPPORT).await, CalendarUserAddresses::Unknown);
     }
 }
+
+#[tokio::test]
+async fn a_calendar_of_a_shared_account_is_shared_and_the_credentials_own_is_not() {
+    use engine_core::{calendar::CalendarProvenance, ids::AccountId};
+    use engine_provider::CalendarSync;
+    let provenance = |provider: JmapProvider| async move {
+        let listing = provider
+            .sync_calendars(&AccountId::try_from("a").unwrap(), None)
+            .await
+            .unwrap()
+            .sync;
+        let SyncUpdate::Snapshot { objects, .. } = listing.update else {
+            panic!("expected a snapshot");
+        };
+        objects[0].provenance.clone()
+    };
+    let calendars = || vec![fixture("calendar_snapshot_response.json")];
+    assert_eq!(
+        provenance(bound(None, calendars()).0).await,
+        CalendarProvenance::Own
+    );
+    assert_eq!(
+        provenance(bound(Some(DAVE), calendars()).0).await,
+        CalendarProvenance::Shared
+    );
+}

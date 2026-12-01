@@ -531,6 +531,7 @@ version = "0.1.0"
 dependencies = [
  "engine-core",
  "engine-provider",
+ "engine-recurrence",
  "serde_json",
  "thiserror",
 ]
@@ -1597,11 +1598,14 @@ dependencies = [
  "async-trait",
  "engine-core",
  "engine-http",
+ "engine-ical",
  "engine-provider",
+ "engine-recurrence",
  "engine-rfc5322",
  "engine-tls",
  "futures-util",
  "jiff",
+ "provider-caldav",
  "reqwest",
  "serde",
  "serde_json",

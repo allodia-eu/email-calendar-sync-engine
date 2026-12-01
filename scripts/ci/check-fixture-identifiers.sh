@@ -77,11 +77,12 @@ exempt() {
     *@odata.*) return 0 ;;
     # Google's own identifier formats: an event's iCalUID is `<opaque-id>@google.com`, a
     # calendar id may be `<name>@group.v.calendar.google.com`, a calendar created through the
-    # API is `<64 hex digits>@group.calendar.google.com`, and Gmail rewrites a sent message's
+    # API is `<64 hex digits>@group.calendar.google.com`, a calendar subscribed from an iCalendar
+    # feed is `<opaque-id>@import.calendar.google.com`, and Gmail rewrites a sent message's
     # `Message-ID` to `<opaque-id>@mail.gmail.com` (which is why the submit path cannot
     # reconcile by the id it generated). Rewriting these would make the fixtures and the prose
     # describe a wire format Google does not emit.
-    *@google.com | *@group.v.calendar.google.com | *@group.calendar.google.com | *@mail.gmail.com) return 0 ;;
+    *@google.com | *@group.v.calendar.google.com | *@group.calendar.google.com | *@import.calendar.google.com | *@mail.gmail.com) return 0 ;;
     # A Teams meeting's thread id (`19_meeting_<opaque-id>@thread.v2`), which its meeting-options
     # link carries unescaped. Not an address; rewriting it would describe a link Teams does not
     # write.

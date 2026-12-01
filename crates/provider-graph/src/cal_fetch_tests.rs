@@ -1,7 +1,10 @@
 //! Offline tests for calendar-list + `calendarView/delta` fetch, driven by the fake
 //! transport over scrubbed real Graph responses.
 
-use engine_core::{calendar::RecurrenceOverride, time::LocalDateTime};
+use engine_core::{
+    calendar::RecurrenceOverride,
+    time::{CalendarDateTime, LocalDateTime},
+};
 use engine_provider::SyncKind;
 use serde_json::json as sjson;
 
@@ -231,6 +234,73 @@ async fn a_master_without_an_authoring_zone_keeps_the_display_zone() {
         master_prefer.as_deref(),
         Some("outlook.timezone=\"Pacific/Auckland\"")
     );
+}
+
+#[tokio::test]
+async fn a_master_in_a_zone_graph_will_not_name_stays_in_that_zone_and_is_not_expanded() {
+    // Graph refuses `Prefer: outlook.timezone="tzone://Microsoft/Custom"` with `400
+    // TimeZoneNotSupportedException` (measured), which would fail the whole calendar's pass.
+    // The series' pattern and occurrence ids are in that zone, which nothing here can read,
+    // so it keeps the zone's name (the expander then refuses it) over the display zone's days.
+    let mut delta = json(DELTA);
+    delta["value"][0]["originalStartTimeZone"] = "tzone://Microsoft/Custom".into();
+    let (client, prefers) = fake_client_recording(vec![
+        ("calendarView/delta", Ok(delta)),
+        ("$select=start,end,cancelledOccurrences", Ok(json(MASTER))),
+    ]);
+    let EventsPage { page, .. } = events_page(
+        &client,
+        &calendar_id(),
+        None,
+        None,
+        window(),
+        "Pacific/Auckland",
+    )
+    .await
+    .unwrap();
+
+    let asked = prefers.lock().unwrap().clone();
+    let (_, master_prefer) = asked
+        .iter()
+        .find(|(url, _)| url.contains("cancelledOccurrences"))
+        .expect("the master was re-read");
+    assert_eq!(master_prefer.as_deref(), Some("outlook.timezone=\"UTC\""));
+    let master = page.changed.iter().find(|e| e.is_recurring()).unwrap();
+    let CalendarDateTime::Zoned { zone, .. } = &master.start else {
+        panic!("{:?}", master.start);
+    };
+    assert_eq!(zone.as_str(), "tzone://Microsoft/Custom");
+    assert!(!zone.is_iana());
+    assert!(
+        engine_recurrence::resolve_instant(&master.start).is_err(),
+        "a zone nobody can place is refused, not read as another's"
+    );
+}
+
+#[tokio::test]
+async fn a_series_in_graphs_name_for_utc_is_read_as_utc() {
+    let mut delta = json(DELTA);
+    delta["value"][0]["originalStartTimeZone"] = "tzone://Microsoft/Utc".into();
+    let (client, prefers) = fake_client_recording(vec![
+        ("calendarView/delta", Ok(delta)),
+        ("$select=start,end,cancelledOccurrences", Ok(json(MASTER))),
+    ]);
+    events_page(
+        &client,
+        &calendar_id(),
+        None,
+        None,
+        window(),
+        "Pacific/Auckland",
+    )
+    .await
+    .unwrap();
+    let asked = prefers.lock().unwrap().clone();
+    let (_, prefer) = asked
+        .iter()
+        .find(|(url, _)| url.contains("cancelledOccurrences"))
+        .unwrap();
+    assert_eq!(prefer.as_deref(), Some("outlook.timezone=\"UTC\""));
 }
 
 #[tokio::test]

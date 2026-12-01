@@ -18,8 +18,10 @@ mod conference_service;
 mod conference_text;
 mod conference_uri;
 mod event;
+mod jscalendar;
 mod kind;
 mod location;
+mod override_apply;
 mod override_build;
 mod participant;
 mod recurrence;
@@ -31,7 +33,7 @@ mod series_shift;
 mod series_shift_tests;
 
 pub use alert::{Alert, AlertAction, Trigger};
-pub use calendar_collection::{Calendar, CalendarAccess};
+pub use calendar_collection::{Calendar, CalendarAccess, CalendarProvenance};
 pub use conference::{
     AccessCodes, Conference, ConferenceFeature, ConferenceKey, ConferenceOrigin, DetectedIn,
     EntryKind, EntryPoint, FlatEntry, NativeState, group_flat,
@@ -43,6 +45,7 @@ pub use conference_uri::{ConferenceUri, ConferenceUriError, UriScheme};
 pub use event::{Event, EventStatus, FreeBusyStatus, Privacy};
 pub use kind::EventKind;
 pub use location::{Location, RelativeTo};
+pub use override_apply::Overridden;
 pub use override_build::OverrideBuilder;
 pub use participant::{Participant, ParticipantKind, ParticipantRole, ParticipationStatus};
 pub use recurrence::{Frequency, NDay, RecurrenceBound, RecurrenceRule, RecurrenceSkip, Weekday};

@@ -471,3 +471,24 @@ fn a_malformed_exdate_entry_does_not_take_the_others_with_it() {
         .expect("a recurring master");
     assert_eq!(recurrence.overrides.len(), 2);
 }
+
+#[test]
+fn a_utc_until_is_the_series_own_wall_clock() {
+    // RFC 5545 writes a zoned series' `UNTIL` in UTC: 21:59:59Z is 23:59:59 in Amsterdam, so
+    // the last Monday (28 September) stays in the series.
+    let mut doc: Value = serde_json::from_str(RECURRING).unwrap();
+    doc["recurrence"] = serde_json::json!([
+        "RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20260928T213000Z",
+        "EXRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20260928T213000Z",
+    ]);
+    let recurrence = event_from_json(&doc, &calendar(), None)
+        .unwrap()
+        .recurrence
+        .unwrap();
+    for rule in recurrence.rules.iter().chain(&recurrence.excluded_rules) {
+        assert_eq!(
+            rule.bound,
+            engine_core::calendar::RecurrenceBound::Until("2026-09-28T23:30:00".parse().unwrap())
+        );
+    }
+}

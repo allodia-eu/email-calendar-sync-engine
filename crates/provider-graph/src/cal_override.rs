@@ -32,7 +32,7 @@ use serde_json::Value;
 
 use crate::{
     cal_conference,
-    cal_normalize::parse_endpoint,
+    cal_normalize::{self, parse_endpoint},
     error::GraphError,
     json::{bool_field, opt_str, req_str},
 };
@@ -110,7 +110,8 @@ fn occurrence_date(occurrence_id: &str) -> Result<CalendarDate, GraphError> {
 }
 
 /// The patch an overridden occurrence carries: where it is, how long it runs, what it is
-/// called, its own notes and room, and whether the organizer called it off.
+/// called, its own notes and room, whether the organizer called it off, who takes part and how
+/// each answered, how it shows time and to whom, its importance, categories and reminder.
 ///
 /// The field set is [`OverrideBuilder`]'s rather than this module's, so a changed occurrence
 /// projects the same way whichever transport it arrived over. Graph states the whole event
@@ -136,6 +137,13 @@ fn patch_of(entry: &Value) -> Result<RecurrenceOverride, GraphError> {
     if bool_field(entry, "isCancelled") {
         builder = builder.cancelled();
     }
+    builder = builder
+        .participants(&cal_normalize::participants(entry))
+        .free_busy_status(&cal_normalize::free_busy_status(entry))
+        .privacy(&cal_normalize::privacy(entry))
+        .priority(cal_normalize::priority(entry))
+        .categories(&cal_normalize::categories(entry))
+        .alerts(&cal_normalize::alerts(entry));
     builder
         .build()
         .map_err(|e| GraphError::protocol(format!("bad override patch: {e}")))

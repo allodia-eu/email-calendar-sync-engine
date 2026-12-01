@@ -14,9 +14,11 @@ use engine_core::{
 };
 
 use super::{
+    alarm::parse_alarms,
     component::Component,
-    event::recurrence_id_of,
-    recur::parse_rrule,
+    event::{category_set, map_class, map_transp, nonempty, parse_u8, recurrence_id_of},
+    party::parse_participants,
+    recur::parse_series_rrule,
     unfold::unescape_text,
     value::{parse_calendar_date_time, parse_date_time_list, parse_duration},
 };
@@ -33,7 +35,7 @@ pub(super) fn parse_recurrence(
 ) -> Option<Recurrence> {
     let mut recurrence = Recurrence::default();
     for rrule in vevent.all_properties("RRULE") {
-        if let Ok(rule) = parse_rrule(&rrule.value) {
+        if let Ok(rule) = parse_series_rrule(&rrule.value, series_start) {
             recurrence.rules.push(rule);
         }
     }
@@ -61,7 +63,7 @@ pub(super) fn parse_recurrence(
 pub(super) fn fold_override(master: &mut Event, vevent: &Component) -> Result<(), IcalError> {
     let recurrence_id = recurrence_id_of(vevent)?
         .ok_or_else(|| IcalError::new("override VEVENT missing RECURRENCE-ID"))?;
-    let patch = override_patch(vevent)?;
+    let patch = override_patch(vevent, master)?;
     // Key by the recurrence-id resolved against the master's start time, so a
     // DATE-valued RECURRENCE-ID against a timed series still matches the instant.
     let key = override_key(&recurrence_id, &master.start);
@@ -80,12 +82,17 @@ pub(super) fn fold_override(master: &mut Event, vevent: &Component) -> Result<()
 /// user changed projects the same way whether it arrived as a `VEVENT` or as one of the API
 /// shapes the other transports return.
 ///
-/// **An absent property means "unchanged", not "empty".** RFC 5545 stores a complete
-/// `VEVENT` per override, so a strict reading would have an override with no `DESCRIPTION`
-/// clear the description — but Stalwart's own JSCalendar projection of the same bytes reads
-/// it as a patch, and so does the expander. Following that keeps one interpretation of the
-/// same document rather than two (`calendar-semantics.md`).
-fn override_patch(vevent: &Component) -> Result<RecurrenceOverride, IcalError> {
+/// **An override restates its instance** (RFC 5545 §3.8.4.4: a complete `VEVENT`), for the
+/// fields below, so a reminder, an invitee, a class, a priority or a category the override does
+/// not carry is one it has not got: an occurrence with its reminders off is a `VEVENT` without
+/// `VALARM`, and reads as `alerts: {}` where the series has some. Each is a key of the patch only
+/// when it differs from the master, so an occurrence that changes nothing stays an empty patch.
+///
+/// **For the text and the place, an absent property means "unchanged"**: Stalwart's own
+/// JSCalendar projection of the same bytes reads an override without `DESCRIPTION` as a patch,
+/// and so does the expander. Following that keeps one interpretation of the same document
+/// rather than two (`calendar-semantics.md`).
+fn override_patch(vevent: &Component, master: &Event) -> Result<RecurrenceOverride, IcalError> {
     let mut builder = OverrideBuilder::new();
     if let Some(dtstart) = vevent.property("DTSTART") {
         let start = parse_calendar_date_time(dtstart)?;
@@ -108,6 +115,30 @@ fn override_patch(vevent: &Component) -> Result<RecurrenceOverride, IcalError> {
         .is_some_and(|status| status.eq_ignore_ascii_case("CANCELLED"))
     {
         builder = builder.cancelled();
+    }
+    let participants = parse_participants(vevent);
+    if participants != master.participants {
+        builder = builder.participants(&participants);
+    }
+    let transp = map_transp(vevent.value("TRANSP").unwrap_or_default());
+    if transp != master.free_busy_status {
+        builder = builder.free_busy_status(&transp);
+    }
+    let class = map_class(nonempty(vevent.value("CLASS")).unwrap_or("PUBLIC"));
+    if class != master.privacy {
+        builder = builder.privacy(&class);
+    }
+    let priority = parse_u8(vevent.value("PRIORITY"));
+    if priority != master.priority {
+        builder = builder.priority(priority);
+    }
+    let categories = category_set(vevent);
+    if categories != master.categories {
+        builder = builder.categories(&categories);
+    }
+    let alerts = parse_alarms(vevent);
+    if alerts != master.alerts {
+        builder = builder.alerts(&alerts);
     }
     builder
         .build()
@@ -179,6 +210,15 @@ mod tests {
             .collect()
     }
 
+    /// A series with nothing set: the master an override is compared with.
+    fn bare_master() -> Event {
+        parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:m@x\r\n\
+             DTSTART;TZID=Europe/Amsterdam:20260105T093000\r\n\
+             RRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        )
+    }
+
     fn parse(text: &str) -> Event {
         let vevent = &vevents(text)[0];
         event_from_vevent(
@@ -199,7 +239,8 @@ mod tests {
              DTEND;TZID=Europe/Amsterdam:20260126T143000\r\n\
              SUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
         )[0];
-        let RecurrenceOverride::Patch(patch) = override_patch(vevent).unwrap() else {
+        let RecurrenceOverride::Patch(patch) = override_patch(vevent, &bare_master()).unwrap()
+        else {
             panic!("expected a patch");
         };
         assert_eq!(
@@ -221,7 +262,8 @@ mod tests {
              SUMMARY:Standup\r\nDESCRIPTION:Bring the printout\r\n\
              LOCATION:Room 2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
         )[0];
-        let RecurrenceOverride::Patch(patch) = override_patch(vevent).unwrap() else {
+        let RecurrenceOverride::Patch(patch) = override_patch(vevent, &bare_master()).unwrap()
+        else {
             panic!("expected a patch");
         };
         assert_eq!(
@@ -253,7 +295,8 @@ mod tests {
              DTSTART;VALUE=DATE:20260128\r\nDTEND;VALUE=DATE:20260129\r\n\
              SUMMARY:Offsite\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
         )[0];
-        let RecurrenceOverride::Patch(patch) = override_patch(vevent).unwrap() else {
+        let RecurrenceOverride::Patch(patch) = override_patch(vevent, &bare_master()).unwrap()
+        else {
             panic!("expected a patch");
         };
         assert_eq!(
@@ -274,7 +317,8 @@ mod tests {
              DTSTART;TZID=Europe/Amsterdam:20260202T093000\r\nSTATUS:CANCELLED\r\n\
              END:VEVENT\r\nEND:VCALENDAR\r\n",
         )[0];
-        let RecurrenceOverride::Patch(patch) = override_patch(vevent).unwrap() else {
+        let RecurrenceOverride::Patch(patch) = override_patch(vevent, &bare_master()).unwrap()
+        else {
             panic!("expected a patch");
         };
         assert_eq!(

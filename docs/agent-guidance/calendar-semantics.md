@@ -352,6 +352,12 @@ Proven live with a control (`caldav.md` → "Import").
   - A **non-Gregorian** rule (`RSCALE`, RFC 7529) is an error. Dropping the `RSCALE`
     would silently make it Gregorian, against this document's own "preserved raw,
     never expanded" rule.
+  - **`UNTIL` is read the same way round.** `parse_rrule` keeps a UTC `UNTIL` as its UTC wall
+    clock, having no tzdata. Every reader of an `RRULE` string goes through
+    `engine_ical::parse_series_rrule`, which reads that clock as the wall clock it is in the
+    series' zone (the iCalendar reader, Google's `recurrence` lines, the series-shift patcher),
+    so a series west of UTC does not end a day late nor one east of it a day early. A new
+    reader calls it, not `parse_rrule`.
   - **`UNTIL` is not rendered from the rule alone.** `RecurrenceBound::Until` holds a
     wall clock in the event's zone, while RFC 5545 §3.3.10 requires UTC whenever
     `DTSTART` is zoned or UTC — and resolving a wall clock through a zone needs
@@ -451,6 +457,77 @@ Proven live with a control (`caldav.md` → "Import").
   round-trip-authoritative. The CalDAV write slice enforces this — a `PUT` carries
   the round-tripped `RawIcal`, locked by a test that an updated event's `X-`
   property and `VALARM` survive on the wire (`caldav.md`).
+
+## Writing an event as iCalendar
+
+A host that stores an event somewhere else (a migration into CalDAV), exports it (`.ics`) or
+hands it out (a download) needs the event as one RFC 5545 calendar object.
+`engine_ical::ical_document` is the one answer to which document that is: the bytes the event
+was read from when it came from iCalendar (CalDAV, an invitation), since the projection is
+lossy and the raw is the round-trip authority (above), without its `METHOD` (a stored object
+has none, RFC 4791 §4.1; the same line `import_object` drops); otherwise `serialize_event`,
+which writes the projection. The bytes are the document **as read**, not the projection after
+a host's edits: a host that edits the projection writes it with `serialize_event`. An event read from **JMAP** has JSCalendar, not iCalendar, so it gets
+the serialized projection too, and an override its server handed over as a deep patch the
+projection cannot apply is named rather than written.
+
+`serialize_event` writes what iCalendar can carry, each rule through the code that already
+states it (`format`, `scheduling_write`, `conference_write`, `format_rrule`):
+
+- The master `VEVENT`: `UID`, `DTSTAMP` (when the event last changed, so the same event writes
+  the same bytes), `DTSTART`/`DTEND` in the event's own form, `SUMMARY`, `DESCRIPTION`, one
+  `LOCATION` (several are joined, as Outlook joins them; a sole location's coordinates are its
+  `GEO`), `STATUS`, `TRANSP`, `CLASS`, `PRIORITY`, `SEQUENCE`, `CATEGORIES`, `COLOR`, `CREATED`,
+  `LAST-MODIFIED`, `ORGANIZER` and `ATTENDEE` with `CN`, `CUTYPE`, `ROLE`, `PARTSTAT` and `RSVP`,
+  a `CONFERENCE` per way in, `RRULE` (a zoned `UNTIL` in UTC, resolved through the bundled tzdb),
+  `EXDATE` per exclusion, `RDATE` per override the rules do not make (asked of the expander), and
+  a `VALARM` per reminder. No `SCHEDULE-AGENT`: an importer adds it (above).
+- One `RECURRENCE-ID` `VEVENT` per overridden occurrence, restating everything the occurrence
+  shares with the series. RFC 5545 §3.8.4.4 makes the component *be* the occurrence, so a
+  reader other than this engine takes a property left off it as absent there.
+- A `VTIMEZONE` for every zone it names, from the same tzdb the expander resolves through
+  (`engine_recurrence::zone_transitions`): the offsets from the one in effect at the first use
+  are listed one by one until the zone settles into rules that repeat each year, and from there
+  each rule is written once with a yearly `RRULE`, so a series without an end is right however
+  far it runs. A zone the tzdb does not hold (Graph's legacy `tzone://Microsoft/Custom`) cannot
+  be defined, and the write is refused.
+
+What the projection holds and iCalendar does not is named in `EventIcal::left_out` as a path:
+`keywords`, `kind`, `useDefaultAlerts`, `excludedRecurrenceRules` (deprecated `EXRULE`), several
+`locations` as several, a participant without an address, an alert that e-mails (iCalendar
+names its recipients) or has an unknown trigger, and an override path `Event::overridden` could
+not apply.
+
+`left_out` names **fields, never content**: an unread patch path loses every id and set member
+(`participants/<id>/name` is `participants/name`, `categories/Red` is `categories`), and what
+the series leaves out and an occurrence inherits (`useDefaultAlerts`, several `locations`, an
+unwritable `alerts` or `participants`) is named once, under the series, not for each
+occurrence. An override's reminders and parties are written whole (no `VALARM` is none).
+Participant and reminder **order** is kept: a JSON object iterates by key, so the ids of an
+override patch are zero-padded to the width of the largest (`p01`…`p12`), and
+`fidelity::differences` compares both lists in order. Proven both ways: every field `engine_ical::fidelity::differences` compares reads back
+equal from the document (`engine-ical`'s `export_tests.rs`, and a work tenant's Graph events in
+`provider-graph`'s `cal_export_tests.rs`), and from three CalDAV servers after an import
+(`provider-graph/tests/live_calendar_export.rs`).
+
+## Calendar provenance
+
+`Calendar::provenance` (`CalendarProvenance`, open: `own`, `shared`, `subscribed`,
+`generated`) says whose calendar this is to the account. It is not `Calendar::access` (what
+the account may do there) and not `owner` (an address): a host decides from it what to offer
+(remove, unsubscribe, copy in a migration, treat as read-only) and a calendar stored before it
+existed reads `own` until the next sync. Each adapter decides it from what its server says:
+
+| Adapter | Own | Shared | Subscribed (read-only feed) | Generated (service) |
+|---|---|---|---|---|
+| Graph | `canEdit`, not `isSharedWithMe` | `isSharedWithMe` with an `owner` | no `owner` and not `canEdit` (measured: an `.ics` feed has `owner: null`, `isRemovable: true`) | not `canEdit` and not `isSharedWithMe` (Birthdays; no measured account had one) |
+| CalDAV | writable, in the account's own home | `CS:shared` resourcetype, a `DAV:owner` that is not the account's principal, or no write privilege (SabreDAV says no more of a read-only share) | `CS:subscribed` resourcetype | never: no standard marker, and no server's fixed href is special-cased |
+| JMAP | the credential's own account | the client is bound to an account with `isPersonal: false` | never: the JMAP Calendars draft has no feed | never |
+| Google | `primary`, or `accessRole: owner` | a lesser `accessRole` | id `…@import.calendar.google.com` | id `<name>#<kind>@group.v.calendar.google.com` (`en.dutch#holiday@…`, `addressbook#contacts@…`) |
+
+Known approximations: a Google calendar another user granted `owner` reads as `own`, and a
+CalDAV calendar the account may not write reads as `shared` even where a server keeps it as a
+feed without `CS:subscribed`.
 
 ## Editing an event: the targeted patch
 
@@ -606,8 +683,13 @@ occurrence's **original** start.
 
 **The patch itself is assembled by one builder, not by each adapter.**
 `engine_core::calendar::OverrideBuilder` names the fields an occurrence may change about
-itself — where it is, how long it runs, what it is called, its own notes and room, and
-whether the organizer called it off — and spells each as its JSCalendar key. Three adapters
+itself — where it is, how long it runs, what it is called, its own notes and room, whether
+the organizer called it off, who takes part and how each answered, whether it blocks time,
+its privacy, priority, categories and reminders — and spells each as its JSCalendar key.
+`Event::overridden` reads the same keys back onto a copy of the master, so a host (or the
+iCalendar writer) gets the occurrence as the override makes it, and names any path it cannot
+apply instead of guessing (a deep JSON-pointer patch a JMAP server handed over). CalDAV and
+Graph read every one of those fields; Google reads the first six. Three adapters
 had been assembling those keys by hand and had drifted: an occurrence's **notes and
 location** were dropped on CalDAV, Google and Graph, and an **all-day** occurrence moved to
 another date lost its move on CalDAV alone. A field added here reaches every transport at
@@ -617,10 +699,17 @@ and passing it through carries strictly more than the builder knows how to name.
 
 Two consequences worth knowing. A transport with one scalar location still projects a
 JSCalendar `locations` **map** — RFC 8984 has no scalar — so it reads like the JMAP
-pass-through beside it. And an **absent** property means "unchanged", not "empty", even on
-CalDAV where RFC 5545 stores a complete `VEVENT` per override: Stalwart's own JSCalendar
-projection of those same bytes reads them as a patch, and so does the expander, so the
-engine follows that rather than keeping two readings of one document.
+pass-through beside it. An **override restates its instance** (RFC 5545 §3.8.4.4, a complete
+`VEVENT`) for who takes part, the reminders, free/busy, privacy, priority and categories: a
+`VEVENT` without `VALARM` is an occurrence with its reminders off, and reads as `alerts: {}`
+where the series has some, and likewise for `ATTENDEE`, `CLASS`, `PRIORITY` and `CATEGORIES`.
+The patch holds such a key only where it differs from the master, so an occurrence that
+changes nothing stays near-empty and the writer's "reminder off" is the reader's. For the text
+and the place (`SUMMARY`, `DESCRIPTION`, `LOCATION`) an **absent** property still means
+"unchanged": Stalwart's own JSCalendar projection of those same bytes reads them as a patch,
+and so does the expander, so the engine follows that rather than keeping two readings of one
+document. (An occurrence whose own notes were removed therefore reads with the series' notes;
+`OverrideBuilder` has no way to say "none".)
 
 ⚠️ **Graph's occurrence names are in the series' own zone, and the master is read in it.**
 `OID.<master>.<date>` does not follow `Prefer: outlook.timezone` while the event's `start`

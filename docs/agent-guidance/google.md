@@ -626,6 +626,14 @@ Three things the run found that a spec reading would not:
 Restoring the old mapping fails the live test on `writer: share`. The captured entries are
 `tests/fixtures/calendar/calendars_shared_roles.json`, pinned offline in `cal_normalize_tests`.
 
+**Provenance** (`Calendar::provenance`, `calendar-semantics.md`, "Calendar provenance") reads the
+calendar's id and role: `primary` is own; `…@import.calendar.google.com` is a calendar added by
+its `.ics` URL (subscribed); `<name>#<kind>@group.v.calendar.google.com` is one Google makes
+(holidays, birthdays: generated); `owner` is own; a lesser role is shared in. An `owner` role
+another user granted reads as own, which the entry cannot tell apart. Pinned offline in
+`cal_provenance_tests`; no account here held an import or a holiday calendar, so those ids are
+the documented shapes, not captures.
+
 ## Shared mailboxes: Gmail has no usable mechanism
 
 `GmailProvider` advertises `SharedAccounts::Unsupported`, and that is a decision rather than

@@ -52,6 +52,13 @@ engine-http = { workspace = true, features = ["test-server"] }
 futures-util = { workspace = true }
 # The gated live test builds a (bundled) TlsClientConfig to pass into `connect`.
 engine-tls = { workspace = true }
+# An event read here, written as iCalendar and read back must be the same event
+# (`cal_export_tests.rs`, `tests/live_calendar_export.rs`).
+engine-ical = { workspace = true, features = ["test-support"] }
+# A series in a zone nobody can place is refused when resolved (`cal_fetch_tests.rs`).
+engine-recurrence = { workspace = true }
+# The gated live export imports what Graph holds into the CalDAV harnesses through the importer.
+provider-caldav = { workspace = true, features = ["import"] }
 
 [lints]
 workspace = true

@@ -6,7 +6,10 @@
 //! failure onto [`IcalError`]. Google Calendar's adapter parses the same wire
 //! shape through the same shared parser.
 
-use engine_core::calendar::{RecurrenceRule, parse_rrule as parse_rrule_shared};
+use engine_core::{
+    calendar::{RecurrenceBound, RecurrenceRule, parse_rrule as parse_rrule_shared},
+    time::{CalendarDateTime, TimeZoneId},
+};
 
 use crate::error::IcalError;
 
@@ -18,6 +21,40 @@ use crate::error::IcalError;
 /// integer, or `UNTIL` is malformed.
 pub(crate) fn parse_rrule(value: &str) -> Result<RecurrenceRule, IcalError> {
     parse_rrule_shared(value).map_err(|e| IcalError::new(e.to_string()))
+}
+
+/// Parses the `RRULE` of a series starting at `start`, the one rule every reader of an `RRULE` goes
+/// through (iCalendar, Google's `recurrence` lines), with a UTC `UNTIL` read as the wall
+/// clock it is in the series' zone.
+///
+/// [`RecurrenceBound::Until`] holds a wall clock in the event's zone, while RFC 5545 §3.3.10
+/// writes `UNTIL` in UTC whenever `DTSTART` is zoned. The shared parser has no tzdata and keeps
+/// the UTC clock as it is, which a series west of UTC would read as a later end than it has.
+///
+/// # Errors
+///
+/// Returns [`IcalError`] if `FREQ` is missing/unknown, `COUNT` is not a positive
+/// integer, or `UNTIL` is malformed.
+pub fn parse_series_rrule(
+    value: &str,
+    start: &CalendarDateTime,
+) -> Result<RecurrenceRule, IcalError> {
+    let mut rule = parse_rrule(value)?;
+    let utc_until = value.split(';').any(|part| {
+        part.split_once('=').is_some_and(|(name, until)| {
+            name.trim().eq_ignore_ascii_case("UNTIL") && until.trim().ends_with(['Z', 'z'])
+        })
+    });
+    if let (RecurrenceBound::Until(until), CalendarDateTime::Zoned { zone, .. }, true) =
+        (&mut rule.bound, start, utc_until)
+        && *zone != TimeZoneId::utc()
+        && let Ok(Some(instant)) =
+            engine_recurrence::resolve_instant(&CalendarDateTime::utc(*until))
+        && let Ok(local) = engine_recurrence::to_local(instant, zone)
+    {
+        *until = local;
+    }
+    Ok(rule)
 }
 
 #[cfg(test)]
@@ -92,5 +129,31 @@ mod tests {
         assert!(parse_rrule("FREQ=DAILY;COUNT=0").is_err());
         // A non-numeric COUNT is likewise rejected, not ignored.
         assert!(parse_rrule("FREQ=DAILY;COUNT=lots").is_err());
+    }
+
+    #[test]
+    fn a_utc_until_is_read_as_the_series_wall_clock() {
+        let zoned = |zone: &str| CalendarDateTime::Zoned {
+            local: "2026-01-05T09:00:00".parse().unwrap(),
+            zone: TimeZoneId::iana(zone).unwrap(),
+        };
+        let until = |rule: RecurrenceRule| match rule.bound {
+            RecurrenceBound::Until(until) => until.to_string(),
+            other => panic!("{other:?}"),
+        };
+        let value = "FREQ=DAILY;UNTIL=20260131T045959Z";
+        assert_eq!(
+            until(parse_series_rrule(value, &zoned("America/New_York")).unwrap()),
+            "2026-01-30T23:59:59"
+        );
+        assert_eq!(
+            until(parse_series_rrule(value, &zoned("Etc/UTC")).unwrap()),
+            "2026-01-31T04:59:59"
+        );
+        let floating = CalendarDateTime::Floating("2026-01-05T09:00:00".parse().unwrap());
+        assert_eq!(
+            until(parse_series_rrule("FREQ=DAILY;UNTIL=20260131T045959", &floating).unwrap()),
+            "2026-01-31T04:59:59"
+        );
     }
 }

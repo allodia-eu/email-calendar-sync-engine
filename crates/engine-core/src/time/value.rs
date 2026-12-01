@@ -157,6 +157,50 @@ impl CalendarDateTime {
             _ => Err(TimeError::OutOfRange),
         }
     }
+
+    /// The value `duration` after this one, in the same form: the inverse of
+    /// [`duration_until`](Self::duration_until), so
+    /// `start.checked_add(start.duration_until(&end)?)` is `end`. The addition is on the wall clock
+    /// (or the date), as `duration_until` subtracts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TimeError::OutOfRange`] if the result is not representable, or if `duration`
+    /// has a time-of-day part and this is an all-day value, which has none to add it to.
+    pub fn checked_add(&self, duration: Duration) -> Result<Self, TimeError> {
+        let days = i64::try_from(duration.days()).map_err(|_| TimeError::OutOfRange)?;
+        let seconds = i64::try_from(duration.seconds()).map_err(|_| TimeError::OutOfRange)?;
+        let span = time::Duration::days(days)
+            .checked_add(time::Duration::seconds(seconds))
+            .and_then(|span| {
+                span.checked_add(time::Duration::nanoseconds(i64::from(
+                    duration.nanoseconds(),
+                )))
+            })
+            .ok_or(TimeError::OutOfRange)?;
+        let wall_clock = |local: &LocalDateTime| {
+            local
+                .as_primitive()
+                .checked_add(span)
+                .map(LocalDateTime::from_primitive)
+                .ok_or(TimeError::OutOfRange)
+        };
+        match self {
+            Self::Date(date) => {
+                if duration.seconds() != 0 || duration.nanoseconds() != 0 {
+                    return Err(TimeError::OutOfRange);
+                }
+                date.checked_add_days(days)
+                    .map(Self::Date)
+                    .ok_or(TimeError::OutOfRange)
+            }
+            Self::Floating(local) => wall_clock(local).map(Self::Floating),
+            Self::Zoned { local, zone } => Ok(Self::Zoned {
+                local: wall_clock(local)?,
+                zone: zone.clone(),
+            }),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +233,34 @@ mod tests {
         assert!(!value.is_floating());
         assert!(!value.is_all_day());
         assert_eq!(value.zone(), Some(&TimeZoneId::utc()));
+    }
+
+    #[test]
+    fn adding_a_duration_inverts_duration_until() {
+        let start = zoned("2026-03-28T23:30:00");
+        let end = zoned("2026-03-30T01:15:00");
+        let length = start.duration_until(&end).unwrap();
+        assert_eq!(start.checked_add(length).unwrap(), end);
+
+        let day = |d| CalendarDateTime::Date(CalendarDate::new(2026, 2, d).unwrap());
+        let span = day(27).duration_until(&day(28)).unwrap();
+        assert_eq!(day(27).checked_add(span).unwrap(), day(28));
+
+        let floating = CalendarDateTime::Floating(local());
+        let later = floating.checked_add("PT45M".parse().unwrap()).unwrap();
+        assert_eq!(
+            later,
+            CalendarDateTime::Floating(LocalDateTime::new(2021, 6, 1, 10, 15, 0).unwrap())
+        );
+    }
+
+    #[test]
+    fn an_all_day_value_takes_only_whole_days() {
+        let day = CalendarDateTime::Date(CalendarDate::new(2026, 2, 27).unwrap());
+        assert_eq!(
+            day.checked_add("PT1H".parse().unwrap()),
+            Err(TimeError::OutOfRange)
+        );
     }
 
     fn zoned(s: &str) -> CalendarDateTime {
