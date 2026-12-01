@@ -247,8 +247,8 @@ async fn exercise(rules: &dyn MailRules, raw: &JmapClient, prior: &[sieve_common
     .await;
     eprintln!("an invalid create: {refused}");
     assert_eq!(
-        refused["notCreated"]["s1"]["type"], "invalidScript",
-        "STALWART-5: not invalidSieve"
+        refused["notCreated"]["s1"]["type"], "invalidSieve",
+        "RFC 9661 §2.4, as Stalwart answers from 1.2.1 (STALWART-5, resolved)"
     );
     assert_eq!(
         scripts(raw).await,
@@ -294,11 +294,12 @@ async fn exercise(rules: &dyn MailRules, raw: &JmapClient, prior: &[sieve_common
     assert_eq!(scripts(raw).await, (listed, state));
 
     // The vocabulary is the server's: what the writer used was accepted above, and an extension
-    // the server does not list is refused. Stalwart takes an unknown name in `require` silently
-    // and refuses only a known one it lacks (STALWART-8), so `imapsieve` is the probe that can
-    // fail.
-    let refused = validate(raw, "require \"imapsieve\";\r\nkeep;\r\n").await;
-    assert_eq!(refused["error"]["type"], "invalidScript", "{refused}");
+    // the server does not list is refused, one it knows and one it does not (STALWART-8,
+    // resolved in 1.2.1).
+    for extension in ["imapsieve", "nonexistent-ext"] {
+        let refused = validate(raw, &format!("require \"{extension}\";\r\nkeep;\r\n")).await;
+        assert_eq!(refused["error"]["type"], "invalidSieve", "{refused}");
+    }
     let accepted = validate(raw, &script).await;
     assert_eq!(
         accepted["error"],

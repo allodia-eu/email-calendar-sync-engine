@@ -22,8 +22,8 @@ pub(super) const SERVERS: [(&str, &str, &str, &str, &str); 2] = [
         "STALWART_MANAGESIEVE_ADDR",
         "carol@test.local",
         "harness-carol-pw",
-        // Stalwart takes any name in `require` it does not know (STALWART-8), but refuses one it
-        // knows and does not offer.
+        // A name Stalwart knows and does not offer, refused on every version; before 1.2.1 a name
+        // it did not know at all was taken (STALWART-8, resolved).
         "imapsieve",
     ),
     (

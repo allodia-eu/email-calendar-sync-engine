@@ -23,31 +23,22 @@ name: stalwart-harness
 
 services:
   stalwart:
-    # stalwartlabs/stalwart v1.0.2, pinned by multi-arch digest (linux/amd64 +
+    # stalwartlabs/stalwart v1.2.1, pinned by multi-arch digest (linux/amd64 +
     # linux/arm64). Bump deliberately: re-resolve the digest and update CI too.
     #
-    # Bumped from v0.16.24 in its own change, after reading every release note from
-    # v0.16.25 to v1.0.2 and running the whole gated suite from a wiped volume (see
-    # docs/agent-guidance/stalwart-harness.md → "The v0.16.24 → v1.0.2 bump"). What it
-    # changed *near* this repo:
-    #
-    #   - v1 renamed two registry fields entrypoint.sh relies on: `NetworkListener.tlsImplicit`
-    #     (now `implicitTls`), which it sends, and `Bootstrap.serverHostname` (now
-    #     `defaultHostname`), which its bootstrap-mode check used to look for.
-    #     v1's new database layout does not matter here: the harness always bootstraps
-    #     from an empty volume, so there is nothing to migrate.
-    #   - A share whose every folder is read-only now reports `isReadOnly: true` and lists
-    #     no `submission`, so a client bound to it offers neither writes nor sending.
-    #   - JMAP Calendars moved to draft-33 / jscalendarbis-22: `version: "2.0"` is now
-    #     returned on every event, and `organizerCalendarAddress` is inferred on create.
-    #     Nothing the engine sends or reads changed shape.
+    # Bumped from v1.0.2 in its own change, after reading every release note from v1.0.3 to
+    # v1.2.1 and running the whole gated suite from a wiped volume (see
+    # docs/agent-guidance/stalwart-harness.md → "The v1.0.2 → v1.2.1 bump"). Nothing the
+    # entrypoint sends was renamed. What changed near this repo is listed there: the reply's
+    # Sieve script, the script size limit, a raw `Content-Type` on a body part, and three
+    # departures Stalwart fixed.
     #
     # Still true from earlier pins: `ifInState` is enforced (since v0.16.14, re-verified on
-    # v1.0.2), and the engine still sends no precondition. From v0.16.21 a `CalendarEvent/set`
+    # v1.2.1), and the engine still sends no precondition. From v0.16.21 a `CalendarEvent/set`
     # that asks for scheduling is refused `forbidden` when the account cannot schedule; the
-    # harness accounts can, so no test covers it and it was not re-observed on v1.0.2
+    # harness accounts can, so no test covers it and it was not re-observed on v1.2.1
     # (`docs/agent-guidance/jmap.md`).
-    image: stalwartlabs/stalwart:v1.0.2@sha256:154e55adecadfcc4a67044b9b94d482a20286e1101c97a2b322224bb596053d5
+    image: stalwartlabs/stalwart:v1.2.1@sha256:ed3153af935f0125ed0424b2a6d7d5891915a9249189dda76860a27f906b64ea
     # Self-bootstrapping wrapper: bootstrap via API, restart to full server,
     # create accounts, seed, then run the server in the foreground.
     entrypoint: ["/bin/sh", "/harness/entrypoint.sh"]
@@ -55,6 +46,10 @@ services:
       # Fixed fallback-admin credential so the management API has a known login
       # from first boot (no random password, no wizard).
       STALWART_RECOVERY_ADMIN: "admin:harness-admin-pw"
+      # Default roles are written at bootstrap only, so a volume first started on an older
+      # Stalwart lacks the permissions later releases add, and refuses what a fresh one allows.
+      # This adds them at every start; on a fresh volume it changes nothing.
+      STALWART_UPDATE_ROLE_PERMISSIONS: "true"
       STALWART_HOSTNAME: "mail.test.local"
       HARNESS_ADMIN_PW: "harness-admin-pw"
       HARNESS_ALICE_PW: "harness-alice-pw"

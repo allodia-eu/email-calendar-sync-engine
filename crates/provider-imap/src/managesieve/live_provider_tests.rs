@@ -277,15 +277,15 @@ async fn a_script_over_stalwart_s_size_limit_is_refused_by_the_store() {
         .await
         .unwrap();
     clean(&mut session).await;
-    // Over the 102,400 bytes Stalwart's JMAP session states as `maxSizeScript`.
+    // Over the 524,288 bytes Stalwart's JMAP session states as `maxSizeScript`.
     let mut text = String::from("require [\"fileinto\"];\r\n");
-    for at in 0..2500 {
+    for at in 0..10_000 {
         let _ = write!(
             text,
             "if header :contains \"subject\" \"zbig-{at:06}\"\r\n{{\r\n\tfileinto \"Archive\";\r\n}}\r\n"
         );
     }
-    assert!(text.len() > 150_000);
+    assert!(text.len() > 600_000);
     let name = ScriptName::new("zlive-size").unwrap();
     // Asked first, Stalwart says it would fit (STALWART-10); RFC 5804 §2.3 has it answer
     // `NO (QUOTA/MAXSIZE)`, as Dovecot does. The store then refuses it.
