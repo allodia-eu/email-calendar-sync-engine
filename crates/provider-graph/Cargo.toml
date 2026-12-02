@@ -9,7 +9,8 @@ license.workspace = true
 
 [dependencies]
 engine-core = { workspace = true }
-# The bundled tzdb: an event is stored in the zone it was authored in (`cal_normalize`).
+# The bundled tzdb: an event is stored in the zone it was authored in (`cal_normalize`), and an
+# out-of-office schedule's wall times are read as the instants they name (`vacation`).
 engine-recurrence = { workspace = true }
 # `http` enables `HttpVersion::from_http`, the one place a reqwest response's version is
 # mapped onto the engine's neutral `HttpVersion` (`ConnectionInfo`).
@@ -23,10 +24,6 @@ engine-vcard = { workspace = true }
 # `reqwest` enables the preconfigured-client builder this HTTP transport uses.
 # One throttling answer for every HTTP provider (docs/agent-guidance/http-throttling.md).
 engine-http = { workspace = true }
-# The out-of-office schedule is a zoned `dateTimeTimeZone`, read as the instant it names
-# (`vacation`), through the engine's bundled tzdb; a wall time a zone skips or repeats names two
-# instants, and the read chooses between them so the window never widens.
-jiff = { workspace = true }
 engine-tls = { workspace = true, features = ["reqwest"] }
 # reqwest + rustls (pure-Rust TLS, mobile cross-compile) on the engine's standard
 # HTTP stack, mirroring provider-jmap.

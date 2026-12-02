@@ -1,16 +1,21 @@
 //! The bundled-tzdb bridge: resolve wall-clock times to UTC instants.
 //!
 //! All of `jiff` is confined to this module. Zones come **only** from the bundled,
-//! version-pinned tzdb (the workspace pins `jiff` with `default-features = false` +
-//! `tzdb-bundle-always`, so no system path is read). `to_timestamp` and
+//! version-pinned tzdb, looked up in [`TimeZoneDatabase::bundled`] rather than jiff's global
+//! database. Pinning `jiff` with `default-features = false` is not enough on its own: an app
+//! that embeds the engine and depends on `jiff` itself turns its defaults back on (Cargo
+//! unifies a crate's features across one build), and the global database then prefers the
+//! system's `/usr/share/zoneinfo` over the bundle. `to_timestamp` and
 //! `to_zoned_datetime` use jiff's Compatible disambiguation, which matches RFC 5545's
 //! gap/fold handling.
+
+use std::{ops::RangeInclusive, sync::LazyLock};
 
 use engine_core::time::{CalendarDate, Duration, LocalDateTime, TimeZoneId, UtcDateTime};
 use jiff::{
     SignedDuration, Span, Timestamp, ZonedDateTime,
     civil::{Date, DateTime, Time},
-    tz::TimeZone,
+    tz::{TimeZone, TimeZoneDatabase},
 };
 
 use crate::ExpandError;
@@ -19,13 +24,18 @@ use crate::ExpandError;
 /// `Span` day limit, so building the span cannot panic.
 const MAX_DURATION_DAYS: i64 = 3_660_000;
 
+/// The bundled tzdb, and the only database the engine reads.
+static BUNDLED: LazyLock<TimeZoneDatabase> = LazyLock::new(TimeZoneDatabase::bundled);
+
 /// Resolves an IANA zone name from the bundled tzdb.
 ///
 /// # Errors
 ///
 /// Returns [`ExpandError::UnsupportedZone`] if the name is absent from the bundle.
 pub(crate) fn iana(name: &str) -> Result<TimeZone, ExpandError> {
-    TimeZone::get(name).map_err(|_| ExpandError::UnsupportedZone(name.to_owned()))
+    BUNDLED
+        .get(name)
+        .map_err(|_| ExpandError::UnsupportedZone(name.to_owned()))
 }
 
 /// The UTC zone (used for all-day values, which are zoneless).
@@ -39,7 +49,7 @@ pub(crate) fn utc() -> TimeZone {
 /// [`iana`] path), so it is exactly the set the engine localizes and migrates against —
 /// the enumeration counterpart of [`resolve_zone_id`].
 pub(crate) fn available() -> Vec<String> {
-    let mut names: Vec<String> = jiff::tz::db()
+    let mut names: Vec<String> = BUNDLED
         .available()
         .map(|name| name.as_str().to_owned())
         .filter(|name| iana(name).is_ok())
@@ -100,6 +110,24 @@ pub(crate) fn local_time(local: LocalDateTime) -> Result<Time, ExpandError> {
 pub(crate) fn resolve(zone: &TimeZone, dt: DateTime) -> Result<UtcDateTime, ExpandError> {
     let instant = zone.to_timestamp(dt).map_err(|_| ExpandError::OutOfRange)?;
     timestamp_to_utc(instant)
+}
+
+/// The earliest and latest instants a wall-clock time names in `zone`
+/// ([`crate::wall_time_bounds`]).
+///
+/// # Errors
+///
+/// Returns [`ExpandError::OutOfRange`] if an instant falls outside representable time.
+pub(crate) fn bounds(
+    zone: &TimeZone,
+    dt: DateTime,
+) -> Result<RangeInclusive<UtcDateTime>, ExpandError> {
+    let ambiguous = zone.to_ambiguous_timestamp(dt);
+    let (Ok(earlier), Ok(later)) = (ambiguous.earlier(), ambiguous.later()) else {
+        return Err(ExpandError::OutOfRange);
+    };
+    // In a gap, jiff's `earlier` uses the offset before the gap, which is the later instant.
+    Ok(timestamp_to_utc(earlier.min(later))?..=timestamp_to_utc(earlier.max(later))?)
 }
 
 /// Resolves a wall-clock start in `zone` plus a duration into `(start, end)` UTC
@@ -308,5 +336,67 @@ mod tests {
                 assert_eq!(resolved, recorded, "{name}");
             }
         }
+    }
+}
+
+/// The engine reads only its bundled tzdb, even in a build where jiff's system source is on.
+///
+/// jiff reads `TZDIR` once, when its global database is first used, and changing this process's
+/// environment would race every other test, so the check runs `fake_system_tzdb_child` in a
+/// child process with `TZDIR` pointing at a fake system tzdb.
+#[cfg(test)]
+mod system_tzdb_tests {
+    use std::process::Command;
+
+    use engine_core::time::{CalendarDateTime, LocalDateTime, TimeZoneId};
+    use jiff::{Timestamp, tz::Offset};
+
+    /// Set in the child: the run is the one [`a_system_tzdb_never_reaches_the_engine`] started.
+    const CHILD: &str = "ENGINE_RECURRENCE_FAKE_TZDIR_CHILD";
+
+    #[test]
+    fn a_system_tzdb_never_reaches_the_engine() {
+        let tzdir = tempfile::tempdir().expect("a temporary directory");
+        // A system tzdb whose only zone is an `Europe/Amsterdam` that is UTC all year.
+        let (_, utc) = jiff_tzdb::get("Etc/UTC").expect("the bundle has UTC");
+        std::fs::create_dir(tzdir.path().join("Europe")).expect("a zone directory");
+        std::fs::write(tzdir.path().join("Europe/Amsterdam"), utc).expect("a zone file");
+        let status = Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "zone::system_tzdb_tests::fake_system_tzdb_child",
+                "--test-threads=1",
+            ])
+            .env("TZDIR", tzdir.path())
+            .env(CHILD, "1")
+            .status()
+            .expect("the child runs");
+        assert!(status.success(), "the child failed: {status}");
+    }
+
+    /// The child's half. Does nothing when run as an ordinary test.
+    #[test]
+    fn fake_system_tzdb_child() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        // jiff's own global database reads the fake, so the system source is on in this build
+        // and the engine had the chance to read it.
+        let summer: Timestamp = "2026-06-27T20:00:00Z".parse().expect("an instant");
+        let system = jiff::tz::TimeZone::get("Europe/Amsterdam").expect("the fake zone");
+        assert_eq!(system.to_offset(summer), Offset::UTC, "TZDIR was not read");
+        // The engine still answers from its bundle: 22:00 in an Amsterdam summer is 20:00Z.
+        let local = LocalDateTime::new(2026, 6, 27, 22, 0, 0).expect("a wall time");
+        let zone = TimeZoneId::iana("Europe/Amsterdam").expect("a zone id");
+        let value = CalendarDateTime::Zoned { local, zone };
+        assert_eq!(
+            crate::resolve_instant(&value).expect("resolves"),
+            Some("2026-06-27T20:00:00Z".parse().expect("an instant"))
+        );
+        // And lists every bundled zone, not the fake's one.
+        assert_eq!(
+            crate::available_zones().len(),
+            jiff_tzdb::available().count()
+        );
     }
 }

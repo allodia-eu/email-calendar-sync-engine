@@ -175,3 +175,40 @@ fn day_bounds_track_dst_so_a_day_is_not_always_24_hours() {
     assert_eq!(long.start(), instant("2026-10-24T22:00:00Z"));
     assert_eq!(long.end(), instant("2026-10-25T23:00:00Z"));
 }
+
+// --- the instants a wall time names ---------------------------------------
+
+#[test]
+fn an_ordinary_wall_time_names_one_instant() {
+    let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
+    let bounds = engine_recurrence::wall_time_bounds(ldt("2026-06-27T22:00:00"), &zone).unwrap();
+    assert_eq!(
+        bounds,
+        instant("2026-06-27T20:00:00Z")..=instant("2026-06-27T20:00:00Z")
+    );
+}
+
+#[test]
+fn a_repeated_wall_time_names_both_passes_and_a_skipped_one_both_offsets() {
+    // Western Europe, 2026: 02:00 to 03:00 is repeated on 25 October and skipped on 29 March.
+    let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
+    let fold = engine_recurrence::wall_time_bounds(ldt("2026-10-25T02:30:00"), &zone).unwrap();
+    assert_eq!(
+        fold,
+        instant("2026-10-25T00:30:00Z")..=instant("2026-10-25T01:30:00Z")
+    );
+    let gap = engine_recurrence::wall_time_bounds(ldt("2026-03-29T02:30:00"), &zone).unwrap();
+    assert_eq!(
+        gap,
+        instant("2026-03-29T00:30:00Z")..=instant("2026-03-29T01:30:00Z")
+    );
+}
+
+#[test]
+fn a_zone_the_bundle_cannot_resolve_names_no_instant() {
+    let custom = TimeZoneId::custom("/example.com/Custom").unwrap();
+    assert!(matches!(
+        engine_recurrence::wall_time_bounds(ldt("2026-06-27T22:00:00"), &custom),
+        Err(ExpandError::UnsupportedZone(_))
+    ));
+}

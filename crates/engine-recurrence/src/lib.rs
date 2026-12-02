@@ -60,6 +60,8 @@ mod zone;
 // The window the expander materializes within lives in the tzdata-free value layer, so the
 // store can bound its occurrence range reads by the same type (it cannot depend on this crate,
 // which depends on it). Re-exported so a caller still names it alongside `expand`.
+use core::ops::RangeInclusive;
+
 pub use engine_core::time::Horizon;
 use engine_core::time::{
     CalendarDate, CalendarDateTime, Duration, LocalDateTime, TimeError, TimeZoneId, UtcDateTime,
@@ -74,6 +76,30 @@ fn resolve_local(local: &LocalDateTime, zone_id: &TimeZoneId) -> Result<UtcDateT
     zone::resolve(
         &tz,
         zone::at(zone::local_date(*local)?, zone::local_time(*local)?),
+    )
+}
+
+/// The earliest and latest instants a wall-clock `local` names in `zone`.
+///
+/// An ordinary wall time names one instant, and the range holds just it. A time the zone
+/// repeats (a fold, when clocks go back) names its first and second pass; a time the zone
+/// skips (a gap, when clocks go forward) names the instants the offsets either side of the gap
+/// give it. [`resolve_instant`] picks one of them; this is for a window that must never be
+/// wider than its wall times say, whose start takes the latest and whose end the earliest.
+///
+/// # Errors
+///
+/// Returns [`ExpandError::UnsupportedZone`] if `zone` is a custom or embedded `VTIMEZONE`
+/// the bundled tzdb cannot resolve, or [`ExpandError::OutOfRange`] if an instant falls
+/// outside representable time.
+pub fn wall_time_bounds(
+    local: LocalDateTime,
+    zone: &TimeZoneId,
+) -> Result<RangeInclusive<UtcDateTime>, ExpandError> {
+    let tz = zone::resolve_zone_id(zone)?;
+    zone::bounds(
+        &tz,
+        zone::at(zone::local_date(local)?, zone::local_time(local)?),
     )
 }
 
