@@ -236,7 +236,7 @@ mail/calendar/identity scopes.
   looked up with `addressbook-query` (`match-type="equals"`), and a `403`/`409`
   `no-uid-conflict` names the holder, so a card the book holds is already there; a card without
   a `UID` is named by its bytes' hash. All three harness servers keep all 26 properties of a
-  rich 4.0 card, so there is no per-field `kept` yet. Names follow `href::resource_name`, as every
+  rich 4.0 card, so there is no per-field `kept` yet. Names follow `DavHref::mint`, as every
   create's do. Live in `tests/contacts/import.rs` on Stalwart, SabreDAV and Nextcloud.
 - **A create always sends a `UID`** ("A card's `UID`"), a minted one naming the resource by the
   same hash (`carddav_ops::new_card`). Live (`tests/contacts/uid_less_create.rs`): Stalwart,

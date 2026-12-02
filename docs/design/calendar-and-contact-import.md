@@ -261,7 +261,7 @@ lookup and a collection's properties answer), with what a card changes:
   its own write; it cannot be looked up. Read back after a bare `412`, any one card at that name
   is taken as ours: the servers rewrite what they store (Stalwart writes 3.0 as 4.0, Nextcloud
   gives the card a `UID` of its own, both found live), and only those bytes lead to the name.
-- The name is the event's rule (`href::resource_name`): both servers list the `@` raw.
+- The name is the event's rule (`DavHref::mint`), and the id is the canonical href every listing reports.
   `create_contact` names a card the same way. A create of a draft with no `UID` (one from a
   source without a real one) is given one, since RFC 6352 §5.1 says "vCard components in an
   address book collection MUST have a UID property value": `engine_provider::content_uid_of`,
