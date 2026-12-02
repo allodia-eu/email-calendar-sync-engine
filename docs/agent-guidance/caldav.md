@@ -365,23 +365,23 @@ are split escape-aware so the writer and the parser agree.
   unguarded write would change. The stored key stays the id the listing gave, canonical: the
   retry acts on the request's wire target only.
 - **A `404` or `410` to a keyed write is verified, and a read that is not found is asked
-  again** (`keyed.rs`, wrapped around every executor by `connect`). A `DELETE`, or a `PUT`
-  that carried a guard, that answers `404`/`410` to the canonical href costs one listing of the
-  collection (cached for ten seconds, dropped by any write of ours that lands). It must be a
-  clean, complete `207`: any other status, a refused or a truncated listing makes the write an
-  error. A listing without the member means gone: the `404` stands. A listing with a member
-  whose canonical id is the target means the server did not take the spelling, and a guarded
-  write is sent once more to the href it was listed under only when the listing shows the ETag the
-  caller's `If-Match` carries, and with that ETag: the caller's guard is never weakened. A
-  different ETag is a `412` (Conflict) with nothing re-sent, so a stale cached listing can only
-  cause a conflict, never an overwrite; a schedule-tag guard goes to the listed href as it is.
-  An unguarded write is an error (`412`), since it cannot tell the object it meant from one
-  created since. Nothing is logged: the engine has no logging facility, and a re-send or a
-  refused member is observable through the result alone. A second `404` is an error. A read of one
-  member (`GET`, a Depth 0 `PROPFIND`) that answers `404` or `400` is asked in the strict spelling
-  (`unreserved` literal only), then the literal one (every `pchar` literal): a read changes
-  nothing, so the ladder hides nothing. No server probed needs either; they exist so a server
-  that refuses the canonical spelling is visible and safe rather than silently wrong.
+  again** (`keyed.rs`). A `DELETE`, or a `PUT` that
+  carried a guard, that answers `404`/`410` to the canonical href asks for that one member (a
+  Depth 0 `PROPFIND` for its ETag) in up to four spellings: as sent, lower-case hex,
+  sub-delimiters literal, fully encoded. The collection is never listed (Stalwart cuts a Depth 1
+  listing at 2,000 with no continuation, so a retried `DELETE` would become a permanent error on a
+  big calendar). Every rung `404`/`410` means gone: the first `404` stands. A rung that answers
+  `207` means the server did not take the spelling, and a guarded write is sent once more to that
+  spelling only when the ETag it gave is the one the caller's `If-Match` carries, and with that
+  ETag: the caller's guard is never weakened. A different ETag is a `412` (Conflict) with nothing
+  re-sent; a schedule-tag guard goes to that spelling as it is. An unguarded write is an error
+  (`412`), since it cannot tell the object it meant from one created since. Any other answer to
+  the lookup is an error. Nothing is logged: the engine has no logging facility, and a re-send or
+  a refused member is observable through the result alone. A second `404` is an error. A read of
+  one member (`GET`, a Depth 0 `PROPFIND`) that answers `404` or `400` is asked in the strict
+  spelling (`unreserved` literal only), then the literal one (every `pchar` literal): a read
+  changes nothing, so the ladder hides nothing. No server probed needs either; they exist so a
+  server that refuses the canonical spelling is visible and safe rather than silently wrong.
 - **Every cursor starts with `dav1:`** (`epoch.rs`), taken off first on the way in, before the
   CTag test. A cursor without it was written under an older id rule: it is not continued, and
   the pass is a full, unwindowed snapshot (a contact pass says `cursor_recovered`). One the

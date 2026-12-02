@@ -141,13 +141,6 @@ pub(crate) fn verbatim_key(raw: &str) -> Option<ProviderKey> {
     ProviderKey::new(raw).ok()
 }
 
-/// The collection a member is in: its href up to the last slash.
-pub(crate) fn collection_of(member: &DavHref, cx: &HrefContext) -> Option<DavHref> {
-    let text = member.as_str();
-    let end = text.rfind('/')?;
-    DavHref::collection(&text[..=end], cx).ok()
-}
-
 /// The key a listed member is stored and tombstoned under: its id's. A member that does not read
 /// has [`verbatim_key`], which is what keeps a row stored under it in a snapshot.
 pub(crate) fn listed_key(listed: &Listed) -> Option<ProviderKey> {

@@ -249,39 +249,41 @@ requests, a server that refused the spelling would let a delete "succeed" and th
 and a transfer host would count it done. So, for a `DELETE` or a guarded `PUT` (patch, put, rsvp)
 that answers `404` or `410` to target `T`:
 
-1. **Look the collection up once per pass**, cached: a complete Depth 1 listing, or the `UID`
-   query (`holder`) when the UID is known and the server answers it. The answer must be a clean,
-   complete `207`. A non-2xx, a refused or a truncated lookup makes the write an **error**; only a
-   complete listing that lacks the member means "gone".
-2. **Gone:** `404` stands (success for a delete; the usual answer for a guarded write).
-3. **A member with canonical id `T` is listed** (the server did not take the spelling). Only a
-   write that **carried a guard** is re-sent, once, to the href the member was listed under, and
-   only when the listing shows **the ETag the caller's `If-Match` carries** (compared as opaque
-   tags); the re-send carries that ETag, so the caller's guard is never weakened. A different
-   ETag means the object changed since the caller read it: the answer is the `412` an `If-Match`
-   mismatch gives (class Conflict), nothing is re-sent, and a listing gone stale can therefore
-   only cause a conflict, never an overwrite. A schedule-tag guard cannot be read off a listing,
-   so it goes to the listed href as it is, for the server to hold. Success is success; the
-   engine has no logging facility, so a re-send is observable only through the result. An
-   **unguarded** write that meets a listed member is an error (`412`), never a re-send: that
-   closes the race where another client recreated the object.
-4. A re-send that also `404`s is an error.
+1. **Ask for the member, not the collection.** A Depth 0 `PROPFIND` for its ETag, in a ladder of
+   spellings of `T`: as sent, lower-case hex, sub-delimiters literal, fully encoded (repeats
+   dropped). Nothing is listed and nothing is cached: a server may cut a Depth 1 listing short
+   with no way to continue (Stalwart at 2,000), and a retried `DELETE` whose answer was lost must
+   not become a permanent error on a big collection.
+2. **Every rung answers `404` or `410`:** gone; the first `404` stands (success for a delete; the
+   usual answer for a guarded write).
+3. **A rung answers `207`:** the server did not take the spelling. Only a write that **carried a
+   guard** is re-sent, once, to the spelling that answered, and only when the ETag it answered is
+   **the one the caller's `If-Match` carries** (compared as opaque tags); the re-send carries that
+   ETag, so the caller's guard is never weakened. A different ETag means the object changed since
+   the caller read it: the answer is the `412` an `If-Match` mismatch gives (class Conflict) and
+   nothing is re-sent. A schedule-tag guard cannot be compared with an ETag, so it goes to that
+   spelling as it is, for the server to hold. The engine has no logging facility, so a re-send is
+   observable only through the result. An **unguarded** write that meets a member that is there is
+   an error (`412`), never a re-send: that closes the race where another client recreated the
+   object.
+4. **Any other answer** (a `5xx`, a throttle, a refusal, a `200` that is no multistatus) is an
+   error, and so is a re-send that also `404`s.
 
-Cost: one cached listing per collection per pass, only after a `404`/`410`, so a sweep of
-already-removed items costs one listing. A server seen to need it gets a `spec-deviations.md` row
-by hand; there is no new public code or channel. A **read** that answers `404` or `400` to a
-canonical target is retried at most twice, in the strict spelling (unreserved literal only) and
-the literal one (sub-delims literal); a read has no effect, so the ladder hides nothing.
+Cost: up to four `PROPFIND`s, only after a `404`/`410`, the member's own and never the
+collection's. A server seen to need it gets a `spec-deviations.md` row by hand; there is no new
+public code or channel. A **read** that answers `404` or `400` to a canonical target is retried at
+most twice, in the strict spelling (unreserved literal only) and the literal one (sub-delims
+literal); a read has no effect, so the ladder hides nothing.
 
-Tests (red first, each by reverting the named step): the listed member is deleted by the re-send
-when the lookup's ETag equals the caller's (revert step 3: the delete reports success without
-it); a different ETag is a `412` with no re-send, and so is a stale cache entry (revert: the
-re-send takes the listing's ETag); no such member in
-a complete listing is `Ok` with no re-send; a `500`, `429`, truncated or `403` lookup is an error
-(revert step 1); an unguarded write over a listed member errors; one listing serves a sweep of five; a contact without a UID uses the listing; reads:
-`404` then `200` in the strict spelling, and all `404`. A **live Stalwart test** behind a
-test-only TCP proxy that `404`s any path not byte-identical to a listed spelling exercises steps 1
-to 4 against a real server. It proves the mechanism, **not that any real server refuses a
+Tests (red first, each by reverting the named step): each rung that answers is re-sent to, with
+the caller's ETag (revert step 3: the delete reports success without it; revert: the ladder stops
+at the first rung); every rung `404` is `Ok` with no re-send and no Depth 1 request; a `500`,
+`429`, `403` or non-`207` lookup is an error (revert step 1); a different ETag is a `412` with no
+re-send (revert: the re-send takes the lookup's ETag); an unguarded write over a member that is
+there errors; nothing is remembered between writes; a contact without a UID is found by its href;
+reads: `404` then `200` in the strict spelling, and all `404`. A **live test** behind a test-only
+TCP proxy that `404`s any path not byte-identical to the spelling the server lists exercises
+steps 1 to 4 against a real server. It proves the mechanism, **not that any real server refuses a
 spelling**.
 
 ### Why this set, and the alternatives

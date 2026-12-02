@@ -11,27 +11,22 @@ use crate::{
     keyed::Keyed,
     target::Target,
     test_support::{Replay, dav, ok, status, wrote},
-    transport::{DavExecutor, DavMethod, Precondition, WriteRequest, WriteTarget},
+    transport::{DavExecutor, DavMethod, HttpResponse, Precondition, WriteRequest, WriteTarget},
 };
 
-/// The collection's listing with each member's ETag, as a `PROPFIND` of it at Depth 1 answers.
-fn listing(members: &[(&str, &str)]) -> String {
-    let mut entries = String::new();
-    for (href, etag) in members {
-        let _ = write!(
-            entries,
-            "<D:response><D:href>{href}</D:href><D:propstat><D:prop><D:getetag>{etag}</D:getetag>\
-             </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
-        );
-    }
-    format!(
-        "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/c/</D:href><D:propstat><D:prop>\
-         <D:getetag>\"c\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>\
-         </D:response>{entries}</D:multistatus>"
-    )
+/// The member's answer to a Depth 0 `PROPFIND` for its ETag.
+fn member(etag: &str) -> HttpResponse {
+    let mut body = String::new();
+    let _ = write!(
+        body,
+        "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/c/x</D:href><D:propstat><D:prop>\
+         <D:getetag>{etag}</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>\
+         </D:response></D:multistatus>"
+    );
+    ok(&body)
 }
 
-fn keyed(responses: Vec<crate::transport::HttpResponse>) -> (Keyed, Arc<Replay>) {
+fn keyed(responses: Vec<HttpResponse>) -> (Keyed, Arc<Replay>) {
     let replay = Arc::new(Replay::new(responses));
     (Keyed::new(Box::new(replay.clone())), replay)
 }
@@ -60,52 +55,70 @@ fn if_match(etag: &str) -> Precondition {
     Precondition::IfMatch(etag.to_owned())
 }
 
+/// A name whose four spellings differ: `@` and `+` are escaped in some of them and not others.
+const NAME: &str = "/c/a@example.org+c.ics";
+const RUNGS: [&str; 4] = [
+    "/c/a@example.org%2Bc.ics",
+    "/c/a@example.org%2bc.ics",
+    "/c/a@example.org+c.ics",
+    "/c/a%40example.org%2Bc.ics",
+];
+
 /// A server that did not take the canonical spelling answers the `DELETE` `404` for a member it
-/// lists, showing the ETag the caller read. The write is sent once more to the spelling it listed,
-/// with that ETag. Red when step 3 is gone: the delete then reports success with the object still
-/// there.
+/// has. The member is asked for in each spelling in turn (a Depth 0 `PROPFIND`), and when one
+/// answers, the write is sent once more to that spelling with the caller's ETag. Red when the
+/// ladder stops early, or the re-send is gone (the delete then reports success with the object
+/// still there).
 #[tokio::test]
-async fn a_delete_the_server_does_not_recognise_is_resent_to_the_listed_href() {
-    let (exec, replay) = keyed(vec![
-        wrote(404, None),
-        ok(&listing(&[("/c/a+b.ics", "\"listed\"")])),
-        wrote(204, None),
-    ]);
+async fn a_delete_is_resent_to_whichever_spelling_the_server_answers_in() {
+    for hit in 0..4 {
+        let mut responses = vec![wrote(404, None)];
+        responses.extend((0..hit).map(|_| status(404, "")));
+        responses.push(member("\"e\""));
+        responses.push(wrote(204, None));
+        let (exec, replay) = keyed(responses);
 
-    let answer = exec
-        .send_write(delete("/c/a%2Bb.ics", if_match("\"listed\"")))
-        .await
-        .unwrap();
+        let answer = exec
+            .send_write(delete(NAME, if_match("\"e\"")))
+            .await
+            .unwrap();
 
-    assert_eq!(answer.status, 204);
-    let writes = replay.writes();
-    assert_eq!(writes.len(), 2);
-    assert_eq!(writes[0].href, "/c/a%2Bb.ics");
-    assert_eq!(writes[1].href, WriteTarget::Listed("/c/a+b.ics".to_owned()));
-    assert_eq!(writes[1].precondition, if_match("\"listed\""));
-    assert_eq!(
-        replay.reads().len(),
-        1,
-        "one listing, asked of the collection"
-    );
-    assert_eq!(replay.reads()[0].1, "/c/");
-    assert_eq!(replay.reads()[0].2, "1");
+        assert_eq!(answer.status, 204, "rung {hit}");
+        let writes = replay.writes();
+        assert_eq!(writes.len(), 2);
+        assert_eq!(writes[0].href, NAME.replace('+', "%2B").as_str());
+        assert_eq!(
+            writes[1].href,
+            WriteTarget::listed_for_test(RUNGS[hit]),
+            "rung {hit}"
+        );
+        assert_eq!(writes[1].precondition, if_match("\"e\""));
+        let reads = replay.reads();
+        assert_eq!(reads.len(), hit + 1);
+        assert!(
+            reads
+                .iter()
+                .all(|read| read.0 == DavMethod::Propfind && read.2 == "0"),
+            "only members are asked for, never the collection"
+        );
+        assert_eq!(reads[hit].1, RUNGS[hit]);
+    }
 }
 
 /// A guarded `PUT` that meets the same refusal is re-sent the same way. A schedule-tag guard
-/// cannot be read off a listing, so it goes to the listed href as it is, for the server to hold.
-/// Red when only a `DELETE` is verified, or when the guard is replaced by the listing's ETag.
+/// cannot be compared with an ETag, so it goes to the spelling that answered as it is, for the
+/// server to hold. Red when only a `DELETE` is verified, or the guard is replaced.
 #[tokio::test]
 async fn a_guarded_put_is_resent_under_its_own_guard() {
     let (exec, replay) = keyed(vec![
         wrote(404, None),
-        ok(&listing(&[("/c/a+b.ics", "\"listed\"")])),
+        member("\"listed\""),
         wrote(204, Some("\"new\"")),
     ]);
 
     let answer = exec
         .send_write(put(
-            "/c/a%2Bb.ics",
+            NAME,
             Precondition::IfScheduleTagMatch("\"tag\"".to_owned()),
         ))
         .await
@@ -121,58 +134,59 @@ async fn a_guarded_put_is_resent_under_its_own_guard() {
     );
 }
 
-/// A collection that lists no such member means the object is gone: the `404` stands, and nothing
-/// is sent again. Red when a missing member is re-sent, or read as an error.
+/// Every spelling answers `404`: the object is gone, the first `404` stands and nothing is sent
+/// again. This is a retried `DELETE` whose answer was lost, on a collection of any size: the
+/// member is asked for, the collection never is. Red when a missing member is re-sent or read as
+/// an error, or when the collection is listed.
 #[tokio::test]
-async fn a_member_a_complete_listing_lacks_is_gone() {
-    let (exec, replay) = keyed(vec![wrote(404, None), ok(&listing(&[]))]);
+async fn a_member_every_spelling_lacks_is_gone() {
+    let (exec, replay) = keyed(vec![
+        wrote(404, None),
+        status(404, ""),
+        status(410, ""),
+        status(404, ""),
+        status(404, ""),
+    ]);
 
     let answer = exec
-        .send_write(delete("/c/a.ics", if_match("\"e\"")))
+        .send_write(delete(NAME, if_match("\"e\"")))
         .await
         .unwrap();
 
     assert_eq!(answer.status, 404);
     assert_eq!(replay.writes().len(), 1);
+    assert_eq!(replay.reads().len(), 4);
+    assert!(replay.reads().iter().all(|read| read.2 == "0"));
 }
 
-/// A lookup that is not a clean, complete `207` makes the write an error: a `500`, a throttle, a
-/// refusal and a listing cut at a limit alike. Red when a failed lookup is read as "gone".
+/// Any other answer to the lookup is an error: a `5xx`, a throttle, a refusal, and a `200` that
+/// is not a multistatus alike. Red when a failed lookup is read as "gone".
 #[tokio::test]
-async fn a_lookup_that_is_not_clean_and_complete_is_an_error() {
-    let truncated = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/c/</D:href>\
-        <D:status>HTTP/1.1 507 Insufficient Storage</D:status></D:response></D:multistatus>";
+async fn a_lookup_that_is_not_a_clean_answer_is_an_error() {
     for lookup in [
         status(500, ""),
         status(429, ""),
         status(403, ""),
         status(200, "<D:multistatus xmlns:D=\"DAV:\"/>"),
-        ok(truncated),
     ] {
         let (exec, replay) = keyed(vec![wrote(404, None), lookup]);
         let err = exec
-            .send_write(delete("/c/a.ics", if_match("\"e\"")))
+            .send_write(delete(NAME, if_match("\"e\"")))
             .await
             .unwrap_err();
-        assert!(
-            matches!(err, CalDavError::Status { .. } | CalDavError::Incomplete(_)),
-            "{err:?}"
-        );
+        assert!(matches!(err, CalDavError::Status { .. }), "{err:?}");
         assert_eq!(replay.writes().len(), 1, "nothing is re-sent");
     }
 }
 
-/// A write with no guard cannot tell the object it meant from one another client has created
-/// since, so over a listed member it is an error and never repeated. Red when it is re-sent.
+/// An unguarded write cannot tell the object it meant from one another client has created since,
+/// so over a member that is there it is a `412` and never repeated. Red when it is re-sent.
 #[tokio::test]
-async fn an_unguarded_write_over_a_listed_member_is_an_error() {
-    let (exec, replay) = keyed(vec![
-        wrote(404, None),
-        ok(&listing(&[("/c/a+b.ics", "\"listed\"")])),
-    ]);
+async fn an_unguarded_write_over_a_member_that_is_there_is_an_error() {
+    let (exec, replay) = keyed(vec![wrote(404, None), member("\"listed\"")]);
 
     let err = exec
-        .send_write(delete("/c/a%2Bb.ics", Precondition::None))
+        .send_write(delete(NAME, Precondition::None))
         .await
         .unwrap_err();
 
@@ -183,14 +197,10 @@ async fn an_unguarded_write_over_a_listed_member_is_an_error() {
 /// A second `404` is an error, never success. Red when a re-sent `404` is let through.
 #[tokio::test]
 async fn a_second_404_is_an_error() {
-    let (exec, _) = keyed(vec![
-        wrote(404, None),
-        ok(&listing(&[("/c/a+b.ics", "\"listed\"")])),
-        wrote(404, None),
-    ]);
+    let (exec, _) = keyed(vec![wrote(404, None), member("\"e\""), wrote(404, None)]);
 
     let err = exec
-        .send_write(delete("/c/a%2Bb.ics", if_match("\"listed\"")))
+        .send_write(delete(NAME, if_match("\"e\"")))
         .await
         .unwrap_err();
 
@@ -200,48 +210,56 @@ async fn a_second_404_is_an_error() {
     );
 }
 
-/// One listing serves a sweep of deletes of members already gone. Red when each `404` asks again.
+/// The caller's guard is never weakened: a member showing another ETag than the one the caller
+/// read has changed since, and the answer is the `412` an `If-Match` mismatch gives, with nothing
+/// re-sent. Red when the re-send takes the ETag the lookup gave (it would overwrite).
 #[tokio::test]
-async fn one_listing_serves_a_sweep_of_five() {
-    let mut responses = vec![wrote(404, None), ok(&listing(&[]))];
-    responses.extend((0..4).map(|_| wrote(404, None)));
-    let (exec, replay) = keyed(responses);
+async fn a_member_with_another_etag_is_a_conflict_and_nothing_is_resent() {
+    for write in [
+        delete(NAME, if_match("\"read\"")),
+        put(NAME, if_match("\"read\"")),
+    ] {
+        let (exec, replay) = keyed(vec![wrote(404, None), member("\"newer\"")]);
 
-    for name in ["a", "b", "c", "d", "e"] {
-        let answer = exec
-            .send_write(delete(&format!("/c/{name}.ics"), if_match("\"e\"")))
-            .await
-            .unwrap();
-        assert_eq!(answer.status, 404);
+        let err = exec.send_write(write).await.unwrap_err();
+
+        assert_eq!(err.failure_class(), FailureClass::Conflict);
+        assert_eq!(replay.writes().len(), 1, "nothing is re-sent");
     }
-
-    assert_eq!(replay.reads().len(), 1, "one listing for the five");
-    assert_eq!(replay.writes().len(), 5);
 }
 
-/// A write of this adapter's own that lands changes the collection, so the listing is asked again
-/// afterwards. Red when a landed write leaves the cached listing in place.
+/// ETags are compared as opaque tags: a weak or unquoted spelling of the same tag is the same tag.
 #[tokio::test]
-async fn a_landed_write_drops_the_listing() {
-    let (exec, replay) = keyed(vec![
-        wrote(404, None),
-        ok(&listing(&[])),
-        wrote(201, None),
-        wrote(404, None),
-        ok(&listing(&[])),
-    ]);
+async fn the_same_etag_in_another_notation_is_still_the_same_etag() {
+    let (exec, replay) = keyed(vec![wrote(404, None), member("W/\"t\""), wrote(204, None)]);
 
-    exec.send_write(delete("/c/a.ics", if_match("\"e\"")))
+    exec.send_write(delete(NAME, if_match("t"))).await.unwrap();
+
+    assert_eq!(replay.writes().len(), 2);
+}
+
+/// A sweep of deletes of members already gone asks for each member, and never keeps an answer: an
+/// object created between two of them is found by the second. Red when an answer is cached.
+#[tokio::test]
+async fn nothing_is_remembered_between_writes() {
+    let mut responses = vec![wrote(404, None)];
+    responses.extend((0..4).map(|_| status(404, "")));
+    responses.extend([wrote(404, None), member("\"e\""), wrote(204, None)]);
+    let (exec, replay) = keyed(responses);
+
+    exec.send_write(delete(NAME, if_match("\"e\"")))
         .await
         .unwrap();
-    exec.send_write(put("/c/b.ics", Precondition::IfNoneMatch))
-        .await
-        .unwrap();
-    exec.send_write(delete("/c/c.ics", if_match("\"e\"")))
+    let again = exec
+        .send_write(delete(NAME, if_match("\"e\"")))
         .await
         .unwrap();
 
-    assert_eq!(replay.reads().len(), 2);
+    assert_eq!(
+        again.status, 204,
+        "the second sees the member that is there now"
+    );
+    assert_eq!(replay.writes().len(), 3);
 }
 
 /// A create that is refused as missing is the collection's, not a spelling's: it is not verified.
@@ -349,11 +367,11 @@ async fn only_a_members_read_climbs_the_ladder() {
     assert_eq!(replay.seen().len(), 2);
 }
 
-/// A card with no `UID` is found by the listing, which names members, not by a `UID` query: the
-/// delete of one the server refused by spelling is re-sent to the href it listed. Red when the
-/// lookup needs a `UID`.
+/// A card with no `UID` is found by asking for the member, which needs no `UID`: the delete of one
+/// the server refused by spelling is re-sent to the spelling that answered. Red when the lookup
+/// needs a `UID`.
 #[tokio::test]
-async fn a_contact_without_a_uid_is_found_in_the_listing() {
+async fn a_contact_without_a_uid_is_found_by_its_href() {
     use engine_core::{
         ids::{AccountId, AddressBookId, ContactId},
         version::{ETag, RevisionTokens},
@@ -371,10 +389,9 @@ async fn a_contact_without_a_uid_is_found_in_the_listing() {
         options(Some("1, 3, addressbook")),
         ok(BOOKS),
         wrote(404, None),
-        ok(&listing(&[(
-            "/dav/addressbooks/alice/default/a+b.vcf",
-            "\"listed\"",
-        )])),
+        status(404, ""),
+        status(404, ""),
+        member("\"listed\""),
         wrote(204, None),
     ]));
     let provider = CardDavProvider::with_executor(
@@ -404,7 +421,7 @@ async fn a_contact_without_a_uid_is_found_in_the_listing() {
     assert_eq!(writes[0].href, "/dav/addressbooks/alice/default/a%2Bb.vcf");
     assert_eq!(
         writes[1].href,
-        WriteTarget::Listed("/dav/addressbooks/alice/default/a+b.vcf".to_owned())
+        WriteTarget::listed_for_test("/dav/addressbooks/alice/default/a+b.vcf")
     );
 }
 
@@ -437,66 +454,4 @@ async fn a_keyed_executor_forwards_everything_it_does_not_check() {
         b"bytes"
     );
     assert_eq!(replay.seen().len(), 2);
-}
-
-/// The caller's guard is never weakened: a listing that shows another ETag than the one the
-/// caller read means the object changed since, and the answer is the `412` an `If-Match` mismatch
-/// gives, with nothing re-sent. Red when the re-send takes the listing's ETag (it would overwrite).
-#[tokio::test]
-async fn a_listing_with_another_etag_is_a_conflict_and_nothing_is_resent() {
-    for write in [
-        delete("/c/a%2Bb.ics", if_match("\"read\"")),
-        put("/c/a%2Bb.ics", if_match("\"read\"")),
-    ] {
-        let (exec, replay) = keyed(vec![
-            wrote(404, None),
-            ok(&listing(&[("/c/a+b.ics", "\"newer\"")])),
-        ]);
-
-        let err = exec.send_write(write).await.unwrap_err();
-
-        assert_eq!(err.failure_class(), FailureClass::Conflict);
-        assert_eq!(replay.writes().len(), 1, "nothing is re-sent");
-    }
-}
-
-/// ETags are compared as opaque tags: a weak or unquoted spelling of the same tag is the same tag.
-#[tokio::test]
-async fn the_same_etag_in_another_notation_is_still_the_same_etag() {
-    let (exec, replay) = keyed(vec![
-        wrote(404, None),
-        ok(&listing(&[("/c/a+b.ics", "W/\"t\"")])),
-        wrote(204, None),
-    ]);
-
-    exec.send_write(delete("/c/a%2Bb.ics", if_match("t")))
-        .await
-        .unwrap();
-
-    assert_eq!(replay.writes().len(), 2);
-}
-
-/// A cached listing that has gone stale can only cause a conflict: the object was changed after
-/// it was listed, the caller read the newer ETag, and the stale entry shows the older one. Red
-/// when the re-send takes the cached ETag.
-#[tokio::test]
-async fn a_stale_cached_listing_gives_a_conflict_never_an_overwrite() {
-    let (exec, replay) = keyed(vec![
-        // A delete of a member that is gone caches the listing, which shows a+b at "v1".
-        wrote(404, None),
-        ok(&listing(&[("/c/a+b.ics", "\"v1\"")])),
-        // Another client then changes a+b to "v2", which the caller reads.
-        wrote(404, None),
-    ]);
-
-    exec.send_write(delete("/c/gone.ics", if_match("\"v1\"")))
-        .await
-        .unwrap();
-    let err = exec
-        .send_write(delete("/c/a%2Bb.ics", if_match("\"v2\"")))
-        .await
-        .unwrap_err();
-
-    assert_eq!(err.failure_class(), FailureClass::Conflict);
-    assert_eq!(replay.writes().len(), 2, "the stale entry re-sent nothing");
 }

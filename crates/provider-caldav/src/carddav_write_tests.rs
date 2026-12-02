@@ -32,8 +32,9 @@ async fn direct_fetch_patch_delete_and_photos_use_exact_guards() {
         ok(CONTACTS),
         wrote(204, Some("\"v2\"")),
         wrote(404, None),
-        // The collection lists no such card: gone, so the 404 stands (`crate::keyed`).
-        ok("<D:multistatus xmlns:D=\"DAV:\"></D:multistatus>"),
+        // The card is asked for in each spelling it has (one), and is not there: gone, so the
+        // 404 stands (`crate::keyed`).
+        status(404, ""),
         status(200, "uri-photo"),
     ]));
     let provider = CardDavProvider::with_executor(

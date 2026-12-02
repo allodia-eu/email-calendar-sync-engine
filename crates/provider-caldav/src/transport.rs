@@ -105,8 +105,9 @@ pub(crate) enum Precondition {
 pub(crate) enum WriteTarget {
     /// An id of the engine's, sent as it is.
     Href(DavHref),
-    /// A spelling a server listed, sent as it is and never kept. Built only by `crate::keyed`.
-    Listed(String),
+    /// A spelling a server answered the member under, sent as it is and never kept. Built only by
+    /// `crate::keyed`, which alone can make a [`Listed`](crate::keyed::Listed).
+    Listed(crate::keyed::Listed),
 }
 
 impl WriteTarget {
@@ -114,7 +115,7 @@ impl WriteTarget {
     pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::Href(href) => href.as_str(),
-            Self::Listed(listed) => listed,
+            Self::Listed(listed) => listed.as_str(),
         }
     }
 
@@ -122,7 +123,7 @@ impl WriteTarget {
     pub(crate) fn target(&self) -> Target<'_> {
         match self {
             Self::Href(href) => Target::Href(href),
-            Self::Listed(listed) => Target::Issued(listed),
+            Self::Listed(listed) => Target::Issued(listed.as_str()),
         }
     }
 }

@@ -133,7 +133,7 @@ async fn a_delete_guarded_by_a_superseded_schedule_tag_is_refused_without_being_
 async fn a_delete_to_a_listed_spelling_is_guarded_at_that_spelling() {
     let (base, seen) = mock_server_capturing(vec![etag("\"e2\"")]);
     let mut request = delete(Precondition::IfMatch("\"e1\"".to_owned()));
-    request.href = crate::transport::WriteTarget::Listed("/cal/a%2bb.ics".to_owned());
+    request.href = crate::transport::WriteTarget::listed_for_test("/cal/a%2bb.ics");
 
     let reply = client(&base).send_write(request).await.expect("an answer");
 
