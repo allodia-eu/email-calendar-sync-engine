@@ -10,7 +10,10 @@ fn a_caller_of_into_multistatus_reads_no_member_from_it() {
     for entry in std::fs::read_dir(src).expect("src") {
         let path = entry.expect("entry").path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "response.rs" {
+        if path.extension().is_none_or(|ext| ext != "rs")
+            || name.ends_with("_tests.rs")
+            || name == "response.rs"
+        {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("source");
