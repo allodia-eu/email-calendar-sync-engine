@@ -261,7 +261,7 @@ async fn a_create_is_not_verified() {
 #[tokio::test]
 async fn a_read_not_found_is_asked_in_the_strict_spelling() {
     let (exec, replay) = keyed(vec![status(404, ""), status(200, "BEGIN:VCALENDAR")]);
-    let href = dav("/c/a@b+c.ics");
+    let href = dav("/c/a@example.org+c.ics");
 
     let answer = exec
         .send(DavMethod::Get, Target::Href(&href), "0", String::new())
@@ -270,8 +270,14 @@ async fn a_read_not_found_is_asked_in_the_strict_spelling() {
 
     assert_eq!(answer.status, 200);
     let seen = replay.seen();
-    assert_eq!(seen[0].1, "/c/a@b%2Bc.ics", "the canonical spelling first");
-    assert_eq!(seen[1].1, "/c/a%40b%2Bc.ics", "then the strict one");
+    assert_eq!(
+        seen[0].1, "/c/a@example.org%2Bc.ics",
+        "the canonical spelling first"
+    );
+    assert_eq!(
+        seen[1].1, "/c/a%40example.org%2Bc.ics",
+        "then the strict one"
+    );
     assert_eq!(seen.len(), 2);
 }
 
@@ -282,7 +288,7 @@ async fn a_read_refused_with_a_400_is_asked_in_the_literal_spelling_next() {
         status(404, ""),
         status(200, "BEGIN:VCALENDAR"),
     ]);
-    let href = dav("/c/a@b+c.ics");
+    let href = dav("/c/a@example.org+c.ics");
 
     let answer = exec
         .send(DavMethod::Get, Target::Href(&href), "0", String::new())
@@ -292,7 +298,7 @@ async fn a_read_refused_with_a_400_is_asked_in_the_literal_spelling_next() {
     assert_eq!(answer.status, 200);
     assert_eq!(
         replay.seen()[2].1,
-        "/c/a@b+c.ics",
+        "/c/a@example.org+c.ics",
         "the literal spelling last"
     );
 }
@@ -302,7 +308,7 @@ async fn a_read_refused_with_a_400_is_asked_in_the_literal_spelling_next() {
 #[tokio::test]
 async fn a_read_not_found_anywhere_is_not_found() {
     let (exec, replay) = keyed(vec![status(404, "a"), status(404, "b"), status(404, "c")]);
-    let href = dav("/c/a@b+c.ics");
+    let href = dav("/c/a@example.org+c.ics");
 
     let answer = exec
         .send(DavMethod::Get, Target::Href(&href), "0", String::new())
@@ -329,7 +335,7 @@ async fn only_a_members_read_climbs_the_ladder() {
     .unwrap();
     exec.send(
         DavMethod::Get,
-        Target::Issued("/c/a@b.ics"),
+        Target::Issued("/c/a@example.org.ics"),
         "0",
         String::new(),
     )
