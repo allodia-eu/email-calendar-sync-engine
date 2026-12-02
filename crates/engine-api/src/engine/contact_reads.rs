@@ -1,23 +1,106 @@
-//! The two contact reads that name a *source card* rather than a unified person.
+//! The whole people list in one read, and the two contact reads that name a *source card*
+//! rather than a unified person.
 //!
-//! [`super::contacts`] answers "who is this person"; these answer the questions a host has to
-//! settle before it can write one. A create needs a destination, and a destination is an
-//! address book on one account. An edit needs the exact stored card its values came from,
+//! [`Engine::people`] is for a host that draws every match (an A–Z list with a section index),
+//! where walking [`Engine::people_page`] would read and sort the whole index once per page.
+//!
+//! [`super::contacts`] answers "who is this person"; the source-card reads answer the questions a
+//! host has to settle before it can write one. A create needs a destination, and a destination is
+//! an address book on one account. An edit needs the exact stored card its values came from,
 //! because a person is several cards and writing a merged person's values back would file one
 //! account's details in another's book.
 
+use std::collections::BTreeMap;
+
 use engine_core::{
     contact::AddressBook,
-    ids::{AccountId, PersonId},
-    people::PersonSource,
+    ids::{AccountId, AddressBookId, PersonId},
+    people::{Person, PersonSource},
     sync::ObjectKind,
 };
 use engine_store::ContactStore;
+use serde::{Deserialize, Serialize};
 
-use super::decode_error;
+use super::{
+    contact_query::{PeopleMatcher, person_key, sources_by_id},
+    contacts::PeopleFilter,
+    decode_error,
+};
 use crate::{ApiError, Engine};
 
+/// Every person a filter admits, from one people-index generation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeopleList {
+    /// The matching people, in [`Engine::people_page`]'s order.
+    pub people: Vec<Person>,
+    /// Each address book a matching card is filed in, by account and then book, with the
+    /// people it holds. A book no match is filed in is absent.
+    pub address_books: Vec<AddressBookPeople>,
+    /// Contact-source generation this list represents.
+    pub generation: u64,
+}
+
+/// The matching people filed in one address book.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddressBookPeople {
+    /// The account holding the book.
+    pub account: AccountId,
+    /// The book.
+    pub address_book: AddressBookId,
+    /// The people with a card the filter admits in this book, in the list's order.
+    pub people: Vec<PersonId>,
+}
+
 impl Engine {
+    /// Every person `filter` admits, in [`Engine::people_page`]'s order, and the address books
+    /// their admitted cards are filed in.
+    ///
+    /// One read of the index, unbounded: the page cap exists for a caller that shows a window,
+    /// and a host drawing the whole list would otherwise walk the cursor and re-read the whole
+    /// index once per page.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiError::Store`] when the people or source snapshot cannot be read.
+    pub async fn people(&self, filter: &PeopleFilter) -> Result<PeopleList, ApiError> {
+        let source_snapshot = self.store.contact_sources().await?;
+        let snapshot = self.store.people_snapshot().await?;
+        let sources = sources_by_id(source_snapshot.sources);
+        let matcher = PeopleMatcher::new(&sources, filter);
+        let mut people: Vec<Person> = snapshot
+            .people
+            .into_iter()
+            .filter(|person| matcher.matches(person))
+            .collect();
+        people.sort_by_key(person_key);
+        let mut books: BTreeMap<(AccountId, AddressBookId), Vec<PersonId>> = BTreeMap::new();
+        for person in &people {
+            for source in matcher.admitted(person) {
+                for book in source.card.address_books.iter() {
+                    let held = books
+                        .entry((source.id.account.clone(), book.clone()))
+                        .or_default();
+                    // A person with two cards in one book is in it once.
+                    if held.last() != Some(&person.id) {
+                        held.push(person.id);
+                    }
+                }
+            }
+        }
+        Ok(PeopleList {
+            address_books: books
+                .into_iter()
+                .map(|((account, address_book), people)| AddressBookPeople {
+                    account,
+                    address_book,
+                    people,
+                })
+                .collect(),
+            people,
+            generation: source_snapshot.generation,
+        })
+    }
+
     /// Lists one account's synced address books, the contacts counterpart of
     /// [`Engine::calendars`].
     ///

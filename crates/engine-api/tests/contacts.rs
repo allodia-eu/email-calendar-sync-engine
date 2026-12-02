@@ -10,7 +10,7 @@ use engine_api::{
     AccountId, AddressBook, AddressBookId, Capabilities, ContactCard, ContactDestination,
     ContactDraft, ContactField, ContactFieldSet, ContactId, ContactKind, ContactPatch,
     ContactPhoto, ContactReconciled, ContactResource, ContactSourceClass, ContactsProvider, Engine,
-    FieldPatch, PeopleQuery, Provider, ProviderKey, WriteGuard,
+    FieldPatch, PeopleFilter, PeopleQuery, Provider, ProviderKey, WriteGuard,
 };
 use engine_core::{
     contact::{
@@ -39,6 +39,8 @@ struct FakeContacts {
     no_photo: bool,
     /// Fails every write with what this makes.
     fail_writes: Option<fn() -> ProviderError>,
+    /// Further people the sync files in the book, past the three it always has.
+    extra: usize,
 }
 
 impl FakeContacts {
@@ -157,18 +159,21 @@ impl ContactsProvider for FakeContacts {
             PropertyId::new("member").unwrap(),
             ContactProperty::new(ContactMember::new("c1")),
         );
+        let mut cards = vec![card, bob, group];
+        cards.extend((0..self.extra).map(|n| {
+            Self::card(
+                &format!("x{n}"),
+                &format!("Person {n:03}"),
+                &format!("p{n}@example.test"),
+            )
+        }));
+        let present = cards
+            .iter()
+            .map(|card| ProviderKey::new(card.id.as_str()).unwrap())
+            .collect();
         Ok(ContactSourceSync::Available {
             sync: ScopeSync::new(
-                SyncUpdate::snapshot(
-                    vec![card, bob, group],
-                    [
-                        ProviderKey::new("c1").unwrap(),
-                        ProviderKey::new("c3").unwrap(),
-                        ProviderKey::new("g1").unwrap(),
-                    ]
-                    .into_iter()
-                    .collect(),
-                ),
+                SyncUpdate::snapshot(cards, present),
                 SyncState::new("contacts-1"),
             ),
             cursor_recovered: false,
@@ -257,7 +262,10 @@ async fn people_pages_are_generation_bound_and_contact_writes_refetch() {
 
     let page = engine
         .people_page(&PeopleQuery {
-            query: "ada".into(),
+            filter: PeopleFilter {
+                query: "ada".into(),
+                ..PeopleFilter::default()
+            },
             limit: 10,
             ..PeopleQuery::default()
         })
@@ -280,7 +288,10 @@ async fn people_pages_are_generation_bound_and_contact_writes_refetch() {
     assert!(
         engine
             .people_page(&PeopleQuery {
-                query: "grace".into(),
+                filter: PeopleFilter {
+                    query: "grace".into(),
+                    ..PeopleFilter::default()
+                },
                 limit: 10,
                 ..PeopleQuery::default()
             })
@@ -322,7 +333,10 @@ async fn people_can_be_filtered_by_synced_group_membership() {
     engine.sync_contacts(&provider, &account).await.unwrap();
     let page = engine
         .people_page(&PeopleQuery {
-            group: Some(ContactId::try_from("g1").unwrap()),
+            filter: PeopleFilter {
+                group: Some(ContactId::try_from("g1").unwrap()),
+                ..PeopleFilter::default()
+            },
             limit: 10,
             ..PeopleQuery::default()
         })
@@ -385,11 +399,14 @@ async fn people_paging_filters_cursor_validation_and_recipient_history_are_expos
         assert_eq!(
             engine
                 .people_page(&PeopleQuery {
-                    query: query.into(),
-                    account: Some(account.clone()),
-                    address_book: Some(AddressBookId::try_from("book").unwrap()),
-                    source_class: Some(ContactSourceClass::Personal),
-                    writable: Some(true),
+                    filter: PeopleFilter {
+                        query: query.into(),
+                        account: Some(account.clone()),
+                        address_book: Some(AddressBookId::try_from("book").unwrap()),
+                        source_class: Some(ContactSourceClass::Personal),
+                        writable: Some(true),
+                        ..PeopleFilter::default()
+                    },
                     limit: 10,
                     ..PeopleQuery::default()
                 })
@@ -403,7 +420,10 @@ async fn people_paging_filters_cursor_validation_and_recipient_history_are_expos
     }
     let groups = engine
         .people_page(&PeopleQuery {
-            kind: Some(ContactKind::Group),
+            filter: PeopleFilter {
+                kind: Some(ContactKind::Group),
+                ..PeopleFilter::default()
+            },
             limit: 10,
             ..PeopleQuery::default()
         })
@@ -423,7 +443,10 @@ async fn people_paging_filters_cursor_validation_and_recipient_history_are_expos
     }
     let mismatch = engine
         .people_page(&PeopleQuery {
-            query: "different".into(),
+            filter: PeopleFilter {
+                query: "different".into(),
+                ..PeopleFilter::default()
+            },
             cursor: Some(cursor.clone()),
             ..PeopleQuery::default()
         })
@@ -466,3 +489,6 @@ mod reads;
 
 #[path = "contact_cases/unconfirmed.rs"]
 mod unconfirmed;
+
+#[path = "contact_cases/list.rs"]
+mod list;

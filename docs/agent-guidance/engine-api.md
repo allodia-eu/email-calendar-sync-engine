@@ -52,7 +52,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   lands a queued one, `reconcile_folders` is that same re-read.
   Contact hosts use `sync_address_books`, source-bound `sync_contact_cards`, or
   combined `sync_contacts`; browse via generation-bound `people_page` and
-  `person`; list one account's books with `address_books` and one person's live
+  `person`, or read every match at once with `people` (the same `PeopleFilter` and order, plus
+  the address books each match is filed in, so a host drawing the whole list reads the index
+  once rather than once per page); list one account's books with `address_books` and one person's live
   source cards with `person_sources` (the two reads a host needs *before* a write:
   where a new card may go, and which stored card a person's values live in, since a
   person is several cards and a merged person's values must not be written back into
@@ -65,7 +67,7 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   and takes no account: each adapter is already bound to one, so an account
   parameter could only re-state what the caller chose when it assembled the
   list. A read-only source belongs in an address-book listing, never in a "save
-  to…" picker. Group membership is a `PeopleQuery` filter, and `contact_photo`
+  to…" picker. Group membership is a `PeopleFilter` field, and `contact_photo`
   is fingerprint-cache-first. A JMAP adapter must be rebound to each discovered
   opaque address-book id with `with_contact_address_book` before it is supplied
   as a host-facing destination — unbound, it offers no destination at all.

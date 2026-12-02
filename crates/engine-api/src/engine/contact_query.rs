@@ -11,7 +11,7 @@ use engine_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::contacts::PeopleQuery;
+use super::contacts::{PeopleFilter, PeopleQuery};
 use crate::ApiError;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -22,51 +22,91 @@ pub(super) struct PeopleCursor {
     pub(super) person: PersonId,
 }
 
-pub(super) fn person_matches(
-    person: &Person,
-    sources: &BTreeMap<PersonSourceId, PersonSource>,
-    query: &PeopleQuery,
-    needle: &str,
-) -> bool {
-    let group_members = query.group.as_ref().map(|group| {
-        sources
-            .values()
-            .filter(|source| {
-                source.card.id == *group
-                    && query
-                        .account
-                        .as_ref()
-                        .is_none_or(|account| source.id.account == *account)
-            })
-            .flat_map(|source| source.card.members.values())
-            .map(|member| member.value.uid.clone())
-            .collect::<BTreeSet<_>>()
-    });
-    let selected: Vec<&PersonSource> = person
-        .sources
-        .iter()
-        .filter_map(|id| sources.get(id))
-        .collect();
-    let source_match = selected.iter().any(|source| {
-        query
+/// The live source cards of one snapshot, by id.
+pub(super) fn sources_by_id(sources: Vec<PersonSource>) -> BTreeMap<PersonSourceId, PersonSource> {
+    sources
+        .into_iter()
+        .map(|source| (source.id.clone(), source))
+        .collect()
+}
+
+/// One read's filter, prepared once: the group's members are collected here rather than per
+/// person.
+pub(super) struct PeopleMatcher<'a> {
+    sources: &'a BTreeMap<PersonSourceId, PersonSource>,
+    filter: &'a PeopleFilter,
+    needle: String,
+    group_members: Option<BTreeSet<String>>,
+}
+
+impl<'a> PeopleMatcher<'a> {
+    pub(super) fn new(
+        sources: &'a BTreeMap<PersonSourceId, PersonSource>,
+        filter: &'a PeopleFilter,
+    ) -> Self {
+        let group_members = filter.group.as_ref().map(|group| {
+            sources
+                .values()
+                .filter(|source| {
+                    source.card.id == *group
+                        && filter
+                            .account
+                            .as_ref()
+                            .is_none_or(|account| source.id.account == *account)
+                })
+                .flat_map(|source| source.card.members.values())
+                .map(|member| member.value.uid.clone())
+                .collect::<BTreeSet<_>>()
+        });
+        Self {
+            sources,
+            filter,
+            needle: filter.query.trim().to_lowercase(),
+            group_members,
+        }
+    }
+
+    /// Whether the filter admits `person`.
+    pub(super) fn matches(&self, person: &Person) -> bool {
+        self.admitted(person).next().is_some()
+    }
+
+    /// The live source cards of `person` the filter admits; none when its text does not match.
+    pub(super) fn admitted<'p>(
+        &'p self,
+        person: &'p Person,
+    ) -> impl Iterator<Item = &'a PersonSource> + 'p {
+        let text = self.needle.is_empty()
+            || searchable_values(person).any(|value| value.to_lowercase().contains(&self.needle));
+        person
+            .sources
+            .iter()
+            .filter(move |_| text)
+            .filter_map(|id| self.sources.get(id))
+            .filter(|source| self.admits(source))
+    }
+
+    fn admits(&self, source: &PersonSource) -> bool {
+        let filter = self.filter;
+        filter
             .account
             .as_ref()
             .is_none_or(|account| source.id.account == *account)
-            && query
+            && filter
                 .address_book
                 .as_ref()
                 .is_none_or(|book| source.card.address_books.contains(book))
-            && query
+            && filter
                 .source_class
                 .is_none_or(|class| source.source_class == class)
-            && query
+            && filter
                 .kind
                 .as_ref()
                 .is_none_or(|kind| source.card.kind == *kind)
-            && query
+            && filter
                 .writable
                 .is_none_or(|writable| source.writable == writable)
-            && group_members.as_ref().is_none_or(|members| {
+            && self.group_members.as_ref().is_none_or(|members| {
                 source
                     .card
                     .uid
@@ -74,10 +114,7 @@ pub(super) fn person_matches(
                     .is_some_and(|uid| members.contains(uid.as_str()))
                     || members.contains(source.card.id.as_str())
             })
-    });
-    source_match
-        && (needle.is_empty()
-            || searchable_values(person).any(|value| value.to_lowercase().contains(needle)))
+    }
 }
 
 fn searchable_values(person: &Person) -> impl Iterator<Item = &str> {

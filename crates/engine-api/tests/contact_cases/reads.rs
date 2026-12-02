@@ -22,7 +22,10 @@ async fn address_books_and_person_sources_answer_where_a_write_would_land() {
 
     let ada = engine
         .people_page(&PeopleQuery {
-            query: "ada".into(),
+            filter: PeopleFilter {
+                query: "ada".into(),
+                ..PeopleFilter::default()
+            },
             limit: 10,
             ..PeopleQuery::default()
         })

@@ -9,7 +9,10 @@ use super::*;
 async fn ada_sources(engine: &Engine) -> Vec<AccountId> {
     let people = engine
         .people_page(&PeopleQuery {
-            query: "ada".into(),
+            filter: PeopleFilter {
+                query: "ada".into(),
+                ..PeopleFilter::default()
+            },
             limit: 10,
             ..PeopleQuery::default()
         })
