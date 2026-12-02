@@ -1,7 +1,5 @@
 //! The tables whose primary key holds a DAV id, and the one mover that rewrites them.
 
-use std::collections::BTreeMap;
-
 use engine_store::Result;
 use rusqlite::{Transaction, params_from_iter, types::Value};
 
@@ -198,42 +196,61 @@ impl Table {
         new
     }
 
+    /// The rank of the row at `key`, if there is one.
+    fn occupant(&self, tx: &Transaction<'_>, key: &[Value]) -> Result<Option<String>> {
+        let sql = format!(
+            "SELECT {} FROM {} WHERE {}",
+            self.rank,
+            self.name,
+            Self::matches(self.pk)
+        );
+        sql::query_opt(tx, &sql, params_from_iter(key.iter()), |row| row.get(0))
+    }
+
     /// Moves every row selected by `units` (the filter value, and the scope it becomes) to its
     /// canonical key. Of rows that meet, the highest-ranked stays, then the one already under
-    /// the canonical key.
+    /// the canonical key, then the one with the smaller old key.
+    ///
+    /// Only rows whose key changes are held, and each is placed against whatever occupies its
+    /// target by a point query: the rows already canonical, which are nearly all of a large
+    /// table, are read once and never written.
     pub(super) fn rekey(&self, tx: &Transaction<'_>, units: &[(&str, Option<&str>)]) -> Result<()> {
-        let mut groups: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+        let mut moving: Vec<Entry> = Vec::new();
         let select = self.select();
         for (filter, new_scope) in units {
-            let rows = sql::query_all(tx, &select, [filter], |row| {
-                let width = self.pk.len();
+            let mut stmt = tx.prepare_cached(&select).map_err(backend)?;
+            let mut rows = stmt.query([filter]).map_err(backend)?;
+            let width = self.pk.len();
+            while let Some(row) = rows.next().map_err(backend)? {
                 let old = (0..width)
                     .map(|index| row.get::<_, Value>(index))
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok((old, row.get::<_, String>(width)?))
-            })?;
-            for (old, rank) in rows {
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(backend)?;
                 let new = self.moved(&old, *new_scope);
-                groups
-                    .entry(format!("{new:?}"))
-                    .or_default()
-                    .push(Entry { old, new, rank });
+                if new != old {
+                    let rank = row.get::<_, String>(width).map_err(backend)?;
+                    moving.push(Entry { old, new, rank });
+                }
             }
         }
-        for mut group in groups.into_values() {
-            group.sort_by(|a, b| {
-                (&a.rank, a.old == a.new)
-                    .cmp(&(&b.rank, b.old == b.new))
-                    .then_with(|| format!("{:?}", b.old).cmp(&format!("{:?}", a.old)))
-            });
-            let survivor = group.pop().expect("a group holds a row");
-            for loser in group {
-                self.delete(tx, &loser.old)?;
+        moving.sort_by_cached_key(|entry| format!("{:?}", entry.old));
+        for entry in moving {
+            // The row may have gone since it was read: a collision removed it.
+            if self.occupant(tx, &entry.old)?.is_none() {
+                continue;
             }
-            if survivor.old != survivor.new {
-                self.delete(tx, &survivor.new)?;
-                self.relocate(tx, &survivor.old, &survivor.new)?;
+            // Whatever is at the target is under its canonical key, or was placed there by an
+            // earlier row, which had the smaller old key: it keeps a tie.
+            if let Some(held) = self
+                .occupant(tx, &entry.new)?
+                .filter(|held| *held >= entry.rank)
+            {
+                let _ = held;
+                self.delete(tx, &entry.old)?;
+                continue;
             }
+            self.delete(tx, &entry.new)?;
+            self.relocate(tx, &entry.old, &entry.new)?;
         }
         Ok(())
     }

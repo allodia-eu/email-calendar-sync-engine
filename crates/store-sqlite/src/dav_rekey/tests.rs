@@ -287,3 +287,42 @@ fn a_card_and_the_address_book_it_names_move_together() {
         )]
     );
 }
+
+#[test]
+fn rows_already_canonical_are_read_and_never_written() {
+    let mut conn = conn();
+    let old = events("dav", CAL_CANON);
+    add_scope(&conn, &old, "dav", 1, None);
+    // Many occurrences under canonical keys, and two that have to move.
+    let tx = conn.transaction().unwrap();
+    for n in 0..3000 {
+        tx.execute(
+            "INSERT INTO event_occurrence (scope_key, event, start_utc, end_utc, recurrence_id)
+             VALUES (?1, ?2, ?3, 'e', '')",
+            (&old, format!("{CAL_CANON}e{n}.ics"), format!("s{n:05}")),
+        )
+        .unwrap();
+    }
+    for n in 0..2 {
+        tx.execute(
+            "INSERT INTO event_occurrence (scope_key, event, start_utc, end_utc, recurrence_id)
+             VALUES (?1, ?2, 's', 'e', '')",
+            (&old, format!("{CAL_CANON}m{n}+.ics")),
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    conn.execute_batch(
+        "CREATE TEMP TABLE touched (event TEXT);
+         CREATE TEMP TRIGGER touched_u AFTER UPDATE ON event_occurrence
+           BEGIN INSERT INTO touched VALUES (OLD.event); END;
+         CREATE TEMP TRIGGER touched_d AFTER DELETE ON event_occurrence
+           BEGIN INSERT INTO touched VALUES (OLD.event); END;",
+    )
+    .unwrap();
+    step(&mut conn);
+    let touched = keys(&conn, "touched", "event");
+    assert_eq!(touched.len(), 2, "{touched:?}");
+    assert!(touched.iter().all(|event| event.contains('m')));
+    assert_eq!(keys(&conn, "event_occurrence", "event").len(), 3002);
+}
