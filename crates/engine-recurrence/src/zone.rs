@@ -2,12 +2,13 @@
 //!
 //! All of `jiff` is confined to this module. Zones come **only** from the bundled,
 //! version-pinned tzdb (the workspace pins `jiff` with `default-features = false` +
-//! `tzdb-bundle-always`, so no system path is read). `to_zoned` uses jiff's
-//! Compatible disambiguation, which matches RFC 5545's gap/fold handling.
+//! `tzdb-bundle-always`, so no system path is read). `to_timestamp` and
+//! `to_zoned_datetime` use jiff's Compatible disambiguation, which matches RFC 5545's
+//! gap/fold handling.
 
 use engine_core::time::{CalendarDate, Duration, LocalDateTime, TimeZoneId, UtcDateTime};
 use jiff::{
-    SignedDuration, Span, Timestamp, Zoned,
+    SignedDuration, Span, Timestamp, ZonedDateTime,
     civil::{Date, DateTime, Time},
     tz::TimeZone,
 };
@@ -97,8 +98,8 @@ pub(crate) fn local_time(local: LocalDateTime) -> Result<Time, ExpandError> {
 /// Returns [`ExpandError::OutOfRange`] if the value falls outside representable
 /// time.
 pub(crate) fn resolve(zone: &TimeZone, dt: DateTime) -> Result<UtcDateTime, ExpandError> {
-    let zoned = zone.to_zoned(dt).map_err(|_| ExpandError::OutOfRange)?;
-    timestamp_to_utc(zoned.timestamp())
+    let instant = zone.to_timestamp(dt).map_err(|_| ExpandError::OutOfRange)?;
+    timestamp_to_utc(instant)
 }
 
 /// Resolves a wall-clock start in `zone` plus a duration into `(start, end)` UTC
@@ -113,7 +114,9 @@ pub(crate) fn resolve_range(
     dt: DateTime,
     duration: Duration,
 ) -> Result<(UtcDateTime, UtcDateTime), ExpandError> {
-    let start = zone.to_zoned(dt).map_err(|_| ExpandError::OutOfRange)?;
+    let start = zone
+        .to_zoned_datetime(dt)
+        .map_err(|_| ExpandError::OutOfRange)?;
     let end = add_duration(&start, duration)?;
     Ok((
         timestamp_to_utc(start.timestamp())?,
@@ -123,7 +126,7 @@ pub(crate) fn resolve_range(
 
 /// Adds a [`Duration`] to a zoned start: nominal days in calendar time, the time
 /// component in absolute time.
-fn add_duration(start: &Zoned, duration: Duration) -> Result<Zoned, ExpandError> {
+fn add_duration(start: &ZonedDateTime, duration: Duration) -> Result<ZonedDateTime, ExpandError> {
     if duration.is_zero() {
         return Ok(start.clone());
     }
@@ -166,7 +169,7 @@ pub(crate) fn to_local(
     zone: &TimeZone,
     instant: UtcDateTime,
 ) -> Result<LocalDateTime, ExpandError> {
-    let civil = utc_to_timestamp(instant)?.to_zoned(zone.clone()).datetime();
+    let civil = zone.to_datetime(utc_to_timestamp(instant)?);
     let component = |value: i8| u8::try_from(value).map_err(|_| ExpandError::OutOfRange);
     LocalDateTime::new(
         civil.year().into(),
@@ -245,7 +248,7 @@ fn utc_to_timestamp(instant: UtcDateTime) -> Result<Timestamp, ExpandError> {
 /// Renders a jiff [`Timestamp`] as an engine [`UtcDateTime`], preserving
 /// sub-second precision via the canonical `…Z` text form.
 fn timestamp_to_utc(ts: Timestamp) -> Result<UtcDateTime, ExpandError> {
-    let z = ts.to_zoned(TimeZone::UTC);
+    let z = TimeZone::UTC.to_datetime(ts);
     let text = if z.subsec_nanosecond() == 0 {
         format!(
             "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
@@ -269,4 +272,41 @@ fn timestamp_to_utc(ts: Timestamp) -> Result<UtcDateTime, ExpandError> {
         )
     };
     text.parse().map_err(ExpandError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::{
+        Timestamp,
+        tz::{Offset, TimeZone},
+    };
+
+    /// [`crate::tzdata_version`] reads `jiff_tzdb::VERSION` from the engine's own `jiff-tzdb`
+    /// dependency, while zones resolve through the copy `jiff` bundles. A `jiff` major bump
+    /// that moves to a semver-incompatible `jiff-tzdb` leaves two copies in the lockfile, and
+    /// every occurrence would then record one release while expanding under another. So every
+    /// zone of the recorded copy must be the zone `jiff` resolves.
+    #[test]
+    fn the_recorded_tzdb_is_the_one_zones_resolve_through() {
+        for name in jiff_tzdb::available() {
+            let (canonical, data) = jiff_tzdb::get(name).expect("listed zone");
+            let recorded = TimeZone::tzif(canonical, data).expect("bundled TZif parses");
+            let resolved = super::iana(name).expect("a bundled zone resolves");
+            if resolved == TimeZone::UTC {
+                // jiff answers a UTC name with its built-in zone rather than the TZif entry,
+                // so the entry must be UTC itself: no transitions, offset zero.
+                assert!(
+                    recorded.following(Timestamp::MIN).next().is_none(),
+                    "{name}"
+                );
+                assert_eq!(
+                    recorded.to_offset(Timestamp::UNIX_EPOCH),
+                    Offset::UTC,
+                    "{name}"
+                );
+            } else {
+                assert_eq!(resolved, recorded, "{name}");
+            }
+        }
+    }
 }
