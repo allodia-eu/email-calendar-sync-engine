@@ -43,10 +43,12 @@ impl HrefContext {
     }
 }
 
-/// The canonical origin of `scheme://authority`: scheme and host in lower case, an IDN host as
+/// The canonical origin of `scheme://authority`, the one origin step `build` and `respell`
+/// share: scheme and host in lower case, an IDN host as
 /// punycode, an IPv6 host in brackets, the default port dropped.
-pub(super) fn origin_of(authority: &str) -> Result<String, DavHrefError> {
-    let parsed = url::Url::parse(&format!("{authority}/")).map_err(|_| DavHrefError::Authority)?;
+pub(super) fn origin_of(scheme_authority: &str) -> Result<String, DavHrefError> {
+    let parsed =
+        url::Url::parse(&format!("{scheme_authority}/")).map_err(|_| DavHrefError::Authority)?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(DavHrefError::Userinfo);
     }

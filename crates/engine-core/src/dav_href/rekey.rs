@@ -13,7 +13,10 @@ use super::DavHref;
 /// checks that each one changed.
 ///
 /// Apply it only to values of an account whose provider is CalDAV or CardDAV: the id types are
-/// shared with providers whose ids are not hrefs.
+/// shared with providers whose ids are not hrefs. A value can mix them all the same (a `Person`
+/// names contacts of several accounts), so **the closure must leave an id it does not recognise
+/// unchanged**. [`respell_ids`](Self::respell_ids) does: a Graph or Google contact id is not an
+/// href and `DavHref::respell` refuses it.
 pub trait RekeyIds {
     /// Replaces every DAV id this value holds with `rekey(id)`.
     fn rekey_ids(&mut self, rekey: &mut dyn FnMut(&str) -> String);

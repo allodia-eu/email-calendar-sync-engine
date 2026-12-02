@@ -119,8 +119,9 @@ returned it, RFC 3986 §5) and a context `cx` (below).
 1. **Origin**, parsed with `url::Url`, never by hand: scheme and host lower-case, IDN as
    punycode, IPv6 in brackets, default port dropped. If it equals the **home origin** of `cx` it
    is dropped (the id is a path); otherwise (a shared calendar on another host) the id stays
-   absolute. Userinfo, a query and a fragment are refused. `respell`, which has no `cx`, skips
-   this step and does not depend on `url`.
+   absolute. Userinfo, a query and a fragment are refused. `respell`, which has no `cx`, runs the
+   same origin step and never drops the origin, so `respell(build(x)) == build(x)` for any
+   foreign origin; it therefore uses `url` too, through the one origin function.
 2. **Path.** One leading `/` (`//x` is a network-path reference: refused). Split on literal `/`;
    interior empty segments are kept. Per segment:
    - **read**: `%` followed by two `is_ascii_hexdigit` bytes (either case) is that byte; any other
@@ -177,7 +178,13 @@ impl DavHref {
 generic `object_id!` newtypes, so Graph and Google are untouched and hosts keep comparing strings.
 `RekeyIds` lists the DAV id fields of every persisted type that holds them (`Event`,
 `ContactCard`, `Person` with its `PersonSourceId`s, the calendar and contact write requests, the
-two DAV sync scopes).
+two DAV sync scopes). A closure given to it must leave an id it does not recognise unchanged
+(`respell_ids` does), because a `Person` names contacts of several providers.
+
+Left out on purpose, because the engine never persists them: `SharedAccount.handle` (a host
+stores the handle itself and re-keys it), the import receipts' `key`, `ContactWriteReceipt`,
+`CalendarReach` and the calendar sync report's `Vec<CalendarId>`, and the outbox's
+`PendingOutcome` (the store records its state, not the key it carries). None derives `Serialize`.
 
 **The context does not depend on discovery order.** The home origin is the origin of the home the
 connection bound to, fixed once when `connect` ends (`over_home`, after `settle_on`) and carried

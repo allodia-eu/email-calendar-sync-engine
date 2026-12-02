@@ -278,3 +278,31 @@ fn respell_ids_keeps_an_id_the_spelling_refuses() {
     set.respell_ids();
     assert_eq!(set.len(), 1);
 }
+
+#[test]
+fn a_person_across_accounts_changes_only_its_dav_ids() {
+    let graph = "AAMkAGI2TG93AAA=";
+    let google = "people/c8675309";
+    let dav = "/dav/card/a%40example.org/work/a%2bb.vcf";
+    let mut person = Person {
+        id: PersonId::new(1).unwrap(),
+        display_name: None,
+        sources: BTreeSet::from([source(graph), source(google), source(dav)]),
+        kinds: BTreeSet::new(),
+        names: vec![SourcedValue {
+            value: "n".to_owned(),
+            sources: BTreeSet::from([source(graph), source(google), source(dav)]),
+        }],
+        emails: Vec::new(),
+        phones: Vec::new(),
+        organizations: Vec::new(),
+        titles: Vec::new(),
+        is_saved: false,
+        is_writable: false,
+    };
+    person.respell_ids();
+    let canonical = "/dav/card/a@example.org/work/a%2Bb.vcf";
+    let expected = BTreeSet::from([source(graph), source(google), source(canonical)]);
+    assert_eq!(person.sources, expected);
+    assert_eq!(person.names[0].sources, expected);
+}

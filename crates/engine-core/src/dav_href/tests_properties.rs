@@ -1,7 +1,7 @@
 //! The properties of the canonical form, over every byte, every pair of the awkward bytes and
 //! 100,000 seeded strings. No property-testing dependency: a fixed xorshift generator.
 
-use super::{DavHref, canonical};
+use super::{DavHref, HrefContext, canonical};
 
 /// The bytes that need the most care: the ones a server lists literally or in lower case, the
 /// ones with a meaning in a URI, the escape introducer and a non-ASCII byte.
@@ -101,13 +101,25 @@ impl Seeded {
     }
 }
 
-/// A raw path of random pieces: escapes of either case, stray `%`, awkward and plain characters,
-/// non-ASCII text and separators.
-fn random_path(rng: &mut Seeded) -> String {
-    const PIECES: [&str; 22] = [
-        "a", "Z", "0", "-", ".", "_", "~", "@", ":", "(", ")", "+", "=", "!", "%", "%2", "%2b",
-        "%2F", "%C3%a9", "\u{e9}", " ", "%+f",
+/// A raw href of random pieces: an origin (none, or one with mixed case, a default or another
+/// port, an IPv6 or an IDN host), then escapes of either case, stray `%`, awkward and plain
+/// characters, non-ASCII text, separators, and now and then a `?`, a `#` or a U+FFFD.
+fn random_href(rng: &mut Seeded) -> String {
+    const ORIGINS: [&str; 8] = [
+        "",
+        "",
+        "https://H.Example.NET:443",
+        "HTTP://host.example.org:80",
+        "http://host.example.org:8080",
+        "https://[::1]:8443",
+        "https://b\u{fc}cher.example",
+        "https://p01-caldav.example.net",
     ];
+    const PIECES: [&str; 25] = [
+        "a", "Z", "0", "-", ".", "_", "~", "@", ":", "(", ")", "+", "=", "!", "%", "%2", "%2b",
+        "%2F", "%C3%a9", "\u{e9}", " ", "%+f", "?", "#", "\u{fffd}",
+    ];
+    let origin = ORIGINS[rng.below(ORIGINS.len())];
     let mut path = String::from("/");
     for _ in 0..=rng.below(12) {
         match rng.below(8) {
@@ -115,21 +127,34 @@ fn random_path(rng: &mut Seeded) -> String {
             _ => path.push_str(PIECES[rng.below(PIECES.len())]),
         }
     }
-    path
+    // Markers are rare in the pieces' draw, so most hrefs reach the canonical form.
+    format!("{origin}{path}")
+}
+
+fn refusal_is_explained(raw: &str) -> bool {
+    let path = if raw.starts_with('/') {
+        raw
+    } else {
+        let after = raw.find("://").map_or(0, |at| at + 3);
+        raw[after..]
+            .find('/')
+            .map_or("", |slash| &raw[after + slash..])
+    };
+    raw.contains(['?', '#', '\u{fffd}'])
+        || path.starts_with("//")
+        || path.split('/').any(|s| s == "." || s == "..")
 }
 
 #[test]
-fn a_hundred_thousand_random_paths() {
+fn a_hundred_thousand_random_hrefs() {
     let mut rng = Seeded(0x9e37_79b9_7f4a_7c15);
+    let cx = HrefContext::unbound();
     let mut kept = 0;
     for _ in 0..100_000 {
-        let raw = random_path(&mut rng);
+        let raw = random_href(&mut rng);
         let Ok(canonical) = DavHref::respell(&raw) else {
-            // A leading `//` or a dot segment: the only refusals this alphabet can reach.
-            assert!(
-                raw.starts_with("//") || raw.split('/').any(|s| s == "." || s == ".."),
-                "{raw:?}"
-            );
+            assert!(refusal_is_explained(&raw), "{raw:?}");
+            assert!(DavHref::collection(&raw, &cx).is_err(), "{raw:?}");
             continue;
         };
         kept += 1;
@@ -139,16 +164,25 @@ fn a_hundred_thousand_random_paths() {
             Ok(canonical.as_str()),
             "{raw:?}"
         );
-        // The kind follows the input's trailing slash, and the segments stay in number.
+        // The kind follows the input's trailing slash.
         assert_eq!(canonical.ends_with('/'), raw.ends_with('/'), "{raw:?}");
-        assert_eq!(
-            canonical.matches('/').count(),
-            raw.matches('/').count(),
-            "{raw:?}"
-        );
-        // Every byte is either literal or a well-formed upper-case escape.
+        // `respell` is `collection` and `member` without the slash decision, for any origin.
+        let built = if canonical.ends_with('/') {
+            DavHref::collection(&raw, &cx)
+        } else {
+            DavHref::member(&raw, &cx)
+        }
+        .unwrap();
+        assert_eq!(built.as_str(), canonical, "{raw:?}");
+        // Every byte is either literal or a well-formed upper-case escape, past the origin.
+        let path = if canonical.starts_with('/') {
+            canonical.as_str()
+        } else {
+            let after = canonical.find("://").map_or(0, |at| at + 3);
+            &canonical[after + canonical[after..].find('/').unwrap_or(0)..]
+        };
+        let bytes = path.as_bytes();
         let mut at = 0;
-        let bytes = canonical.as_bytes();
         while at < bytes.len() {
             if bytes[at] == b'%' {
                 assert!(
@@ -164,7 +198,7 @@ fn a_hundred_thousand_random_paths() {
             }
         }
     }
-    assert!(kept > 80_000, "{kept}");
+    assert!(kept > 30_000, "{kept}");
 }
 
 #[test]

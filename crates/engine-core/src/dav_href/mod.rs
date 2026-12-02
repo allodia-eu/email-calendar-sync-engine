@@ -21,6 +21,8 @@ mod rekey_types;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_mint;
+#[cfg(test)]
 mod tests_properties;
 #[cfg(test)]
 mod tests_rekey;
@@ -160,8 +162,10 @@ impl DavHref {
     /// The canonical spelling of a stored id: the re-key function. It needs no context, so a
     /// migration can run it without a connection.
     ///
-    /// An absolute id keeps its `scheme://authority` as it is and only its path is rewritten; an
-    /// id built by [`collection`](Self::collection) or [`member`](Self::member) is unchanged.
+    /// An absolute id has its origin written as [`collection`](Self::collection) writes it (scheme
+    /// and host in lower case, an IDN host as punycode, the default port dropped) but never
+    /// dropped, since dropping the home origin needs a context. So for any absolute foreign origin
+    /// `respell(build(x)) == build(x)`, and an id built by `collection` or `member` is unchanged.
     /// The trailing slash stays as it was, so a collection stays a collection. For any `stored`
     /// that is not refused, `respell(respell(stored)) == respell(stored)`.
     ///
@@ -173,13 +177,9 @@ impl DavHref {
         if stored.starts_with('/') {
             return canonical::canonical_path(stored);
         }
-        let (origin, path) = canonical::split_absolute(stored).ok_or(DavHrefError::NotAbsolute)?;
-        if origin.ends_with("://") {
-            return Err(DavHrefError::Authority);
-        }
-        if origin.contains('@') {
-            return Err(DavHrefError::Userinfo);
-        }
+        let (scheme_authority, path) =
+            canonical::split_absolute(stored).ok_or(DavHrefError::NotAbsolute)?;
+        let origin = context::origin_of(scheme_authority)?;
         let path = if path.is_empty() { "/" } else { path };
         Ok(format!("{origin}{}", canonical::canonical_path(path)?))
     }
@@ -203,8 +203,9 @@ impl DavHref {
         if raw.starts_with('/') {
             return canonical::canonical_path(raw);
         }
-        let (authority, path) = canonical::split_absolute(raw).ok_or(DavHrefError::NotAbsolute)?;
-        let origin = context::origin_of(authority)?;
+        let (scheme_authority, path) =
+            canonical::split_absolute(raw).ok_or(DavHrefError::NotAbsolute)?;
+        let origin = context::origin_of(scheme_authority)?;
         let path = canonical::canonical_path(if path.is_empty() { "/" } else { path })?;
         if cx.is_home(&origin) {
             Ok(path)

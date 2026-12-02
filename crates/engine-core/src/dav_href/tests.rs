@@ -28,8 +28,12 @@ fn every_spelling_of_one_name_is_one_href() {
     for raw in ["/c/caf\u{e9}.ics", "/c/caf%C3%A9.ics", "/c/caf%c3%a9.ics"] {
         assert_eq!(member(raw), "/c/caf%C3%A9.ics", "{raw}");
     }
-    for raw in ["/c/u%40x.ics", "/c/u@x.ics", "/c/u%40x.ics"] {
-        assert_eq!(member(raw), "/c/u@x.ics", "{raw}");
+    for raw in [
+        "/c/u%40example.org.ics",
+        "/c/u@example.org.ics",
+        "/c/u%40example.org.ics",
+    ] {
+        assert_eq!(member(raw), "/c/u@example.org.ics", "{raw}");
     }
     assert_eq!(member("/c/%41%7E.ics"), "/c/A~.ics");
 }
@@ -218,7 +222,10 @@ fn mint_writes_the_uid_bytes_and_never_reads_them() {
     let mint = |uid: &str| DavHref::mint(&book, uid.as_bytes(), "vcf").to_string();
     assert_eq!(mint("plain"), "/dav/card/work/plain.vcf");
     assert_eq!(mint("a+b=c"), "/dav/card/work/a%2Bb%3Dc.vcf");
-    assert_eq!(mint("u@x:(1)"), "/dav/card/work/u@x:(1).vcf");
+    assert_eq!(
+        mint("u@example.org:(1)"),
+        "/dav/card/work/u@example.org:(1).vcf"
+    );
     assert_eq!(mint("pct%41"), "/dav/card/work/pct%2541.vcf");
     assert_eq!(mint("caf\u{e9} x"), "/dav/card/work/caf%C3%A9%20x.vcf");
     assert_eq!(mint("a/b"), "/dav/card/work/a%2Fb.vcf");
@@ -280,7 +287,7 @@ fn a_minted_href_is_what_a_listing_of_it_canonicalises_to() {
     for uid in [
         "a+b",
         "q!$&'*,;",
-        "u@x",
+        "u@example.org",
         "sp ace",
         "caf\u{e9}",
         "pct%25",
@@ -346,7 +353,17 @@ fn respell_rewrites_a_path_and_keeps_an_origin_as_it_is() {
         ("https://other.example.org", "https://other.example.org/"),
         (
             "HTTPS://Other.Example.ORG:443/c/",
-            "HTTPS://Other.Example.ORG:443/c/",
+            "https://other.example.org/c/",
+        ),
+        (
+            "https://p01-caldav.example.net:443/c/",
+            "https://p01-caldav.example.net/c/",
+        ),
+        ("http://H.example.org:80/c", "http://h.example.org/c"),
+        ("https://[::1]:8443/p", "https://[::1]:8443/p"),
+        (
+            "https://b\u{fc}cher.example/p/",
+            "https://xn--bcher-kva.example/p/",
         ),
     ];
     for (stored, want) in table {
@@ -361,6 +378,8 @@ fn respell_rewrites_a_path_and_keeps_an_origin_as_it_is() {
         "/a/../b",
         "https://u@h.example/a",
         "https:///a",
+        "https://host:abc/p",
+        "https://ho st/p",
     ] {
         assert!(DavHref::respell(stored).is_err(), "{stored}");
     }

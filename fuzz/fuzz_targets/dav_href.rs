@@ -15,6 +15,15 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(respelled) = DavHref::respell(raw) {
         assert_eq!(DavHref::respell(&respelled).as_deref(), Ok(respelled.as_str()));
     }
+    // An absolute origin that survives is the one `collection` writes, whatever the context.
+    let unbound = HrefContext::unbound();
+    if let (Ok(respelled), Ok(built)) = (
+        DavHref::respell(raw),
+        DavHref::collection(raw, &unbound),
+    ) {
+        let slash = if respelled.ends_with('/') { "" } else { "/" };
+        assert_eq!(built.as_str(), format!("{respelled}{slash}"));
+    }
     if let Ok(collection) = DavHref::collection(raw, &cx) {
         assert!(collection.is_collection());
         assert_eq!(
@@ -30,5 +39,12 @@ fuzz_target!(|data: &[u8]| {
         assert!(!member.is_collection());
         assert_eq!(DavHref::respell(member.as_str()).as_deref(), Ok(member.as_str()));
         assert_eq!(DavHref::member(member.as_str(), &cx).as_ref(), Ok(&member));
+    }
+    // `mint` of any bytes is a member inside its collection that `member` leaves alone.
+    if let Ok(book) = DavHref::collection("/dav/card/work/", &cx) {
+        let minted = DavHref::mint(&book, data, "vcf");
+        assert!(minted.is_inside(&book));
+        assert!(!minted.is_collection());
+        assert_eq!(DavHref::member(minted.as_str(), &cx).as_ref(), Ok(&minted));
     }
 });
