@@ -534,7 +534,7 @@ dependencies = [
  "engine-core",
  "engine-store",
  "jiff",
- "jiff-tzdb 0.1.6",
+ "jiff-tzdb",
  "serde_json",
  "thiserror",
 ]
@@ -1120,7 +1120,7 @@ checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
 dependencies = [
  "jiff-core",
  "jiff-static",
- "jiff-tzdb 1.0.0",
+ "jiff-tzdb",
  "log",
  "portable-atomic",
  "portable-atomic-util",
@@ -1147,12 +1147,6 @@ dependencies = [
  "quote",
  "syn 3.0.9",
 ]
-
-[[package]]
-name = "jiff-tzdb"
-version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c900ef84826f1338a557697dc8fc601df9ca9af4ac137c7fb61d4c6f2dfd3076"
 
 [[package]]
 name = "jiff-tzdb"

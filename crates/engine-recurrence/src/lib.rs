@@ -207,12 +207,10 @@ pub fn day_bounds_utc(date: CalendarDate, zone: &TimeZoneId) -> Result<Horizon, 
 /// The bundled IANA tzdata release this build expands under.
 ///
 /// Recorded on every [`OccurrenceRow`] so a tzdata-version bump can find and
-/// re-expand exactly the occurrences produced under an older release. The bundle
-/// always carries a version (we pin `tzdb-bundle-always`); `"unknown"` is a
-/// defensive fallback that never occurs in a normal build.
+/// re-expand exactly the occurrences produced under an older release.
 #[must_use]
 pub fn tzdata_version() -> TzdataVersion {
-    TzdataVersion::new(jiff_tzdb::VERSION.unwrap_or("unknown"))
+    TzdataVersion::new(jiff_tzdb::VERSION)
 }
 
 /// Why [`expand`] could not materialize an event's occurrences.

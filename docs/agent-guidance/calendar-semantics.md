@@ -16,7 +16,12 @@ expansion, or scheduling.
   through `jiff` + `jiff-tzdb`, pinned with `default-features = false` +
   `tzdb-bundle-always` so jiff never reads `/usr/share/zoneinfo`, `TZDIR`, or the
   system zone (the bundle-only mode jiff's own docs prescribe — its system source
-  otherwise takes precedence). The recorded version is `jiff_tzdb::VERSION`.
+  otherwise takes precedence). The recorded version is `jiff_tzdb::VERSION`, read
+  from the engine's own `jiff-tzdb` dependency, so that dependency must be the copy
+  `jiff` bundles: a `jiff` major bump that moves to a new `jiff-tzdb` major leaves
+  two copies in `Cargo.lock`, and the rows would record one release while expanding
+  under the other. `engine-recurrence`'s `zone.rs` compares every bundled zone of
+  the two and fails on such a split.
 - Each materialized occurrence records the tzdata version it was expanded under.
   A version bump invalidates and re-expands affected occurrences through the
   store maintenance path (`store-and-sync.md`); occurrences whose zones did not
