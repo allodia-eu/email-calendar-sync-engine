@@ -10,6 +10,8 @@ license.workspace = true
 [dependencies]
 engine-core = { workspace = true }
 engine-store = { workspace = true }
+# The request types a queued write holds, which a step that rewrites the outbox reads each op as.
+engine-provider = { workspace = true }
 engine-search = { workspace = true }
 rusqlite = { workspace = true }
 tokio = { workspace = true }
