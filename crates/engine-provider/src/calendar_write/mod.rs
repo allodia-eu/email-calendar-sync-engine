@@ -54,6 +54,7 @@ mod delete;
 mod invitation;
 mod meeting_text;
 mod patch;
+mod rekey;
 mod rsvp;
 mod writes;
 
