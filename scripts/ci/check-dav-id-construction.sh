@@ -15,11 +15,18 @@
 #     does not read);
 #   - test files (`*_tests.rs`, `test_support.rs`) and everything from a file's first
 #     `#[cfg(test)]` on, where a test writes the id it expects;
-#   - a line that ends in `// dav-id: exempt <reason>`, for a literal that is not an engine id
-#     (the fuzz entry point's fixed names).
+#   - a line that ends in `// dav-id: exempt <reason>` (a reason is required), for a literal that is
+#     not an engine id (the fuzz entry point's fixed names).
+#
+# "From the first `#[cfg(test)]`" means one that is followed, past any further attributes, by a
+# `mod`: a test module. A `#[cfg(test)]` on a function or an item does not end the scan.
 set -euo pipefail
 
-PATTERN='(EventId|ContactId|CalendarId|AddressBookId)::try_from|DavCollectionId::new|ProviderKey::new\('
+# Every way to make an id type or a provider key from something that is not a DavHref: `try_from`
+# and `new` on each id type, `ProviderKey` itself, `.try_into()` (which can be any of them), and
+# `From<&str>` style `.into()` is not offered by these types.
+IDS='EventId|ContactId|CalendarId|AddressBookId|DavCollectionId|SharedAccountId'
+PATTERN="($IDS)::(try_from|new\\b|from_str)|ProviderKey::(new|try_from|from_str)|\\.try_into\\(\\)"
 fail=0
 
 while IFS= read -r file; do
@@ -28,10 +35,10 @@ while IFS= read -r file; do
   esac
   # Everything before the first `#[cfg(test)]`, numbered; `lib.rs` declares its test modules
   # among its other modules, so it is read whole.
-  cut='/^#\[cfg\(test\)\]/ { exit }'
+  cut='/^#\[cfg\(test\)\]/ { pend = 1; next } pend && /^#\[/ { next } pend && /^(pub(\([a-z]+\))? )?mod / { exit } { pend = 0 }'
   case "$file" in */lib.rs) cut='' ;; esac
   hits=$(awk "$cut"' { printf "%d:%s\n", NR, $0 }' "$file" |
-    grep -E "$PATTERN" | grep -v 'dav-id: exempt' || true)
+    grep -E "$PATTERN" | grep -Ev '// dav-id: exempt .+$' || true)
   if [ -n "$hits" ]; then
     while IFS= read -r hit; do
       printf '  %s:%s\n' "$file" "$hit"
