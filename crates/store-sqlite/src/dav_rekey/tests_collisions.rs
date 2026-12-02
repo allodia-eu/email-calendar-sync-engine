@@ -201,3 +201,69 @@ fn two_listings_of_one_collection_keep_the_one_with_a_tag() {
         "{payloads:?}"
     );
 }
+
+#[test]
+fn an_orphan_row_under_the_canonical_scope_takes_part_in_the_merge() {
+    // The canonical scope has no scope row, so the plan does not list it, but a row under it
+    // meets the one that moves there.
+    let mut conn = conn();
+    let planned = events("dav", CAL);
+    let orphan_scope = events("dav", CAL_CANON);
+    add_scope(&conn, &planned, "dav", 1, Some("c"));
+    put(&conn, &planned, LISTED, true, None);
+    put(&conn, &orphan_scope, MINTED, false, None);
+    step(&mut conn);
+    assert_eq!(keys(&conn, "object", "provider_key"), [MINTED]);
+    assert_eq!(keys(&conn, "object", "scope_key"), [orphan_scope]);
+    assert_eq!(
+        keys(&conn, "fts_doc", "subject"),
+        [LISTED],
+        "the listing's rows stayed"
+    );
+}
+
+#[test]
+fn a_receipts_newer_etag_goes_onto_the_listings_body() {
+    let mut conn = conn();
+    let old = events("dav", CAL);
+    add_scope(&conn, &old, "dav", 1, Some("c"));
+    put(&conn, &old, LISTED, true, Some("2026-08-01T00:00:00Z"));
+    let mut receipt = event(MINTED, CAL, false);
+    receipt.revisions.etag = Some(engine_core::version::ETag::new("\"newer\""));
+    receipt.updated = Some("2026-09-01T00:00:00Z".parse().unwrap());
+    add_object(
+        &conn,
+        &old,
+        MINTED,
+        &serde_json::to_string(&receipt).unwrap(),
+    );
+    step(&mut conn);
+    let kept: engine_core::calendar::Event =
+        serde_json::from_str(&keys(&conn, "object", "payload")[0]).unwrap();
+    assert!(kept.raw_ical.is_some(), "the listing's body stayed");
+    assert_eq!(kept.revisions.etag.unwrap().as_str(), "\"newer\"");
+
+    // An older receipt does not.
+    let mut conn = conn_with_listing_and_receipt("2026-07-01T00:00:00Z");
+    step(&mut conn);
+    let kept: engine_core::calendar::Event =
+        serde_json::from_str(&keys(&conn, "object", "payload")[0]).unwrap();
+    assert_eq!(kept.revisions.etag.unwrap().as_str(), "\"e\"");
+}
+
+fn conn_with_listing_and_receipt(receipt_updated: &str) -> rusqlite::Connection {
+    let conn = conn();
+    let old = events("dav", CAL);
+    add_scope(&conn, &old, "dav", 1, Some("c"));
+    put(&conn, &old, LISTED, true, Some("2026-08-01T00:00:00Z"));
+    let mut receipt = event(MINTED, CAL, false);
+    receipt.revisions.etag = Some(engine_core::version::ETag::new("\"older\""));
+    receipt.updated = Some(receipt_updated.parse().unwrap());
+    add_object(
+        &conn,
+        &old,
+        MINTED,
+        &serde_json::to_string(&receipt).unwrap(),
+    );
+    conn
+}

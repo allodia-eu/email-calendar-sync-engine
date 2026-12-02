@@ -284,7 +284,7 @@ fn a_person_of_two_accounts_changes_only_the_dav_source() {
         "id": 1, "display_name": null,
         "sources": [
             {"account": "dav", "contact": "/b/a+b.vcf"},
-            {"account": "google", "contact": "people/c1"},
+            {"account": "google", "contact": "/g/a+b.vcf"},
         ],
         "kinds": [], "names": [], "emails": [], "phones": [], "organizations": [], "titles": [],
         "is_saved": true, "is_writable": true,
@@ -294,7 +294,7 @@ fn a_person_of_two_accounts_changes_only_the_dav_source() {
         [person.to_string()],
     )
     .unwrap();
-    for (account, contact) in [("dav", "/b/a+b.vcf"), ("google", "people/c1")] {
+    for (account, contact) in [("dav", "/b/a+b.vcf"), ("google", "/g/a+b.vcf")] {
         conn.execute(
             "INSERT INTO person_source (person_id, account, contact) VALUES (1, ?1, ?2)",
             (account, contact),
@@ -309,9 +309,50 @@ fn a_person_of_two_accounts_changes_only_the_dav_source() {
         .iter()
         .map(|s| s["contact"].as_str().unwrap())
         .collect();
-    assert_eq!(contacts, ["/b/a%2Bb.vcf", "people/c1"]);
+    assert_eq!(contacts, ["/b/a%2Bb.vcf", "/g/a+b.vcf"]);
     assert_eq!(
         keys(&conn, "person_source", "contact"),
-        ["/b/a%2Bb.vcf", "people/c1"]
+        ["/b/a%2Bb.vcf", "/g/a+b.vcf"]
+    );
+}
+
+#[test]
+fn an_in_flight_op_keeps_its_lease_and_token() {
+    let mut conn = conn();
+    dav(&conn);
+    let id = ContactId::try_from("/a+b.vcf").unwrap();
+    op(
+        &conn,
+        "dav",
+        "k",
+        Some("ContactDelete"),
+        "contact:/a+b.vcf",
+        &serde_json::to_value(&id).unwrap(),
+    );
+    conn.execute(
+        "UPDATE pending_op SET state = 'InFlight', token = 7, lease_expiry = '2026-07-01T00:00:00.000000000Z', attempts = 2",
+        [],
+    )
+    .unwrap();
+    step(&mut conn);
+    let row: (String, i64, String, i64) = conn
+        .query_row(
+            "SELECT state, token, lease_expiry, attempts FROM pending_op",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        row,
+        (
+            "InFlight".into(),
+            7,
+            "2026-07-01T00:00:00.000000000Z".into(),
+            2
+        )
+    );
+    assert_eq!(
+        keys(&conn, "pending_op", "resource_key"),
+        ["contact:/a%2Bb.vcf"]
     );
 }

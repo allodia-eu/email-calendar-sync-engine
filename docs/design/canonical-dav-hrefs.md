@@ -337,7 +337,11 @@ fails to compile until someone classifies it.
 **Collisions** (a write's receipt row and a listing's row for one object) keep the row with a
 listing's body and ETag (a collection: its ETag), then the later `updated`, then the one already
 under the canonical key, then the smaller old key, and delete the other with its derived rows.
-Two scopes that meet keep the one with a cursor, then the higher token, and the token never goes
+A row under the canonical key of a scope that has no scope row takes part too. The listing's body
+stays, but a dropped receipt that was updated after it brings its ETag: the receipt's is the one
+the server holds now, and a guarded write on the older one would send a stale `If-Match` until
+the snapshot.
+Two scopes that meet keep the one with a cursor, then the higher fencing token, and the token never goes
 down; two photos, the one that is no recorded absence, then the later fetch; rows of other
 tables, the one already canonical. A
 **pending op that named the dropped row** is re-pointed to the survivor in the same transaction

@@ -15,7 +15,9 @@ struct Row {
 }
 
 /// Moves each scope to its canonical key and clears its collection tag. Scopes that meet keep
-/// the one with a cursor, then the higher fencing token, and the token never goes down.
+/// the one with a cursor, then the higher fencing token, and the token never goes down. The
+/// survivor keeps its own window columns, which may be stale until the healing snapshot
+/// re-expands the collection.
 pub(super) fn rekey(tx: &Transaction<'_>, plan: &Plan) -> Result<()> {
     let mut groups: BTreeMap<&str, Vec<Row>> = BTreeMap::new();
     for scope in &plan.scopes {

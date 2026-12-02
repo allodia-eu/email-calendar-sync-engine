@@ -1,10 +1,12 @@
 //! The rows that name a contact by account: the people index and the photo cache.
 
-use engine_core::people::Person;
+use std::collections::BTreeSet;
+
+use engine_core::{dav_href::RekeyIds, people::Person};
 use engine_store::Result;
 use rusqlite::Transaction;
 
-use super::{keyed::BY_ACCOUNT, plan::Plan, respelled};
+use super::{keyed::BY_ACCOUNT, plan::Plan, respell};
 use crate::sql;
 
 pub(super) fn rekey(tx: &Transaction<'_>, plan: &Plan) -> Result<()> {
@@ -17,8 +19,7 @@ pub(super) fn rekey(tx: &Transaction<'_>, plan: &Plan) -> Result<()> {
 }
 
 /// A person joins cards of several accounts, so `person.payload` is rewritten for every person
-/// with a DAV source. Another account's source is left as it is because `respell` refuses an id
-/// that is no href.
+/// with a DAV source, and only the ids of sources whose account is a DAV account.
 fn rekey_people(tx: &Transaction<'_>, plan: &Plan) -> Result<()> {
     let mut ids = std::collections::BTreeSet::new();
     for account in &plan.accounts {
@@ -37,7 +38,7 @@ fn rekey_people(tx: &Transaction<'_>, plan: &Plan) -> Result<()> {
             [id],
             |row| row.get::<_, String>(0),
         )?;
-        if let Some(rekeyed) = payload.and_then(|text| respelled::<Person>(&text)) {
+        if let Some(rekeyed) = payload.and_then(|text| rekeyed_person(&text, &plan.accounts)) {
             sql::execute(
                 tx,
                 "UPDATE person SET payload = ?2 WHERE id = ?1",
@@ -46,4 +47,34 @@ fn rekey_people(tx: &Transaction<'_>, plan: &Plan) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A person with the contact ids of its DAV accounts' sources respelled, `None` when none changes.
+/// An id of any other account's source is held back by name, so it stays whatever it looks like.
+fn rekeyed_person(text: &str, accounts: &BTreeSet<String>) -> Option<String> {
+    let mut person: Person = serde_json::from_str(text).ok()?;
+    let before = serde_json::to_string(&person).ok()?;
+    let dav = |account: &str| accounts.contains(account);
+    let ours: BTreeSet<String> = person
+        .sources
+        .iter()
+        .filter(|source| dav(source.account.as_str()))
+        .map(|source| source.contact.as_str().to_owned())
+        .collect();
+    let held: BTreeSet<String> = person
+        .sources
+        .iter()
+        .filter(|source| !dav(source.account.as_str()))
+        .map(|source| source.contact.as_str().to_owned())
+        .filter(|id| !ours.contains(id))
+        .collect();
+    person.rekey_ids(&mut |id| {
+        if held.contains(id) {
+            id.to_owned()
+        } else {
+            respell(id)
+        }
+    });
+    let after = serde_json::to_string(&person).ok()?;
+    (before != after).then_some(after)
 }
