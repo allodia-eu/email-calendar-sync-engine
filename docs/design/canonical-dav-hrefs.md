@@ -1,8 +1,8 @@
 # Design note: one canonical spelling for every CalDAV and CardDAV href
 
 Status: accepted (owner, 2026-12-02) and implemented in the engine; the hosts follow ("Phasing").
-Read against `main` at `cae7e40e`. The probes ran on the Stalwart, SabreDAV and Nextcloud harnesses on 2026-12-02; the
-tables are the record.
+Read against `main` at `cae7e40e`. The probes ran on the Stalwart, SabreDAV and Nextcloud
+harnesses on 2026-12-02; the tables are the record.
 
 Principle 2 of `north-star.md` applies: **one question, one answer.** The question is "which
 string names this object?". Today it has as many answers as there are code paths and servers.
