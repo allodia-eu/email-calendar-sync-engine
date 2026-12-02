@@ -98,9 +98,11 @@ tokio = { version = "1.52.3", features = ["macros", "rt", "rt-multi-thread"] }
 rusqlite = { version = "0.43.0", features = ["bundled", "functions"] }
 tempfile = "3.27.0"
 # Recurrence expansion resolves wall-clock times through IANA zones. We force the
-# bundled, version-pinned tzdb and disable jiff's defaults so it never reads the
-# host's `/usr/share/zoneinfo`/`TZDIR`/system zone: expansion must be identical
-# across a user's devices (`calendar-semantics.md`). `jiff_tzdb::VERSION` is the
+# bundled, version-pinned tzdb, never the host's `/usr/share/zoneinfo`/`TZDIR`/system
+# zone: expansion must be identical across a user's devices (`calendar-semantics.md`).
+# Disabling jiff's defaults is not enough on its own, since an app that embeds the
+# engine can turn them back on, so `engine-recurrence` reads only
+# `TimeZoneDatabase::bundled()`. `jiff_tzdb::VERSION` is the
 # pinned release recorded on each occurrence, so `jiff-tzdb` must stay on the same
 # major as the one `jiff` bundles (one entry in `Cargo.lock`); a test in
 # `engine-recurrence`'s `zone.rs` fails otherwise.

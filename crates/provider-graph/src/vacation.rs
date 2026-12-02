@@ -26,7 +26,7 @@ use async_trait::async_trait;
 use engine_core::{
     ids::AccountId,
     raw::RawVacation,
-    time::{LocalDateTime, TimeZoneId, UtcDateTime, resolve_zone_name},
+    time::{LocalDateTime, UtcDateTime, resolve_zone_name},
     vacation::{
         AutoReply, ReplyAudience, RulesEffect, VacationReceipt, VacationResponse,
         VacationVocabulary, VacationWindow, WindowSupport,
@@ -37,6 +37,7 @@ use engine_provider::{
     ProviderError, ProviderResult, Vacation, VacationPrecondition, WriteGuard, digest_hex,
     refuse_unheld_vacation,
 };
+use engine_recurrence::{ExpandError, wall_time_bounds};
 use serde_json::{Map, Value, json};
 
 use crate::{error::GraphError, json::opt_str, provider::GraphProvider, transport::GraphClient};
@@ -205,34 +206,16 @@ fn instant(setting: &Value, key: &str, edge: Edge) -> ProviderResult<UtcDateTime
             "this out-of-office reply's schedule names a time zone the engine cannot resolve",
         )
     };
-    let zone = resolve_zone_name(opt_str(value, "timeZone").unwrap_or("UTC"))
-        .ok()
-        .filter(TimeZoneId::is_iana)
-        .ok_or_else(unknown)?;
-    let tz = jiff::tz::TimeZone::get(zone.as_str()).map_err(|_| unknown())?;
-    let civil = to_civil(local).ok_or_else(bad)?;
-    let ambiguous = tz.to_ambiguous_timestamp(civil);
-    let (Ok(a), Ok(b)) = (ambiguous.earlier(), ambiguous.later()) else {
-        return Err(bad());
-    };
-    let at = match edge {
-        Edge::Start => a.max(b),
-        Edge::End => a.min(b),
-    };
-    UtcDateTime::parse_rfc3339(&at.to_string()).map_err(|_| bad())
-}
-
-fn to_civil(local: LocalDateTime) -> Option<jiff::civil::DateTime> {
-    jiff::civil::DateTime::new(
-        i16::try_from(local.year()).ok()?,
-        i8::try_from(local.month()).ok()?,
-        i8::try_from(local.day()).ok()?,
-        i8::try_from(local.hour()).ok()?,
-        i8::try_from(local.minute()).ok()?,
-        i8::try_from(local.second()).ok()?,
-        i32::try_from(local.nanosecond()).ok()?,
-    )
-    .ok()
+    let zone =
+        resolve_zone_name(opt_str(value, "timeZone").unwrap_or("UTC")).map_err(|_| unknown())?;
+    let bounds = wall_time_bounds(local, &zone).map_err(|err| match err {
+        ExpandError::UnsupportedZone(_) => unknown(),
+        _ => bad(),
+    })?;
+    Ok(match edge {
+        Edge::Start => *bounds.end(),
+        Edge::End => *bounds.start(),
+    })
 }
 
 /// The `automaticRepliesSetting` that says `reply`; the caller has refused what Graph cannot

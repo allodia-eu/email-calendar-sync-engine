@@ -14,9 +14,17 @@ expansion, or scheduling.
   so determinism beats matching the local OS. The bundled tzdata version is
   recorded. Expansion lives in the `engine-recurrence` crate and resolves zones
   through `jiff` + `jiff-tzdb`, pinned with `default-features = false` +
-  `tzdb-bundle-always` so jiff never reads `/usr/share/zoneinfo`, `TZDIR`, or the
-  system zone (the bundle-only mode jiff's own docs prescribe — its system source
-  otherwise takes precedence). The recorded version is `jiff_tzdb::VERSION`, read
+  `tzdb-bundle-always`. That pin alone does not keep the system out: an app that
+  embeds the engine and depends on `jiff` itself turns jiff's defaults back on
+  (Cargo unifies a crate's features across one build), and jiff's global database
+  then reads `/usr/share/zoneinfo` or `TZDIR` before its bundle. So the engine never
+  uses the global database (`TimeZone::get`, `jiff::tz::db()`, `Timestamp::in_tz`):
+  every zone comes from `TimeZoneDatabase::bundled()` in `engine-recurrence`'s
+  `zone.rs`, and the crate's tests build jiff with `tzdb-zoneinfo` on and point
+  `TZDIR` at a fake to prove it. Any other crate that needs a zone (an adapter
+  reading a provider's wall time) goes through `engine-recurrence`
+  (`wall_time_bounds`, `resolve_instant`, `to_local`) rather than calling jiff. The
+  recorded version is `jiff_tzdb::VERSION`, read
   from the engine's own `jiff-tzdb` dependency, so that dependency must be the copy
   `jiff` bundles: a `jiff` major bump that moves to a new `jiff-tzdb` major leaves
   two copies in `Cargo.lock`, and the rows would record one release while expanding
