@@ -46,6 +46,13 @@ pub enum CalDavError {
     #[error("malformed CalDAV response: {0}")]
     Protocol(String),
 
+    /// A listing the server cut short, which cannot be continued: it stopped at a limit
+    /// (a `507` for the request-URI, RFC 6578 §3.6) and gave no token to ask for the rest with,
+    /// or kept answering the same page. What came back is a part of the collection, and a host
+    /// that took it for all would delete the rest. Permanent: asking again meets the same limit.
+    #[error("the server listed only part of the collection: {0}")]
+    Incomplete(String),
+
     /// The server asked for credentials only in schemes this account's credential cannot answer:
     /// a `401` whose challenges are all, say, `Digest` or `Negotiate` for a password, or `Basic`
     /// for a token. The credential was never sent, so this says nothing about whether it is good,
@@ -121,6 +128,11 @@ impl CalDavError {
         Self::Ical(detail.into())
     }
 
+    /// Builds a [`CalDavError::Incomplete`].
+    pub(crate) fn incomplete(detail: impl Into<String>) -> Self {
+        Self::Incomplete(detail.into())
+    }
+
     /// Builds a [`CalDavError::Protocol`].
     pub(crate) fn protocol(detail: impl Into<String>) -> Self {
         Self::Protocol(detail.into())
@@ -142,6 +154,7 @@ impl CalDavError {
             Self::Xml(_)
             | Self::Ical(_)
             | Self::Protocol(_)
+            | Self::Incomplete(_)
             | Self::UnsupportedAuthentication(_)
             | Self::Credential(_)
             | Self::Unconfirmed(_) => false,
@@ -166,6 +179,7 @@ impl CalDavError {
             Self::Xml(_)
             | Self::Ical(_)
             | Self::Protocol(_)
+            | Self::Incomplete(_)
             | Self::UnsupportedAuthentication(_) => FailureClass::Permanent,
             // The source's own class: a broker that is down is retried, consent that is gone is
             // the person's to give again.
@@ -282,6 +296,7 @@ impl CalDavError {
             Self::Xml(_) | Self::Protocol(_) => {
                 format!("{what}: the server's answer was malformed")
             }
+            Self::Incomplete(_) => format!("{what}: the server listed only part of the collection"),
             Self::Ical(_) => format!("{what}: the object is not valid iCalendar"),
             Self::UnsupportedAuthentication(_) => {
                 format!("{what}: the server asks for an authentication method this account lacks")

@@ -121,9 +121,14 @@ async fn fetch(
         .acquire()
         .await
         .expect("the multiget semaphore is never closed");
-    exec.send(DavMethod::Report, collection, "1", body)
+    let answer = exec
+        .send(DavMethod::Report, collection, "1", body)
         .await?
-        .into_multistatus()
+        .into_multistatus()?;
+    // A batch holds far fewer hrefs than any limit; one the server cut short would leave members
+    // without a body.
+    answer.ensure_complete(collection)?;
+    Ok(answer)
 }
 
 /// Whether two hrefs name the same resource: compared by path, since a server may answer with a

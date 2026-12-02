@@ -21,6 +21,7 @@ use crate::{
         ADDRESS_BOOK_LIST_PROPFIND, ADDRESS_BOOK_PRINCIPAL_PROPFIND, address_book_sync_report,
         addressbook_multiget_as_stored,
     },
+    sync_pages::sync_report,
     transport::{DavExecutor, DavMethod},
 };
 
@@ -189,15 +190,7 @@ pub(crate) async fn contact_report(
     collection: &str,
     token: &str,
 ) -> Result<MultiStatus, CalDavError> {
-    executor
-        .send(
-            DavMethod::Report,
-            collection,
-            "1",
-            address_book_sync_report(token),
-        )
-        .await?
-        .into_multistatus()
+    sync_report(executor, collection, token, address_book_sync_report).await
 }
 
 pub(crate) async fn fallback_contact_sync(

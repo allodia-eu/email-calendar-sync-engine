@@ -1,0 +1,107 @@
+//! Reading a `sync-collection` answer whole, across the pages a server cuts it into.
+//!
+//! A server may stop at a limit and say so: the last `<response>` is the request-URI with
+//! `507 Insufficient Storage`, and the multistatus carries a `sync-token` to ask for the rest
+//! with (RFC 6578 §3.6). Stalwart does it at 2,000 resources, for a snapshot and a delta alike
+//! (`docs/spec-deviations.md`, "Permitted, and easy to get wrong"). The pages together are the
+//! answer and the last token is the cursor; the first page alone would tell a snapshot's reader
+//! that everything past it is gone. Calendars and address books read through here.
+
+use crate::{
+    dav::{DavResponse, MultiStatus},
+    error::CalDavError,
+    multiget::same_path,
+    transport::{DavExecutor, DavMethod},
+};
+
+impl MultiStatus {
+    /// Whether the server stopped listing at a limit: the request-URI's own `<response>` carries
+    /// `507 Insufficient Storage` (RFC 6578 §3.6, RFC 4918 §9.2.2). The members before it are
+    /// real, and the collection holds more.
+    pub(crate) fn is_truncated(&self, request_uri: &str) -> bool {
+        self.responses
+            .iter()
+            .any(|response| response.is_truncation_of(request_uri))
+    }
+
+    /// Fails with [`CalDavError::Incomplete`] when the answer is [truncated](Self::is_truncated),
+    /// for a request with no way to ask for the rest.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CalDavError::Incomplete`] for a truncated answer.
+    pub(crate) fn ensure_complete(&self, request_uri: &str) -> Result<(), CalDavError> {
+        if self.is_truncated(request_uri) {
+            return Err(CalDavError::incomplete(
+                "the server stopped at a limit and the request cannot be continued",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl DavResponse {
+    /// Whether this is the server's `507` for `request_uri` itself, the mark of a truncated
+    /// listing.
+    pub(crate) fn is_truncation_of(&self, request_uri: &str) -> bool {
+        self.status == Some(507) && same_path(self.href(), request_uri)
+    }
+}
+
+/// How many pages one read follows: at Stalwart's 2,000 a page, two million resources. A server
+/// still truncating after that is not making progress.
+pub(crate) const MAX_PAGES: usize = 1_000;
+
+/// Issues the `sync-collection` REPORT that `report` builds for `token`, and every one that
+/// continues it, and returns the pages as one multistatus: each `<response>` in order, without
+/// the `507` marks, and the last page's `sync-token`.
+///
+/// # Errors
+///
+/// Returns the first request's error as it came, so the caller can tell a server that does not do
+/// the report. Returns [`CalDavError::Incomplete`] when a truncated page gives no token to go on
+/// with, repeats the one it was asked with, or the pages pass [`MAX_PAGES`]; and when a page after
+/// the first has no token, since the cursor would then belong to no page.
+pub(crate) async fn sync_report(
+    exec: &dyn DavExecutor,
+    collection: &str,
+    token: &str,
+    report: fn(&str) -> String,
+) -> Result<MultiStatus, CalDavError> {
+    let mut whole = MultiStatus::default();
+    let mut asked = token.to_owned();
+    for page_number in 0..MAX_PAGES {
+        let mut page = exec
+            .send(DavMethod::Report, collection, "1", report(&asked))
+            .await?
+            .into_multistatus()?;
+        let truncated = page.is_truncated(collection);
+        page.responses
+            .retain(|response| !response.is_truncation_of(collection));
+        whole.responses.append(&mut page.responses);
+        whole.sync_token = page.sync_token;
+        if !truncated {
+            return if page_number > 0 && whole.sync_token.is_none() {
+                Err(CalDavError::incomplete(
+                    "a later page carried no sync-token",
+                ))
+            } else {
+                Ok(whole)
+            };
+        }
+        match &whole.sync_token {
+            Some(next) if *next != asked => asked.clone_from(next),
+            Some(_) => {
+                return Err(CalDavError::incomplete(
+                    "the server answered a continuation with the page it had just sent",
+                ));
+            }
+            None => {
+                return Err(CalDavError::incomplete(
+                    "the server stopped at a limit and gave no sync-token to continue with",
+                ));
+            }
+        }
+    }
+    Err(CalDavError::incomplete("the listing passed the page bound"))
+}

@@ -75,6 +75,7 @@ mod response;
 pub mod schedule_status;
 mod shared;
 mod sync;
+mod sync_pages;
 mod talk;
 #[cfg(test)]
 mod test_support;
@@ -107,6 +108,8 @@ mod discovery_start_tests;
 mod double_encoding_tests;
 #[cfg(test)]
 mod new_event_id_tests;
+#[cfg(test)]
+mod truncated_tests;
 #[cfg(test)]
 mod write_outcome_tests;
 
