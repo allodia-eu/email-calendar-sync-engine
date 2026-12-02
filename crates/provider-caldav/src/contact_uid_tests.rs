@@ -110,7 +110,7 @@ async fn created(cards: Vec<ContactCard>) -> Vec<(String, String)> {
     replay
         .writes()
         .iter()
-        .map(|write| (write.href.clone(), write.body.clone()))
+        .map(|write| (write.href.as_str().to_owned(), write.body.clone()))
         .collect()
 }
 

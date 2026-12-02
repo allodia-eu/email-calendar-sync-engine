@@ -7,6 +7,7 @@ use async_trait::async_trait;
 
 use crate::{
     error::CalDavError,
+    target::Target,
     transport::{DavExecutor, DavMethod, HttpResponse, WriteRequest},
 };
 
@@ -19,6 +20,8 @@ pub(crate) struct Replay {
     seen: Mutex<Vec<(DavMethod, String)>>,
     reads: Mutex<Vec<(DavMethod, String, String, String)>>,
     writes: Mutex<Vec<WriteRequest>>,
+    /// The home this fake settled on, when a test gives it an origin to read ids against.
+    home: Option<String>,
 }
 
 impl Replay {
@@ -29,7 +32,15 @@ impl Replay {
             seen: Mutex::new(Vec::new()),
             reads: Mutex::new(Vec::new()),
             writes: Mutex::new(Vec::new()),
+            home: None,
         }
+    }
+
+    /// This fake with an origin: hrefs resolve onto `origin` and ids are read against it, as the
+    /// live client does once discovery settles (`origin` is `https://host/`).
+    pub(crate) fn with_home(mut self, origin: &str) -> Self {
+        self.home = Some(origin.to_owned());
+        self
     }
 
     /// The `(method, href)` of each request received so far.
@@ -50,13 +61,34 @@ impl Replay {
 
 #[async_trait]
 impl DavExecutor for Replay {
+    fn href_context(&self) -> engine_core::dav_href::HrefContext {
+        self.home
+            .as_deref()
+            .and_then(|home| engine_core::dav_href::HrefContext::at_home(home).ok())
+            .unwrap_or_default()
+    }
+
+    fn absolute(&self, href: &str) -> String {
+        match self
+            .home
+            .as_deref()
+            .and_then(|home| reqwest::Url::parse(home).ok())
+        {
+            Some(base) => base
+                .join(href)
+                .map_or_else(|_| href.to_owned(), String::from),
+            None => href.to_owned(),
+        }
+    }
+
     async fn send(
         &self,
         method: DavMethod,
-        href: &str,
+        target: Target<'_>,
         depth: &str,
         body: String,
     ) -> Result<HttpResponse, CalDavError> {
+        let href = target.as_str();
         self.seen
             .lock()
             .expect("seen lock")
@@ -74,7 +106,7 @@ impl DavExecutor for Replay {
         self.seen
             .lock()
             .expect("seen lock")
-            .push((request.method, request.href.clone()));
+            .push((request.method, request.href.as_str().to_owned()));
         self.writes.lock().expect("writes lock").push(request);
         Ok(self.responses.lock().expect("responses lock").remove(0))
     }
@@ -85,14 +117,22 @@ impl DavExecutor for Replay {
 /// and inspect [`Replay::writes`]/[`Replay::seen`] afterwards.
 #[async_trait]
 impl DavExecutor for std::sync::Arc<Replay> {
+    fn href_context(&self) -> engine_core::dav_href::HrefContext {
+        (**self).href_context()
+    }
+
+    fn absolute(&self, href: &str) -> String {
+        (**self).absolute(href)
+    }
+
     async fn send(
         &self,
         method: DavMethod,
-        href: &str,
+        target: Target<'_>,
         depth: &str,
         body: String,
     ) -> Result<HttpResponse, CalDavError> {
-        (**self).send(method, href, depth, body).await
+        (**self).send(method, target, depth, body).await
     }
 
     async fn send_write(&self, request: WriteRequest) -> Result<HttpResponse, CalDavError> {
@@ -211,4 +251,26 @@ pub(crate) fn redirect(location: &str) -> String {
     format!(
         "HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     )
+}
+
+/// The canonical href of `raw`, as an adapter with no home reads it: a collection when it ends in
+/// a slash, a member otherwise.
+pub(crate) fn dav(raw: &str) -> engine_core::dav_href::DavHref {
+    let cx = engine_core::dav_href::HrefContext::unbound();
+    if raw.ends_with('/') {
+        engine_core::dav_href::DavHref::collection(raw, &cx)
+    } else {
+        engine_core::dav_href::DavHref::member(raw, &cx)
+    }
+    .expect("a readable href")
+}
+
+/// `xml` parsed, its hrefs read as an adapter with no home reads them.
+pub(crate) fn located(xml: &str) -> crate::dav::MultiStatus {
+    crate::dav::parse_multistatus(xml)
+        .expect("a multistatus")
+        .located(&crate::target::HrefReader::new(
+            String::new(),
+            engine_core::dav_href::HrefContext::unbound(),
+        ))
 }

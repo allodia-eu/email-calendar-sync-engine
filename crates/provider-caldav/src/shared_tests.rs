@@ -44,11 +44,11 @@ async fn stalwart_offers_the_principals_whose_homes_answer_and_skips_the_refused
         summary(&stores),
         [
             (
-                format!("{STALWART}/dav/pal/dave%40test.local/"),
+                format!("{STALWART}/dav/pal/dave@test.local/"),
                 Some("dave@test.local".to_owned())
             ),
             (
-                format!("{STALWART}/dav/pal/support%40test.local/"),
+                format!("{STALWART}/dav/pal/support@test.local/"),
                 Some("support@test.local".to_owned())
             ),
         ]
@@ -217,11 +217,14 @@ async fn a_principal_that_answers_no_routes_has_nothing_to_offer() {
 
 #[test]
 fn a_principal_is_the_same_resource_however_its_at_sign_is_written() {
-    assert!(same_resource(
+    let exec = crate::test_support::Replay::new(vec![]);
+    assert!(same_principal(
+        &exec,
         "http://h/dav/pal/alice%40test.local/",
         "http://h/dav/pal/alice@test.local"
     ));
-    assert!(!same_resource(
+    assert!(!same_principal(
+        &exec,
         "http://h/dav/pal/alice@test.local/",
         "http://h/dav/pal/bob@test.local/"
     ));

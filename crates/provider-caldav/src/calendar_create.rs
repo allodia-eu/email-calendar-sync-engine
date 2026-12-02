@@ -14,13 +14,14 @@
 use std::hash::{BuildHasher, Hasher};
 
 use async_trait::async_trait;
-use engine_core::{calendar::Calendar, ids::AccountId};
+use engine_core::{calendar::Calendar, dav_href::DavHref, ids::AccountId};
 use engine_provider::{CalendarCollections, NewCalendar, ProviderError, ProviderResult};
 
 use crate::{
     CalDavProvider,
     calendar::calendar_from_response,
     request::{CALENDAR_LIST_PROPFIND, mkcalendar},
+    target::Target,
     transport::{DavMethod, Precondition, WriteRequest},
 };
 
@@ -31,11 +32,17 @@ impl CalendarCollections for CalDavProvider {
         _account: &AccountId,
         new: &NewCalendar,
     ) -> ProviderResult<Calendar> {
-        let href = format!("{}{}/", self.home(), fresh_segment());
+        let href = DavHref::collection(
+            &format!("{}/{}/", self.home().trim_end_matches('/'), fresh_segment()),
+            &self.executor().href_context(),
+        )
+        .map_err(|_| {
+            ProviderError::invalid_state("the calendar home is not a collection's href")
+        })?;
         self.executor()
             .send_write(WriteRequest {
                 method: DavMethod::Mkcalendar,
-                href: href.clone(),
+                href: href.clone().into(),
                 content_type: Some("application/xml; charset=utf-8"),
                 precondition: Precondition::None,
                 body: mkcalendar(&new.name, new.description.as_deref(), new.color.as_deref()),
@@ -51,16 +58,17 @@ impl CalendarCollections for CalDavProvider {
                  calendar list",
             )
         };
+        let target = Target::Href(&href);
         let listed = self
             .executor()
             .send(
                 DavMethod::Propfind,
-                &href,
+                target,
                 "0",
                 CALENDAR_LIST_PROPFIND.to_owned(),
             )
             .await
-            .and_then(crate::response::HttpResponse::into_multistatus)
+            .and_then(|response| response.into_listing(&self.executor().reader(&target)))
             .map_err(|_| created())?;
         listed
             .responses

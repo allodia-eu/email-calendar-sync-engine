@@ -18,9 +18,14 @@ use engine_provider::{
 use super::*;
 use crate::test_support::{Replay, wrote};
 
+/// An event as a host stored it before ids were canonical: Stalwart lists the account's `@` as
+/// `%40`. Every write names it by its canonical href.
 fn href() -> EventId {
     EventId::try_from("/dav/cal/alice%40test.local/default/evt-1.ics").unwrap()
 }
+
+/// What `href()` is sent as.
+const CANONICAL: &str = "/dav/cal/alice@test.local/default/evt-1.ics";
 
 fn uid() -> Uid {
     Uid::new("evt-1@test.local").unwrap()
@@ -78,10 +83,16 @@ fn draft() -> EventDraft {
 #[tokio::test]
 async fn create_puts_the_built_document_with_if_none_match() {
     let exec = Replay::new(vec![wrote(201, Some("\"v1\""))]);
-    let receipt = create_event(&exec, href(), &draft()).await.unwrap();
+    let receipt = create_event(
+        &exec,
+        crate::dav_ids::DavEventId::from(crate::test_support::dav(CANONICAL)),
+        &draft(),
+    )
+    .await
+    .unwrap();
 
     // The receipt names the href the create resolved to, the uid, and the new ETag.
-    assert_eq!(receipt.event, href());
+    assert_eq!(receipt.event.as_str(), CANONICAL);
     assert_eq!(receipt.uid, uid());
     assert_eq!(receipt.revisions.etag, Some(ETag::new("\"v1\"")));
 
@@ -90,7 +101,7 @@ async fn create_puts_the_built_document_with_if_none_match() {
     let writes = exec.writes();
     assert_eq!(writes.len(), 1);
     assert_eq!(writes[0].method, DavMethod::Put);
-    assert_eq!(writes[0].href, href().as_str());
+    assert_eq!(writes[0].href, CANONICAL);
     assert_eq!(writes[0].content_type, Some(ICALENDAR_CONTENT_TYPE));
     assert_eq!(writes[0].precondition, Precondition::IfNoneMatch);
     assert!(writes[0].body.contains("UID:evt-1@test.local"));
@@ -116,7 +127,13 @@ async fn create_writes_an_rfc_5545_organizer_and_attendees() {
         ],
     ));
 
-    create_event(&exec, href(), &draft).await.unwrap();
+    create_event(
+        &exec,
+        crate::dav_ids::DavEventId::from(crate::test_support::dav(CANONICAL)),
+        &draft,
+    )
+    .await
+    .unwrap();
 
     let body = exec.writes()[0].body.replace("\r\n ", "");
     assert!(
@@ -148,6 +165,9 @@ async fn patch_puts_the_stored_document_edited_in_place_under_if_match() {
     assert_eq!(receipt.revisions.etag, Some(ETag::new("\"v2\"")));
 
     let writes = exec.writes();
+    // The id a host kept in an old spelling is sent, and answered, canonical.
+    assert_eq!(writes[0].href, CANONICAL);
+    assert_eq!(receipt.event.as_str(), CANONICAL);
     // The guard is the revision the caller read, taken off the base — never
     // hand-assembled, so it cannot be stale by construction.
     assert_eq!(
@@ -242,7 +262,13 @@ async fn a_put_without_a_response_etag_yields_no_revision() {
     // Some servers omit the ETag on the PUT; the receipt then carries no revision and
     // the caller learns it from the next sync.
     let exec = Replay::new(vec![wrote(201, None)]);
-    let receipt = create_event(&exec, href(), &draft()).await.unwrap();
+    let receipt = create_event(
+        &exec,
+        crate::dav_ids::DavEventId::from(crate::test_support::dav(CANONICAL)),
+        &draft(),
+    )
+    .await
+    .unwrap();
     assert!(receipt.revisions.is_empty());
 }
 
@@ -269,6 +295,8 @@ async fn a_document_write_replaces_the_bytes_under_the_bases_guard() {
     assert_eq!(receipt.revisions.etag, Some(ETag::new("\"v2\"")));
 
     let writes = exec.writes();
+    assert_eq!(writes[0].href, CANONICAL);
+    assert_eq!(receipt.event.as_str(), CANONICAL);
     assert_eq!(
         writes[0].precondition,
         Precondition::IfMatch("\"v1\"".to_owned())
@@ -332,7 +360,7 @@ async fn delete_sends_if_match_when_guarded() {
         .unwrap();
     let writes = exec.writes();
     assert_eq!(writes[0].method, DavMethod::Delete);
-    assert_eq!(writes[0].href, href().as_str());
+    assert_eq!(writes[0].href, CANONICAL);
     assert_eq!(writes[0].body, "");
     assert_eq!(
         writes[0].precondition,
@@ -420,7 +448,7 @@ async fn removing_one_occurrence_puts_the_series_back_with_an_exdate() {
 
     let writes = exec.writes();
     assert_eq!(writes[0].method, DavMethod::Put);
-    assert_eq!(writes[0].href, href().as_str());
+    assert_eq!(writes[0].href, CANONICAL);
     assert!(
         writes[0].body.contains("EXDATE:20260702T140000Z\r\n"),
         "the occurrence is excluded from the stored series: {}",

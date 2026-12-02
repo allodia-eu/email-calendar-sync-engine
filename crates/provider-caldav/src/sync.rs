@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 use engine_core::{
     calendar::Event,
+    dav_href::DavHref,
     error::FailureClass,
     ids::{CalendarId, EventId, ProviderKey},
     sync::{SyncState, SyncUpdate},
@@ -27,14 +28,18 @@ use engine_provider::ScopeSync;
 use crate::{
     ctag_sync::{CtagSync, ctag_sync, is_ctag_cursor, refuses_sync_collection},
     dav::MultiStatus,
+    dav_ids::{DavCalendarId, DavEventId, listed_key, removed_key},
+    epoch::{Continuation, in_epoch},
     error::CalDavError,
-    multiget::{Multigets, fill_bodies, same_path},
+    multiget::{Multigets, fill_bodies},
     request::{calendar_multiget_report, sync_collection_report},
     sync_pages::sync_report,
     transport::DavExecutor,
 };
 
-/// Syncs the events of one calendar collection since `cursor`.
+/// Syncs the events of one calendar collection since `cursor`, a cursor of this adapter's epoch
+/// ([`crate::epoch`]). A cursor without the epoch is not continued: the pass is a full snapshot,
+/// and one the server cannot give whole fails with nothing applied.
 ///
 /// # Errors
 ///
@@ -42,30 +47,43 @@ use crate::{
 pub(crate) async fn sync_events(
     exec: &dyn DavExecutor,
     multigets: &Multigets,
-    collection_href: &str,
-    calendar: &CalendarId,
+    calendar: &DavCalendarId,
     cursor: Option<&SyncState>,
 ) -> Result<ScopeSync<Event>, CalDavError> {
+    let continuation = Continuation::of(cursor);
+    Ok(in_epoch(
+        read_events(exec, multigets, calendar, continuation.inner.as_ref()).await?,
+    ))
+}
+
+/// [`sync_events`], on the inner cursor.
+async fn read_events(
+    exec: &dyn DavExecutor,
+    multigets: &Multigets,
+    calendar: &DavCalendarId,
+    cursor: Option<&SyncState>,
+) -> Result<ScopeSync<Event>, CalDavError> {
+    let collection = calendar.href();
     if is_ctag_cursor(cursor) {
-        return by_ctag(exec, multigets, collection_href, calendar, cursor).await;
+        return by_ctag(exec, multigets, calendar, cursor).await;
     }
     let token = cursor.map_or("", SyncState::as_str);
     let mut snapshot = token.is_empty();
-    let mut multistatus = match report(exec, collection_href, token).await {
+    let mut multistatus = match report(exec, collection, token).await {
         Ok(multistatus) if multistatus.sync_token.is_some() => multistatus,
         // A rejected sync-token forces a full re-read (RFC 6578 §3.2).
         Err(err) if !snapshot && err.failure_class() == FailureClass::NeedsResync => {
             snapshot = true;
-            report(exec, collection_href, "").await?
+            report(exec, collection, "").await?
         }
         Err(err) if !refuses_sync_collection(&err, snapshot) => return Err(err),
         // A refusal, or an answer without a sync-token: the server does not do the report.
-        _ => return by_ctag(exec, multigets, collection_href, calendar, cursor).await,
+        _ => return by_ctag(exec, multigets, calendar, cursor).await,
     };
     fill_bodies(
         exec,
         multigets,
-        collection_href,
+        collection,
         &mut multistatus,
         "calendar-data",
         calendar_multiget_report,
@@ -80,22 +98,21 @@ pub(crate) async fn sync_events(
         .clone()
         .map(SyncState::new)
         .ok_or_else(|| CalDavError::protocol("sync-collection response had no sync-token"))?;
-    let update = build_update(&multistatus, collection_href, calendar, snapshot);
+    let update = build_update(&multistatus, calendar, snapshot);
     Ok(ScopeSync::new(update, next_cursor))
 }
 
-/// Syncs `collection_href` through its CTag, as a snapshot whenever it moved.
+/// Syncs `calendar` through its CTag, as a snapshot whenever it moved.
 async fn by_ctag(
     exec: &dyn DavExecutor,
     multigets: &Multigets,
-    collection_href: &str,
-    calendar: &CalendarId,
+    calendar: &DavCalendarId,
     cursor: Option<&SyncState>,
 ) -> Result<ScopeSync<Event>, CalDavError> {
     let sync = ctag_sync(
         exec,
         multigets,
-        collection_href,
+        calendar.href(),
         cursor,
         "calendar-data",
         calendar_multiget_report,
@@ -105,60 +122,67 @@ async fn by_ctag(
         CtagSync::Unchanged(next) => {
             ScopeSync::new(SyncUpdate::delta(Vec::new(), Vec::new()), next)
         }
-        CtagSync::Changed { members, next } => ScopeSync::new(
-            build_update(&members, collection_href, calendar, true),
-            next,
-        ),
+        CtagSync::Changed { members, next } => {
+            ScopeSync::new(build_update(&members, calendar, true), next)
+        }
     })
 }
 
 /// Issues the `sync-collection` REPORT, following the pages a server cuts it into.
 async fn report(
     exec: &dyn DavExecutor,
-    collection_href: &str,
+    collection: &DavHref,
     token: &str,
 ) -> Result<MultiStatus, CalDavError> {
-    sync_report(exec, collection_href, token, sync_collection_report).await
+    sync_report(exec, collection, token, sync_collection_report).await
 }
 
 /// Turns the REPORT's responses into a snapshot or delta [`SyncUpdate`].
 ///
 /// Infallible: a malformed or empty-href resource is skipped (never failing the
-/// whole pass), consistent with the per-resource degrade elsewhere.
+/// whole pass), consistent with the per-resource degrade elsewhere. A member whose href does not
+/// read is not stored, and stays in a snapshot's `present` under the href as listed, so a row
+/// stored under it survives.
 fn build_update(
     multistatus: &MultiStatus,
-    collection_href: &str,
-    calendar: &CalendarId,
+    calendar: &DavCalendarId,
     snapshot: bool,
 ) -> SyncUpdate<Event> {
+    let public = CalendarId::from(calendar.clone());
     let mut changed = Vec::new();
     let mut removed = Vec::new();
     let mut present = BTreeSet::new();
+    let mut stored = BTreeSet::new();
     for response in &multistatus.responses {
         if response.is_removed() {
             // A removal may cover several hrefs (RFC 4918 §14.16); tombstone each.
-            // A bad/empty href is skipped, never failing the whole pass.
-            removed.extend(response.hrefs.iter().filter_map(|href| href_key(href)));
+            removed.extend(response.listed.iter().filter_map(removed_key));
             continue;
         }
         // The collection's own entry is not a member.
-        if same_path(response.href(), collection_href) {
+        if response.is_entry_of(calendar.href()) {
             continue;
         }
         // A member the server listed is present whether or not it can be read: a snapshot's
         // `present` set is the store's "everything that exists server-side", and anything
         // missing from it is deleted locally, so an unreadable event must not be. CardDAV
         // keeps the same rule (`carddav_ops::contact_update`).
-        present.extend(response.hrefs.iter().filter_map(|href| href_key(href)));
+        present.extend(response.listed.iter().filter_map(listed_key));
         let Some(data) = response.props.get("calendar-data") else {
             continue;
         };
         // A single malformed/empty-href resource is skipped, never failing the
         // whole pass (consistent with the malformed-iCal skip below).
-        let Ok(id) = EventId::try_from(response.href()) else {
+        let Some(href) = response.member() else {
             continue;
         };
-        let Ok(mut event) = parse_calendar_object(data, id, calendar.clone()) else {
+        let id = EventId::from(DavEventId::from(href.clone()));
+        // A report that lists one id under two raw spellings keeps the first: the store holds one
+        // row per id.
+        if !stored.insert(id.key().clone()) {
+            continue;
+        }
+        let Ok(mut event) = parse_calendar_object(data, id, public.clone()) else {
             continue;
         };
         if let Some(etag) = response.props.get("getetag") {
@@ -184,7 +208,8 @@ fn build_update(
 /// resource as the report was served, so it is the later word (the same call
 /// `SyncUpdate::with_patched` makes for a patch beside a whole object). The order of the two
 /// entries is deliberately ignored: the RFC blesses neither, and keeping a resource a server
-/// still lists is the recoverable mistake, where a tombstone would lose it.
+/// still lists is the recoverable mistake, where a tombstone would lose it. The two are compared
+/// as canonical hrefs, so a `404` in one spelling and a `200` in another still meet.
 pub(crate) fn without_listed(
     removed: Vec<ProviderKey>,
     present: &BTreeSet<ProviderKey>,
@@ -193,12 +218,6 @@ pub(crate) fn without_listed(
         .into_iter()
         .filter(|key| !present.contains(key))
         .collect()
-}
-
-/// The provider key for a resource href (the same key its [`EventId`] wraps), or
-/// `None` for an empty/invalid href (skipped rather than failing the pass).
-fn href_key(href: &str) -> Option<ProviderKey> {
-    ProviderKey::new(href).ok()
 }
 
 #[cfg(test)]
@@ -213,24 +232,20 @@ mod tests {
         Replay::new(responses)
     }
 
-    fn calendar() -> CalendarId {
-        CalendarId::try_from("/dav/cal/alice%40test.local/default/").unwrap()
+    fn calendar() -> DavCalendarId {
+        DavCalendarId::from(crate::test_support::dav(
+            "/dav/cal/alice%40test.local/default/",
+        ))
     }
 
     #[tokio::test]
     async fn initial_sync_is_a_snapshot_of_every_resource() {
         let exec = replay(vec![ok(include_str!("../tests/fixtures/sync-initial.xml"))]);
-        let result = sync_events(
-            &exec,
-            &Multigets::default(),
-            "/dav/cal/alice%40test.local/default/",
-            &calendar(),
-            None,
-        )
-        .await
-        .unwrap();
+        let result = sync_events(&exec, &Multigets::default(), &calendar(), None)
+            .await
+            .unwrap();
         assert!(result.is_snapshot());
-        assert_eq!(result.next_cursor.as_str(), "urn:stalwart:davsync:16");
+        assert_eq!(result.next_cursor.as_str(), "dav1:urn:stalwart:davsync:16");
         let SyncUpdate::Snapshot { objects, present } = &result.update else {
             panic!("expected a snapshot");
         };
@@ -255,7 +270,6 @@ mod tests {
         let result = sync_events(
             &replay(vec![ok(&fixture)]),
             &Multigets::default(),
-            "/dav/cal/alice%40test.local/default/",
             &calendar(),
             None,
         )
@@ -282,16 +296,10 @@ mod tests {
     #[tokio::test]
     async fn held_token_yields_an_empty_delta() {
         let exec = replay(vec![ok(include_str!("../tests/fixtures/sync-noop.xml"))]);
-        let cursor = SyncState::new("urn:stalwart:davsync:16");
-        let result = sync_events(
-            &exec,
-            &Multigets::default(),
-            "/dav/cal/alice%40test.local/default/",
-            &calendar(),
-            Some(&cursor),
-        )
-        .await
-        .unwrap();
+        let cursor = SyncState::new("dav1:urn:stalwart:davsync:16");
+        let result = sync_events(&exec, &Multigets::default(), &calendar(), Some(&cursor))
+            .await
+            .unwrap();
         assert!(!result.is_snapshot());
         let SyncUpdate::Delta {
             changed, removed, ..
@@ -307,16 +315,10 @@ mod tests {
     async fn delta_reports_changed_and_removed_resources() {
         let body = "<D:multistatus xmlns:D=\"DAV:\" xmlns:A=\"urn:ietf:params:xml:ns:caldav\"><D:response><D:href>/dav/cal/alice%40test.local/default/oneoff-2001.ics</D:href><D:propstat><D:prop><D:getetag>\"v2\"</D:getetag><A:calendar-data><![CDATA[BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:oneoff-2001@test.local\nDTSTART;TZID=Europe/Amsterdam:20260318T100000\nDTEND;TZID=Europe/Amsterdam:20260318T120000\nSUMMARY:Rescheduled\nEND:VEVENT\nEND:VCALENDAR]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/alice%40test.local/default/gone.ics</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response><D:sync-token>urn:stalwart:davsync:17</D:sync-token></D:multistatus>";
         let exec = replay(vec![ok(body)]);
-        let cursor = SyncState::new("urn:stalwart:davsync:16");
-        let result = sync_events(
-            &exec,
-            &Multigets::default(),
-            "/dav/cal/alice%40test.local/default/",
-            &calendar(),
-            Some(&cursor),
-        )
-        .await
-        .unwrap();
+        let cursor = SyncState::new("dav1:urn:stalwart:davsync:16");
+        let result = sync_events(&exec, &Multigets::default(), &calendar(), Some(&cursor))
+            .await
+            .unwrap();
         let SyncUpdate::Delta {
             changed, removed, ..
         } = &result.update
@@ -327,7 +329,7 @@ mod tests {
         assert_eq!(changed[0].title, "Rescheduled");
         assert_eq!(removed.len(), 1);
         assert!(removed[0].as_str().ends_with("gone.ics"));
-        assert_eq!(result.next_cursor.as_str(), "urn:stalwart:davsync:17");
+        assert_eq!(result.next_cursor.as_str(), "dav1:urn:stalwart:davsync:17");
     }
 
     #[tokio::test]
@@ -339,16 +341,10 @@ mod tests {
             "<D:multistatus xmlns:D=\"DAV:\" xmlns:A=\"urn:ietf:params:xml:ns:caldav\"><D:response><D:href>{readded}</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response><D:response><D:href>{readded}</D:href><D:propstat><D:prop><D:getetag>\"v2\"</D:getetag><A:calendar-data><![CDATA[BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:readd@test.local\nDTSTART:20260318T100000Z\nDTEND:20260318T110000Z\nSUMMARY:Again\nEND:VEVENT\nEND:VCALENDAR]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:sync-token>urn:stalwart:davsync:17</D:sync-token></D:multistatus>"
         );
         let exec = replay(vec![ok(&body)]);
-        let cursor = SyncState::new("urn:stalwart:davsync:16");
-        let result = sync_events(
-            &exec,
-            &Multigets::default(),
-            "/dav/cal/alice%40test.local/default/",
-            &calendar(),
-            Some(&cursor),
-        )
-        .await
-        .unwrap();
+        let cursor = SyncState::new("dav1:urn:stalwart:davsync:16");
+        let result = sync_events(&exec, &Multigets::default(), &calendar(), Some(&cursor))
+            .await
+            .unwrap();
         let SyncUpdate::Delta {
             changed, removed, ..
         } = &result.update
@@ -374,16 +370,10 @@ mod tests {
             rejected,
             ok(include_str!("../tests/fixtures/sync-initial.xml")),
         ]);
-        let cursor = SyncState::new("stale-token");
-        let result = sync_events(
-            &exec,
-            &Multigets::default(),
-            "/dav/cal/alice%40test.local/default/",
-            &calendar(),
-            Some(&cursor),
-        )
-        .await
-        .unwrap();
+        let cursor = SyncState::new("dav1:stale-token");
+        let result = sync_events(&exec, &Multigets::default(), &calendar(), Some(&cursor))
+            .await
+            .unwrap();
         // The stale delta became a full snapshot, so stale rows get tombstoned.
         assert!(result.is_snapshot());
     }
@@ -394,14 +384,7 @@ mod tests {
         // collection with no CTag either has nothing to sync by: an error, not a cursor of "".
         let body = "<D:multistatus xmlns:D=\"DAV:\"></D:multistatus>";
         let exec = replay(vec![ok(body), ok(body)]);
-        let result = sync_events(
-            &exec,
-            &Multigets::default(),
-            "/dav/cal/alice%40test.local/default/",
-            &calendar(),
-            None,
-        )
-        .await;
+        let result = sync_events(&exec, &Multigets::default(), &calendar(), None).await;
         assert!(matches!(result, Err(CalDavError::Protocol(_))));
     }
 
@@ -412,15 +395,9 @@ mod tests {
         // whole pass must not fail.
         let body = "<D:multistatus xmlns:D=\"DAV:\" xmlns:A=\"urn:ietf:params:xml:ns:caldav\"><D:response><D:propstat><D:prop><A:calendar-data><![CDATA[BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:nohref@x\nDTSTART;TZID=Europe/Amsterdam:20260318T100000\nEND:VEVENT\nEND:VCALENDAR]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/alice%40test.local/default/ok.ics</D:href><D:propstat><D:prop><A:calendar-data><![CDATA[BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:ok@x\nDTSTART;TZID=Europe/Amsterdam:20260318T100000\nSUMMARY:Kept\nEND:VEVENT\nEND:VCALENDAR]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:sync-token>urn:stalwart:davsync:18</D:sync-token></D:multistatus>";
         let exec = replay(vec![ok(body)]);
-        let result = sync_events(
-            &exec,
-            &Multigets::default(),
-            "/dav/cal/alice%40test.local/default/",
-            &calendar(),
-            None,
-        )
-        .await
-        .unwrap();
+        let result = sync_events(&exec, &Multigets::default(), &calendar(), None)
+            .await
+            .unwrap();
         let SyncUpdate::Snapshot { objects, .. } = &result.update else {
             panic!("expected a snapshot");
         };

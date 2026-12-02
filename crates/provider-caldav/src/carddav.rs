@@ -8,7 +8,7 @@ use engine_core::{
         AddressBook, ContactCard, ContactDraft, ContactPatch, ContactResource, ContactSourceClass,
         VcardVersion,
     },
-    error::FailureClass,
+    dav_href::DavHref,
     ids::{AccountId, AddressBookId, ContactId},
     sync::{SyncScope, SyncState, SyncUpdate},
 };
@@ -21,14 +21,16 @@ use engine_provider::{
 use crate::{
     carddav_config::CardDavConfig,
     carddav_ops::{
-        ADDRESSBOOK, advertised_classes, bind_collection, contact_id, contact_report,
-        contact_update, decode_data_uri, discover_home, fallback_contact_sync, list_address_books,
-        new_card, normalize_response, require_writable, supported_fields,
+        ADDRESSBOOK, advertised_classes, bind_collection, decode_data_uri, discover_home,
+        list_address_books, new_card, normalize_response, require_writable, supported_fields,
     },
-    ctag_sync::{is_ctag_cursor, refuses_sync_collection},
+    dav_ids::{DavAddressBookId, DavContactId},
+    epoch::{Continuation, in_epoch},
     error::CalDavError,
-    multiget::{Multigets, fill_bodies},
+    keyed::Keyed,
+    multiget::Multigets,
     request::addressbook_multiget_report,
+    target::Target,
     transport::{DavClient, DavExecutor, DavMethod, Precondition, WriteRequest},
 };
 
@@ -64,18 +66,18 @@ pub struct CardDavProvider {
     pub(crate) home_href: String,
     /// The `current-user-principal` the server named during discovery, if it named one.
     principal: Option<String>,
-    collection: AddressBookId,
+    pub(crate) collection: DavAddressBookId,
     /// Every address book the home listed as writable at connect time. Kept so
     /// [`CardDavProvider::rebind`] can answer "may I write here?" for the collection it
     /// switches to without repeating discovery — the alternative, assuming the worst,
     /// silently turned a rebound provider read-only.
-    writable_books: BTreeSet<AddressBookId>,
-    writable: bool,
+    writable_books: BTreeSet<DavAddressBookId>,
+    pub(crate) writable: bool,
     /// Whether the server advertised the `addressbook` class (RFC 6352 §6.1). Without it the
     /// account has no contacts here, which is a capability the host reads, not an error.
     advertised: bool,
     capabilities: Capabilities,
-    multigets: Multigets,
+    pub(crate) multigets: Multigets,
 }
 
 impl core::fmt::Debug for CardDavProvider {
@@ -129,6 +131,7 @@ impl CardDavProvider {
     ) -> Result<Self, CalDavError> {
         let home = discover_home(executor.as_ref(), discovery_path, observer).await?;
         observer.step(&ConnectStep::discovered(&home.href));
+        let executor: Box<dyn DavExecutor> = Box::new(Keyed::new(executor));
         let home_href = executor.settle_on(&home.href);
         let principal = home.principal;
         let classes = advertised_classes(executor.as_ref(), &home_href).await?;
@@ -137,15 +140,16 @@ impl CardDavProvider {
         let advertised = classes
             .iter()
             .any(|class| class.eq_ignore_ascii_case(ADDRESSBOOK));
-        let collection = bind_collection(&home_href, address_book)?;
+        let collection = bind_collection(&home_href, address_book, &executor.href_context())?;
         // Nothing to list on a server without address books, so nothing is spent listing it.
-        let writable_books: BTreeSet<AddressBookId> = if advertised {
+        let writable_books: BTreeSet<DavAddressBookId> = if advertised {
+            let cx = executor.href_context();
             list_address_books(executor.as_ref(), &home_href)
                 .await?
                 .into_iter()
                 .filter(|book| book.is_writable)
-                .map(|book| book.id)
-                .collect()
+                .map(|book| DavAddressBookId::incoming(&book.id, &cx))
+                .collect::<Result<_, _>>()?
         } else {
             BTreeSet::new()
         };
@@ -181,7 +185,8 @@ impl CardDavProvider {
     ///
     /// Returns [`CalDavError`] when `address_book` cannot form a valid address-book id.
     pub fn rebind(self, address_book: &str) -> Result<Self, CalDavError> {
-        let collection = bind_collection(&self.home_href, address_book)?;
+        let collection =
+            bind_collection(&self.home_href, address_book, &self.executor.href_context())?;
         let writable = self.writable_books.contains(&collection);
         Ok(Self {
             collection,
@@ -191,8 +196,8 @@ impl CardDavProvider {
         })
     }
 
-    fn href(&self) -> &str {
-        self.collection.as_str()
+    pub(crate) fn href(&self) -> &DavHref {
+        self.collection.href()
     }
 }
 
@@ -234,13 +239,13 @@ impl ContactsProvider for CardDavProvider {
     fn contact_scope(&self, account: &AccountId) -> SyncScope {
         SyncScope::CardDavAddressBook {
             account: account.clone(),
-            address_book: self.collection.clone(),
+            address_book: AddressBookId::from(self.collection.clone()),
         }
     }
 
     fn contact_destination(&self) -> Option<ContactDestination> {
         self.writable.then(|| ContactDestination {
-            address_book: self.collection.clone(),
+            address_book: AddressBookId::from(self.collection.clone()),
             source_class: ContactSourceClass::Personal,
             writable: true,
             write_guard: Some(WriteGuard::Enforced),
@@ -275,67 +280,13 @@ impl ContactsProvider for CardDavProvider {
         if !self.advertised {
             return Ok(ContactSourceSync::Unavailable(no_address_books()));
         }
-        if is_ctag_cursor(cursor) {
-            let sync = fallback_contact_sync(
-                self.executor.as_ref(),
-                &self.multigets,
-                self.href(),
-                &self.collection,
-                self.writable,
-                cursor,
-            )
-            .await?;
-            return Ok(ContactSourceSync::Available {
-                sync,
-                cursor_recovered: false,
-            });
-        }
-        let token = cursor.map_or("", SyncState::as_str);
-        let mut recovered = false;
-        let mut snapshot = token.is_empty();
-        let mut report = match contact_report(self.executor.as_ref(), self.href(), token).await {
-            Ok(report) if report.sync_token.is_some() => report,
-            Err(error) if !snapshot && error.failure_class() == FailureClass::NeedsResync => {
-                recovered = true;
-                snapshot = true;
-                contact_report(self.executor.as_ref(), self.href(), "").await?
-            }
-            Err(error) if !refuses_sync_collection(&error, snapshot) => return Err(error.into()),
-            // A refusal, or an answer without a sync-token: the server does not do the report.
-            _ => {
-                let sync = fallback_contact_sync(
-                    self.executor.as_ref(),
-                    &self.multigets,
-                    self.href(),
-                    &self.collection,
-                    self.writable,
-                    cursor,
-                )
-                .await?;
-                return Ok(ContactSourceSync::Available {
-                    sync,
-                    cursor_recovered: cursor.is_some(),
-                });
-            }
-        };
-        fill_bodies(
-            self.executor.as_ref(),
-            &self.multigets,
-            self.href(),
-            &mut report,
-            "address-data",
-            addressbook_multiget_report,
-        )
-        .await?;
-        let next = report
-            .sync_token
-            .as_deref()
-            .map(SyncState::new)
-            .ok_or_else(|| CalDavError::protocol("CardDAV sync response had no sync-token"))?;
-        let update = contact_update(&report, &self.collection, self.writable, snapshot);
+        // The epoch comes off first. A cursor without it was written under an older id rule and
+        // is not continued: the pass is a snapshot, which says so (`cursor_recovered`).
+        let continuation = Continuation::of(cursor);
+        let (sync, recovered) = self.read_contacts(continuation.inner.as_ref()).await?;
         Ok(ContactSourceSync::Available {
-            sync: ScopeSync::new(update, next),
-            cursor_recovered: recovered,
+            sync: in_epoch(sync),
+            cursor_recovered: recovered || continuation.stale,
         })
     }
 
@@ -346,12 +297,14 @@ impl ContactsProvider for CardDavProvider {
     ) -> ProviderResult<ContactCard> {
         // In 4.0, as the sync asks: a request with no version asks for 3.0 (RFC 6352 §10.4), and
         // SabreDAV and Nextcloud convert a stored 4.0 card to it.
-        let body = addressbook_multiget_report(&[contact.as_str().to_owned()]);
+        let contact = DavContactId::incoming(contact, &self.executor.href_context())?;
+        let body = addressbook_multiget_report(&[contact.href().clone()]);
+        let target = Target::Href(self.href());
         let report = self
             .executor
-            .send(DavMethod::Report, self.href(), "1", body)
+            .send(DavMethod::Report, target, "1", body)
             .await?
-            .into_multistatus()?;
+            .into_listing(&self.executor.reader(&target))?;
         report
             .responses
             .iter()
@@ -365,14 +318,17 @@ impl ContactsProvider for CardDavProvider {
         draft: &ContactDraft,
     ) -> ProviderResult<ContactWriteReceipt> {
         require_writable(self.writable)?;
-        if draft.address_book != self.collection {
+        if AddressBookId::from(self.collection.clone()) != draft.address_book
+            && DavAddressBookId::incoming(&draft.address_book, &self.executor.href_context())?
+                != self.collection
+        {
             return Err(engine_provider::ProviderError::invalid_state(
                 "CardDAV draft targets a different address book",
             ));
         }
         // One naming rule for every create, an event's and an import's included.
         let (uid, name) = new_card(draft);
-        let href = format!("{}{name}.vcf", self.href());
+        let href = DavHref::mint(self.href(), &name, "vcf");
         let mut card = draft.card.clone();
         card.uid = Some(uid);
         let body = engine_vcard::write(&card, VcardVersion::V4)
@@ -380,14 +336,16 @@ impl ContactsProvider for CardDavProvider {
         self.executor
             .send_write(WriteRequest {
                 method: DavMethod::Put,
-                href: href.clone(),
+                href: href.clone().into(),
                 content_type: Some("text/vcard; charset=utf-8"),
                 precondition: Precondition::IfNoneMatch,
                 body: body.as_str().to_owned(),
             })
             .await?
             .into_write_etag()?;
-        Ok(ContactWriteReceipt::new(contact_id(&href)?))
+        Ok(ContactWriteReceipt::new(ContactId::from(
+            DavContactId::from(href),
+        )))
     }
 
     async fn patch_contact(
@@ -408,17 +366,18 @@ impl ContactsProvider for CardDavProvider {
             .ok_or_else(|| CalDavError::protocol("CardDAV patch requires raw vCard"))?;
         let patched = engine_vcard::patch(raw.as_str(), patch)
             .map_err(|err| CalDavError::protocol(err.to_string()))?;
+        let contact = DavContactId::incoming(&base.id, &self.executor.href_context())?;
         self.executor
             .send_write(WriteRequest {
                 method: DavMethod::Put,
-                href: base.id.as_str().to_owned(),
+                href: contact.href().clone().into(),
                 content_type: Some("text/vcard; charset=utf-8"),
                 precondition: Precondition::IfMatch(etag.as_str().to_owned()),
                 body: patched.as_str().to_owned(),
             })
             .await?
             .into_write_etag()?;
-        Ok(ContactWriteReceipt::new(base.id.clone()))
+        Ok(ContactWriteReceipt::new(ContactId::from(contact)))
     }
 
     async fn delete_contact(&self, _account: &AccountId, base: &ContactCard) -> ProviderResult<()> {
@@ -428,11 +387,12 @@ impl ContactsProvider for CardDavProvider {
             .etag
             .as_ref()
             .ok_or_else(|| CalDavError::protocol("CardDAV delete requires ETag"))?;
+        let contact = DavContactId::incoming(&base.id, &self.executor.href_context())?;
         let result = self
             .executor
             .send_write(WriteRequest {
                 method: DavMethod::Delete,
-                href: base.id.as_str().to_owned(),
+                href: contact.href().clone().into(),
                 content_type: None,
                 precondition: Precondition::IfMatch(etag.as_str().to_owned()),
                 body: String::new(),
@@ -457,7 +417,7 @@ impl ContactsProvider for CardDavProvider {
         let bytes = if let Some(data) = media.uri.strip_prefix("data:") {
             decode_data_uri(data)?
         } else {
-            match self.executor.get_bytes(&media.uri).await {
+            match self.executor.get_bytes(Target::Issued(&media.uri)).await {
                 Ok(bytes) => bytes,
                 // A `PHOTO` whose URI no longer resolves is a card without a picture.
                 // The vCard still names one, so this cannot be answered by looking at

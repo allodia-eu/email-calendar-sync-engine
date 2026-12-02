@@ -168,7 +168,7 @@ async fn carddav_create_uses_vcard_put_and_if_none_match() {
     assert!(
         writes[0].href.ends_with("/ada@example.test.vcf"),
         "{}",
-        writes[0].href
+        writes[0].href.as_str()
     );
     assert!(writes[0].body.contains("UID:ada@example.test"));
 }
@@ -206,7 +206,7 @@ async fn unsupported_collection_sync_falls_back_to_a_ctag_snapshot() {
         panic!("expected available");
     };
     assert!(cursor_recovered);
-    assert_eq!(sync.next_cursor.as_str(), "ctag:ctag-1");
+    assert_eq!(sync.next_cursor.as_str(), "dav1:ctag:ctag-1");
     assert!(matches!(sync.update, SyncUpdate::Snapshot { .. }));
     // The members are listed with a `PROPFIND`, which every server answers, and arrived with
     // their bodies, so nothing is fetched again.
@@ -287,7 +287,7 @@ async fn delta_tombstones_and_expired_tokens_report_their_actual_mode() {
     .unwrap();
     assert!(format!("{provider:?}").contains("CardDavProvider"));
     let result = provider
-        .sync_contacts(&account(), Some(&SyncState::new("token-1")))
+        .sync_contacts(&account(), Some(&SyncState::new("dav1:token-1")))
         .await
         .unwrap();
     assert!(matches!(
@@ -295,7 +295,7 @@ async fn delta_tombstones_and_expired_tokens_report_their_actual_mode() {
         ContactSourceSync::Available {
             cursor_recovered: false,
             sync,
-        } if sync.next_cursor.as_str() == "token-2"
+        } if sync.next_cursor.as_str() == "dav1:token-2"
             && matches!(
                 &sync.update,
                 SyncUpdate::Delta { changed, removed, .. }
@@ -319,7 +319,7 @@ async fn delta_tombstones_and_expired_tokens_report_their_actual_mode() {
     .await
     .unwrap();
     let recovered = provider
-        .sync_contacts(&account(), Some(&SyncState::new("expired")))
+        .sync_contacts(&account(), Some(&SyncState::new("dav1:expired")))
         .await
         .unwrap();
     assert!(matches!(
@@ -348,7 +348,7 @@ async fn an_unchanged_ctag_cursor_skips_the_addressbook_query() {
     .await
     .unwrap();
     let result = provider
-        .sync_contacts(&account(), Some(&SyncState::new("ctag:ctag-1")))
+        .sync_contacts(&account(), Some(&SyncState::new("dav1:ctag:ctag-1")))
         .await
         .unwrap();
     assert!(matches!(

@@ -16,22 +16,24 @@
 use async_trait::async_trait;
 use engine_core::{
     calendar::{CalendarProvenance, Event},
-    ids::{AccountId, CalendarId, DavCollectionId, EventId, Uid},
+    dav_href::DavHref,
+    ids::{AccountId, CalendarId, EventId, Uid},
     sync::{SyncScope, SyncState, SyncUpdate},
 };
 use engine_provider::{
-    CalendarListing, CalendarSync, CalendarUserAddresses, CalendarWrites, Capabilities,
-    ConnectObserver, ConnectStep, ConnectionInfo, EventDeletion, EventDraft, EventEdit, EventRsvp,
-    EventWrite, EventWriteReceipt, IgnoreConnectSteps, OverrideSurvival, Provider, ProviderResult,
+    CalendarListing, CalendarSync, CalendarUserAddresses, Capabilities, ConnectObserver,
+    ConnectStep, ConnectionInfo, IgnoreConnectSteps, OverrideSurvival, Provider, ProviderResult,
     RsvpControls, ScopeSync, SharedAccount, SharedAccounts, WriteGuard,
 };
 
 use crate::{
     caldav_config::CalDavConfig,
+    dav_ids::{DavCalendarId, DavCollection, DavEventId},
     discovery,
     error::CalDavError,
-    href::{collection_href, resource_name},
+    keyed::Keyed,
     multiget::Multigets,
+    shared::same_principal,
     transport::{DavClient, DavExecutor},
 };
 
@@ -42,7 +44,7 @@ use crate::{
 /// emits the iTIP `REPLY` itself the moment the `PARTSTAT` changes, and iCalendar has no
 /// per-attendee note to carry one in. Declared once, and used both to advertise and to
 /// enforce, so the two can never disagree.
-const CALDAV_RSVP: RsvpControls = RsvpControls {
+pub(crate) const CALDAV_RSVP: RsvpControls = RsvpControls {
     comment: false,
     suppress_notification: false,
     guard: WriteGuard::Enforced,
@@ -67,15 +69,16 @@ const CALENDAR_LIST_CURSOR: &str = "caldav-calendar-list";
 /// calendar home.
 ///
 /// A calendar's [`CalendarId`] is its collection href as the listing gave it, and its event
-/// scope's [`DavCollectionId`] is the same key, so the two views of one href cannot drift.
+/// scope's [`DavCollectionId`](engine_core::ids::DavCollectionId) is the same key, so the two views
+/// of one href cannot drift.
 pub struct CalDavProvider {
-    executor: Box<dyn DavExecutor>,
-    capabilities: Capabilities,
+    pub(crate) executor: Box<dyn DavExecutor>,
+    pub(crate) capabilities: Capabilities,
     home_href: String,
     /// The `current-user-principal` discovery found, asked for the address set on demand.
-    principal: Option<String>,
+    pub(crate) principal: Option<String>,
     /// The address set, when discovery already read it off the principal.
-    addresses: Option<CalendarUserAddresses>,
+    pub(crate) addresses: Option<CalendarUserAddresses>,
     /// The principal the credential signs in as: where shared-store discovery starts
     /// (`crate::shared`), and whose calendars have no `Calendar::owner`. The same as
     /// `principal` unless this provider is bound to a shared store.
@@ -161,6 +164,9 @@ impl CalDavProvider {
         observer: &dyn ConnectObserver,
     ) -> Result<Self, CalDavError> {
         observer.step(&ConnectStep::discovered(&home.href));
+        // From here every request names an id, and a keyed write that a server answers as
+        // missing is checked before it is believed (`crate::keyed`).
+        let executor: Box<dyn DavExecutor> = Box::new(Keyed::new(executor));
         // The calendar home is where every collection is resolved from: the endpoint this
         // connect settles on, on whichever origin serves it.
         let home_href = executor.settle_on(&home.href);
@@ -218,9 +224,11 @@ impl CalDavProvider {
     }
 
     /// Whether this provider opens a store shared with the credential rather than its own.
-    fn is_bound(&self) -> bool {
+    pub(crate) fn is_bound(&self) -> bool {
         match (&self.principal, &self.user) {
-            (Some(principal), Some(user)) => !crate::shared::same_resource(principal, user),
+            (Some(principal), Some(user)) => {
+                !same_principal(self.executor.as_ref(), principal, user)
+            }
             (Some(_), None) => true,
             _ => false,
         }
@@ -236,30 +244,41 @@ impl CalDavProvider {
 
     /// Mints the resource href for a **new** event in `calendar`:
     /// `<collection>/<uid>.ics`, the universal CalDAV convention (RFC 4791 §5.3.2 lets the
-    /// client choose the resource name). `calendar` is the href the listing gave it. The
-    /// `uid` is percent-encoded as a single path segment, so an unusual `UID` still yields a
-    /// valid href, and a `UID` too long to be a name is named by its hash
-    /// (`href::resource_name`).
+    /// client choose the resource name). `calendar` is the href the listing gave it, in any
+    /// spelling. The `uid` is one path segment, its bytes percent-encoded as every id is
+    /// (`engine_core::dav_href`), so the id this returns is the id a listing reports for the
+    /// object once it is stored, on every server; a `UID` too long to be a name is named by its
+    /// hash.
     ///
-    /// [`create_event`](CalendarWrites::create_event) mints this itself, so a host does not need
-    /// it — a create states an [`EventDraft`] and learns the resulting id from the receipt.
-    /// It stays public for the operations that address a resource *before* it has been
-    /// synced: pre-cleaning a throwaway event, or the iMIP RSVP path
-    /// ([`imip`](crate::imip)). A host holding a `dyn Provider` asks the same rule through
-    /// [`CalendarWrites::new_event_id`]. A patch or delete of a synced event reuses its stored
+    /// [`create_event`](engine_provider::CalendarWrites::create_event) mints this itself, so a host
+    /// does not need it — a create states an [`EventDraft`](engine_provider::EventDraft) and
+    /// learns the resulting id from the receipt. It stays public for the operations that
+    /// address a resource *before* it has been synced: pre-cleaning a throwaway event, or the
+    /// iMIP RSVP path ([`imip`](crate::imip)). A host holding a `dyn Provider` asks the same
+    /// rule through
+    /// [`CalendarWrites::new_event_id`](engine_provider::CalendarWrites::new_event_id). A patch or
+    /// delete of a synced event reuses its stored
     /// [`Event::id`](engine_core::calendar::Event::id).
     ///
     /// # Errors
     ///
     /// Returns [`CalDavError`] if `calendar` is not a calendar's href.
     pub fn event_href(&self, calendar: &CalendarId, uid: &Uid) -> Result<EventId, CalDavError> {
-        let href = format!(
-            "{}{}.ics",
-            collection_href(calendar.as_str())?,
-            resource_name(uid.as_str())
-        );
-        EventId::try_from(href.as_str())
-            .map_err(|e| CalDavError::protocol(format!("bad event href {href:?}: {e}")))
+        self.minted(calendar, uid).map(EventId::from)
+    }
+
+    /// [`event_href`](Self::event_href), as the crate holds it.
+    pub(crate) fn minted(
+        &self,
+        calendar: &CalendarId,
+        uid: &Uid,
+    ) -> Result<DavEventId, CalDavError> {
+        let calendar = DavCalendarId::incoming(calendar, &self.executor.href_context())?;
+        Ok(DavEventId::from(DavHref::mint(
+            calendar.href(),
+            uid.as_str().as_bytes(),
+            "ics",
+        )))
     }
 }
 
@@ -317,7 +336,7 @@ impl CalendarSync for CalDavProvider {
     fn event_scope(&self, account: &AccountId, calendar: &CalendarId) -> SyncScope {
         SyncScope::DavCollection {
             account: account.clone(),
-            collection: DavCollectionId::new(calendar.key().clone()),
+            collection: DavCollection::scope_of(calendar.key(), &self.executor.href_context()),
         }
     }
 
@@ -372,119 +391,14 @@ impl CalendarSync for CalDavProvider {
         _window: engine_core::time::Horizon,
     ) -> ProviderResult<ScopeSync<Event>> {
         // `sync-collection` reports the calendar whole, so there is no window to open over.
-        Ok(crate::sync::sync_events(
-            self.executor.as_ref(),
-            &self.multigets,
-            &collection_href(calendar.as_str())?,
-            calendar,
-            cursor,
+        let calendar = DavCalendarId::incoming(calendar, &self.executor.href_context())?;
+        Ok(
+            crate::sync::sync_events(self.executor.as_ref(), &self.multigets, &calendar, cursor)
+                .await?,
         )
-        .await?)
     }
 }
 impl engine_provider::MailboxWrites for CalDavProvider {}
-
-#[async_trait]
-impl CalendarWrites for CalDavProvider {
-    /// Mints the href from the draft's `UID` inside the calendar the draft names, then `PUT`s
-    /// the built document there.
-    async fn create_event(
-        &self,
-        _account: &AccountId,
-        draft: &EventDraft,
-    ) -> ProviderResult<EventWriteReceipt> {
-        engine_provider::refuse_native_conference(draft.conference.as_ref())?;
-        let href = self.event_href(&draft.calendar, &draft.uid)?;
-        crate::write::create_event(self.executor.as_ref(), href, draft)
-            .await
-            .map_err(CalDavError::into_write_error)
-    }
-
-    async fn patch_event(
-        &self,
-        _account: &AccountId,
-        base: &Event,
-        edit: &EventEdit,
-    ) -> ProviderResult<EventWriteReceipt> {
-        edit.refuse_conference_on_occurrence()?;
-        engine_provider::refuse_native_conference(
-            edit.patch
-                .conference_edit()
-                .and_then(engine_provider::ConferenceEdit::adds),
-        )?;
-        Ok(crate::write::patch_event(self.executor.as_ref(), base, edit).await?)
-    }
-
-    async fn put_event(
-        &self,
-        _account: &AccountId,
-        write: &EventWrite,
-    ) -> ProviderResult<EventWriteReceipt> {
-        crate::write::put_event(self.executor.as_ref(), write)
-            .await
-            .map_err(CalDavError::into_write_error)
-    }
-
-    /// [`event_href`](CalDavProvider::event_href), the rule every create here uses.
-    fn new_event_id(&self, calendar: &CalendarId, uid: &Uid) -> ProviderResult<EventId> {
-        Ok(self.event_href(calendar, uid)?)
-    }
-
-    async fn rsvp_event(
-        &self,
-        _account: &AccountId,
-        base: &Event,
-        rsvp: &EventRsvp,
-    ) -> ProviderResult<EventWriteReceipt> {
-        CALDAV_RSVP.accept(rsvp)?;
-        Ok(crate::write::rsvp_event(
-            self.executor.as_ref(),
-            base,
-            rsvp,
-            self.capabilities.calendar_scheduling(),
-        )
-        .await?)
-    }
-
-    async fn delete_event(
-        &self,
-        _account: &AccountId,
-        base: Option<&Event>,
-        deletion: &EventDeletion,
-    ) -> ProviderResult<()> {
-        Ok(crate::write::delete_event(self.executor.as_ref(), base, deletion).await?)
-    }
-
-    /// The principal's `calendar-user-address-set`: kept from discovery when it read the
-    /// principal, otherwise asked of the principal now. Unknown when the server named none.
-    ///
-    /// In a shared store the user may only read, the answer is `NotEnabled`: they schedule as
-    /// nobody there, whatever the owner's principal lists (`engine_provider::calendar_user`).
-    /// Whether they may write is read off the home's calendars, one listing, asked only when
-    /// the owner's set names anyone.
-    async fn calendar_user_addresses(
-        &self,
-        _account: &AccountId,
-    ) -> ProviderResult<CalendarUserAddresses> {
-        if let Some(addresses) = &self.addresses {
-            if self.is_bound() && !addresses.addresses().is_empty() {
-                let listed =
-                    discovery::list_calendars(self.executor.as_ref(), &self.home_href).await?;
-                if !listed
-                    .iter()
-                    .any(|(calendar, ..)| calendar.access.may_write)
-                {
-                    return Ok(CalendarUserAddresses::NotEnabled);
-                }
-            }
-            return Ok(addresses.clone());
-        }
-        let Some(principal) = &self.principal else {
-            return Ok(CalendarUserAddresses::Unknown);
-        };
-        Ok(discovery::principal_addresses(self.executor.as_ref(), principal).await?)
-    }
-}
 
 #[cfg(test)]
 #[path = "provider_tests.rs"]

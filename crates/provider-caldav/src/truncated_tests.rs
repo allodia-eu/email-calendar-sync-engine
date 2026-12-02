@@ -7,7 +7,7 @@ use std::sync::Arc;
 use engine_core::{
     calendar::Event,
     error::FailureClass,
-    ids::{AccountId, CalendarId},
+    ids::AccountId,
     sync::{SyncState, SyncUpdate},
 };
 use engine_provider::{ContactSourceSync, ContactsProvider, IgnoreConnectSteps, ScopeSync};
@@ -15,9 +15,10 @@ use engine_provider::{ContactSourceSync, ContactsProvider, IgnoreConnectSteps, S
 use crate::{
     CalDavError, CardDavProvider,
     carddav_tests::{BOOKS, PRINCIPAL},
+    dav_ids::DavCalendarId,
     multiget::Multigets,
     sync::sync_events,
-    test_support::{Replay, ok, options, status},
+    test_support::{Replay, dav, ok, options, status},
 };
 
 const COLLECTION: &str = "/dav/cal/alice%40test.local/default/";
@@ -26,12 +27,12 @@ const PAGE_2: &str = include_str!("../tests/fixtures/truncated/stalwart-sync-pag
 const PAGE_1_TOKEN: &str = "urn:stalwart:davsync:23b2:i1200000f9e00000003";
 const FINAL_TOKEN: &str = "urn:stalwart:davsync:23b2";
 
-fn calendar() -> CalendarId {
-    CalendarId::try_from(COLLECTION).unwrap()
+fn calendar() -> DavCalendarId {
+    DavCalendarId::from(dav(COLLECTION))
 }
 
 async fn sync(exec: &Replay, cursor: Option<&SyncState>) -> Result<ScopeSync<Event>, CalDavError> {
-    sync_events(exec, &Multigets::default(), COLLECTION, &calendar(), cursor).await
+    sync_events(exec, &Multigets::default(), &calendar(), cursor).await
 }
 
 #[tokio::test]
@@ -45,7 +46,7 @@ async fn a_truncated_snapshot_is_continued_with_the_token_it_returned() {
     };
     assert_eq!(objects.len(), 3, "both pages are read");
     assert_eq!(present.len(), 3, "so nothing past the first page is absent");
-    assert_eq!(result.next_cursor.as_str(), FINAL_TOKEN);
+    assert_eq!(result.next_cursor.as_str(), format!("dav1:{FINAL_TOKEN}"));
     let reads = exec.reads();
     assert_eq!(reads.len(), 2);
     assert!(reads[0].3.contains("<d:sync-token></d:sync-token>"));
@@ -61,7 +62,7 @@ async fn a_truncated_snapshot_is_continued_with_the_token_it_returned() {
 #[tokio::test]
 async fn a_truncated_delta_is_continued_too() {
     let exec = Replay::new(vec![ok(PAGE_1), ok(PAGE_2)]);
-    let cursor = SyncState::new("urn:stalwart:davsync:1");
+    let cursor = SyncState::new("dav1:urn:stalwart:davsync:1");
 
     let result = sync(&exec, Some(&cursor)).await.unwrap();
 
@@ -69,7 +70,7 @@ async fn a_truncated_delta_is_continued_too() {
         panic!("a held token reads a delta");
     };
     assert_eq!(changed.len(), 3);
-    assert_eq!(result.next_cursor.as_str(), FINAL_TOKEN);
+    assert_eq!(result.next_cursor.as_str(), format!("dav1:{FINAL_TOKEN}"));
 }
 
 #[tokio::test]
@@ -191,7 +192,7 @@ END:VCARD
         panic!("a first sync is a snapshot");
     };
     assert_eq!((objects.len(), present.len()), (2, 2));
-    assert_eq!(sync.next_cursor.as_str(), "t-2");
+    assert_eq!(sync.next_cursor.as_str(), "dav1:t-2");
 }
 
 #[tokio::test]
@@ -259,8 +260,7 @@ async fn the_collections_own_entry_is_skipped_whichever_way_it_is_spelled() {
         let result = sync_events(
             &exec,
             &Multigets::default(),
-            asked,
-            &CalendarId::try_from(asked).unwrap(),
+            &DavCalendarId::from(dav(asked)),
             None,
         )
         .await
@@ -279,7 +279,7 @@ async fn a_member_changed_on_one_page_and_removed_on_the_next_is_removed() {
         "<D:response><D:href>/dav/cal/alice%40test.local/default/truncated-0001.ics</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response><D:response><D:href>/dav/cal/alice%40test.local/default/truncated-0003.ics</D:href>",
     );
     let exec = Replay::new(vec![ok(PAGE_1), ok(&gone)]);
-    let cursor = SyncState::new("urn:stalwart:davsync:1");
+    let cursor = SyncState::new("dav1:urn:stalwart:davsync:1");
 
     let result = sync(&exec, Some(&cursor)).await.unwrap();
 
@@ -301,7 +301,7 @@ async fn a_member_removed_on_one_page_and_listed_on_the_next_is_present() {
         "<D:response><D:href>/dav/cal/alice%40test.local/default/truncated-0003.ics</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response><D:response><D:href>/dav/cal/alice%40test.local/default/truncated-0001.ics</D:href>",
     );
     let exec = Replay::new(vec![ok(&gone), ok(PAGE_2)]);
-    let cursor = SyncState::new("urn:stalwart:davsync:1");
+    let cursor = SyncState::new("dav1:urn:stalwart:davsync:1");
 
     let result = sync(&exec, Some(&cursor)).await.unwrap();
 

@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 
 use engine_core::{
     contact::{AddressBook, ContactCard, ContactDraft, ContactFieldSet, ContactSourceClass},
-    ids::{AddressBookId, ContactId, ProviderKey, Uid},
+    dav_href::{DavHref, HrefContext},
+    ids::{AddressBookId, ContactId, Uid},
     sync::SyncUpdate,
     version::{ETag, RevisionTokens},
 };
@@ -13,15 +14,17 @@ use engine_provider::{ConnectObserver, ConnectStep, ProviderResult};
 use crate::{
     ctag_sync::{CtagSync, ctag_sync},
     dav::{DavResponse, MultiStatus},
+    dav_ids::{DavAddressBookId, DavContactId, listed_key, removed_key},
     discovery::{authenticate_before_reading, follow, trusted_start},
     error::CalDavError,
-    href::{digest_name, redirect_href, resource_name},
-    multiget::{Multigets, same_path},
+    href::{digest_name, redirect_href},
+    multiget::Multigets,
     request::{
         ADDRESS_BOOK_LIST_PROPFIND, ADDRESS_BOOK_PRINCIPAL_PROPFIND, address_book_sync_report,
         addressbook_multiget_as_stored,
     },
     sync_pages::sync_report,
+    target::Target,
     transport::{DavExecutor, DavMethod},
 };
 
@@ -77,7 +80,7 @@ async fn principal_props(
         let response = executor
             .send(
                 DavMethod::Propfind,
-                &href,
+                Target::Issued(&href),
                 "0",
                 ADDRESS_BOOK_PRINCIPAL_PROPFIND.into(),
             )
@@ -127,7 +130,7 @@ pub(crate) async fn advertised_classes(
     home: &str,
 ) -> Result<Vec<String>, CalDavError> {
     authenticate_before_reading(executor, home).await;
-    let response = executor.send_options(home).await?;
+    let response = executor.send_options(Target::Issued(home)).await?;
     let mut classes: Vec<String> = response
         .dav_classes()
         .into_iter()
@@ -149,15 +152,16 @@ pub(crate) async fn list_address_books(
     executor: &dyn DavExecutor,
     home: &str,
 ) -> Result<Vec<AddressBook>, CalDavError> {
+    let target = Target::Issued(home);
     let status = executor
         .send(
             DavMethod::Propfind,
-            home,
+            target,
             "1",
             ADDRESS_BOOK_LIST_PROPFIND.into(),
         )
         .await?
-        .into_multistatus()?;
+        .into_listing(&executor.reader(&target))?;
     status
         .responses
         .iter()
@@ -167,8 +171,10 @@ pub(crate) async fn list_address_books(
 }
 
 pub(crate) fn address_book(response: &DavResponse) -> Result<AddressBook, CalDavError> {
-    let id = AddressBookId::try_from(response.href())
-        .map_err(|error| CalDavError::protocol(error.to_string()))?;
+    let href = response
+        .collection()
+        .ok_or_else(|| CalDavError::protocol("an address book is listed under no readable href"))?;
+    let id = AddressBookId::from(DavAddressBookId::from(href.clone()));
     let mut book = AddressBook::new(
         id,
         response.props.get("displayname").unwrap_or("Address book"),
@@ -187,7 +193,7 @@ pub(crate) fn address_book(response: &DavResponse) -> Result<AddressBook, CalDav
 
 pub(crate) async fn contact_report(
     executor: &dyn DavExecutor,
-    collection: &str,
+    collection: &DavHref,
     token: &str,
 ) -> Result<MultiStatus, CalDavError> {
     sync_report(executor, collection, token, address_book_sync_report).await
@@ -196,15 +202,14 @@ pub(crate) async fn contact_report(
 pub(crate) async fn fallback_contact_sync(
     executor: &dyn DavExecutor,
     multigets: &Multigets,
-    collection: &str,
-    book: &AddressBookId,
+    book: &DavAddressBookId,
     writable: bool,
     cursor: Option<&engine_core::sync::SyncState>,
 ) -> Result<engine_provider::ScopeSync<ContactCard>, CalDavError> {
     let sync = ctag_sync(
         executor,
         multigets,
-        collection,
+        book.href(),
         cursor,
         "address-data",
         addressbook_multiget_as_stored,
@@ -222,25 +227,21 @@ pub(crate) async fn fallback_contact_sync(
 
 pub(crate) fn contact_update(
     report: &MultiStatus,
-    book: &AddressBookId,
+    book: &DavAddressBookId,
     writable: bool,
     snapshot: bool,
 ) -> SyncUpdate<ContactCard> {
     let mut changed = Vec::new();
     let mut removed = Vec::new();
     let mut present = BTreeSet::new();
+    let mut stored = BTreeSet::new();
     for response in &report.responses {
         if response.is_removed() {
-            removed.extend(
-                response
-                    .hrefs
-                    .iter()
-                    .filter_map(|href| ProviderKey::new(href).ok()),
-            );
+            removed.extend(response.listed.iter().filter_map(removed_key));
             continue;
         }
         // The address book's own entry is not a card.
-        if same_path(response.href(), book.as_str()) {
+        if response.is_entry_of(book.href()) {
             continue;
         }
         // The `present` set is derived from what the server *listed*, not from what
@@ -248,14 +249,12 @@ pub(crate) fn contact_update(
         // server-side", so anything missing from it is deleted locally — deriving it
         // from successfully-parsed cards would turn one unreadable vCard (or one
         // response the server sent without `address-data`) into silent data loss.
-        present.extend(
-            response
-                .hrefs
-                .iter()
-                .filter_map(|href| ProviderKey::new(href).ok()),
-        );
+        present.extend(response.listed.iter().filter_map(listed_key));
         if let Some(card) = normalize_response(response, book, writable) {
-            changed.push(card);
+            // One row per id: a report that lists a card under two raw spellings keeps the first.
+            if stored.insert(card.id.key().clone()) {
+                changed.push(card);
+            }
         }
     }
     if snapshot {
@@ -267,12 +266,12 @@ pub(crate) fn contact_update(
 
 pub(crate) fn normalize_response(
     response: &DavResponse,
-    book: &AddressBookId,
+    book: &DavAddressBookId,
     writable: bool,
 ) -> Option<ContactCard> {
     let raw = response.props.get("address-data")?;
-    let id = ContactId::try_from(response.href()).ok()?;
-    let mut card = engine_vcard::parse(raw, id, book.clone()).ok()?;
+    let id = ContactId::from(DavContactId::from(response.member()?.clone()));
+    let mut card = engine_vcard::parse(raw, id, AddressBookId::from(book.clone())).ok()?;
     card.is_writable = writable;
     if let Some(etag) = response.props.get("getetag") {
         card.revisions = RevisionTokens::from_etag(ETag::new(etag));
@@ -280,32 +279,41 @@ pub(crate) fn normalize_response(
     Some(card)
 }
 
-pub(crate) fn bind_collection(home: &str, value: &str) -> Result<AddressBookId, CalDavError> {
-    let href = if value.starts_with('/') || value.contains("://") {
+/// The address book `value` names: an href the listing gave it, or a name inside `home`.
+pub(crate) fn bind_collection(
+    home: &str,
+    value: &str,
+    cx: &HrefContext,
+) -> Result<DavAddressBookId, CalDavError> {
+    let raw = if value.starts_with('/') || value.contains("://") {
         value.to_owned()
     } else {
         format!("{}/{}", home.trim_end_matches('/'), value.trim_matches('/'))
     };
-    let href = format!("{}/", href.trim_end_matches('/'));
-    AddressBookId::try_from(href.as_str()).map_err(|error| CalDavError::protocol(error.to_string()))
+    DavHref::collection(&raw, cx)
+        .map(DavAddressBookId::from)
+        .map_err(|_| CalDavError::protocol("the address book is not a collection's href"))
 }
 
-/// A new card's `UID`, and the resource name (without `.vcf`) it is stored under.
+/// A new card's `UID`, and the bytes its resource name is minted from (`DavHref::mint`).
 ///
-/// A card with a `UID` is named by it ([`resource_name`], the rule every create and import
-/// uses). RFC 6352 §5.1 says "vCard components in an address book collection MUST have a UID
-/// property value", so a draft without one gets [`engine_provider::content_uid_of`], minted from
-/// the whole draft, and the resource is named by the same SHA-256 ([`digest_name`]). The same
-/// draft therefore always mints the same `UID` and name, so a retried create meets its own
-/// earlier write (`If-None-Match: *`); a draft differing anywhere, even in a field the vCard
-/// leaves out, mints others. The mint is a fallback, not an identity, and stable only within one
-/// engine version ([`engine_provider::ContentUid`]): a host that has one sets the card's `uid`.
-pub(crate) fn new_card(draft: &ContactDraft) -> (Uid, String) {
+/// A card with a `UID` is named by it, the rule every create and import uses. RFC 6352 §5.1 says
+/// "vCard components in an address book collection MUST have a UID property value", so a draft
+/// without one gets [`engine_provider::content_uid_of`], minted from the whole draft, and the
+/// resource is named by the same SHA-256 ([`digest_name`]). The same draft therefore always mints
+/// the same `UID` and name, so a retried create meets its own earlier write (`If-None-Match: *`);
+/// a draft differing anywhere, even in a field the vCard leaves out, mints others. The mint is a
+/// fallback, not an identity, and stable only within one engine version
+/// ([`engine_provider::ContentUid`]): a host that has one sets the card's `uid`.
+pub(crate) fn new_card(draft: &ContactDraft) -> (Uid, Vec<u8>) {
     if let Some(uid) = &draft.card.uid {
-        return (uid.clone(), resource_name(uid.as_str()));
+        return (uid.clone(), uid.as_str().as_bytes().to_vec());
     }
     let minted = engine_provider::content_uid_of(draft);
-    (minted.uid().clone(), digest_name(minted.digest()))
+    (
+        minted.uid().clone(),
+        digest_name(minted.digest()).into_bytes(),
+    )
 }
 
 pub(crate) fn decode_data_uri(value: &str) -> Result<Vec<u8>, CalDavError> {
@@ -356,10 +364,6 @@ pub(crate) fn require_writable(writable: bool) -> ProviderResult<()> {
             "CardDAV address book is read-only",
         ))
     }
-}
-
-pub(crate) fn contact_id(value: &str) -> Result<ContactId, CalDavError> {
-    ContactId::try_from(value).map_err(|error| CalDavError::protocol(error.to_string()))
 }
 
 #[cfg(test)]

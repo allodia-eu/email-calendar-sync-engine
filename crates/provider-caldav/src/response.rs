@@ -76,6 +76,14 @@ impl HttpResponse {
         crate::dav::parse_multistatus(&self.body)
     }
 
+    /// [`into_multistatus`](Self::into_multistatus), with each listed href read against `reader`.
+    pub(crate) fn into_listing(
+        self,
+        reader: &crate::target::HrefReader,
+    ) -> Result<crate::dav::MultiStatus, CalDavError> {
+        self.into_multistatus().map(|status| status.located(reader))
+    }
+
     /// For a write (`PUT`/`DELETE`): the new `ETag` (if the server sent one) on a
     /// `2xx`, or a classified error otherwise — `412` becomes a
     /// [`FailureClass::Conflict`](engine_core::error::FailureClass::Conflict) so a

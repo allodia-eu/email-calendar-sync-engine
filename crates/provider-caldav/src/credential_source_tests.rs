@@ -17,6 +17,7 @@ use engine_provider::{
 
 use crate::{
     CalDavConfig, CalDavError, CalDavProvider,
+    target::Target,
     test_support::{mock_server_capturing, multistatus},
     transport::{DavClient, DavExecutor, DavMethod, Precondition, WriteRequest},
 };
@@ -145,7 +146,12 @@ fn basic(password: &str) -> String {
 
 async fn propfind(client: &DavClient) -> Result<u16, CalDavError> {
     client
-        .send(DavMethod::Propfind, "/cal/", "0", String::new())
+        .send(
+            DavMethod::Propfind,
+            Target::Issued("/cal/"),
+            "0",
+            String::new(),
+        )
         .await
         .map(|response| response.status)
 }
@@ -415,7 +421,7 @@ async fn a_guarded_write_refused_with_a_401_is_sent_again_whole_with_the_replace
     let reply = client
         .send_write(WriteRequest {
             method: DavMethod::Put,
-            href: "/cal/event.ics".to_owned(),
+            href: crate::test_support::dav("/cal/event.ics").into(),
             content_type: Some("text/calendar"),
             precondition: Precondition::IfMatch("\"1\"".to_owned()),
             body: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".to_owned(),

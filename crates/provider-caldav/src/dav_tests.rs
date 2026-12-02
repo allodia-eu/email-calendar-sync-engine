@@ -305,32 +305,35 @@ fn an_unauthenticated_property_in_a_failed_propstat_says_nothing() {
 #[test]
 fn a_507_for_the_request_uri_marks_a_truncated_listing() {
     let page = include_str!("../tests/fixtures/truncated/stalwart-sync-page1.xml");
-    let parsed = parse_multistatus(page).unwrap();
-    let collection = "/dav/cal/alice%40test.local/default/";
-    assert!(parsed.is_truncated(collection));
+    let parsed = crate::test_support::located(page);
+    let collection = crate::test_support::dav("/dav/cal/alice%40test.local/default/");
+    assert!(parsed.is_truncated(&collection));
     assert!(
-        parsed.is_truncated("/dav/cal/alice%40test.local/default"),
+        parsed.is_truncated(&crate::test_support::dav(
+            "/dav/cal/alice%40test.local/default"
+        )),
         "a trailing slash does not matter"
     );
     assert!(
-        parsed.is_truncated("/dav/cal/alice@test.local/default/"),
+        parsed.is_truncated(&crate::test_support::dav(
+            "/dav/cal/alice@test.local/default/"
+        )),
         "`@` and `%40` name one path"
     );
     assert_eq!(
         parsed.sync_token.as_deref(),
         Some("urn:stalwart:davsync:23b2:i1200000f9e00000003")
     );
-    assert!(parsed.ensure_complete(collection).is_err());
-    let last = parse_multistatus(include_str!(
+    assert!(parsed.ensure_complete(&collection).is_err());
+    let last = crate::test_support::located(include_str!(
         "../tests/fixtures/truncated/stalwart-sync-page2.xml"
-    ))
-    .unwrap();
-    assert!(!last.is_truncated(collection));
-    assert!(last.ensure_complete(collection).is_ok());
+    ));
+    assert!(!last.is_truncated(&collection));
+    assert!(last.ensure_complete(&collection).is_ok());
 }
 
 #[test]
 fn a_507_for_a_member_is_not_a_truncated_listing() {
     let page = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/c/a.ics</D:href><D:status>HTTP/1.1 507 Insufficient Storage</D:status></D:response></D:multistatus>"#;
-    assert!(!parse_multistatus(page).unwrap().is_truncated("/c/"));
+    assert!(!crate::test_support::located(page).is_truncated(&crate::test_support::dav("/c/")));
 }

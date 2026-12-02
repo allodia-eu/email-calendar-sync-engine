@@ -4,11 +4,12 @@ use quick_xml::{Reader, events::Event, name::LocalName};
 
 use crate::dav::push_reference;
 
-/// The `DAV:href` inside the precondition element `local` of an error body, if it names one:
-/// the resource that already holds a `UID`, in a `no-uid-conflict` (RFC 4791 §5.3.2.1, RFC 6352
-/// §6.3.2.1). Whether the body names the precondition at all is
+/// The `DAV:href` inside the precondition element `local` of an error body, if it names one, as
+/// the server wrote it: the resource that already holds a `UID`, in a `no-uid-conflict`
+/// (RFC 4791 §5.3.2.1, RFC 6352 §6.3.2.1). The caller reads it against the request that was
+/// refused. Whether the body names the precondition at all is
 /// [`has_precondition`](crate::dav::has_precondition).
-pub(crate) fn precondition_href<T: for<'a> TryFrom<&'a str>>(body: &str, local: &str) -> Option<T> {
+pub(crate) fn precondition_href(body: &str, local: &str) -> Option<String> {
     let mut reader = Reader::from_str(body);
     let mut inside = false;
     let mut href: Option<String> = None;
@@ -32,7 +33,7 @@ pub(crate) fn precondition_href<T: for<'a> TryFrom<&'a str>>(body: &str, local: 
                 }
             }
             Ok(Event::End(element)) if href.is_some() && named(element.local_name(), "href") => {
-                return T::try_from(href?.trim()).ok();
+                return Some(href?.trim().to_owned());
             }
             Ok(Event::End(element)) if named(element.local_name(), local) => inside = false,
             Ok(Event::Eof) | Err(_) => return None,
@@ -55,7 +56,7 @@ mod tests {
         // Stalwart's answer to a second object with a `UID` (observed live, v1.0.2).
         let body = r#"<?xml version="1.0" encoding="UTF-8"?><D:error xmlns:D="DAV:" xmlns:A="urn:ietf:params:xml:ns:caldav"><A:no-uid-conflict><D:href>/dav/cal/bob%40test.local/work/h1.ics</D:href></A:no-uid-conflict></D:error>"#;
         assert_eq!(
-            precondition_href::<String>(body, "no-uid-conflict").as_deref(),
+            precondition_href(body, "no-uid-conflict").as_deref(),
             Some("/dav/cal/bob%40test.local/work/h1.ics")
         );
     }
@@ -68,29 +69,23 @@ mod tests {
                     <A:no-uid-conflict><D:href>/cal/a&amp;b&#46;ics</D:href></A:no-uid-conflict>\
                     </D:error>";
         assert_eq!(
-            precondition_href::<String>(body, "no-uid-conflict").as_deref(),
+            precondition_href(body, "no-uid-conflict").as_deref(),
             Some("/cal/a&b.ics")
         );
         let undeclared = body.replace("&amp;", "&nope;");
-        assert_eq!(
-            precondition_href::<String>(&undeclared, "no-uid-conflict"),
-            None
-        );
+        assert_eq!(precondition_href(&undeclared, "no-uid-conflict"), None);
     }
 
     #[test]
     fn a_body_naming_no_holder_names_none() {
         assert_eq!(
-            precondition_href::<String>(
+            precondition_href(
                 "<D:error xmlns:D=\"DAV:\"><D:href>/x</D:href></D:error>",
                 "no-uid-conflict"
             ),
             None
         );
-        assert_eq!(
-            precondition_href::<String>("not xml <", "no-uid-conflict"),
-            None
-        );
-        assert_eq!(precondition_href::<String>("", "no-uid-conflict"), None);
+        assert_eq!(precondition_href("not xml <", "no-uid-conflict"), None);
+        assert_eq!(precondition_href("", "no-uid-conflict"), None);
     }
 }

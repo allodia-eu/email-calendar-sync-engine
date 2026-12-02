@@ -15,6 +15,7 @@ use engine_core::{
 
 use crate::{
     dav::{DavResponse, Props},
+    dav_ids::DavCalendarId,
     error::CalDavError,
 };
 
@@ -24,13 +25,14 @@ use crate::{
 ///
 /// Returns [`CalDavError::Protocol`] if the response carries no usable href.
 pub(crate) fn calendar_from_response(response: &DavResponse) -> Result<Calendar, CalDavError> {
-    let href = response.href();
-    let id = CalendarId::try_from(href)
-        .map_err(|e| CalDavError::protocol(format!("bad calendar href {href:?}: {e}")))?;
+    let id = response
+        .collection()
+        .map(|href| CalendarId::from(DavCalendarId::from(href.clone())))
+        .ok_or_else(|| CalDavError::protocol("a calendar is listed under no readable href"))?;
     let name = response
         .props
         .get("displayname")
-        .map_or_else(|| name_from_href(href), str::to_owned);
+        .map_or_else(|| name_from_href(response.href()), str::to_owned);
     let mut calendar = Calendar::new(id, name);
     calendar.description = response
         .props
@@ -105,12 +107,11 @@ fn name_from_href(href: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dav::parse_multistatus;
+    use crate::test_support::located;
 
     /// The first calendar collection in a captured `multistatus`, mapped.
     fn mapped(xml: &str, href_suffix: &str) -> Calendar {
-        let response = parse_multistatus(xml)
-            .unwrap()
+        let response = located(xml)
             .responses
             .into_iter()
             .find(|r| r.props.is_calendar() && r.href().ends_with(href_suffix))
@@ -124,7 +125,7 @@ mod tests {
             include_str!("../tests/fixtures/calendar-home.xml"),
             "/default/",
         );
-        assert_eq!(calendar.id.as_str(), "/dav/cal/alice%40test.local/default/");
+        assert_eq!(calendar.id.as_str(), "/dav/cal/alice@test.local/default/");
         assert_eq!(calendar.name, "Stalwart Calendar (alice@test.local)");
         // Stalwart grants the owner set on Alice's own calendar.
         assert!(calendar.access.may_write);
@@ -178,7 +179,7 @@ mod tests {
                  <D:{privilege}/></D:privilege></D:current-user-privilege-set></D:prop>\
                  <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"
             );
-            let response = &parse_multistatus(&xml).unwrap().responses[0];
+            let response = &located(&xml).responses[0];
             calendar_from_response(response).unwrap().provenance
         };
         assert_eq!(listing("", "write"), CalendarProvenance::Own);
@@ -203,7 +204,7 @@ mod tests {
     #[test]
     fn falls_back_to_the_href_segment_for_a_nameless_calendar() {
         let xml = "<D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\"><D:response><D:href>/dav/cal/u/work/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>";
-        let response = &parse_multistatus(xml).unwrap().responses[0];
+        let response = &located(xml).responses[0];
         let calendar = calendar_from_response(response).unwrap();
         assert_eq!(calendar.name, "work");
     }
@@ -213,7 +214,7 @@ mod tests {
         let xml = format!(
             "<D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\" xmlns:CS=\"http://calendarserver.org/ns/\"><D:response><D:href>/dav/cal/u/work/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype>{props}</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"
         );
-        let response = &parse_multistatus(&xml).unwrap().responses[0];
+        let response = &located(&xml).responses[0];
         collection_tag(&response.props).map(|tag| tag.as_str().to_owned())
     }
 

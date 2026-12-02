@@ -9,9 +9,13 @@
 //! so discovery can resolve the RFC 6764 well-known `307` itself.
 
 use async_trait::async_trait;
+use engine_core::dav_href::{DavHref, HrefContext};
 use engine_provider::{HttpVersion, TlsVersion};
 
-use crate::error::CalDavError;
+use crate::{
+    error::CalDavError,
+    target::{HrefReader, Target},
+};
 
 /// How a host authenticates to the CalDAV server.
 #[derive(Clone)]
@@ -95,6 +99,54 @@ pub(crate) enum Precondition {
     None,
 }
 
+/// What a write is addressed to: the canonical href of an id, or, once a server has been seen to
+/// refuse that spelling of a member it lists (`crate::keyed`), the spelling it listed it under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WriteTarget {
+    /// An id of the engine's, sent as it is.
+    Href(DavHref),
+    /// A spelling a server listed, sent as it is and never kept. Built only by `crate::keyed`.
+    Listed(String),
+}
+
+impl WriteTarget {
+    /// The text that goes on the wire.
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            Self::Href(href) => href.as_str(),
+            Self::Listed(listed) => listed,
+        }
+    }
+
+    /// This as the target of a read.
+    pub(crate) fn target(&self) -> Target<'_> {
+        match self {
+            Self::Href(href) => Target::Href(href),
+            Self::Listed(listed) => Target::Issued(listed),
+        }
+    }
+}
+
+impl core::ops::Deref for WriteTarget {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<&str> for WriteTarget {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl From<DavHref> for WriteTarget {
+    fn from(href: DavHref) -> Self {
+        Self::Href(href)
+    }
+}
+
 /// A WebDAV write request (`PUT`/`DELETE`/`MKCALENDAR`): the verb, target href, optional typed
 /// body, and the conditional precondition. Distinct from the read [`DavExecutor::send`]
 /// shape (Depth + XML), so the proven read path is untouched.
@@ -102,8 +154,8 @@ pub(crate) enum Precondition {
 pub(crate) struct WriteRequest {
     /// `PUT` or `DELETE`.
     pub method: DavMethod,
-    /// The target resource href (absolute path or full URL).
-    pub href: String,
+    /// The target resource, in the one spelling the engine sends.
+    pub href: WriteTarget,
     /// The `Content-Type` to send, when there is a body (`text/calendar` for a PUT).
     pub content_type: Option<&'static str>,
     /// The optimistic-concurrency precondition.
@@ -120,15 +172,27 @@ pub(crate) use crate::{dav_client::DavClient, response::HttpResponse};
 /// tests, by a fake replaying canned response documents.
 #[async_trait]
 pub(crate) trait DavExecutor: Send + Sync {
-    /// Sends a **read** report — `method` to `href` (an absolute path or URL) with
-    /// the `Depth` header and XML `body` — returning the raw response.
+    /// Sends a **read** report — `method` to `target` with the `Depth` header and XML `body` —
+    /// returning the raw response.
     async fn send(
         &self,
         method: DavMethod,
-        href: &str,
+        target: Target<'_>,
         depth: &str,
         body: String,
     ) -> Result<HttpResponse, CalDavError>;
+
+    /// The context an id is read in: the origin of the home this connection settled on
+    /// ([`settle_on`](Self::settle_on)). The default, for a fake with no origin, has no home, so a
+    /// path stays a path and an absolute href keeps its origin.
+    fn href_context(&self) -> HrefContext {
+        HrefContext::unbound()
+    }
+
+    /// Where the hrefs in the answer to a request at `target` are read from.
+    fn reader(&self, target: &Target<'_>) -> HrefReader {
+        HrefReader::new(self.absolute(target.as_str()), self.href_context())
+    }
 
     /// `href` as an absolute URL, resolved against the connection's base: the form a
     /// discovery step resolves the hrefs it reads against (RFC 4918 §8.3 resolves a relative
@@ -193,8 +257,8 @@ pub(crate) trait DavExecutor: Send + Sync {
     /// `Depth`, no `Content-Type`, no body — because the read shape's XML framing is
     /// meaningless on a request that has nothing to say and only invites a stricter server
     /// to reject it.
-    async fn send_options(&self, href: &str) -> Result<HttpResponse, CalDavError> {
-        self.send(DavMethod::Options, href, "0", String::new())
+    async fn send_options(&self, target: Target<'_>) -> Result<HttpResponse, CalDavError> {
+        self.send(DavMethod::Options, target, "0", String::new())
             .await
     }
 
@@ -202,8 +266,10 @@ pub(crate) trait DavExecutor: Send + Sync {
     ///
     /// The default keeps replay fakes small. The live transport overrides it so
     /// image bytes never pass through [`HttpResponse::body`].
-    async fn get_bytes(&self, href: &str) -> Result<Vec<u8>, CalDavError> {
-        let response = self.send(DavMethod::Get, href, "0", String::new()).await?;
+    async fn get_bytes(&self, target: Target<'_>) -> Result<Vec<u8>, CalDavError> {
+        let response = self
+            .send(DavMethod::Get, target, "0", String::new())
+            .await?;
         if (200..300).contains(&response.status) {
             Ok(response.body.into_bytes())
         } else {

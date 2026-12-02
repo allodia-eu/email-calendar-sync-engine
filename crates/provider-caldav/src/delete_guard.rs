@@ -11,6 +11,7 @@
 
 use crate::{
     request::{MEMBER_ETAGS_PROPFIND, SCHEDULE_TAG_PROPFIND},
+    target::Target,
     transport::{DavExecutor, DavMethod, HttpResponse, Precondition},
 };
 
@@ -20,7 +21,7 @@ use crate::{
 /// `If-Schedule-Tag-Match` (RFC 6638 §3.2.10) against its `schedule-tag`.
 pub(crate) async fn refused_before_delete(
     exec: &dyn DavExecutor,
-    href: &str,
+    href: Target<'_>,
     guard: &Precondition,
 ) -> Option<HttpResponse> {
     let (body, property, expected) = match guard {

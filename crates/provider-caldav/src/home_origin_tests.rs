@@ -9,6 +9,7 @@
 use engine_provider::IgnoreConnectSteps;
 
 use crate::{
+    target::Target,
     test_support::{mock_server_capturing, multistatus},
     transport::{Credentials, DavClient, DavExecutor, DavMethod},
 };
@@ -66,7 +67,12 @@ async fn a_calendar_home_on_another_host_is_sent_the_credential_once_it_asks() {
     let path = client.settle_on(&found.href);
     assert_eq!(path, "/123/calendars/");
     client
-        .send(DavMethod::Propfind, &path, "1", String::new())
+        .send(
+            DavMethod::Propfind,
+            Target::Issued(&path),
+            "1",
+            String::new(),
+        )
         .await
         .expect("the home is listed");
 
@@ -86,7 +92,12 @@ async fn an_address_book_home_on_another_host_is_sent_the_credential_once_it_ask
     assert_eq!(found.href, home);
     let path = client.settle_on(&found.href);
     client
-        .send(DavMethod::Propfind, &path, "1", String::new())
+        .send(
+            DavMethod::Propfind,
+            Target::Issued(&path),
+            "1",
+            String::new(),
+        )
         .await
         .expect("the home is listed");
 

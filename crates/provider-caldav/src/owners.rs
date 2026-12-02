@@ -14,7 +14,7 @@ use std::{collections::BTreeMap, sync::Mutex};
 
 use crate::{
     error::CalDavError,
-    shared::{describe, principal_address, same_resource},
+    shared::{describe, principal_address, principal_key, same_principal},
     transport::DavExecutor,
 };
 
@@ -32,9 +32,7 @@ impl Owners {
         user: Option<&str>,
     ) -> bool {
         match (owner, user) {
-            (Some(owner), Some(user)) => {
-                !same_resource(&exec.absolute(owner), &exec.absolute(user))
-            }
+            (Some(owner), Some(user)) => !same_principal(exec, owner, user),
             _ => false,
         }
     }
@@ -59,11 +57,12 @@ impl Owners {
         };
         // Compared as absolute URLs: the listing's href is relative to a home the connection
         // may hold as a path, while discovery kept the principal absolute.
+        let key = principal_key(exec, owner);
         let owner = &exec.absolute(owner);
-        if user.is_some_and(|user| same_resource(owner, &exec.absolute(user))) {
+        if user.is_some_and(|user| principal_key(exec, user) == key) {
             return Ok(None);
         }
-        if let Some(known) = self.0.lock().expect("owners lock").get(owner) {
+        if let Some(known) = self.0.lock().expect("owners lock").get(&key) {
             return Ok(known.clone());
         }
         let address = if exec.sends_credential_to(owner) {
@@ -77,7 +76,7 @@ impl Owners {
         self.0
             .lock()
             .expect("owners lock")
-            .insert(owner.to_owned(), address.clone());
+            .insert(key, address.clone());
         Ok(address)
     }
 }
@@ -133,11 +132,11 @@ mod tests {
         async fn send(
             &self,
             method: crate::transport::DavMethod,
-            href: &str,
+            target: crate::target::Target<'_>,
             depth: &str,
             body: String,
         ) -> Result<crate::transport::HttpResponse, CalDavError> {
-            self.0.send(method, href, depth, body).await
+            self.0.send(method, target, depth, body).await
         }
 
         async fn send_write(
