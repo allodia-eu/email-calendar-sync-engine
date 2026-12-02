@@ -43,19 +43,29 @@ pub(crate) fn utc() -> TimeZone {
     TimeZone::UTC
 }
 
-/// Every IANA zone name the bundled tzdb can resolve, sorted.
+/// Every **primary** IANA zone name in the bundled tzdb, sorted.
 ///
-/// Listed straight from the bundled database (and confirmed resolvable through the same
-/// [`iana`] path), so it is exactly the set the engine localizes and migrates against —
-/// the enumeration counterpart of [`resolve_zone_id`].
+/// Listed straight from the bundled database and kept only where [`primary`] answers the
+/// name itself, so an alias (`Asia/Calcutta`, `Etc/UTC`) is left out in favour of the zone
+/// it names (`Asia/Kolkata`, `UTC`). Every entry resolves through the same [`iana`] path.
 pub(crate) fn available() -> Vec<String> {
     let mut names: Vec<String> = BUNDLED
         .available()
         .map(|name| name.as_str().to_owned())
-        .filter(|name| iana(name).is_ok())
+        .filter(|name| iana(name).is_ok_and(|zone| primary(&zone, name) == name))
         .collect();
     names.sort();
     names
+}
+
+/// The primary identifier of `zone`, looked up as `name`, by the ECMAScript rules jiff
+/// follows: at least one per ISO 3166 country, so `Europe/Amsterdam` and `Europe/Brussels`
+/// both stay while `Asia/Calcutta` becomes `Asia/Kolkata` and every spelling of UTC becomes
+/// `UTC`. A case-insensitive match answers the primary's own spelling.
+pub(crate) fn primary<'a>(zone: &'a TimeZone, name: &'a str) -> &'a str {
+    // Every bundled name has a primary; jiff answers `None` only for a zone that did not
+    // come from the database, which `iana` never returns.
+    zone.primary_iana_name().unwrap_or(name)
 }
 
 /// Resolves a [`TimeZoneId`] to a bundled jiff zone, rejecting custom/embedded
@@ -393,10 +403,9 @@ mod system_tzdb_tests {
             crate::resolve_instant(&value).expect("resolves"),
             Some("2026-06-27T20:00:00Z".parse().expect("an instant"))
         );
-        // And lists every bundled zone, not the fake's one.
-        assert_eq!(
-            crate::available_zones().len(),
-            jiff_tzdb::available().count()
-        );
+        // And lists the bundle's zones, not the fake's one.
+        let zones = crate::available_zones();
+        assert!(zones.len() > 400, "only {} zones", zones.len());
+        assert!(zones.iter().any(|zone| zone == "Asia/Kolkata"));
     }
 }

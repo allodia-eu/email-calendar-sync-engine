@@ -172,15 +172,39 @@ pub fn is_supported_zone(zone: &TimeZoneId) -> bool {
     zone::resolve_zone_id(zone).is_ok()
 }
 
-/// Every IANA zone name the bundled tzdb can resolve, sorted.
+/// Every primary IANA zone name in the bundled tzdb, sorted.
 ///
 /// The enumeration counterpart of [`is_supported_zone`]: a host fills its time-zone
 /// picker from this so it offers exactly the zones the engine localizes and migrates
 /// against (the bundled [`tzdata_version`]), rather than the host OS's own zone set —
 /// which, on Windows, collapses distinct IANA cities (e.g. `Europe/Amsterdam`) into one.
+///
+/// Aliases are left out, so a picker offers `Asia/Kolkata` once rather than beside
+/// `Asia/Calcutta`, and `UTC` once rather than beside `Etc/UTC`, `GMT` and `Zulu`. Every
+/// country keeps at least one zone, so `Europe/Amsterdam` stays beside `Europe/Brussels`.
+/// An alias still resolves ([`is_supported_zone`]); a host maps a device-reported or
+/// stored zone through [`primary_zone`] to find its entry in this list.
 #[must_use]
 pub fn available_zones() -> Vec<String> {
     zone::available()
+}
+
+/// The primary identifier of `zone`: the entry [`available_zones`] lists for it.
+///
+/// An OS often reports an alias (`Asia/Calcutta`, `Etc/UTC`, `US/Eastern`), and a zone
+/// stored before the picker left aliases out may be one too. Both name the same rules as
+/// their primary (`Asia/Kolkata`, `UTC`, `America/New_York`), so a host adopts the primary
+/// and its picker shows the zone as selected. A primary answers itself.
+///
+/// # Errors
+///
+/// Returns [`ExpandError::UnsupportedZone`] if `zone` is a custom or embedded `VTIMEZONE`,
+/// or a name the bundled tzdb does not know.
+pub fn primary_zone(zone: &TimeZoneId) -> Result<TimeZoneId, ExpandError> {
+    let resolved = zone::resolve_zone_id(zone)?;
+    Ok(TimeZoneId::Iana(
+        zone::primary(&resolved, zone.as_str()).into(),
+    ))
 }
 
 /// The wall clock a UTC `instant` shows as in `zone` — the read-side inverse of
@@ -278,165 +302,4 @@ impl From<TimeError> for ExpandError {
 }
 
 #[cfg(test)]
-mod tests {
-    use engine_core::time::{CalendarDate, LocalDateTime, TimeZoneId};
-
-    use super::*;
-
-    fn local(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> LocalDateTime {
-        LocalDateTime::new(year, month, day, hour, minute, 0).unwrap()
-    }
-
-    #[test]
-    fn utc_resolves_to_the_same_instant() {
-        // UTC is `Etc/UTC`; resolving it is the identity (wall clock == instant).
-        let value = CalendarDateTime::utc(local(2026, 6, 27, 22, 0));
-        assert_eq!(
-            resolve_instant(&value).unwrap(),
-            Some("2026-06-27T22:00:00Z".parse().unwrap())
-        );
-    }
-
-    #[test]
-    fn available_zones_lists_the_full_resolvable_tzdb_sorted() {
-        let zones = available_zones();
-        // Hundreds of zones — the whole bundle, far more than a host OS's ~140.
-        assert!(
-            zones.len() > 100,
-            "expected the full tzdb, got {}",
-            zones.len()
-        );
-        // Including cities a Windows OS zone set collapses into a single zone.
-        for expected in [
-            "Europe/Amsterdam",
-            "Europe/Berlin",
-            "America/New_York",
-            "Etc/UTC",
-        ] {
-            assert!(
-                zones.iter().any(|zone| zone == expected),
-                "missing {expected}"
-            );
-        }
-        // Sorted and de-duplicated.
-        assert!(
-            zones.windows(2).all(|pair| pair[0] < pair[1]),
-            "not sorted/unique"
-        );
-        // Every offered zone is one the engine actually resolves.
-        assert!(
-            zones
-                .iter()
-                .all(|zone| is_supported_zone(&TimeZoneId::iana(zone.clone()).unwrap())),
-            "an offered zone is not engine-resolvable"
-        );
-    }
-
-    #[test]
-    fn a_named_zone_resolves_through_tzdata() {
-        // The user's real bug: an Amsterdam 22:00 event in summer (CEST, UTC+2)
-        // is the instant 20:00Z — so a host localizes it correctly anywhere, not
-        // just for a device that happens to share the authoring zone.
-        let value = CalendarDateTime::Zoned {
-            local: local(2026, 6, 27, 22, 0),
-            zone: TimeZoneId::iana("Europe/Amsterdam").unwrap(),
-        };
-        assert_eq!(
-            resolve_instant(&value).unwrap(),
-            Some("2026-06-27T20:00:00Z".parse().unwrap())
-        );
-        // The same wall clock in winter (CET, UTC+1) is a different instant.
-        let winter = CalendarDateTime::Zoned {
-            local: local(2026, 1, 27, 22, 0),
-            zone: TimeZoneId::iana("Europe/Amsterdam").unwrap(),
-        };
-        assert_eq!(
-            resolve_instant(&winter).unwrap(),
-            Some("2026-01-27T21:00:00Z".parse().unwrap())
-        );
-    }
-
-    #[test]
-    fn floating_and_all_day_have_no_instant() {
-        // No zone → no fixed instant; the host renders these as wall-clock/date.
-        let floating = CalendarDateTime::Floating(local(2026, 6, 27, 9, 0));
-        assert_eq!(resolve_instant(&floating).unwrap(), None);
-        let all_day = CalendarDateTime::Date(CalendarDate::new(2026, 6, 27).unwrap());
-        assert_eq!(resolve_instant(&all_day).unwrap(), None);
-    }
-
-    #[test]
-    fn a_custom_zone_is_unsupported() {
-        // A custom/embedded VTIMEZONE cannot be resolved from the bundled tzdb.
-        let value = CalendarDateTime::Zoned {
-            local: local(2026, 6, 27, 22, 0),
-            zone: TimeZoneId::custom("/example.com/Custom").unwrap(),
-        };
-        assert!(matches!(
-            resolve_instant(&value),
-            Err(ExpandError::UnsupportedZone(_))
-        ));
-    }
-
-    #[test]
-    fn resolve_instant_in_resolves_floating_through_the_host_zone() {
-        // A floating wall-clock has no zone, so it resolves through the display zone:
-        // 09:00 in Amsterdam (summer, UTC+2) is 07:00Z.
-        let floating = CalendarDateTime::Floating(local(2026, 6, 27, 9, 0));
-        let ams = TimeZoneId::iana("Europe/Amsterdam").unwrap();
-        assert_eq!(
-            resolve_instant_in(&floating, &ams).unwrap(),
-            "2026-06-27T07:00:00Z".parse().unwrap()
-        );
-        // The same floating time resolves differently under a different host zone
-        // (New York summer, UTC-4): 09:00 -> 13:00Z.
-        let ny = TimeZoneId::iana("America/New_York").unwrap();
-        assert_eq!(
-            resolve_instant_in(&floating, &ny).unwrap(),
-            "2026-06-27T13:00:00Z".parse().unwrap()
-        );
-    }
-
-    #[test]
-    fn resolve_instant_in_uses_an_all_day_value_at_host_zone_midnight() {
-        // An all-day value sorts at the start of its day in the display zone:
-        // 2026-06-27 midnight in Amsterdam (summer, UTC+2) is 2026-06-26T22:00Z.
-        let all_day = CalendarDateTime::Date(CalendarDate::new(2026, 6, 27).unwrap());
-        let ams = TimeZoneId::iana("Europe/Amsterdam").unwrap();
-        assert_eq!(
-            resolve_instant_in(&all_day, &ams).unwrap(),
-            "2026-06-26T22:00:00Z".parse().unwrap()
-        );
-    }
-
-    #[test]
-    fn resolve_instant_in_keeps_a_zoned_value_in_its_own_zone() {
-        // A zoned value ignores the host zone — its own zone wins. Amsterdam 22:00
-        // is 20:00Z whether the host zone is New York or anything else.
-        let zoned = CalendarDateTime::Zoned {
-            local: local(2026, 6, 27, 22, 0),
-            zone: TimeZoneId::iana("Europe/Amsterdam").unwrap(),
-        };
-        let ny = TimeZoneId::iana("America/New_York").unwrap();
-        assert_eq!(
-            resolve_instant_in(&zoned, &ny).unwrap(),
-            "2026-06-27T20:00:00Z".parse().unwrap()
-        );
-    }
-
-    #[test]
-    fn supported_zone_accepts_iana_and_rejects_custom_or_unknown() {
-        assert!(is_supported_zone(&TimeZoneId::utc()));
-        assert!(is_supported_zone(
-            &TimeZoneId::iana("Europe/Amsterdam").unwrap()
-        ));
-        // A syntactically-valid IANA name absent from the bundle is not supported.
-        assert!(!is_supported_zone(
-            &TimeZoneId::iana("Mars/Olympus").unwrap()
-        ));
-        // A custom/embedded VTIMEZONE is never resolvable here.
-        assert!(!is_supported_zone(
-            &TimeZoneId::custom("/example.com/Custom").unwrap()
-        ));
-    }
-}
+mod tests;
