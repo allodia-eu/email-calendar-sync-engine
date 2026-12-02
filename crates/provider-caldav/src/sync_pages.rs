@@ -7,7 +7,10 @@
 //! answer and the last token is the cursor; the first page alone would tell a snapshot's reader
 //! that everything past it is gone. Calendars and address books read through here.
 
+use engine_core::error::FailureClass;
+
 use crate::{
+    ctag_sync::refuses_sync_collection,
     dav::{DavResponse, MultiStatus},
     error::CalDavError,
     multiget::same_path,
@@ -73,8 +76,9 @@ pub(crate) async fn sync_report(
     for page_number in 0..MAX_PAGES {
         let mut page = exec
             .send(DavMethod::Report, collection, "1", report(&asked))
-            .await?
-            .into_multistatus()?;
+            .await
+            .and_then(crate::response::HttpResponse::into_multistatus)
+            .map_err(|err| after_first(err, page_number))?;
         let truncated = page.is_truncated(collection);
         page.responses
             .retain(|response| !response.is_truncation_of(collection));
@@ -104,4 +108,18 @@ pub(crate) async fn sync_report(
         }
     }
     Err(CalDavError::incomplete("the listing passed the page bound"))
+}
+
+/// An error on a page after the first. A server that answered the first page does the report, so
+/// a refusal here (which the caller would read as "no `sync-collection`" and go on to read the
+/// collection through its CTag) means the listing broke off: [`CalDavError::Incomplete`]. A
+/// rejected token keeps its class, and so does any other failure (a throttle, a `5xx`).
+fn after_first(err: CalDavError, page_number: usize) -> CalDavError {
+    if page_number > 0
+        && err.failure_class() != FailureClass::NeedsResync
+        && refuses_sync_collection(&err, true)
+    {
+        return CalDavError::incomplete("the server refused a continuation of the listing");
+    }
+    err
 }

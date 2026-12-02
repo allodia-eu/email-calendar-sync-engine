@@ -317,14 +317,14 @@ are split escape-aware so the writer and the parser agree.
   a later page without a token) the pass fails with `CalDavError::Incomplete`. It is `Permanent`:
   a retry meets the same limit, a resync reads the same short list, and a host that keeps going
   would delete the rest, so it is neither `Retryable` nor `NeedsResync`. A `507` for a member
-  other than the request-URI is not this. Surveyed with 2,600 events in a calendar of its own:
+  other than the request-URI is not this. Surveyed with 2,300 to 2,600 events in a calendar of its own (SabreDAV 2,600, Nextcloud 2,300):
 
   | | **Stalwart** (v1.2.1) | **SabreDAV** | **Nextcloud** |
   | --- | --- | --- | --- |
-  | `sync-collection`, empty token | stops at 2,000 (the collection's own entry counts, so 1,999 members) with `507` and a `sync-token`; continuing with it works, the last page has no `507` | all in one answer | not yet observed (harness down) |
-  | `sync-collection`, held token | the same | all in one answer | not yet observed |
-  | Depth 1 `PROPFIND` | 1,999 members and a `507`, no token | all | not yet observed |
-  | `calendar-query` | 2,000 members and a `507`, no token | all | not yet observed |
+  | `sync-collection`, empty token | stops at 2,000 (the collection's own entry counts, so 1,999 members) with `507` and a `sync-token`; continuing with it works, the last page has no `507` | all in one answer | all 2,300 in one answer, with a token |
+  | `sync-collection`, held token | the same | all in one answer | not probed raw; a 200-event delta through the adapter came whole |
+  | Depth 1 `PROPFIND` | 1,999 members and a `507`, no token | all | all 2,300 |
+  | `calendar-query` | 2,000 members and a `507`, no token | all | all 2,300 |
 
   Pinned offline by `src/truncated_tests.rs` (Stalwart's pages, scrubbed, in
   `tests/fixtures/truncated/`) and live by `tests/live_truncated_listing.rs`, which seeds more than

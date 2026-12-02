@@ -32,6 +32,9 @@ fn whole() -> Horizon {
 
 /// More than the 2,000 a Stalwart answer holds.
 const EVENTS: usize = 2_100;
+/// The change set after a held token: as large as the limit on a server that truncates, and
+/// smaller on one that is slow to fill (Nextcloud) and does not.
+const SLOW_DELTA: usize = 200;
 const SEEDERS: usize = 3;
 
 fn event(round: &str, n: usize) -> (String, String) {
@@ -50,6 +53,7 @@ async fn seed(
     user: &str,
     pass: &str,
     round: &'static str,
+    count: usize,
 ) {
     let mut tasks = tokio::task::JoinSet::new();
     for lane in 0..SEEDERS {
@@ -60,7 +64,7 @@ async fn seed(
             pass.to_owned(),
         );
         tasks.spawn(async move {
-            for n in (lane..EVENTS).step_by(SEEDERS) {
+            for n in (lane..count).step_by(SEEDERS) {
                 let (name, ical) = event(round, n);
                 for _ in 0..100 {
                     let status = http
@@ -101,7 +105,7 @@ async fn read_whole(provider: &CalDavProvider, account: &AccountId, calendar: &C
     assert!(!first.next_cursor.as_str().is_empty(), "a cursor to hold");
 }
 
-async fn run(addr: &str, user: &str, pass: &str) {
+async fn run(addr: &str, user: &str, pass: &str, changes: usize) {
     let provider = CalDavProvider::connect(CalDavConfig::new(
         format!("http://{addr}"),
         Credentials::Basic {
@@ -122,7 +126,7 @@ async fn run(addr: &str, user: &str, pass: &str) {
     let http = reqwest::Client::new();
 
     let proof = async {
-        seed(&http, &collection, user, pass, "a").await;
+        seed(&http, &collection, user, pass, "a", EVENTS).await;
         read_whole(&provider, &account, &calendar).await;
 
         // The change set after a held token is cut into pages the same way.
@@ -131,7 +135,7 @@ async fn run(addr: &str, user: &str, pass: &str) {
             .await
             .expect("sync")
             .next_cursor;
-        seed(&http, &collection, user, pass, "b").await;
+        seed(&http, &collection, user, pass, "b", changes).await;
         let delta = provider
             .sync_events(&account, &calendar, Some(&held), whole())
             .await
@@ -142,7 +146,7 @@ async fn run(addr: &str, user: &str, pass: &str) {
         else {
             panic!("a held token reads a delta");
         };
-        assert_eq!(changed.len(), EVENTS, "every change is read");
+        assert_eq!(changed.len(), changes, "every change is read");
         assert_eq!(removed.as_slice(), []);
     };
     // The calendar goes whether or not the proof held.
@@ -166,7 +170,13 @@ async fn stalwart_a_calendar_past_the_listing_limit_is_read_whole() {
     harness
         .wait_until_ready(Duration::from_secs(30))
         .expect("harness ready");
-    run(&harness.http_addr, &harness.account, &harness.password).await;
+    run(
+        &harness.http_addr,
+        &harness.account,
+        &harness.password,
+        EVENTS,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -177,7 +187,7 @@ async fn sabredav_a_calendar_past_the_listing_limit_is_read_whole() {
     };
     let user = std::env::var("SABREDAV_USER").unwrap_or_else(|_| "alice@test.local".to_owned());
     let pass = std::env::var("SABREDAV_PASS").unwrap_or_else(|_| "sabredav-alice-pw".to_owned());
-    run(&addr, &user, &pass).await;
+    run(&addr, &user, &pass, EVENTS).await;
 }
 
 #[tokio::test]
@@ -188,5 +198,5 @@ async fn nextcloud_a_calendar_past_the_listing_limit_is_read_whole() {
     };
     let user = std::env::var("NEXTCLOUD_USER").unwrap_or_else(|_| "alice".to_owned());
     let pass = std::env::var("NEXTCLOUD_PASS").unwrap_or_else(|_| "nextcloud-alice-pw".to_owned());
-    run(&addr, &user, &pass).await;
+    run(&addr, &user, &pass, SLOW_DELTA).await;
 }

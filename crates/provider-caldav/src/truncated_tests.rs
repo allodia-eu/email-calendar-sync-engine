@@ -17,7 +17,7 @@ use crate::{
     carddav_tests::{BOOKS, PRINCIPAL},
     multiget::Multigets,
     sync::sync_events,
-    test_support::{Replay, ok, options},
+    test_support::{Replay, ok, options, status},
 };
 
 const COLLECTION: &str = "/dav/cal/alice%40test.local/default/";
@@ -192,4 +192,25 @@ END:VCARD
     };
     assert_eq!((objects.len(), present.len()), (2, 2));
     assert_eq!(sync.next_cursor.as_str(), "t-2");
+}
+
+#[tokio::test]
+async fn a_refused_continuation_is_not_read_as_a_server_without_the_report() {
+    // The first page proves the server does the report: a 400 on the next one must not send
+    // the pass to the CTag path (which would read a short listing as the collection).
+    for refusal in [status(400, ""), status(405, ""), status(501, "")] {
+        let exec = Replay::new(vec![ok(PAGE_1), refusal]);
+
+        let error = sync(&exec, None).await.unwrap_err();
+
+        assert!(matches!(error, CalDavError::Incomplete(_)), "{error:?}");
+        assert_eq!(exec.reads().len(), 2, "no CTag request followed");
+    }
+}
+
+#[tokio::test]
+async fn a_throttled_continuation_keeps_its_class() {
+    let exec = Replay::new(vec![ok(PAGE_1), status(503, "")]);
+    let error = sync(&exec, None).await.unwrap_err();
+    assert_eq!(error.failure_class(), FailureClass::Retryable);
 }
