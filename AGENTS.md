@@ -186,6 +186,7 @@ shaped this way".
 ```sh
 scripts/ci/check-file-length.sh       # every tracked *.rs must be <= 500 lines
 scripts/ci/check-fixture-identifiers.sh   # no real domains in fixtures or docs
+scripts/ci/check-dav-id-construction.sh  # provider-caldav builds every DAV id from a DavHref
 cargo +nightly fmt --all              # fix formatting first (nightly rustfmt.toml)
 export CARGO_BUILD_WARNINGS=deny      # match CI: warnings are errors
 cargo +nightly fmt --all --check      # must now be clean

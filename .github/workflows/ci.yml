@@ -109,6 +109,12 @@ jobs:
       - name: Fixture identifiers (reserved names only)
         run: scripts/ci/check-fixture-identifiers.sh
 
+      # Every id the CalDAV and CardDAV adapter returns is one canonical href. The wrappers in
+      # `provider-caldav/src/dav_ids.rs` are the first net; this is the second, so a site that spells
+      # an id by hand fails in seconds. Dependency-free, so it runs before the build.
+      - name: DAV ids are built from a DavHref
+        run: scripts/ci/check-dav-id-construction.sh
+
       - name: Format
         run: cargo +nightly-2026-10-28 fmt --all --check
 
