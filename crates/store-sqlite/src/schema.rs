@@ -486,4 +486,4 @@ mod scope;
 
 pub(crate) use mail::{V8, V9, V10, V17, V18, V21, V22, V24};
 pub(crate) use outbox::V20;
-pub(crate) use scope::{V6, V19, V23};
+pub(crate) use scope::{V6, V19, V23, V25};

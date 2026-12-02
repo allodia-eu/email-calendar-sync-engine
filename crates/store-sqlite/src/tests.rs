@@ -103,7 +103,7 @@ async fn the_expansion_window_round_trips_and_is_lease_gated() {
     use engine_core::{
         ids::AccountId,
         sync::{JmapDataType, SyncScope},
-        time::{ExpansionWindow, Horizon, TimeZoneId},
+        time::{ExpansionWindow, Horizon, TimeZoneId, TzdataVersion},
     };
     use engine_store::{LeaseRequest, Store, StoreError, StoreRead, WorkerId};
 
@@ -123,6 +123,7 @@ async fn the_expansion_window_round_trips_and_is_lease_gated() {
         )
         .unwrap(),
         TimeZoneId::iana("Europe/Amsterdam").unwrap(),
+        TzdataVersion::new("2026f"),
     );
 
     // A scope nothing has expanded has no window — which is what makes a reconcile before

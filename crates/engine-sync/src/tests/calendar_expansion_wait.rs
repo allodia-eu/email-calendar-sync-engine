@@ -16,7 +16,11 @@ fn scope(path: &str) -> SyncScope {
 
 fn window(from: &str, to: &str) -> ExpansionWindow {
     let horizon = Horizon::new(from.parse().unwrap(), to.parse().unwrap()).unwrap();
-    ExpansionWindow::new(horizon, TimeZoneId::iana("Europe/Amsterdam").unwrap())
+    ExpansionWindow::new(
+        horizon,
+        TimeZoneId::iana("Europe/Amsterdam").unwrap(),
+        engine_recurrence::tzdata_version(),
+    )
 }
 
 async fn expansion(store: &SqliteStore<ManualClock>, scope: &SyncScope) -> ExpansionWindow {

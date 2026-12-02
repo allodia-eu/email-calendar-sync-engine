@@ -33,6 +33,7 @@ mod date;
 mod datetime;
 mod duration;
 mod horizon;
+mod tzdata;
 mod value;
 mod windows_zones;
 mod zone;
@@ -41,6 +42,7 @@ pub use date::CalendarDate;
 pub use datetime::{LocalDateTime, UtcDateTime};
 pub use duration::{Duration, SignedDuration};
 pub use horizon::{ExpansionWindow, Horizon};
+pub use tzdata::TzdataVersion;
 pub use value::CalendarDateTime;
 // One policy for turning a provider- or iCalendar-supplied zone name into a
 // `TimeZoneId`, shared by the Graph boundary and the iCalendar `TZID` boundary — both

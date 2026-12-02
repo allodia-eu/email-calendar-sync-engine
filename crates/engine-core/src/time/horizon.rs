@@ -1,7 +1,7 @@
 //! The half-open UTC window `[start, end)` that bounds occurrence materialization
 //! and the range reads over it, plus the window a store has actually materialized.
 
-use super::{CalendarDate, TimeError, TimeZoneId, UtcDateTime};
+use super::{CalendarDate, TimeError, TimeZoneId, TzdataVersion, UtcDateTime};
 
 /// The half-open UTC window `[start, end)` within which occurrences are
 /// materialized, and which a range read over them is bounded by.
@@ -122,19 +122,29 @@ impl Horizon {
 /// **store** holds, never over a window the caller happened to pass. Only the explicit
 /// maintenance path (`engine_sync::expand_calendar_horizon`) moves the window, which is
 /// exactly the host call that re-expands *every* event to match.
+///
+/// The window names the tzdata release too. A new release can move an instant without any
+/// event or window changing, so a scope whose window names an older release is not
+/// "already expanded" for a build on a newer one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpansionWindow {
     /// The horizon the rows span.
     pub horizon: Horizon,
     /// The zone a floating time was resolved through.
     pub zone: TimeZoneId,
+    /// The tzdata release every row in the scope was expanded under.
+    pub tzdata: TzdataVersion,
 }
 
 impl ExpansionWindow {
-    /// The window `horizon` resolved through `zone`.
+    /// The window `horizon` resolved through `zone` under the `tzdata` release.
     #[must_use]
-    pub fn new(horizon: Horizon, zone: TimeZoneId) -> Self {
-        Self { horizon, zone }
+    pub fn new(horizon: Horizon, zone: TimeZoneId, tzdata: TzdataVersion) -> Self {
+        Self {
+            horizon,
+            zone,
+            tzdata,
+        }
     }
 }
 

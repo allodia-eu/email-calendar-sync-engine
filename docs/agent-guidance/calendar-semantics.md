@@ -30,10 +30,13 @@ expansion, or scheduling.
   two copies in `Cargo.lock`, and the rows would record one release while expanding
   under the other. `engine-recurrence`'s `zone.rs` compares every bundled zone of
   the two and fails on such a split.
-- Each materialized occurrence records the tzdata version it was expanded under.
-  A version bump invalidates and re-expands affected occurrences through the
-  store maintenance path (`store-and-sync.md`); occurrences whose zones did not
-  change stay byte-stable.
+- Each materialized occurrence records the tzdata version it was expanded under,
+  and so does its scope's `ExpansionWindow`. A version bump re-expands the scopes
+  expanded under an older release through the store maintenance path
+  (`store-and-sync.md`): `expand_horizon` does not skip a scope whose window names
+  another release, even over an unchanged horizon and zone, and a host expands its
+  rolling horizon on launch, which is when a new release arrives. Occurrences whose
+  zones did not change stay byte-stable.
 - **Embedded `VTIMEZONE` reconciliation.** iCalendar may carry custom timezone
   definitions that disagree with IANA:
   - If the `TZID` resolves to a known IANA zone, expand with IANA (consistent and

@@ -14,12 +14,13 @@
 //! expansion comes from the recurrence layer. This keeps the write transaction
 //! short (no expansion under lock).
 
-use core::fmt;
-
 // The full-text row types are defined in engine-core, beside the projection that
 // produces them; they are re-exported here so the store's `DerivedWrite`
 // vocabulary stays discoverable in one place.
 pub use engine_core::search_index::{FtsField, FtsRow};
+// The release an occurrence and its scope's window were expanded under; engine-core owns it
+// so `ExpansionWindow` can carry it.
+pub use engine_core::time::TzdataVersion;
 use engine_core::{
     ids::ProviderKey,
     recipient::RecipientObservation,
@@ -35,37 +36,6 @@ use engine_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::outbox::PendingOpState;
-
-/// The bundled IANA tzdata release an occurrence was expanded under.
-///
-/// Each materialized occurrence records this so a tzdata-version bump can find
-/// and invalidate exactly the occurrences expanded under an older release, then
-/// re-expand them (`calendar-semantics.md`); occurrences whose zones did not
-/// change stay byte-stable. It is a non-key column — re-expansion updates it in
-/// place. The value is the recurrence layer's bundled tzdb version (e.g.
-/// `"2025b"`, from `jiff-tzdb`); the store treats it as opaque text.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct TzdataVersion(Box<str>);
-
-impl TzdataVersion {
-    /// Wraps a bundled-tzdb version string.
-    #[must_use]
-    pub fn new(version: impl Into<String>) -> Self {
-        Self(version.into().into_boxed_str())
-    }
-
-    /// Returns the version string.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for TzdataVersion {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// One materialized occurrence of a (possibly recurring) event, within the
 /// rolling horizon.

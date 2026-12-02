@@ -52,7 +52,7 @@ use engine_core::{
     version::CollectionTag,
 };
 use engine_provider::Provider;
-use engine_recurrence::Horizon;
+use engine_recurrence::{Horizon, tzdata_version};
 use engine_store::{LeaseRequest, Store, StoreRead, SyncApplied, WorkerId};
 use futures_util::{StreamExt, stream};
 
@@ -221,9 +221,12 @@ where
     };
     observer.calendar_list_synced(account, &listed);
 
-    let seed = account_window(store, &groups)
-        .await?
-        .unwrap_or_else(|| ExpansionWindow::new(horizon, host_zone.clone()));
+    // A first sync expands every event of its calendar, so a seed names this build's release
+    // even when it copies the window of a calendar that was expanded under an older one.
+    let seed = account_window(store, &groups).await?.map_or_else(
+        || ExpansionWindow::new(horizon, host_zone.clone(), tzdata_version()),
+        |window| ExpansionWindow::new(window.horizon, window.zone, tzdata_version()),
+    );
     let scopes: Vec<EventScopeSync> = stream::iter(groups.into_iter().map(|group| {
         let (req, seed) = (&req, &seed);
         async move {

@@ -100,8 +100,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   its delta *changed*, so reading a window no sync ever materialized returns empty —
   permanently, no matter how often the host re-syncs. `expand_horizon` re-derives the
   stored events over a new window with no network, and is also the path for a display-zone
-  or tzdata change. Both it and `sync_calendar` report the events they could **not**
-  expand (`unexpandable`): those materialize zero occurrences and so render nowhere, and
+  or tzdata change. Call it on launch even over an unchanged window: a calendar expanded
+  under an older tzdata release is redone then, and every other one is skipped. Both it and
+  `sync_calendar` report the events they could **not** expand (`unexpandable`): those materialize zero occurrences and so render nowhere, and
   the host is expected to surface that rather than lose them silently. A calendar another
   pass holds is **waited for**, not answered `Busy`: the holder expands only what it changes,
   so nothing else would widen it, and a host has nothing better to do than ask again.

@@ -318,10 +318,13 @@ impl Engine {
     ///
     /// Also the path for a **display-zone or tzdata change**: a floating event's stored
     /// instant is only correct for the zone it was expanded under, so a zone change
-    /// without a re-expansion silently shifts every floating event by the zone offset.
+    /// without a re-expansion silently shifts every floating event by the zone offset. A
+    /// calendar expanded under an older tzdata release is redone even over an unchanged
+    /// window, so call this on launch, which is when a new release arrives.
     ///
-    /// It re-expands every stored event on every call, so widen in coarse chunks
-    /// against a persisted watermark rather than calling it per page.
+    /// It re-expands every stored event of a calendar whose window changed, and skips the
+    /// rest, so widen in coarse chunks against a persisted watermark rather than calling it
+    /// per page.
     ///
     /// A calendar another pass holds is **waited for**, not reported busy: that pass expands
     /// only what it changes, over the window it found, so nothing else would widen it. The wait
