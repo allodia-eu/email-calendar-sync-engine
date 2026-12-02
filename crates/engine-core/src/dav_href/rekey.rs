@@ -71,3 +71,44 @@ impl<T: RekeyIds + Ord> RekeyIds for BTreeSet<T> {
             .collect();
     }
 }
+
+/// `text`, a JSON value of type `T`, with its ids respelled ([`RekeyIds::respell_ids`]), or `None`
+/// when no id changes or `text` is not a `T`.
+///
+/// Compared as the value serializes before and after, not against `text`, so a document written
+/// with other whitespace or field order is not reported as changed for nothing.
+#[must_use]
+pub fn respell_json<T>(text: &str) -> Option<String>
+where
+    T: RekeyIds + serde::Serialize + serde::de::DeserializeOwned,
+{
+    let mut value: T = serde_json::from_str(text).ok()?;
+    let before = serde_json::to_string(&value).ok()?;
+    value.respell_ids();
+    let after = serde_json::to_string(&value).ok()?;
+    (before != after).then_some(after)
+}
+
+/// The queued contact write of `kind` with its ids respelled, `None` where it holds none, is not
+/// a contact write, or does not decode. The calendar kinds are `engine-provider`'s, which holds
+/// their request types.
+#[must_use]
+pub fn respell_contact_payload(kind: crate::write::PendingOpKind, text: &str) -> Option<String> {
+    use crate::write::PendingOpKind as Kind;
+    match kind {
+        Kind::ContactCreate => respell_json::<crate::contact::ContactDraft>(text),
+        Kind::ContactPatch => respell_json::<crate::contact::ContactPatch>(text),
+        Kind::ContactDelete => respell_json::<crate::ids::ContactId>(text),
+        Kind::MailSubmit
+        | Kind::MailEdit
+        | Kind::MailReport
+        | Kind::MailDraftPut
+        | Kind::MailDraftDelete
+        | Kind::MailboxEdit
+        | Kind::CalendarCreate
+        | Kind::CalendarPatch
+        | Kind::CalendarDocument
+        | Kind::CalendarRsvp
+        | Kind::CalendarDelete => None,
+    }
+}

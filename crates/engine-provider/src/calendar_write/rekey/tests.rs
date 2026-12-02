@@ -123,3 +123,20 @@ fn respelling_leaves_a_canonical_request_as_it_is() {
     deletion.respell_ids();
     assert_eq!(deletion, before);
 }
+
+#[test]
+fn a_queued_payload_is_respelled_as_the_type_its_kind_names() {
+    use engine_core::{ids::ContactId, write::PendingOpKind as Kind};
+    let deletion = serde_json::to_string(&EventDeletion::of(&base())).unwrap();
+    let respelled = respell_pending_payload(Kind::CalendarDelete, &deletion).unwrap();
+    assert!(respelled.contains("/sentinel/event%2B.ics"), "{respelled}");
+    // A contact kind goes through engine-core's list; a mail kind and a kind of another type
+    // name no href; a payload that is not the kind's type is left alone.
+    let contact = serde_json::to_string(&ContactId::try_from("/b/a+b.vcf").unwrap()).unwrap();
+    assert_eq!(
+        respell_pending_payload(Kind::ContactDelete, &contact).unwrap(),
+        "\"/b/a%2Bb.vcf\""
+    );
+    assert_eq!(respell_pending_payload(Kind::MailEdit, &deletion), None);
+    assert_eq!(respell_pending_payload(Kind::CalendarPatch, "{}"), None);
+}

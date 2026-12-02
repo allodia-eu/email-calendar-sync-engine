@@ -1,7 +1,10 @@
 //! [`RekeyIds`] for the calendar write requests the outbox persists, so a host that re-keys the
 //! DAV ids it stores can reach the one inside a queued write.
 
-use engine_core::dav_href::RekeyIds;
+use engine_core::{
+    dav_href::{RekeyIds, respell_contact_payload, respell_json},
+    write::PendingOpKind,
+};
 
 use super::{EventDeletion, EventDraft, EventEdit, EventRsvp, EventWrite};
 
@@ -72,6 +75,31 @@ impl RekeyIds for EventDeletion {
             target: _,
         } = self;
         event.rekey_ids(rekey);
+    }
+}
+
+/// The payload of a queued write of `kind`, as the outbox persisted it, with every DAV id
+/// respelled; `None` where it holds none, names no DAV object (a mail write) or does not decode.
+///
+/// The one place that knows which request type each kind stores, so a host that re-keys its
+/// outbox does not repeat the list. Every kind is named: a new one fails to compile here.
+#[must_use]
+pub fn respell_pending_payload(kind: PendingOpKind, text: &str) -> Option<String> {
+    match kind {
+        PendingOpKind::CalendarCreate => respell_json::<EventDraft>(text),
+        PendingOpKind::CalendarPatch => respell_json::<EventEdit>(text),
+        PendingOpKind::CalendarDocument => respell_json::<EventWrite>(text),
+        PendingOpKind::CalendarRsvp => respell_json::<EventRsvp>(text),
+        PendingOpKind::CalendarDelete => respell_json::<EventDeletion>(text),
+        PendingOpKind::ContactCreate
+        | PendingOpKind::ContactPatch
+        | PendingOpKind::ContactDelete => respell_contact_payload(kind, text),
+        PendingOpKind::MailSubmit
+        | PendingOpKind::MailEdit
+        | PendingOpKind::MailReport
+        | PendingOpKind::MailDraftPut
+        | PendingOpKind::MailDraftDelete
+        | PendingOpKind::MailboxEdit => None,
     }
 }
 

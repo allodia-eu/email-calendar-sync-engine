@@ -41,11 +41,10 @@ mod tests_introspection;
 #[cfg(test)]
 mod tests_outbox;
 
-use engine_core::dav_href::{DavHref, RekeyIds};
+use engine_core::dav_href::DavHref;
 use engine_store::Result;
 use plan::Plan;
 use rusqlite::Transaction;
-use serde::{Serialize, de::DeserializeOwned};
 
 /// The `Migration::filled` move of schema v26.
 pub(crate) fn dav_hrefs(tx: &Transaction<'_>) -> Result<()> {
@@ -66,17 +65,4 @@ pub(crate) fn respell(id: &str) -> String {
     DavHref::respell(id).unwrap_or_else(|_| id.to_owned())
 }
 
-/// `text` re-keyed as a `T`, or `None` when it holds no id the rule changes or is not a `T`.
-///
-/// Compared as the value serializes before and after, not against `text`, so a payload an
-/// earlier build wrote with other whitespace or field order is not rewritten for nothing.
-pub(crate) fn respelled<T>(text: &str) -> Option<String>
-where
-    T: RekeyIds + Serialize + DeserializeOwned,
-{
-    let mut value: T = serde_json::from_str(text).ok()?;
-    let before = serde_json::to_string(&value).ok()?;
-    value.respell_ids();
-    let after = serde_json::to_string(&value).ok()?;
-    (before != after).then_some(after)
-}
+pub(crate) use engine_core::dav_href::respell_json as respelled;

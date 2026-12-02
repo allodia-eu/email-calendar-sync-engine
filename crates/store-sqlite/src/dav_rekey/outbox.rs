@@ -3,38 +3,13 @@
 //! `idempotency_key` and `depends_on` stay as they are: the first is a token the caller minted
 //! (a host must not derive one from an href), the second names other ops by id.
 
-use engine_core::{
-    contact::{ContactDraft, ContactPatch},
-    ids::ContactId,
-    write::PendingOpKind,
-};
-use engine_provider::{EventDeletion, EventDraft, EventEdit, EventRsvp, EventWrite};
+use engine_core::write::PendingOpKind;
+use engine_provider::respell_pending_payload;
 use engine_store::Result;
 use rusqlite::Transaction;
 
-use super::{plan::Plan, respell, respelled};
+use super::{plan::Plan, respell};
 use crate::{convert, sql};
-
-/// The payload of `kind` with its ids respelled, `None` where it holds none or is not a DAV
-/// write. Every kind is named, so a new one fails to compile until it is classified.
-fn payload(kind: PendingOpKind, text: &str) -> Option<String> {
-    match kind {
-        PendingOpKind::CalendarCreate => respelled::<EventDraft>(text),
-        PendingOpKind::CalendarPatch => respelled::<EventEdit>(text),
-        PendingOpKind::CalendarDocument => respelled::<EventWrite>(text),
-        PendingOpKind::CalendarRsvp => respelled::<EventRsvp>(text),
-        PendingOpKind::CalendarDelete => respelled::<EventDeletion>(text),
-        PendingOpKind::ContactCreate => respelled::<ContactDraft>(text),
-        PendingOpKind::ContactPatch => respelled::<ContactPatch>(text),
-        PendingOpKind::ContactDelete => respelled::<ContactId>(text),
-        PendingOpKind::MailSubmit
-        | PendingOpKind::MailEdit
-        | PendingOpKind::MailReport
-        | PendingOpKind::MailDraftPut
-        | PendingOpKind::MailDraftDelete
-        | PendingOpKind::MailboxEdit => None,
-    }
-}
 
 /// The prefix of `kind`'s resource key where an id follows it. `event:<uid>` names a `UID`, and
 /// the mail kinds name no href.
@@ -88,7 +63,7 @@ pub(super) fn rekey(tx: &Transaction<'_>, plan: &Plan) -> Result<()> {
                 [id],
                 |row| row.get::<_, String>(0),
             )?;
-            if let Some(rekeyed) = text.and_then(|text| payload(kind, &text)) {
+            if let Some(rekeyed) = text.and_then(|text| respell_pending_payload(kind, &text)) {
                 sql::execute(
                     tx,
                     "UPDATE pending_op_payload SET payload = ?2 WHERE op_id = ?1",

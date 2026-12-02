@@ -29,7 +29,10 @@ mod tests_rekey;
 
 use core::fmt;
 
-pub use self::{context::HrefContext, rekey::RekeyIds};
+pub use self::{
+    context::HrefContext,
+    rekey::{RekeyIds, respell_contact_payload, respell_json},
+};
 
 /// Why an href was refused. Carries no part of the href: it can hold content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -23,6 +23,9 @@
 //!   connection is its own database. A call the runtime cancels while shutting down fails with
 //!   [`StoreError::ShuttingDown`](engine_store::StoreError::ShuttingDown) rather than panicking
 //!   (`join.rs`).
+//! - **One dependency on a provider crate.** Schema v26 rewrites the payload of each queued
+//!   calendar write, and `engine_provider::respell_pending_payload` is the one list of the request
+//!   type each kind stores. The store takes that call and no other type from `engine-provider`.
 //!
 //! The FTS5 search index and the normalized structured-filter tables layer over
 //! this base in migration `V2` (`schema.rs`). On-demand message content (`V5`) splits

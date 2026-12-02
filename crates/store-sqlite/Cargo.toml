@@ -10,7 +10,8 @@ license.workspace = true
 [dependencies]
 engine-core = { workspace = true }
 engine-store = { workspace = true }
-# The request types a queued write holds, which a step that rewrites the outbox reads each op as.
+# Only `respell_pending_payload`: the one list of which request type each queued calendar write
+# stores, so the store does not repeat it (`dav_rekey::outbox`). The store reads no other type of it.
 engine-provider = { workspace = true }
 engine-search = { workspace = true }
 rusqlite = { workspace = true }
