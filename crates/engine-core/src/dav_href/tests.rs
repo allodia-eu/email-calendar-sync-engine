@@ -228,7 +228,11 @@ fn mint_writes_the_uid_bytes_and_never_reads_them() {
     );
     assert_eq!(mint("pct%41"), "/dav/card/work/pct%2541.vcf");
     assert_eq!(mint("caf\u{e9} x"), "/dav/card/work/caf%C3%A9%20x.vcf");
-    assert_eq!(mint("a/b"), "/dav/card/work/a%2Fb.vcf");
+    // A `/` is a name no SabreDAV or Nextcloud takes as `%2F`: the hash names it.
+    assert_eq!(
+        mint("a/b"),
+        format!("/dav/card/work/sha256-{}.vcf", sha256_hex(b"a/b"))
+    );
 }
 
 #[test]

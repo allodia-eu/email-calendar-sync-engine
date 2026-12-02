@@ -156,8 +156,10 @@ impl DavHref {
     ///
     /// `uid` is the bytes of the `UID`, written as one segment without reading any escape in it
     /// (`%` becomes `%25`), or `sha256-` and the hex SHA-256 of them when that would exceed 251
-    /// bytes, so the whole name fits a 255-byte column. `collection` is taken as a collection
-    /// even if it was built as a member.
+    /// bytes, so the whole name fits a 255-byte column, or when it holds a `/`: SabreDAV and
+    /// Nextcloud answer a name holding `%2F` with `404`, so such a `UID` is named by its hash like
+    /// an over-long one. An id already listed under `%2F` is unaffected: ids come from listings.
+    /// `collection` is taken as a collection even if it was built as a member.
     #[must_use]
     pub fn mint(collection: &DavHref, uid: &[u8], ext: &str) -> Self {
         let mut href = String::with_capacity(collection.0.len() + uid.len() + ext.len() + 2);

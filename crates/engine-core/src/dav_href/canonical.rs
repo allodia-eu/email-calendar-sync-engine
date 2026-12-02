@@ -74,11 +74,12 @@ pub(super) fn write_segment(bytes: &[u8], out: &mut String) {
 
 /// The name a new object with `uid` is stored under, without its extension: the `UID` bytes
 /// written as one segment, or `sha256-` and the hex SHA-256 of them when that exceeds
-/// [`MAX_VERBATIM_NAME`].
+/// [`MAX_VERBATIM_NAME`] or when the `UID` holds a `/`, which SabreDAV and Nextcloud answer `404`
+/// as `%2F` (a name that holds one cannot be written there).
 pub(super) fn minted_name(uid: &[u8]) -> String {
     let mut name = String::with_capacity(uid.len());
     write_segment(uid, &mut name);
-    if name.len() <= MAX_VERBATIM_NAME {
+    if name.len() <= MAX_VERBATIM_NAME && !uid.contains(&b'/') {
         return name;
     }
     let mut hashed = String::from("sha256-");

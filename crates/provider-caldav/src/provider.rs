@@ -247,8 +247,8 @@ impl CalDavProvider {
     /// client choose the resource name). `calendar` is the href the listing gave it, in any
     /// spelling. The `uid` is one path segment, its bytes percent-encoded as every id is
     /// (`engine_core::dav_href`), so the id this returns is the id a listing reports for the
-    /// object once it is stored, on every server; a `UID` too long to be a name is named by its
-    /// hash.
+    /// object once it is stored, on every server; a `UID` too long to be a name, or holding a `/`
+    /// (SabreDAV and Nextcloud refuse `%2F`), is named by its hash.
     ///
     /// [`create_event`](engine_provider::CalendarWrites::create_event) mints this itself, so a host
     /// does not need it — a create states an [`EventDraft`](engine_provider::EventDraft) and

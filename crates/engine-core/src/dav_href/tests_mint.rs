@@ -9,7 +9,8 @@ use sha2::{Digest, Sha256};
 use super::{DavHref, HrefContext};
 
 /// The old rule, as `provider-caldav` had it: encode every byte but `unreserved`, put `@ : ( )`
-/// back, and hash the `UID` when the name passes 251 bytes.
+/// back, and hash the `UID` when the name passes 251 bytes or the `UID` holds a `/` (the one
+/// departure: `%2F` is a name SabreDAV and Nextcloud refuse).
 fn resource_name(uid: &str) -> String {
     let mut encoded = String::new();
     for &byte in uid.as_bytes() {
@@ -24,7 +25,7 @@ fn resource_name(uid: &str) -> String {
         .replace("%3A", ":")
         .replace("%28", "(")
         .replace("%29", ")");
-    if encoded.len() <= 251 {
+    if encoded.len() <= 251 && !uid.contains('/') {
         return encoded;
     }
     let mut name = String::from("sha256-");
@@ -65,7 +66,6 @@ fn golden_names() {
         ("caf\u{e9}", "caf%C3%A9"),
         ("\u{1f600}", "%F0%9F%98%80"),
         ("sp ace", "sp%20ace"),
-        ("a/b", "a%2Fb"),
         ("a?b#c", "a%3Fb%23c"),
         ("tab\tnl\n", "tab%09nl%0A"),
         ("-._~", "-._~"),
@@ -86,6 +86,10 @@ fn golden_hashed_names() {
         (
             "+".repeat(84),
             "a523c626d2cae58cc9c1f3d12a27933d2f195524fe07a4963c45ce54164ed6a9",
+        ),
+        (
+            "a/b".to_owned(),
+            "c14cddc033f64b9dea80ea675cf280a015e672516090a5626781153dc68fea11",
         ),
         (
             "@".repeat(252),

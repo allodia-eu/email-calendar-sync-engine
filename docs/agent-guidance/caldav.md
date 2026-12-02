@@ -634,7 +634,7 @@ the user's `calendar-home-set` never names. It is offered through the neutral
   `+ = ! $ & ' * , ;` literal and the account's `@` as `%40`, SabreDAV and Nextcloud list them
   in lower-case hex (`%2b`), and no one listing spelling matches another, so the id a create
   answers is the id sync reports because both are read once, not because the servers agree. A
-  name longer than 255 bytes is replaced by `sha256-<hex>` of the `UID`: Nextcloud stores a
+  name longer than 255 bytes, or a `UID` holding a `/` (SabreDAV and Nextcloud answer `%2F` `404`), is replaced by `sha256-<hex>` of the `UID`: Nextcloud stores a
   255-byte name and answers a 260-byte one `500` (measured), while Stalwart and the SabreDAV fixture
   took 1,004 (`DavHref::mint`). A host that holds a `dyn Provider` asks the same rule
   through `CalendarWrites::new_event_id(calendar, uid)` before a document create

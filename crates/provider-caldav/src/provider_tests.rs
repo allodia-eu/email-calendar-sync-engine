@@ -275,14 +275,18 @@ async fn mints_a_resource_href_under_the_calendar_it_is_given() {
         href.as_str(),
         "/dav/cal/alice@test.local/default/oneoff-2001@test.local.ics"
     );
-    // A path-unsafe UID (space, slash) is percent-encoded into one segment, so the
+    // A path-unsafe UID (space, slash) is one segment, so the
     // href stays a single valid resource name.
     let odd = provider
         .event_href(&calendar, &Uid::new("a b/c").unwrap())
         .unwrap();
+    // The `/` makes it a name SabreDAV and Nextcloud refuse as `%2F`: the hash names it.
     assert_eq!(
         odd.as_str(),
-        "/dav/cal/alice@test.local/default/a%20b%2Fc.ics"
+        format!(
+            "/dav/cal/alice@test.local/default/{}.ics",
+            crate::href::hashed_name(b"a b/c")
+        )
     );
     // Another calendar of the same home, by its href; never by a bare name.
     let uid = Uid::new("x@test.local").unwrap();

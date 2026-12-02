@@ -32,13 +32,19 @@ holds them. How each host does it belongs to that host's repository.
 1. Id values change: every Stalwart id (it encodes the account's `@` in collection paths), names
    with `+ = ! $ & ' * , ;` on Stalwart, and lower-case `%xx` escapes on SabreDAV and Nextcloud.
    Ids the engine minted do not change.
-2. DAV cursors from before `dav1:` are not continued: one unwindowed snapshot per collection.
+2. DAV cursors from before `dav1:` are not continued: one unwindowed snapshot per collection. That
+   includes an import's cursor (`import_cursor` now returns `dav1:` and the inner cursor): a transfer
+   host's stored one from before is stale, so its next pass is a snapshot.
 3. A `DELETE` or guarded `PUT` that answers `404` or `410` can now cost a lookup and end in an
    error where it ended in success.
 4. The stored schema version advances; an older engine refuses the store.
 5. Additions: `DavHref`, `HrefContext`, `DavHrefError`, `RekeyIds`, `From<DavHref>` for the id
    types, re-exported through `engine-api`; `engine-core` gains `url` and `sha2`.
-   `CalDavProvider::event_href` keeps its signature. An old spelling passed in still works.
+   `CalDavProvider::event_href` keeps its signature. An old spelling passed in still works. A
+   `UID` holding `/` is named by its `sha256-` hash, as an over-long one is, since `%2F` is `404`
+   on SabreDAV and Nextcloud. An origin differing from the home's in scheme alone (a reverse
+   proxy listing `http://` while the home is `https://`) is another origin: the listed id is
+   absolute.
 
 ## Problem
 
@@ -463,8 +469,7 @@ script, fixtures, doc fixes and deviation rows; (5) live tests. The engine gate 
 end.
 
 **Then, in parallel:** each host re-pins and re-keys what it persists in the same release as the
-pin. **Later, one PR each:** a `UID` with `/` becomes a hash name (`%2F` is `404` on SabreDAV and
-Nextcloud); Yahoo's spelling profile if the live run needs it.
+pin. **Later:** Yahoo's spelling profile if the live run needs it. (A `UID` with `/` is named by its hash from the start: `%2F` is `404` on SabreDAV and Nextcloud. An id already listed under `%2F` is unaffected, and an import finds an earlier copy by its `UID`.)
 
 ## Decisions
 
