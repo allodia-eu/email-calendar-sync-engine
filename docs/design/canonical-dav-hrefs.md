@@ -307,8 +307,8 @@ the healing snapshot above.
 **Which rows.** DAV is recognised by the scope key, the JSON of a `SyncScope` (`convert.rs`):
 `DavCollection{collection}` and `CardDavAddressBook{address_book}` have their id fields
 canonicalised; `DavCollectionList` and `CardDavAddressBookList` hold collections as objects; any
-other scope is untouched. A scalar function `dav_scope(key)` maps a scope key (identity for a
-non-DAV one). The **DAV accounts** are the accounts of those scopes; **an account has one provider
+other scope is untouched. The scope keys of `sync_scope` and `contact_source_availability` are
+read once and each is mapped to its canonical key (`dav_rekey::plan`). The **DAV accounts** are the accounts of those scopes; **an account has one provider
 kind**, so every `(account, id)` table is rewritten for a DAV account and left alone otherwise.
 
 | Tables | Columns | Rule |
@@ -321,7 +321,7 @@ kind**, so every `(account, id)` table is rewritten for a DAV account and left a
 | `pending_op` | `resource_key` | the `contact:<id>` and `contact-create:<book>` prefixes; `event:<uid>`, `mail:`, `draft:` hold no href |
 | `pending_op` | `idempotency_key`, `depends_on` | untouched: caller-minted tokens. **A host must not derive an idempotency key from an href**, or the migration would leave it naming nothing |
 | `pending_op_payload`, `object.payload`, **`person.payload`** (`Person.sources`) | JSON | typed rewrite, below |
-| calendars' `CollectionTag` meta | JSON keyed by `CalendarId` | rewritten (a miss costs one sync) |
+| `sync_scope` | `collection_tag` | cleared. The store keeps no map keyed by `CalendarId`: a collection's tag sits beside its cursor, and a listing whose tag equals it skips the sync, so without this the healing snapshot would wait for the calendar to change |
 
 **Payloads are rewritten by type.** The trait `RekeyIds` in `engine-core` lists the id fields
 once: `Event` (`id`, `calendars`), `ContactCard` (`id`, `address_books`), `Person` and
@@ -335,7 +335,11 @@ did; the impls destructure their structs exhaustively where the type is small, s
 fails to compile until someone classifies it.
 
 **Collisions** (a write's receipt row and a listing's row for one object) keep the row with a
-listing's body and ETag, then the later `updated`, and delete the other with its derived rows. A
+listing's body and ETag (a collection: its ETag), then the later `updated`, then the one already
+under the canonical key, then the smaller old key, and delete the other with its derived rows.
+Two scopes that meet keep the one with a cursor, then the higher token, and the token never goes
+down; two photos, the one that is no recorded absence, then the later fetch; rows of other
+tables, the one already canonical. A
 **pending op that named the dropped row** is re-pointed to the survivor in the same transaction
 (its payload and `resource_key` are rewritten to the survivor's canonical id), so no op is left
 naming a deleted key.
@@ -346,7 +350,8 @@ or `resource` on any real table must be in the migration's list or an allowlist 
 reason (`mail`, `caller-minted`); a new table or column fails until someone decides.
 
 **Upgrade and pending-op tests** run on **recorded bytes**: a store file written by the current
-engine from replays of each server (kept as test fixtures), not an older engine as a dependency. A
+engine through its own API (`store-sqlite/tests/fixtures`, which says how it was made), not an
+older engine as a dependency. A
 second test per kind (patch, delete, create then edit) with the op queued and unclaimed asserts:
 after the step the op's base id, the `object` key and the op agree and are canonical; the op
 drains against the canonical target; the healing snapshot upserts the same key, so the row and

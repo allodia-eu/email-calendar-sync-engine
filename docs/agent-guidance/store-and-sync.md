@@ -1491,3 +1491,14 @@ its own SQL rather than borrow `derived_ops`. Sharing the live upsert means a la
 silently breaks an earlier one's backfill: adding columns in one step broke the backfill written
 two steps earlier, against a store that had none of them. The migration tests catch it because
 they build each step against the schema as of the step before.
+
+### A step that rewrites keys covers every table that holds one
+
+Schema v26 (`dav_rekey`) gives every CalDAV and CardDAV href its canonical spelling in the
+keys, payloads and queued writes of the DAV accounts. A table that holds a DAV id is listed in
+`dav_rekey::keyed` or rewritten by hand there; one that holds none is named in the introspection
+test with a reason, so a table or key-like column added later fails that test until someone
+decides. A queued write is read as the type its `PendingOpKind` names, with no wildcard arm. The
+step never writes a cursor (an epoch-less cursor is a snapshot) and clears `collection_tag`, so
+the first listing after the upgrade syncs every DAV collection. See
+`docs/design/canonical-dav-hrefs.md`, "Store migration".

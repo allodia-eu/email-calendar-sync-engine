@@ -35,6 +35,7 @@ mod blob;
 mod contact_ops;
 mod contact_store;
 mod convert;
+mod dav_rekey;
 mod derived_ops;
 mod join;
 mod keyword_edits;
