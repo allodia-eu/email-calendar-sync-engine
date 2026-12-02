@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use engine_core::{
     contact::{ContactCard, ContactDraft, ContactKind, ContactPatch, ContactSourceClass},
     ids::{AccountId, AddressBookId, ContactId, PersonId},
-    people::{CanonicalEmail, Person, PersonSource, PersonSourceId},
+    people::{CanonicalEmail, Person},
     recipient::{RecipientCoverage, RecipientSuggestion, rank_recipient_suggestions},
     sync::ObjectKind,
 };
@@ -21,17 +21,17 @@ use serde::{Deserialize, Serialize};
 use super::{
     LEASE_TTL,
     contact_query::{
-        PeopleCursor, decode_cursor, display_key, encode_cursor, person_key, person_matches,
-        query_signature,
+        PeopleCursor, PeopleMatcher, decode_cursor, display_key, encode_cursor, person_key,
+        query_signature, sources_by_id,
     },
     map_sync_error, worker,
 };
 use crate::{ApiError, Engine};
 
-/// Filters and keyset cursor for one people page.
+/// Which people a read admits.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct PeopleQuery {
+pub struct PeopleFilter {
     /// Name/email/phone/organization/title text.
     pub query: String,
     /// Account filter.
@@ -46,6 +46,15 @@ pub struct PeopleQuery {
     pub group: Option<ContactId>,
     /// Writable-source filter.
     pub writable: Option<bool>,
+}
+
+/// Filters and keyset cursor for one people page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PeopleQuery {
+    /// Which people the page admits.
+    #[serde(flatten)]
+    pub filter: PeopleFilter,
     /// Opaque cursor returned by the previous page.
     pub cursor: Option<String>,
     /// Page size. Zero uses 50; maximum 200.
@@ -111,11 +120,7 @@ impl Engine {
     pub async fn people_page(&self, query: &PeopleQuery) -> Result<PeoplePage, ApiError> {
         let source_snapshot = self.store.contact_sources().await?;
         let people = self.store.people_snapshot().await?;
-        let sources: BTreeMap<PersonSourceId, PersonSource> = source_snapshot
-            .sources
-            .into_iter()
-            .map(|source| (source.id.clone(), source))
-            .collect();
+        let sources = sources_by_id(source_snapshot.sources);
         let signature = query_signature(query);
         let after = query.cursor.as_deref().map(decode_cursor).transpose()?;
         if let Some(cursor) = &after
@@ -125,11 +130,11 @@ impl Engine {
                 "people cursor does not match this query or generation".into(),
             ));
         }
-        let needle = query.query.trim().to_lowercase();
+        let admits = PeopleMatcher::new(&sources, &query.filter);
         let mut matches: Vec<Person> = people
             .people
             .into_iter()
-            .filter(|person| person_matches(person, &sources, query, &needle))
+            .filter(|person| admits.matches(person))
             .filter(|person| {
                 after.as_ref().is_none_or(|cursor| {
                     person_key(person) > (cursor.display.clone(), cursor.person)
@@ -174,9 +179,9 @@ impl Engine {
 
     /// Reads one stored source card.
     ///
-    /// A [`Person`] carries [`PersonSourceId`]s, not cards, so this is how a host
-    /// gets from a person it resolved to the provider record behind them — and the
-    /// card is what the photo API takes, since a photo belongs to a source record
+    /// A [`Person`] carries [`PersonSourceId`](engine_core::people::PersonSourceId)s, not cards, so
+    /// this is how a host gets from a person it resolved to the provider record behind them — and
+    /// the card is what the photo API takes, since a photo belongs to a source record
     /// rather than to the merged person.
     ///
     /// `None` when no synced source in `account` holds that contact.
