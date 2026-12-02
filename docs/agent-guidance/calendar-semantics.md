@@ -94,6 +94,11 @@ expansion, or scheduling.
   the product-core persists the user's chosen zone, and the engine only resolves
   and validates against it. `is_supported_zone` lets a host reject a picked or
   device-reported zone the bundled tzdb cannot resolve before adopting it.
+  `available_zones` lists only **primary** ids (ECMAScript's rule, which jiff follows: at
+  least one per ISO 3166 country), so a picker offers `Asia/Kolkata` and not also
+  `Asia/Calcutta`, and `UTC` and not also `Etc/UTC`. An alias still resolves, and an OS
+  reports one often, so a host adopts `primary_zone(zone)` rather than the reported name;
+  otherwise its picker finds no entry for the active zone.
 - Normalization target: JSCalendar (`LocalDateTime` + IANA `timeZone`, or UTC)
   and iCalendar (`DTSTART` with `TZID`/`VTIMEZONE`, UTC `Z`, or floating) both map
   to one engine time model — an instant resolved through its zone, or wall-clock

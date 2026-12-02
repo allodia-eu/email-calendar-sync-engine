@@ -230,11 +230,13 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   `engine_core::rules` and `engine_core::vacation` models, `plan_rules`, `RuleSetVersion`,
   `RawRules`, and `ProviderError`, which each of their calls fails with).
 - **Display-side timezone resolution.** `resolve_instant` / `resolve_instant_in` /
-  `is_supported_zone` (with `ExpandError`) are re-exported from `engine-recurrence`
+  `is_supported_zone` / `available_zones` / `primary_zone` (with `ExpandError`) are
+  re-exported from `engine-recurrence`
   so a host can resolve a stored event's start to its absolute UTC instant for
   local-zone display (`resolve_instant`), get a total-order sort key for a
   mixed-kind agenda in a chosen display zone (`resolve_instant_in`), and validate a
-  picked/device zone before adopting it (`is_supported_zone`) — without depending on
+  picked/device zone before adopting it (`is_supported_zone`, then `primary_zone` so it
+  matches an `available_zones` entry) — without depending on
   `engine-recurrence` or bundling tzdata itself (`calendar-semantics.md`).
 
 ## Slice plan
