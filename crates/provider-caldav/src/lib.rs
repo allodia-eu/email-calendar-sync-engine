@@ -120,6 +120,8 @@ mod double_encoding_tests;
 #[cfg(test)]
 mod keyed_tests;
 #[cfg(test)]
+mod multiget_spelling_tests;
+#[cfg(test)]
 mod new_event_id_tests;
 #[cfg(test)]
 mod spelling_fixture_tests;
