@@ -372,7 +372,8 @@ are split escape-aware so the writer and the parser agree.
   Depth 0 `PROPFIND` for its ETag) in up to four spellings: as sent, lower-case hex,
   sub-delimiters literal, fully encoded. The collection is never listed (Stalwart cuts a Depth 1
   listing at 2,000 with no continuation, so a retried `DELETE` would become a permanent error on a
-  big calendar). Every rung `404`/`410` means gone: the first `404` stands. A rung that answers
+  big calendar). Every rung `404`/`410` means gone: the first `404` stands; a `400` past the first
+  rung and a `207` that only names the member not found count as `404`. A rung that answers
   `207` means the server did not take the spelling, and a guarded write is sent once more to that
   spelling only when the ETag it gave is the one the caller's `If-Match` carries, and with that
   ETag: the caller's guard is never weakened. A different ETag is a `412` (Conflict) with nothing

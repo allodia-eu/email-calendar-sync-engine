@@ -159,6 +159,33 @@ async fn a_member_every_spelling_lacks_is_gone() {
     assert!(replay.reads().iter().all(|read| read.2 == "0"));
 }
 
+/// A server that refuses an odd spelling with a `400`, or answers a missing member with a
+/// `207` naming it `404`, has not found it: the next spelling is asked, and a member no spelling
+/// finds is gone. Red when a later `400` or a not-found `207` ends the check.
+#[tokio::test]
+async fn a_later_spelling_refused_or_reported_missing_is_not_found() {
+    let not_found = ok(
+        "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/c/x</D:href>\
+         <D:status>HTTP/1.1 404 Not Found</D:status></D:response></D:multistatus>",
+    );
+    let (exec, replay) = keyed(vec![
+        wrote(404, None),
+        status(404, ""),
+        status(400, ""),
+        not_found,
+        status(404, ""),
+    ]);
+
+    let answer = exec
+        .send_write(delete(NAME, if_match("\"e\"")))
+        .await
+        .unwrap();
+
+    assert_eq!(answer.status, 404);
+    assert_eq!(replay.writes().len(), 1);
+    assert_eq!(replay.reads().len(), 4);
+}
+
 /// Any other answer to the lookup is an error: a `5xx`, a throttle, a refusal, and a `200` that
 /// is not a multistatus alike. Red when a failed lookup is read as "gone".
 #[tokio::test]

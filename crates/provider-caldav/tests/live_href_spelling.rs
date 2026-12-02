@@ -21,7 +21,9 @@
 //! 7. the collection named as `%40` and as `@` is one collection;
 //! 8. a cursor from before the epoch gives a snapshot of canonical ids;
 //! 10. behind a proxy that `404`s every member path but the listed spelling, a delete is verified
-//!     by the ladder and re-sent end to end, and a stale guard is a conflict.
+//!     by the ladder and re-sent end to end, and a stale guard is a conflict. This runs for each
+//!     name whose listed spelling differs from the canonical one; a name the server lists
+//!     canonically is deleted at once.
 
 mod href_spelling;
 

@@ -146,11 +146,23 @@ impl Keyed {
                     MEMBER_ETAGS_PROPFIND.to_owned(),
                 )
                 .await?;
-            if matches!(answer.status, 404 | 410) {
+            // Not here in this spelling. A `400` past the first spelling is the server refusing
+            // that spelling, not an answer about the member.
+            if matches!(answer.status, 404 | 410) || (answer.status == 400 && rung != href.as_str())
+            {
                 continue;
             }
             // Anything but a `207` is not an answer about the member: an error.
             let found = answer.into_listing(&reader)?;
+            // A `207` that only says the member is not found is a `404` too.
+            if !found.responses.is_empty()
+                && found
+                    .responses
+                    .iter()
+                    .all(|response| matches!(response.status, Some(404 | 410)))
+            {
+                continue;
+            }
             let etag = found
                 .responses
                 .iter()

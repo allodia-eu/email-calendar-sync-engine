@@ -1,7 +1,7 @@
 # Design note: one canonical spelling for every CalDAV and CardDAV href
 
-Status: accepted (owner, 2026-12-02); implementation in progress. Read against `main` at
-`cae7e40e`. The probes ran on the Stalwart, SabreDAV and Nextcloud harnesses on 2026-12-02; the
+Status: accepted (owner, 2026-12-02) and implemented in the engine; the hosts follow ("Phasing").
+Read against `main` at `cae7e40e`. The probes ran on the Stalwart, SabreDAV and Nextcloud harnesses on 2026-12-02; the
 tables are the record.
 
 Principle 2 of `north-star.md` applies: **one question, one answer.** The question is "which
@@ -31,7 +31,10 @@ holds them. How each host does it belongs to that host's repository.
 **Breaking changes.**
 1. Id values change: every Stalwart id (it encodes the account's `@` in collection paths), names
    with `+ = ! $ & ' * , ;` on Stalwart, and lower-case `%xx` escapes on SabreDAV and Nextcloud.
-   Ids the engine minted do not change.
+   Ids the engine minted do not change, but for a `UID` holding `/`: it now mints a `sha256-`
+   name, since SabreDAV and Nextcloud refuse `%2F` in a name. An id already stored, which came
+   from a listing, is unaffected; `new_event_id` for such an event created earlier names the new
+   hash, and an import finds the earlier copy by its `UID`.
 2. DAV cursors from before `dav1:` are not continued: one unwindowed snapshot per collection. That
    includes an import's cursor (`import_cursor` now returns `dav1:` and the inner cursor): a transfer
    host's stored one from before is stale, so its next pass is a snapshot.
@@ -148,7 +151,7 @@ byte `0..=255`, every pair of 16 awkward bytes, 100,000 seeded strings):
   one id. It is not legal in a URI, Stalwart and SabreDAV take it as a literal, and it is the
   only place two raw spellings meet that a server could tell apart;
 - the mint rule is a special case (`write(uid bytes)`, then the 251-byte `sha256-` rule), so **an
-  id the engine minted before does not change**;
+  id the engine minted before does not change**, but for a `UID` holding `/` (above);
 - refusals (empty, `?`, `#`, userinfo, `//`, dot segments, U+FFFD, a trailing-slash member) and
   origins (`HTTPS://Host:443/p` equals `/p` on that home; an IDN host; `[::1]:8443`);
 - `%+f` reads as `%`, `+`, `f` (red if `from_str_radix` returns); `fuzz/fuzz_targets/dav_href.rs`.
@@ -262,7 +265,8 @@ that answers `404` or `410` to target `T`:
    dropped). Nothing is listed and nothing is cached: a server may cut a Depth 1 listing short
    with no way to continue (Stalwart at 2,000), and a retried `DELETE` whose answer was lost must
    not become a permanent error on a big collection.
-2. **Every rung answers `404` or `410`:** gone; the first `404` stands (success for a delete; the
+2. **Every rung answers `404` or `410`:** gone; the first `404` stands. A `400` to a rung past
+   the first, and a `207` that only names the member not found, count as `404` (success for a delete; the
    usual answer for a guarded write).
 3. **A rung answers `207`:** the server did not take the spelling. Only a write that **carried a
    guard** is re-sent, once, to the spelling that answered, and only when the ETag it answered is
