@@ -32,6 +32,7 @@ use engine_provider::{HttpVersion, TlsVersion};
 
 use crate::{
     dav_ids::collection_of,
+    delete_guard::opaque,
     error::CalDavError,
     request::MEMBER_ETAGS_PROPFIND,
     response::HttpResponse,
@@ -161,21 +162,25 @@ impl Keyed {
             // Gone: the answer stands.
             return Ok(refused);
         };
-        let guarded = matches!(
-            request.precondition,
-            Precondition::IfMatch(_) | Precondition::IfScheduleTagMatch(_)
-        );
-        // An unguarded write cannot tell the object it meant from one created since, and a
-        // listing with no ETag gives no guard to send. A `412` is the class that says the object
-        // has to be read again.
-        let (true, Some(etag)) = (guarded, member.etag) else {
-            return Err(CalDavError::status(412, ""));
+        // The caller's guard is never weakened. An `If-Match` is re-sent only when the listing
+        // shows the ETag the caller read, and then with that ETag; a different one means the
+        // object changed since, which is the `412` the server would have answered, and a listing
+        // gone stale can only cause that, never an overwrite. A schedule tag cannot be read off a
+        // listing, so that guard goes to the listed href as it is, for the server to hold. An
+        // unguarded write cannot tell the object it meant from one created since: a `412` too,
+        // the class that says the object has to be read again.
+        let precondition = match (&request.precondition, member.etag.as_deref()) {
+            (Precondition::IfMatch(held), Some(listed)) if opaque(held) == opaque(listed) => {
+                request.precondition.clone()
+            }
+            (Precondition::IfScheduleTagMatch(_), _) => request.precondition.clone(),
+            _ => return Err(CalDavError::status(412, "")),
         };
         let again = self
             .inner
             .send_write(WriteRequest {
                 href: WriteTarget::Listed(member.listed),
-                precondition: Precondition::IfMatch(etag),
+                precondition,
                 ..request.clone()
             })
             .await?;

@@ -371,9 +371,13 @@ are split escape-aware so the writer and the parser agree.
   clean, complete `207`: any other status, a refused or a truncated listing makes the write an
   error. A listing without the member means gone: the `404` stands. A listing with a member
   whose canonical id is the target means the server did not take the spelling, and a guarded
-  write is sent once more to the href it was listed under with `If-Match` set to the **listing's**
-  ETag (the caller's guard could not be checked); an unguarded one is an error, since it cannot
-  tell the object it meant from one created since. A second `404` is an error. A read of one
+  write is sent once more to the href it was listed under only when the listing shows the ETag the
+  caller's `If-Match` carries, and with that ETag: the caller's guard is never weakened. A
+  different ETag is a `412` (Conflict) with nothing re-sent, so a stale cached listing can only
+  cause a conflict, never an overwrite; a schedule-tag guard goes to the listed href as it is.
+  An unguarded write is an error (`412`), since it cannot tell the object it meant from one
+  created since. Nothing is logged: the engine has no logging facility, and a re-send or a
+  refused member is observable through the result alone. A second `404` is an error. A read of one
   member (`GET`, a Depth 0 `PROPFIND`) that answers `404` or `400` is asked in the strict spelling
   (`unreserved` literal only), then the literal one (every `pchar` literal): a read changes
   nothing, so the ladder hides nothing. No server probed needs either; they exist so a server

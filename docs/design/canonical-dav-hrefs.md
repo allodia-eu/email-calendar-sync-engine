@@ -219,7 +219,8 @@ shared state, so a store-less host builds one per request.
 - **A refused member** (a listed href that does not parse) is not stored, and stays in `present`
   under its **verbatim** href so a stored row is kept. It is an explicit carve-out from
   `respell(k) == k`: `RekeyIds::respell_ids` leaves such a key untouched, the contract test
-  excludes it, and the adapter logs it content-free through the existing logging.
+  excludes it. The engine has no logging facility, so nothing is logged: a refused member is
+  observable through the result alone (it is in `present` and in no object).
 
 ### The cursor epoch
 
@@ -254,10 +255,16 @@ that answers `404` or `410` to target `T`:
    complete listing that lacks the member means "gone".
 2. **Gone:** `404` stands (success for a delete; the usual answer for a guarded write).
 3. **A member with canonical id `T` is listed** (the server did not take the spelling). Only a
-   write that **carried a guard** is re-sent, once, to the href the member was listed under, with
-   `If-Match` set to **the ETag the lookup returned**. Success is success; the engine logs it
-   content-free. An **unguarded** write that meets a listed member is an error, never a re-send:
-   that closes the race where another client recreated the object.
+   write that **carried a guard** is re-sent, once, to the href the member was listed under, and
+   only when the listing shows **the ETag the caller's `If-Match` carries** (compared as opaque
+   tags); the re-send carries that ETag, so the caller's guard is never weakened. A different
+   ETag means the object changed since the caller read it: the answer is the `412` an `If-Match`
+   mismatch gives (class Conflict), nothing is re-sent, and a listing gone stale can therefore
+   only cause a conflict, never an overwrite. A schedule-tag guard cannot be read off a listing,
+   so it goes to the listed href as it is, for the server to hold. Success is success; the
+   engine has no logging facility, so a re-send is observable only through the result. An
+   **unguarded** write that meets a listed member is an error (`412`), never a re-send: that
+   closes the race where another client recreated the object.
 4. A re-send that also `404`s is an error.
 
 Cost: one cached listing per collection per pass, only after a `404`/`410`, so a sweep of
@@ -267,10 +274,11 @@ canonical target is retried at most twice, in the strict spelling (unreserved li
 the literal one (sub-delims literal); a read has no effect, so the ladder hides nothing.
 
 Tests (red first, each by reverting the named step): the listed member is deleted by the re-send
-with the lookup's ETag (revert step 3: the delete reports success without it); no such member in
+when the lookup's ETag equals the caller's (revert step 3: the delete reports success without
+it); a different ETag is a `412` with no re-send, and so is a stale cache entry (revert: the
+re-send takes the listing's ETag); no such member in
 a complete listing is `Ok` with no re-send; a `500`, `429`, truncated or `403` lookup is an error
-(revert step 1); an unguarded write over a listed member errors; the ETag is the lookup's, not the
-caller's; one listing serves a sweep of five; a contact without a UID uses the listing; reads:
+(revert step 1); an unguarded write over a listed member errors; one listing serves a sweep of five; a contact without a UID uses the listing; reads:
 `404` then `200` in the strict spelling, and all `404`. A **live Stalwart test** behind a
 test-only TCP proxy that `404`s any path not byte-identical to a listed spelling exercises steps 1
 to 4 against a real server. It proves the mechanism, **not that any real server refuses a
@@ -390,7 +398,7 @@ address book, for the six names above. Each test names the change it reverts:
 - redirect-then-settle gives a direct connect's ids (revert: elision against `base_url`);
 - an old-spelling id given to `patch`, `delete` or `rsvp` is sent canonical; a principal and an
   owner-cache hit across two spellings;
-- a refused member is kept in `present`, absent from objects, logged;
+- a refused member is kept in `present`, absent from objects;
 - an iCloud-shaped `https://p01-caldav.example.net:443/...` collection stays absolute with the
   port dropped; raw `é`, `%zz` and a stray `%` give canonical ids;
 - Yahoo `%2540` fixture: the id is the listed form and the `400` retry still sends `%40`.

@@ -61,8 +61,9 @@ fn if_match(etag: &str) -> Precondition {
 }
 
 /// A server that did not take the canonical spelling answers the `DELETE` `404` for a member it
-/// lists. The write is sent once more to the spelling it listed, with the ETag the listing gave.
-/// Red when step 3 is gone: the delete then reports success with the object still there.
+/// lists, showing the ETag the caller read. The write is sent once more to the spelling it listed,
+/// with that ETag. Red when step 3 is gone: the delete then reports success with the object still
+/// there.
 #[tokio::test]
 async fn a_delete_the_server_does_not_recognise_is_resent_to_the_listed_href() {
     let (exec, replay) = keyed(vec![
@@ -72,7 +73,7 @@ async fn a_delete_the_server_does_not_recognise_is_resent_to_the_listed_href() {
     ]);
 
     let answer = exec
-        .send_write(delete("/c/a%2Bb.ics", if_match("\"caller\"")))
+        .send_write(delete("/c/a%2Bb.ics", if_match("\"listed\"")))
         .await
         .unwrap();
 
@@ -81,7 +82,6 @@ async fn a_delete_the_server_does_not_recognise_is_resent_to_the_listed_href() {
     assert_eq!(writes.len(), 2);
     assert_eq!(writes[0].href, "/c/a%2Bb.ics");
     assert_eq!(writes[1].href, WriteTarget::Listed("/c/a+b.ics".to_owned()));
-    // The guard is the listing's: the caller's ETag could not have been checked.
     assert_eq!(writes[1].precondition, if_match("\"listed\""));
     assert_eq!(
         replay.reads().len(),
@@ -92,10 +92,11 @@ async fn a_delete_the_server_does_not_recognise_is_resent_to_the_listed_href() {
     assert_eq!(replay.reads()[0].2, "1");
 }
 
-/// A guarded `PUT` that meets the same refusal is re-sent the same way, whichever guard it
-/// carried. Red when only a `DELETE` is verified.
+/// A guarded `PUT` that meets the same refusal is re-sent the same way. A schedule-tag guard
+/// cannot be read off a listing, so it goes to the listed href as it is, for the server to hold.
+/// Red when only a `DELETE` is verified, or when the guard is replaced by the listing's ETag.
 #[tokio::test]
-async fn a_guarded_put_is_resent_with_the_listings_etag() {
+async fn a_guarded_put_is_resent_under_its_own_guard() {
     let (exec, replay) = keyed(vec![
         wrote(404, None),
         ok(&listing(&[("/c/a+b.ics", "\"listed\"")])),
@@ -114,7 +115,10 @@ async fn a_guarded_put_is_resent_with_the_listings_etag() {
     let writes = replay.writes();
     assert_eq!(writes[1].method, DavMethod::Put);
     assert_eq!(writes[1].body, writes[0].body);
-    assert_eq!(writes[1].precondition, if_match("\"listed\""));
+    assert_eq!(
+        writes[1].precondition,
+        Precondition::IfScheduleTagMatch("\"tag\"".to_owned())
+    );
 }
 
 /// A collection that lists no such member means the object is gone: the `404` stands, and nothing
@@ -186,7 +190,7 @@ async fn a_second_404_is_an_error() {
     ]);
 
     let err = exec
-        .send_write(delete("/c/a%2Bb.ics", if_match("\"e\"")))
+        .send_write(delete("/c/a%2Bb.ics", if_match("\"listed\"")))
         .await
         .unwrap_err();
 
@@ -388,7 +392,7 @@ async fn a_contact_without_a_uid_is_found_in_the_listing() {
     )
     .unwrap();
     assert!(card.uid.is_none());
-    card.revisions = RevisionTokens::from_etag(ETag::new("\"caller\""));
+    card.revisions = RevisionTokens::from_etag(ETag::new("\"listed\""));
 
     provider
         .delete_contact(&AccountId::try_from("acct").unwrap(), &card)
@@ -433,4 +437,66 @@ async fn a_keyed_executor_forwards_everything_it_does_not_check() {
         b"bytes"
     );
     assert_eq!(replay.seen().len(), 2);
+}
+
+/// The caller's guard is never weakened: a listing that shows another ETag than the one the
+/// caller read means the object changed since, and the answer is the `412` an `If-Match` mismatch
+/// gives, with nothing re-sent. Red when the re-send takes the listing's ETag (it would overwrite).
+#[tokio::test]
+async fn a_listing_with_another_etag_is_a_conflict_and_nothing_is_resent() {
+    for write in [
+        delete("/c/a%2Bb.ics", if_match("\"read\"")),
+        put("/c/a%2Bb.ics", if_match("\"read\"")),
+    ] {
+        let (exec, replay) = keyed(vec![
+            wrote(404, None),
+            ok(&listing(&[("/c/a+b.ics", "\"newer\"")])),
+        ]);
+
+        let err = exec.send_write(write).await.unwrap_err();
+
+        assert_eq!(err.failure_class(), FailureClass::Conflict);
+        assert_eq!(replay.writes().len(), 1, "nothing is re-sent");
+    }
+}
+
+/// ETags are compared as opaque tags: a weak or unquoted spelling of the same tag is the same tag.
+#[tokio::test]
+async fn the_same_etag_in_another_notation_is_still_the_same_etag() {
+    let (exec, replay) = keyed(vec![
+        wrote(404, None),
+        ok(&listing(&[("/c/a+b.ics", "W/\"t\"")])),
+        wrote(204, None),
+    ]);
+
+    exec.send_write(delete("/c/a%2Bb.ics", if_match("t")))
+        .await
+        .unwrap();
+
+    assert_eq!(replay.writes().len(), 2);
+}
+
+/// A cached listing that has gone stale can only cause a conflict: the object was changed after
+/// it was listed, the caller read the newer ETag, and the stale entry shows the older one. Red
+/// when the re-send takes the cached ETag.
+#[tokio::test]
+async fn a_stale_cached_listing_gives_a_conflict_never_an_overwrite() {
+    let (exec, replay) = keyed(vec![
+        // A delete of a member that is gone caches the listing, which shows a+b at "v1".
+        wrote(404, None),
+        ok(&listing(&[("/c/a+b.ics", "\"v1\"")])),
+        // Another client then changes a+b to "v2", which the caller reads.
+        wrote(404, None),
+    ]);
+
+    exec.send_write(delete("/c/gone.ics", if_match("\"v1\"")))
+        .await
+        .unwrap();
+    let err = exec
+        .send_write(delete("/c/a%2Bb.ics", if_match("\"v2\"")))
+        .await
+        .unwrap_err();
+
+    assert_eq!(err.failure_class(), FailureClass::Conflict);
+    assert_eq!(replay.writes().len(), 2, "the stale entry re-sent nothing");
 }
