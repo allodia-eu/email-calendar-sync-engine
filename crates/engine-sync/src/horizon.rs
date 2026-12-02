@@ -7,7 +7,8 @@
 //!
 //! - a **horizon advance** — the host pages a calendar grid past what the last sync materialized;
 //! - a **tzdata bump or display-zone change** — the same wall clock now resolves to a different
-//!   instant, so every floating occurrence's `start_utc` is stale.
+//!   instant: under a display-zone change every floating occurrence's `start_utc` is stale, and
+//!   under a tzdata bump any zoned one may be.
 //!
 //! In both cases the provider has nothing new to say: a CalDAV `sync-collection` reports
 //! no changes, the delta is empty, and `derive` therefore expands nothing. Without this
@@ -24,17 +25,16 @@
 //!
 //! Re-deriving every stored event is not cheap on a real calendar — it deserializes and
 //! re-expands *thousands* of events, holding the scope's write lease the whole time — so a
-//! scope whose persisted [`ExpansionWindow`] already equals the requested `(horizon, zone)`
-//! is **skipped**: nothing it would write differs from what is there. That makes a routine
+//! scope whose persisted [`ExpansionWindow`] already equals the requested window is
+//! **skipped**: nothing it would write differs from what is there. That makes a routine
 //! refresh over an unchanged window a handful of cheap reads instead of a seconds-long
 //! re-expansion that blocks every concurrent store read behind its lease.
 //!
-//! The window a scope is compared against carries the `(horizon, zone)` but **not** the
-//! tzdata release, so the one recovery this skip does not cover is a bare **tzdata bump**
-//! with an otherwise identical window (a horizon advance or a display-zone change both move
-//! the window and re-expand as before). That is picked up at the next horizon advance rather
-//! than the next refresh — a self-healing, at-most-a-day delay, and a tzdata bump arrives
-//! only with a new binary the host must restart into anyway.
+//! The window names the tzdata release beside the `(horizon, zone)`, and the requested one
+//! is always this build's ([`tzdata_version`]). So the first expansion after a build moves to
+//! a new release redoes every scope, even over an unchanged horizon and zone, and the next
+//! is skipped again. A release arrives only with a new binary, and a host expands its
+//! rolling horizon on launch, so that is the launch that heals it.
 
 use core::time::Duration;
 
@@ -45,7 +45,7 @@ use engine_core::{
     sync::{ObjectKind, SyncScope},
     time::{ExpansionWindow, Horizon, TimeZoneId},
 };
-use engine_recurrence::expand;
+use engine_recurrence::{expand, tzdata_version};
 use engine_store::{DerivedWrite, LeaseRequest, Store, StoreRead, WorkerId};
 
 use crate::{SyncError, scope_wait::while_held};
@@ -56,7 +56,8 @@ pub struct HorizonExpansion {
     /// How many occurrence rows the pass wrote across the account's calendars.
     pub occurrences: usize,
     /// How many calendar scopes were **skipped** because their persisted
-    /// [`ExpansionWindow`] already matched the requested `(horizon, zone)` — nothing to
+    /// [`ExpansionWindow`] already matched the requested `(horizon, zone)` under this build's
+    /// tzdata release — nothing to
     /// rewrite, so the pass never claimed their lease. In the steady state (a refresh over
     /// an unchanged window) this is every scope and `occurrences` is zero.
     pub skipped: usize,
@@ -82,19 +83,18 @@ pub struct UnexpandableEvent {
 /// floating times through `host_zone`, and commits the fresh occurrences.
 ///
 /// Network-free: it reads the events already in the store. Call it when the host widens
-/// its horizon (before reading a window a sync never materialized), when the bundled
-/// tzdata release changes, or when the user's display zone changes — a floating event's
-/// stored instant is only correct for the zone it was expanded under.
+/// its horizon (before reading a window a sync never materialized), when the user's display
+/// zone changes (a floating event's stored instant is only correct for the zone it was
+/// expanded under), and on launch, which is when a new tzdata release arrives.
 ///
 /// It re-expands *every* event in the scope on every call, so a host should widen in
 /// coarse chunks against a persisted watermark rather than call it per page.
 ///
 /// **Idempotent per scope:** a scope whose persisted [`ExpansionWindow`] already equals the
-/// requested `(horizon, host_zone)` is skipped (counted in [`HorizonExpansion::skipped`]) —
-/// re-expanding it would reproduce byte-for-byte what is stored, at the cost of a full
-/// re-deserialize under a held lease. A **horizon advance** or a **display-zone change** both
-/// move the window and re-expand as before; only a bare **tzdata bump** with an otherwise
-/// identical window is not caught here (see the module docs — it heals at the next advance).
+/// requested `(horizon, host_zone)` under this build's tzdata release is skipped (counted in
+/// [`HorizonExpansion::skipped`]) — re-expanding it would reproduce byte-for-byte what is
+/// stored, at the cost of a full re-deserialize under a held lease. A **horizon advance**, a
+/// **display-zone change** and a **tzdata bump** each change the window and re-expand.
 ///
 /// **This is the only call that moves a scope's [`ExpansionWindow`]**, and it records the
 /// one it expanded over. A sync or a post-write reconcile re-expands the events it *changed*
@@ -121,7 +121,7 @@ where
     let req = LeaseRequest::new(worker, ttl);
     let scopes = store.account_scopes(account.clone()).await?;
     let mut report = HorizonExpansion::default();
-    let window = ExpansionWindow::new(horizon, host_zone.clone());
+    let window = ExpansionWindow::new(horizon, host_zone.clone(), tzdata_version());
 
     // One CalDAV account has one scope per calendar collection; a JMAP one has a single
     // event type. Enumerate rather than hard-code which (`SyncScope::object_kind`).

@@ -1,7 +1,8 @@
 //! One provider serving several calendars, each under an event scope of its own: the fan-out
 //! [`sync_calendar`] owns, the collection-tag gate that skips an unchanged calendar, the
-//! forgetting of a calendar that left the list, a failure that stays with its calendar, and a
-//! reconcile that touches only the calendar written to.
+//! forgetting of a calendar that left the list, a failure that stays with its calendar, a
+//! reconcile that touches only the calendar written to, and a calendar expanded under an older
+//! tzdata release.
 
 use std::collections::BTreeMap;
 
@@ -432,3 +433,4 @@ async fn calendars_that_share_one_scope_sync_once() {
 }
 
 mod listed;
+mod tzdata;

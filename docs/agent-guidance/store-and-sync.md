@@ -616,15 +616,23 @@ already-expanded year, while every *unchanged* event kept theirs. A weekly meeti
 from next month's grid because somebody renamed it, and no host signal said to re-expand.
 
 So the store owns the window. `sync_scope` records the `ExpansionWindow` — the horizon its
-occurrence rows span and the zone they were resolved through (schema v6) —
-`Store::set_expansion_window` writes it under the scope lease, and
-`StoreRead::expansion_window` reads it back:
+occurrence rows span, the zone they were resolved through (schema v6), and the tzdata release
+they were expanded under (v25) — `Store::set_expansion_window` writes it under the scope lease,
+and `StoreRead::expansion_window` reads it back:
 
 - **`expand_calendar_horizon` is the only call that moves it**, and it has just re-expanded
   *every* event in the scope to match, so recording it there is honest by construction.
 - **A sync re-expands a changed event over the stored window**, never over its own `horizon`
   argument — which now only *seeds* the window on the very first sync of a scope, so a host
   that has not called `expand_horizon` yet still materializes something.
+- **The release is what makes a tzdata bump heal.** `expand_calendar_horizon` skips a scope
+  whose window equals the one asked for, and it always asks for this build's release
+  (`engine_recurrence::tzdata_version`). A build on a new release therefore redoes every scope
+  once, though horizon and zone are unchanged, and a host's launch-time expansion of its
+  rolling horizon is that once. A first sync seeds this build's release even when it copies
+  the window of a calendar still on an older one, since it expands all of its own events. A
+  window from before v25 reads back with an empty release, so the first expansion after the
+  upgrade redoes it.
 - **A post-write reconcile takes the same window**, so `Engine`'s calendar writes need no
   `horizon`/`host_zone` at all: a write is not the place to state what the UI is showing.
   Reconciling a scope that has never been expanded is `SyncError::NoExpansionWindow` rather
@@ -640,8 +648,9 @@ re-expansion (or a full reset) materializes it. The same applies to a **host-zon
 change**: a floating event's stored `start_utc` is only correct for the zone it was
 expanded under.
 
-Still deferred: a `tzdata-version` index to find *only* stale scopes, and an
-occurrence-only clear so a pure horizon advance need not re-project unchanged text.
+Still deferred: an occurrence-only clear so a pure horizon advance (or a tzdata bump) need not
+re-project unchanged text, and re-expanding only the events whose zones a new release changed
+rather than the whole scope.
 Today `expand_calendar_horizon` re-expands every event in the scope on every call, so a
 host widens in coarse chunks against its own watermark rather than calling it per page.
 

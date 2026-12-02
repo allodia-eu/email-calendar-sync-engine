@@ -231,8 +231,8 @@ async fn a_widened_horizon_needs_an_expansion_because_a_resync_will_not_backfill
     );
 
     // A DIFFERENT window is not skipped — a horizon advance still re-expands, so paging the
-    // grid forward keeps materializing. (The window carries the zone too, so a zone change
-    // re-expands the same way; only a bare tzdata bump with an identical window is not caught.)
+    // grid forward keeps materializing. (The window carries the zone and the tzdata release
+    // too, so a zone change or a new release re-expands the same way.)
     let into_next_year = Horizon::new(
         "2026-07-01T00:00:00Z".parse().unwrap(),
         "2027-02-01T00:00:00Z".parse().unwrap(),

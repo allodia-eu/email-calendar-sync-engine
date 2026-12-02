@@ -14,7 +14,7 @@
 //! are the server's whole calendar, outside it only what happened to arrive.
 
 use engine_core::{
-    time::{ExpansionWindow, Horizon, TimeZoneId},
+    time::{ExpansionWindow, Horizon, TimeZoneId, TzdataVersion},
     version::CollectionTag,
 };
 use engine_store::Result;
@@ -90,12 +90,13 @@ pub(crate) fn set_expansion_window(
     scope_ops::check_token(&tx, scope_key, token)?;
     tx.execute(
         "UPDATE sync_scope
-            SET horizon_start = ?1, horizon_end = ?2, expansion_zone = ?3
-          WHERE scope_key = ?4",
+            SET horizon_start = ?1, horizon_end = ?2, expansion_zone = ?3, expansion_tzdata = ?4
+          WHERE scope_key = ?5",
         (
             convert::instant_to_text(window.horizon.start()),
             convert::instant_to_text(window.horizon.end()),
             window.zone.as_str(),
+            window.tzdata.as_str(),
             scope_key,
         ),
     )
@@ -115,15 +116,22 @@ pub(crate) fn expansion_window(
     conn: &Connection,
     scope_key: &str,
 ) -> Result<Option<ExpansionWindow>> {
-    let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
+    type Row = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let row: Option<Row> = conn
         .query_row(
-            "SELECT horizon_start, horizon_end, expansion_zone FROM sync_scope WHERE scope_key = ?1",
+            "SELECT horizon_start, horizon_end, expansion_zone, expansion_tzdata
+               FROM sync_scope WHERE scope_key = ?1",
             [scope_key],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()
         .map_err(convert::backend)?;
-    let Some((Some(start), Some(end), Some(zone))) = row else {
+    let Some((Some(start), Some(end), Some(zone), tzdata)) = row else {
         return Ok(None);
     };
     let horizon = Horizon::new(
@@ -132,7 +140,9 @@ pub(crate) fn expansion_window(
     )
     .map_err(convert::backend)?;
     let zone = TimeZoneId::iana(&zone).map_err(convert::backend)?;
-    Ok(Some(ExpansionWindow::new(horizon, zone)))
+    // A window recorded before v25 names no release: empty, which no build carries.
+    let tzdata = TzdataVersion::new(tzdata.unwrap_or_default());
+    Ok(Some(ExpansionWindow::new(horizon, zone, tzdata)))
 }
 
 /// The collection tag recorded with a scope's cursor, if one was.
