@@ -94,6 +94,8 @@ mod write_refusal;
 #[cfg(test)]
 mod bound_tests;
 #[cfg(test)]
+mod canonical_edge_tests;
+#[cfg(test)]
 mod carddav_class_tests;
 #[cfg(test)]
 mod carddav_tests;
@@ -101,6 +103,8 @@ mod carddav_tests;
 mod carddav_unit_tests;
 #[cfg(test)]
 mod carddav_write_tests;
+#[cfg(test)]
+mod contract_tests;
 #[cfg(test)]
 mod credential_failure_tests;
 #[cfg(test)]
@@ -114,7 +118,11 @@ mod discovery_start_tests;
 #[cfg(test)]
 mod double_encoding_tests;
 #[cfg(test)]
+mod keyed_tests;
+#[cfg(test)]
 mod new_event_id_tests;
+#[cfg(test)]
+mod spelling_fixture_tests;
 #[cfg(test)]
 mod truncated_tests;
 #[cfg(test)]

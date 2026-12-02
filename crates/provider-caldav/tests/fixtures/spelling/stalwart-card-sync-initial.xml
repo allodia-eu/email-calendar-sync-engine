@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?><D:multistatus xmlns:D="DAV:" xmlns:B="urn:ietf:params:xml:ns:carddav"><D:response><D:href>/dav/card/carol%40test.local/hrefspelling/</D:href><D:propstat><D:prop><D:getetag>&quot;6465225&quot;</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><B:address-data/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat></D:response><D:response><D:href>/dav/card/carol%40test.local/hrefspelling/at@colon:paren().vcf</D:href><D:propstat><D:prop><D:getetag>&quot;2311673237&quot;</D:getetag><B:address-data><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID:at@colon:paren()
+FN:Name 1
+END:VCARD
+]]></B:address-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/card/carol%40test.local/hrefspelling/caf%C3%A9.vcf</D:href><D:propstat><D:prop><D:getetag>&quot;1622426004&quot;</D:getetag><B:address-data><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID:café
+FN:Name 2
+END:VCARD
+]]></B:address-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/card/carol%40test.local/hrefspelling/pct%25.vcf</D:href><D:propstat><D:prop><D:getetag>&quot;1888072320&quot;</D:getetag><B:address-data><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID:pct%
+FN:Name 4
+END:VCARD
+]]></B:address-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/card/carol%40test.local/hrefspelling/plus+eq=.vcf</D:href><D:propstat><D:prop><D:getetag>&quot;2478432237&quot;</D:getetag><B:address-data><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID:plus+eq=
+FN:Name 0
+END:VCARD
+]]></B:address-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/card/carol%40test.local/hrefspelling/q!$&amp;&apos;*,;.vcf</D:href><D:propstat><D:prop><D:getetag>&quot;3480185096&quot;</D:getetag><B:address-data><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID:q!$&'*,;
+FN:Name 5
+END:VCARD
+]]></B:address-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/card/carol%40test.local/hrefspelling/sp%20ace.vcf</D:href><D:propstat><D:prop><D:getetag>&quot;2195523192&quot;</D:getetag><B:address-data><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID:sp ace
+FN:Name 3
+END:VCARD
+]]></B:address-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:sync-token>urn:stalwart:davsync:1d1</D:sync-token></D:multistatus>

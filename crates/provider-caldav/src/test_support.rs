@@ -274,3 +274,12 @@ pub(crate) fn located(xml: &str) -> crate::dav::MultiStatus {
             engine_core::dav_href::HrefContext::unbound(),
         ))
 }
+
+/// A horizon no calendar here falls outside.
+pub(crate) fn whole() -> engine_core::time::Horizon {
+    engine_core::time::Horizon::new(
+        "2000-01-01T00:00:00Z".parse().unwrap(),
+        "2100-01-01T00:00:00Z".parse().unwrap(),
+    )
+    .unwrap()
+}
