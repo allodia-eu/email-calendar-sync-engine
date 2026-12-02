@@ -313,8 +313,8 @@ fn a_507_for_the_request_uri_marks_a_truncated_listing() {
         "a trailing slash does not matter"
     );
     assert!(
-        !parsed.is_truncated("/dav/cal/alice%40test.local/other/"),
-        "the mark names its own collection"
+        parsed.is_truncated("/dav/cal/alice@test.local/default/"),
+        "`@` and `%40` name one path"
     );
     assert_eq!(
         parsed.sync_token.as_deref(),

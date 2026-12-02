@@ -313,7 +313,7 @@ are split escape-aware so the writer and the parser agree.
   alike; the pages are one multistatus and the last token is the cursor. A snapshot built from the
   first page alone would tombstone everything past it, and a migration's count check would call
   it missing. Where nothing can be continued (a `PROPFIND` in the CTag path, a multiget, a truncated
-  answer with no token, a page that repeats the token it was asked with, more than 1,000 pages, or
+  answer with no token, a token the server already gave, more than 1,000 pages, or
   a later page without a token) the pass fails with `CalDavError::Incomplete`. It is `Permanent`:
   a retry meets the same limit, a resync reads the same short list, and a host that keeps going
   would delete the rest, so it is neither `Retryable` nor `NeedsResync`. A `507` for a member

@@ -7,13 +7,15 @@
 //! answer and the last token is the cursor; the first page alone would tell a snapshot's reader
 //! that everything past it is gone. Calendars and address books read through here.
 
+use std::collections::BTreeSet;
+
 use engine_core::error::FailureClass;
 
 use crate::{
     ctag_sync::refuses_sync_collection,
     dav::{DavResponse, MultiStatus},
     error::CalDavError,
-    multiget::same_path,
+    multiget::{is_inside, path_key},
     transport::{DavExecutor, DavMethod},
 };
 
@@ -47,7 +49,7 @@ impl DavResponse {
     /// Whether this is the server's `507` for `request_uri` itself, the mark of a truncated
     /// listing.
     pub(crate) fn is_truncation_of(&self, request_uri: &str) -> bool {
-        self.status == Some(507) && same_path(self.href(), request_uri)
+        self.status == Some(507) && !is_inside(self.href(), request_uri)
     }
 }
 
@@ -63,8 +65,8 @@ pub(crate) const MAX_PAGES: usize = 1_000;
 ///
 /// Returns the first request's error as it came, so the caller can tell a server that does not do
 /// the report. Returns [`CalDavError::Incomplete`] when a truncated page gives no token to go on
-/// with, repeats the one it was asked with, or the pages pass [`MAX_PAGES`]; and when a page after
-/// the first has no token, since the cursor would then belong to no page.
+/// with, comes back to a token it already gave, or the pages pass [`MAX_PAGES`]; and when a page
+/// after the first has no token, since the cursor would then belong to no page.
 pub(crate) async fn sync_report(
     exec: &dyn DavExecutor,
     collection: &str,
@@ -73,6 +75,7 @@ pub(crate) async fn sync_report(
 ) -> Result<MultiStatus, CalDavError> {
     let mut whole = MultiStatus::default();
     let mut asked = token.to_owned();
+    let mut seen = BTreeSet::from([asked.clone()]);
     for page_number in 0..MAX_PAGES {
         let mut page = exec
             .send(DavMethod::Report, collection, "1", report(&asked))
@@ -82,7 +85,7 @@ pub(crate) async fn sync_report(
         let truncated = page.is_truncated(collection);
         page.responses
             .retain(|response| !response.is_truncation_of(collection));
-        whole.responses.append(&mut page.responses);
+        merge(&mut whole.responses, &mut page.responses);
         whole.sync_token = page.sync_token;
         if !truncated {
             return if page_number > 0 && whole.sync_token.is_none() {
@@ -94,10 +97,10 @@ pub(crate) async fn sync_report(
             };
         }
         match &whole.sync_token {
-            Some(next) if *next != asked => asked.clone_from(next),
+            Some(next) if seen.insert(next.clone()) => asked.clone_from(next),
             Some(_) => {
                 return Err(CalDavError::incomplete(
-                    "the server answered a continuation with the page it had just sent",
+                    "the server's continuation came back to a token it had already given",
                 ));
             }
             None => {
@@ -108,6 +111,23 @@ pub(crate) async fn sync_report(
         }
     }
     Err(CalDavError::incomplete("the listing passed the page bound"))
+}
+
+/// Adds `page` to `whole`, where an href a later page names replaces what an earlier page said of
+/// it: a member listed on one page and deleted before the next is removed, and the reverse. Within
+/// one page the server's own entries stand as they are.
+fn merge(whole: &mut Vec<DavResponse>, page: &mut Vec<DavResponse>) {
+    let named: BTreeSet<String> = page
+        .iter()
+        .flat_map(|response| response.hrefs.iter().map(|href| path_key(href)))
+        .collect();
+    whole.retain(|response| {
+        !response
+            .hrefs
+            .iter()
+            .any(|href| named.contains(&path_key(href)))
+    });
+    whole.append(page);
 }
 
 /// An error on a page after the first. A server that answered the first page does the report, so
