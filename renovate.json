@@ -9,6 +9,11 @@
 			"groupName": "all non-major dependencies"
 		},
 		{
+			"description": "jiff resolves zones through the jiff-tzdb it bundles; the engine reads its own jiff-tzdb for the version each occurrence records. Bumped apart, a new major leaves two copies in Cargo.lock and the rows record a release they were not expanded under. The two crates version independently, so they share a PR, not a version.",
+			"matchPackageNames": ["jiff", "jiff-tzdb"],
+			"groupName": "jiff"
+		},
+		{
 			"description": "Only bump dependencies if those versions have been live for 7+ days",
 			"matchDatasources": ["*"],
 			"minimumReleaseAge": "7 days",
