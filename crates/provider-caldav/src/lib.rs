@@ -126,6 +126,8 @@ mod spelling_fixture_tests;
 #[cfg(test)]
 mod truncated_tests;
 #[cfg(test)]
+mod unlocated_tests;
+#[cfg(test)]
 mod write_outcome_tests;
 
 pub use caldav_config::CalDavConfig;

@@ -97,7 +97,7 @@ async fn principal_props(
             href = next;
             continue;
         }
-        let multistatus = response.into_multistatus()?;
+        let multistatus = response.into_listing(&executor.reader(&Target::Issued(&href)))?;
         // As in the CalDAV walk: an anonymous request let through is asked again once, with the
         // credential (RFC 5397 §3).
         if multistatus.names_unauthenticated() && executor.authenticate_unasked(&href) {
