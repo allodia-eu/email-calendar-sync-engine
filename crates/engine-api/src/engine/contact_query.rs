@@ -174,15 +174,13 @@ pub(super) fn decode_cursor(value: &str) -> Result<PeopleCursor, ApiError> {
     }
     // Chunk the *bytes*, never `&value[i..i + 2]`: this string comes from a host and a
     // multi-byte character would put those fixed offsets inside a UTF-8 sequence and
-    // panic. `from_str_radix` then rejects any non-ASCII-hex pair as invalid input.
+    // panic. `hex_byte` then rejects any non-ASCII-hex pair as invalid input.
     let bytes = value
         .as_bytes()
         .chunks(2)
-        .map(|pair| {
-            std::str::from_utf8(pair)
-                .ok()
-                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                .ok_or(())
+        .map(|pair| match pair {
+            &[high, low] => engine_core::dav_href::hex_byte(high, low).ok_or(()),
+            _ => Err(()),
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|()| ApiError::InvalidInput("malformed people cursor".into()))?;
@@ -207,6 +205,7 @@ mod tests {
             "ff\u{2603}", // hex prefix then a multi-byte tail
             "0",          // odd length
             "ffff",       // valid hex, but not valid JSON
+            "+f",         // `from_str_radix` would read this as 0x0f; no digit is a plus
         ] {
             assert!(
                 matches!(decode_cursor(bogus), Err(ApiError::InvalidInput(_))),

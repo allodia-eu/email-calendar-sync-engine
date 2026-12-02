@@ -34,6 +34,24 @@ pub use self::{
     rekey::{RekeyIds, respell_contact_payload, respell_json},
 };
 
+/// The byte two hex digits (either case) write, as in a `%XX` escape: the strict reader every
+/// percent decoder in the engine shares. `None` unless both are ASCII hex digits, so a leading `+`
+/// (which `u8::from_str_radix` accepts) is not a digit.
+///
+/// ```
+/// use engine_core::dav_href::hex_byte;
+///
+/// assert_eq!(hex_byte(b'4', b'0'), Some(0x40));
+/// assert_eq!(hex_byte(b'+', b'f'), None);
+/// ```
+#[must_use]
+pub const fn hex_byte(high: u8, low: u8) -> Option<u8> {
+    match (canonical::hex_value(high), canonical::hex_value(low)) {
+        (Some(high), Some(low)) => Some((high << 4) | low),
+        _ => None,
+    }
+}
+
 /// Why an href was refused. Carries no part of the href: it can hold content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]

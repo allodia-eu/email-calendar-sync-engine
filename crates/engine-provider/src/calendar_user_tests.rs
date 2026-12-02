@@ -36,6 +36,14 @@ fn a_bare_or_malformed_mailto_is_dropped() {
     assert_eq!(set, CalendarUserAddresses::Known(Vec::new()));
 }
 
+/// `%+f` is no escape: `u8::from_str_radix` reads it as 0x0f, which would put a control byte in an
+/// address. Red when the reader is that one.
+#[test]
+fn a_plus_is_not_a_hex_digit_in_an_escape() {
+    let set = CalendarUserAddresses::from_uris(["mailto:a%+fb@example.org"]);
+    assert_eq!(set, CalendarUserAddresses::Known(Vec::new()));
+}
+
 #[test]
 fn recognition_ignores_case_and_the_mailto_scheme() {
     let set = CalendarUserAddresses::from_uris(["mailto:alice@example.org"]);

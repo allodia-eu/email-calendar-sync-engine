@@ -126,8 +126,8 @@ fn percent_decode(text: &str) -> Option<String> {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
-            let hex = text.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
+            let (high, low) = (*bytes.get(i + 1)?, *bytes.get(i + 2)?);
+            out.push(engine_core::dav_href::hex_byte(high, low)?);
             i += 3;
         } else {
             out.push(bytes[i]);

@@ -20,7 +20,7 @@ const fn is_literal(byte: u8) -> bool {
 
 /// The value of one hex digit of either case. `u8::from_str_radix` would also take a leading
 /// `+`, which no escape allows.
-const fn hex_value(byte: u8) -> Option<u8> {
+pub(super) const fn hex_value(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),
