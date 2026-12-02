@@ -306,6 +306,29 @@ are split escape-aware so the writer and the parser agree.
   syncs as a `404` entry and then a `200` one (STALWART-12 in `docs/spec-deviations.md`), and a store
   applies removals after upserts, so passing both on tombstones the live resource for good.
   Pinned live by `tests/live_caldav_readd.rs`.
+- **A listing the server cuts short is continued, or refused; it is never a snapshot.** RFC 6578
+  §3.6 lets a server stop at a limit: the last `<response>` is the request-URI with
+  `507 Insufficient Storage` and the answer still carries a `sync-token`. `sync_pages::sync_report`
+  asks again with that token until a page has no such `507`, for calendars and address books
+  alike; the pages are one multistatus and the last token is the cursor. A snapshot built from the
+  first page alone would tombstone everything past it, and a migration's count check would call
+  it missing. Where nothing can be continued (a `PROPFIND` in the CTag path, a multiget, a truncated
+  answer with no token, a token the server already gave, more than 1,000 pages, or
+  a later page without a token) the pass fails with `CalDavError::Incomplete`. It is `Permanent`:
+  a retry meets the same limit, a resync reads the same short list, and a host that keeps going
+  would delete the rest, so it is neither `Retryable` nor `NeedsResync`. A `507` for a member
+  other than the request-URI is not this. Surveyed with 2,300 to 2,600 events in a calendar of its own (SabreDAV 2,600, Nextcloud 2,300):
+
+  | | **Stalwart** (v1.2.1) | **SabreDAV** | **Nextcloud** |
+  | --- | --- | --- | --- |
+  | `sync-collection`, empty token | stops at 2,000 (the collection's own entry counts, so 1,999 members) with `507` and a `sync-token`; continuing with it works, the last page has no `507` | all in one answer | all 2,300 in one answer, with a token |
+  | `sync-collection`, held token | the same | all in one answer | not probed raw; a 200-event delta through the adapter came whole |
+  | Depth 1 `PROPFIND` | 1,999 members and a `507`, no token | all | all 2,300 |
+  | `calendar-query` | 2,000 members and a `507`, no token | all | all 2,300 |
+
+  Pinned offline by `src/truncated_tests.rs` (Stalwart's pages, scrubbed, in
+  `tests/fixtures/truncated/`) and live by `tests/live_truncated_listing.rs`, which seeds more than
+  the limit into a calendar of its own on each server and deletes it.
 - **A server without `sync-collection`** is read through its CTag (`ctag_sync`), for
   calendars and address books alike. It counts as one when the report is refused with the
   `DAV:supported-report` precondition in a `403` or `409` (RFC 3253 §3.6, the answer the RFC

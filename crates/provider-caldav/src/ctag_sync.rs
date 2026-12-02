@@ -98,6 +98,8 @@ pub(crate) async fn ctag_sync(
         )
         .await?
         .into_multistatus()?;
+    // A listing has no token to continue with: a short one would read as the whole collection.
+    members.ensure_complete(collection)?;
     fill_bodies(exec, multigets, collection, &mut members, data, multiget).await?;
     Ok(CtagSync::Changed { members, next })
 }

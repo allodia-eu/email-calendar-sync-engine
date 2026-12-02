@@ -121,19 +121,54 @@ async fn fetch(
         .acquire()
         .await
         .expect("the multiget semaphore is never closed");
-    exec.send(DavMethod::Report, collection, "1", body)
+    let answer = exec
+        .send(DavMethod::Report, collection, "1", body)
         .await?
-        .into_multistatus()
+        .into_multistatus()?;
+    // A batch holds far fewer hrefs than any limit; one the server cut short would leave members
+    // without a body.
+    answer.ensure_complete(collection)?;
+    Ok(answer)
 }
 
 /// Whether two hrefs name the same resource: compared by path, since a server may answer with a
-/// path where it was asked about an absolute URL, and with or without a trailing slash.
+/// path where it was asked about an absolute URL, with or without a trailing slash, and spelling
+/// `@` as `%40` or the reverse.
 pub(crate) fn same_path(a: &str, b: &str) -> bool {
     path_key(a) == path_key(b)
 }
 
-fn path_key(href: &str) -> String {
-    path_of(href).trim_end_matches('/').to_owned()
+/// Whether `href` names something inside `collection`, compared as [`same_path`] does.
+pub(crate) fn is_inside(href: &str, collection: &str) -> bool {
+    path_key(href)
+        .strip_prefix(&path_key(collection))
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The path of `href` without a trailing slash and with its percent-encoding decoded once, the
+/// key two spellings of one resource share.
+pub(crate) fn path_key(href: &str) -> String {
+    let path = path_of(href).trim_end_matches('/');
+    let bytes = path.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = bytes
+            .get(at + 1..at + 3)
+            .and_then(|pair| core::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match (bytes[at], hex) {
+            (b'%', Some(byte)) => {
+                decoded.push(byte);
+                at += 3;
+            }
+            (byte, _) => {
+                decoded.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 fn path_of(href: &str) -> &str {

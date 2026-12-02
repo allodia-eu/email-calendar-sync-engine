@@ -1,6 +1,7 @@
 //! CalDAV event sync via the `sync-collection` REPORT (RFC 6578).
 //!
-//! One REPORT is the whole primitive: with an **empty** prior token it returns
+//! One REPORT is the whole primitive, followed across the pages a server cuts it into
+//! (`sync_pages`): with an **empty** prior token it returns
 //! every resource (a snapshot whose `present` set tombstones anything else); with
 //! a held token it returns only the changed (`2xx`, carrying `calendar-data`) and
 //! removed (`404`) resources (a delta). Either way the response carries the next
@@ -29,7 +30,8 @@ use crate::{
     error::CalDavError,
     multiget::{Multigets, fill_bodies, same_path},
     request::{calendar_multiget_report, sync_collection_report},
-    transport::{DavExecutor, DavMethod},
+    sync_pages::sync_report,
+    transport::DavExecutor,
 };
 
 /// Syncs the events of one calendar collection since `cursor`.
@@ -110,20 +112,13 @@ async fn by_ctag(
     })
 }
 
-/// Issues one `sync-collection` REPORT and parses the multistatus body.
+/// Issues the `sync-collection` REPORT, following the pages a server cuts it into.
 async fn report(
     exec: &dyn DavExecutor,
     collection_href: &str,
     token: &str,
 ) -> Result<MultiStatus, CalDavError> {
-    exec.send(
-        DavMethod::Report,
-        collection_href,
-        "1",
-        sync_collection_report(token),
-    )
-    .await?
-    .into_multistatus()
+    sync_report(exec, collection_href, token, sync_collection_report).await
 }
 
 /// Turns the REPORT's responses into a snapshot or delta [`SyncUpdate`].
