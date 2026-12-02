@@ -298,7 +298,7 @@ impl ContactsProvider for CardDavProvider {
         // In 4.0, as the sync asks: a request with no version asks for 3.0 (RFC 6352 §10.4), and
         // SabreDAV and Nextcloud convert a stored 4.0 card to it.
         let contact = DavContactId::incoming(contact, &self.executor.href_context())?;
-        let body = addressbook_multiget_report(&[contact.href().clone()]);
+        let body = addressbook_multiget_report(&[contact.href().as_str().to_owned()]);
         let target = Target::Href(self.href());
         let report = self
             .executor

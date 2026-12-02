@@ -74,7 +74,7 @@ pub(crate) async fn ctag_sync(
     collection: &DavHref,
     cursor: Option<&SyncState>,
     data: &str,
-    multiget: fn(&[DavHref]) -> String,
+    multiget: fn(&[String]) -> String,
 ) -> Result<CtagSync, CalDavError> {
     let target = Target::Href(collection);
     let reader = exec.reader(&target);

@@ -47,9 +47,9 @@ fn collection_uri_and_stable_resource_helpers_cover_edge_input() {
             .as_str(),
         "/dav/books/alice/team/"
     );
-    let report =
-        crate::request::addressbook_multiget_report(&[crate::test_support::dav("/book/a&b.vcf")]);
-    assert!(report.contains("/book/a%26b.vcf"));
+    // A multiget names a member as the listing did, XML-escaped.
+    let report = crate::request::addressbook_multiget_report(&["/book/a&b.vcf".to_owned()]);
+    assert!(report.contains("/book/a&amp;b.vcf"));
 
     assert_eq!(decode_data_uri("image/png;base64,AQID").unwrap(), [1, 2, 3]);
     assert!(decode_data_uri("image/png;base64").is_err());

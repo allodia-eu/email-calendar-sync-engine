@@ -60,10 +60,11 @@ pub(crate) async fn fill_bodies(
     collection: &DavHref,
     report: &mut MultiStatus,
     data: &str,
-    multiget: fn(&[DavHref]) -> String,
+    multiget: fn(&[String]) -> String,
 ) -> Result<(), CalDavError> {
     let mut asked = HashSet::new();
-    let missing: Vec<DavHref> = report
+    // Each member is asked for in the spelling the report listed it under, once.
+    let missing: Vec<String> = report
         .responses
         .iter()
         .filter(|response| {
@@ -71,8 +72,11 @@ pub(crate) async fn fill_bodies(
                 && response.props.get(data).is_none()
                 && !response.is_entry_of(collection)
         })
-        .filter_map(|response| response.member().cloned())
-        .filter(|href| asked.insert(href.clone()))
+        .filter_map(|response| {
+            let member = response.member()?;
+            let listed = response.listed.first()?;
+            asked.insert(member.clone()).then(|| listed.raw.clone())
+        })
         .collect();
     if missing.is_empty() {
         return Ok(());

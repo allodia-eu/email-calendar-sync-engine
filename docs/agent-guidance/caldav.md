@@ -305,8 +305,10 @@ are split escape-aware so the writer and the parser agree.
   the sync asked for. Sent one after another, a first sync of 6,114 iCloud events took 55 s
   in sixty-two round trips; four in flight took 14 s, and eight saved little more. The
   member keeps the id the sync gave it and takes only the properties, since that id is the key
-  the store holds; each member is asked for once, in its canonical spelling, and an answer lands
-  on it whatever spelling the server answers in (Stalwart answers once per spelling asked). The collection's own entry is not a member, and a
+  the store holds; each member is asked for once, in the spelling the sync listed it under (the one request
+  not sent canonical: a server that matches the multiget's `<href>`s by exact string would `404`
+  an object it has just listed, and the snapshot would tombstone it), and an answer lands on it
+  whatever spelling the server answers in (Stalwart answers once per spelling asked). The collection's own entry is not a member, and a
   member that is listed but cannot be read (no body even after the multiget, or iCalendar
   that does not parse) still counts as present, so a snapshot never deletes it locally.
   CardDAV does the same with `addressbook-multiget`. A member the multiget answers with a

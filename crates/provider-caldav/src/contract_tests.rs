@@ -1,5 +1,5 @@
 //! The contract of canonical ids, checked on the wire: every id an adapter method returns, and
-//! every target and multiget `<href>` it sends, is its own canonical spelling
+//! every target it sends, is its own canonical spelling; a multiget's `<href>`s are the listing's
 //! (`DavHref::respell(x) == x`). A refused member, kept verbatim in a snapshot's `present`, is the
 //! one exception, and none is listed here.
 //!
@@ -48,6 +48,8 @@ fn body_hrefs(body: &str) -> Vec<&str> {
 struct Checking {
     inner: Arc<Replay>,
     sent: Mutex<Vec<String>>,
+    /// The `<href>`s of multiget bodies, which name members as the listing did.
+    asked: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -64,7 +66,10 @@ impl DavExecutor for Checking {
             if let Target::Href(href) = target {
                 sent.push(href.as_str().to_owned());
             }
-            sent.extend(body_hrefs(&body).into_iter().map(str::to_owned));
+            self.asked
+                .lock()
+                .unwrap()
+                .extend(body_hrefs(&body).into_iter().map(str::to_owned));
         }
         self.inner.send(method, target, depth, body).await
     }
@@ -134,6 +139,7 @@ async fn through_a_whole_life(capture: &Capture) {
     let checking = Arc::new(Checking {
         inner: inner.clone(),
         sent: Mutex::new(Vec::new()),
+        asked: Mutex::new(Vec::new()),
     });
     let provider = CalDavProvider::with_executor(
         Box::new(checking.clone()),
@@ -198,7 +204,16 @@ async fn through_a_whole_life(capture: &Capture) {
         assert!(is_canonical(&id), "returned {id}");
     }
     let sent = checking.sent.lock().unwrap().clone();
-    assert!(sent.len() >= 6, "{sent:?}");
+    assert!(sent.len() >= 5, "{sent:?}");
+    // A multiget names each member as the listing it fills in did, not canonically.
+    let asked = checking.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 6, "{asked:?}");
+    for href in asked {
+        assert!(
+            capture.sync.contains(&href),
+            "asked {href}, which no listing named"
+        );
+    }
     for target in sent {
         assert!(is_canonical(&target), "sent {target}");
     }

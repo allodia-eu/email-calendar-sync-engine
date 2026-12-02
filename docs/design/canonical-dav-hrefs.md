@@ -205,7 +205,9 @@ shared state, so a store-less host builds one per request.
   collection ids included. Liberal in, canonical out.
 - **Requests.** `DavExecutor::send` and `send_write` (crate-private) take `Target::Href(&DavHref)`
   or `Target::Issued(&str)`; `Issued` is for what a server handed over to follow once and never
-  store (discovery, redirects, the principal). A multiget body's `<href>`s are canonical too. The
+  store (discovery, redirects, the principal). A multiget body's `<href>`s are the one exception: each member is asked for in the spelling the
+  listing gave it (once), because a server that matches them by exact string would `404` an object
+  it has just listed and a snapshot would tombstone it; the answers are keyed canonically. The
   Yahoo retry on `400` (`single_encoded`) acts on the wire target only.
 - **Enforcement.** Inside `provider-caldav` each DAV id has its own crate-private wrapper
   (`DavEventId`, `DavContactId`, `DavCalendarId`, `DavAddressBookId`, `DavCollection`), whose only

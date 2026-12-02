@@ -2,10 +2,11 @@
 //!
 //! All three are small, fixed XML documents (the `sync-collection` REPORT
 //! interpolates the opaque sync-token). They request exactly the properties the
-//! normalizers read, so a server returns nothing extra to parse. A multiget names its members by
-//! [`DavHref`], so a body never carries a spelling of its own.
-
-use engine_core::dav_href::DavHref;
+//! normalizers read, so a server returns nothing extra to parse. A multiget names its members as
+//! the listing it fills in named them: a server that matches the `<href>`s of a multiget by exact
+//! string would answer the canonical spelling `404` for an object it has just listed, and a
+//! snapshot would tombstone it. This is the one request that is not sent in the canonical
+//! spelling, and the answers are keyed canonically all the same.
 
 /// `PROPFIND` (Depth 0) for the principal, its calendar home (RFC 6764 §6) and the addresses
 /// it schedules as (RFC 6638 §2.4.1).
@@ -143,7 +144,7 @@ pub(crate) fn sync_collection_report(sync_token: &str) -> String {
 
 /// A `calendar-multiget` REPORT (RFC 4791 §7.9) for `hrefs`, asking for what
 /// [`sync_collection_report`] asks for.
-pub(crate) fn calendar_multiget_report(hrefs: &[DavHref]) -> String {
+pub(crate) fn calendar_multiget_report(hrefs: &[String]) -> String {
     multiget(
         r#"<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">"#,
         CALENDAR_OBJECT_PROPS,
@@ -154,7 +155,7 @@ pub(crate) fn calendar_multiget_report(hrefs: &[DavHref]) -> String {
 
 /// An `addressbook-multiget` REPORT (RFC 6352 §8.7) for `hrefs`, asking for what
 /// [`address_book_sync_report`] asks for.
-pub(crate) fn addressbook_multiget_report(hrefs: &[DavHref]) -> String {
+pub(crate) fn addressbook_multiget_report(hrefs: &[String]) -> String {
     multiget(
         r#"<a:addressbook-multiget xmlns:d="DAV:" xmlns:a="urn:ietf:params:xml:ns:carddav">"#,
         ADDRESS_OBJECT_PROPS,
@@ -166,7 +167,7 @@ pub(crate) fn addressbook_multiget_report(hrefs: &[DavHref]) -> String {
 /// An `addressbook-multiget` REPORT for `hrefs` with no `version`, for the CTag fallback, which
 /// asks a server without `sync-collection` for nothing it was not already asked for: RFC 6352
 /// requires a server to support vCard 3.0 only. A request with no version asks for 3.0 (§10.4).
-pub(crate) fn addressbook_multiget_as_stored(hrefs: &[DavHref]) -> String {
+pub(crate) fn addressbook_multiget_as_stored(hrefs: &[String]) -> String {
     multiget(
         r#"<a:addressbook-multiget xmlns:d="DAV:" xmlns:a="urn:ietf:params:xml:ns:carddav">"#,
         "<d:prop><d:getetag/><a:address-data/></d:prop>",
@@ -267,11 +268,11 @@ pub(crate) fn card_uid_query(uid: &str) -> String {
     )
 }
 
-fn multiget(open: &str, prop: &str, close: &str, hrefs: &[DavHref]) -> String {
+fn multiget(open: &str, prop: &str, close: &str, hrefs: &[String]) -> String {
     let mut body = format!(r#"<?xml version="1.0" encoding="utf-8"?>{open}{prop}"#);
     for href in hrefs {
         body.push_str("<d:href>");
-        body.push_str(&xml_escape(href.as_str()));
+        body.push_str(&xml_escape(href));
         body.push_str("</d:href>");
     }
     body.push_str(close);
