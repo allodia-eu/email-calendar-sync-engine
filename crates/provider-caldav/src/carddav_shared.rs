@@ -8,27 +8,12 @@
 use engine_provider::{ConnectObserver, ProviderError, ProviderResult, SharedAccount};
 
 use crate::{
-    carddav::CardDavProvider,
     carddav_ops::{AddressBookHome, principal_props, property},
     discovery::{follow, trusted_start},
     error::CalDavError,
     shared::{Holding, list},
     transport::DavExecutor,
 };
-
-impl CardDavProvider {
-    /// Builds a provider bound to the shared store whose principal is `principal`
-    /// (`CardDavConfig::with_shared_account`), binding `address_book` in that store's home.
-    pub(crate) async fn bound_to(
-        executor: Box<dyn DavExecutor>,
-        principal: &str,
-        address_book: &str,
-        observer: &dyn ConnectObserver,
-    ) -> Result<Self, CalDavError> {
-        let home = discover_shared_home(executor.as_ref(), principal, observer).await?;
-        Self::over_home(executor, home, address_book, observer).await
-    }
-}
 
 /// Discovers the address-book home of the shared store whose principal is `principal`.
 ///

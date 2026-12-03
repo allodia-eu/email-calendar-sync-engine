@@ -9,7 +9,12 @@ use engine_tls::TlsClientConfig;
 use super::DavClient;
 #[allow(deprecated)]
 use crate::credential_hosts::{self, CredentialHosts};
-use crate::{credential_scope::CredentialScope, error::CalDavError, transport::Credentials};
+use crate::{
+    credential_scope::{CredentialScope, ScopeSnapshot},
+    dav_endpoint::{DavEndpoint, DavEndpointConfig, Staleness},
+    error::CalDavError,
+    transport::Credentials,
+};
 
 impl DavClient {
     /// A transport against `base_url` with a fixed credential under a subject of its own: the
@@ -48,18 +53,26 @@ impl DavClient {
         retry: &RetryConfig,
         user_agent: &engine_http::UserAgent,
     ) -> Result<Self, CalDavError> {
-        let base = reqwest::Url::parse(base_url)
-            .map_err(|e| CalDavError::protocol(format!("bad base URL {base_url:?}: {e}")))?;
-        let retry = retry
-            .clone()
-            .labelled("caldav")
-            // Stalwart refuses a request over its concurrency cap with a `400`, which the
-            // shared status rule reads as a request defect. See `DavThrottles`.
-            .classifying(Arc::new(crate::throttle::DavThrottles));
-        let http = AuthenticatedClient::new(tls, user_agent, base.clone(), source, retry.clone())?;
-        Ok(Self {
-            // The configured server is trusted only once admitted, like every origin discovery
-            // reaches: a scope never holds an origin the credential may not go to.
+        let gate = retry.gate().clone();
+        let config = DavEndpointConfig::new(base_url, user_agent.clone())
+            .with_tls(tls.clone())
+            .with_retry(retry.clone());
+        Ok(DavEndpoint::new(config)?
+            .bind(source)
+            .with_gate(gate)
+            .client())
+    }
+
+    /// A transport on `http`, the bound client of the account configured at `base`. The
+    /// configured server is trusted only once admitted, like every origin discovery reaches: a
+    /// scope never holds an origin the credential may not go to.
+    pub(crate) fn from_parts(
+        http: AuthenticatedClient,
+        base: reqwest::Url,
+        connection: Arc<ObservedConnection>,
+        stale: Option<Staleness>,
+    ) -> Self {
+        Self {
             scope: if http.admits(&base) {
                 CredentialScope::new(&base)
             } else {
@@ -69,13 +82,27 @@ impl DavClient {
             base: std::sync::RwLock::new(base),
             context: std::sync::RwLock::new(engine_core::dav_href::HrefContext::unbound()),
             credential_hosts: None,
-            connection: ObservedConnection::default(),
-            retry,
-        })
+            connection,
+            stale,
+        }
     }
 }
 
 impl DavClient {
+    /// Drops this subject's kept discovery: the credential was refused, so what was learned
+    /// under it is not to be trusted. Other subjects are never touched.
+    pub(super) fn mark_stale(&self) {
+        if let Some(stale) = &self.stale {
+            stale.mark();
+        }
+    }
+
+    /// Trusts and answers what an earlier connection of this subject did, as far as the
+    /// credential may still go there.
+    pub(crate) fn restore_scope(&self, snapshot: &ScopeSnapshot) {
+        self.scope.restore(snapshot, |url| self.admits(url));
+    }
+
     /// Lets `policy` refuse an origin discovery would move the credential to.
     #[must_use]
     #[allow(deprecated)]

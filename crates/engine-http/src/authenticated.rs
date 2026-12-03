@@ -145,6 +145,12 @@ impl AuthenticatedClient {
         }
     }
 
+    /// The throttling policy requests on this client are sent under, its gate the account's.
+    #[must_use]
+    pub fn retry(&self) -> &RetryConfig {
+        &self.retry
+    }
+
     /// The account's request gate, to [`narrow`](crate::RequestGate::narrow_to) to what its
     /// server allows once the server has said.
     #[must_use]

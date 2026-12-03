@@ -35,6 +35,13 @@ use std::{collections::HashSet, sync::RwLock};
 use engine_http::{asks_for, offered_schemes};
 use reqwest::{Url, header::HeaderMap};
 
+/// What a scope held when a connection settled: origins, in the form [`origin_of`] gives.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ScopeSnapshot {
+    trusted: Vec<String>,
+    answered: Vec<String>,
+}
+
 /// The origins a connection may send its credential to, and the ones it does.
 #[derive(Debug)]
 pub(crate) struct CredentialScope {
@@ -57,6 +64,49 @@ impl CredentialScope {
             trusted: RwLock::new(HashSet::from([origin_of(configured)])),
             answered: RwLock::new(HashSet::new()),
         }
+    }
+
+    /// The origins trusted and the origins answered, to hand to a later connection of the same
+    /// subject ([`restore`](Self::restore)).
+    pub(crate) fn snapshot(&self) -> ScopeSnapshot {
+        ScopeSnapshot {
+            trusted: self
+                .trusted
+                .read()
+                .expect("trusted lock")
+                .iter()
+                .cloned()
+                .collect(),
+            answered: self
+                .answered
+                .read()
+                .expect("answered lock")
+                .iter()
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// Trusts and answers what an earlier connection of this subject did, keeping only the
+    /// origins `admits` still lets the credential go to.
+    pub(crate) fn restore(&self, snapshot: &ScopeSnapshot, admits: impl Fn(&Url) -> bool) {
+        let kept = |origins: &[String]| -> HashSet<String> {
+            origins
+                .iter()
+                .filter(|origin| Url::parse(origin).is_ok_and(|url| admits(&url)))
+                .cloned()
+                .collect()
+        };
+        let trusted = kept(&snapshot.trusted);
+        let answered: HashSet<String> = kept(&snapshot.answered)
+            .into_iter()
+            .filter(|origin| trusted.contains(origin))
+            .collect();
+        self.trusted.write().expect("trusted lock").extend(trusted);
+        self.answered
+            .write()
+            .expect("answered lock")
+            .extend(answered);
     }
 
     /// Lets `url`'s origin receive the credential once it asks for it.
