@@ -31,10 +31,11 @@ holds them. How each host does it belongs to that host's repository.
 **Breaking changes.**
 1. Id values change: every Stalwart id (it encodes the account's `@` in collection paths), names
    with `+ = ! $ & ' * , ;` on Stalwart, and lower-case `%xx` escapes on SabreDAV and Nextcloud.
-   Ids the engine minted do not change, but for a `UID` holding `/`: it now mints a `sha256-`
-   name, since SabreDAV and Nextcloud refuse `%2F` in a name. An id already stored, which came
-   from a listing, is unaffected; `new_event_id` for such an event created earlier names the new
-   hash, and an import finds the earlier copy by its `UID`.
+   A new object is named by its `UID` only when that is 251 bytes or fewer of `unreserved`, `@`
+   and `:`, and by its hash otherwise (see the mint rule below), so a `UID` that needs an escape
+   or holds `( )` gets a new name. An id already stored, which came from a listing, is
+   unaffected; `new_event_id` for such an event created earlier names the hash, and an import
+   finds the earlier copy by its `UID`.
 2. DAV cursors from before `dav1:` are not continued: one unwindowed snapshot per collection. That
    includes an import's cursor (`import_cursor` now returns `dav1:` and the inner cursor): a transfer
    host's stored one from before is stale, so its next pass is a snapshot.
@@ -84,12 +85,21 @@ Also probed (calendars and address books):
   three spellings; SabreDAV one.
 - **`+` is never a space** on the three.
 - **An unknown sync-token:** SabreDAV and Nextcloud `403 valid-sync-token`; Stalwart a full snapshot.
-- Yahoo lists `%40` as `%2540` (`YAHOO-8`). Unprobed: Google, iCloud, Fastmail, Radicale, Cyrus,
-  Zimbra.
+- **The cloud servers** (probed December 2026 with test accounts; `spec-deviations.md`):
+  Fastmail, and iCloud's and Google's calendars, answer every equivalent spelling of a name they
+  hold, each listing its own way (PENDING-4). Three strand an escaped name: iCloud's CardDAV stores
+  it decoded and never serves it again (ICLOUD-1), Google's calendar stores `%20` as `+`
+  (GOOGLE-3), and Yahoo's CardDAV lists names raw and drops `( )` (YAHOO-16). Yahoo's CalDAV names
+  an event by its `UID` whatever the request named (YAHOO-7) and lists `%40` as `%2540`
+  (YAHOO-8). Unprobed: Radicale, Cyrus, Zimbra.
 
-SabreDAV's and Nextcloud's spelling is unreserved plus `@ : ( )`, lower-case hex; the mint rule is
-the same with upper-case hex; Stalwart keeps the rest of the `sub-delims` literal and encodes only
-the account segment.
+SabreDAV's and Nextcloud's spelling is unreserved plus `@ : ( )`, lower-case hex; the canonical
+spelling is the same with upper-case hex; Stalwart keeps the rest of the `sub-delims` literal and
+encodes only the account segment. **The mint rule writes no escape at all:** a `UID` of
+`unreserved`, `@` and `:` up to 251 bytes is its own name, any other is named `sha256-` and the
+hex of its hash. An escape is the one thing a server can store, list or serve another way, and
+three of the cloud servers strand an object over it; a name without one is listed as sent
+everywhere.
 
 ### What goes wrong
 
@@ -150,8 +160,8 @@ byte `0..=255`, every pair of 16 awkward bytes, 100,000 seeded strings):
   that starts an escape, but a `%` that starts no escape reads as `%`, so `100%` and `100%25` are
   one id. It is not legal in a URI, Stalwart and SabreDAV take it as a literal, and it is the
   only place two raw spellings meet that a server could tell apart;
-- the mint rule is a special case (`write(uid bytes)`, then the 251-byte `sha256-` rule), so **an
-  id the engine minted before does not change**, but for a `UID` holding `/` (above);
+- the mint rule names a `UID` of `unreserved`, `@` and `:` (at most 251 bytes) by itself, as the
+  rule before it did, and any other by its hash, so a minted name never holds an escape;
 - refusals (empty, `?`, `#`, userinfo, `//`, dot segments, U+FFFD, a trailing-slash member) and
   origins (`HTTPS://Host:443/p` equals `/p` on that home; an IDN host; `[::1]:8443`);
 - `%+f` reads as `%`, `+`, `f` (red if `from_str_radix` returns); `fuzz/fuzz_targets/dav_href.rs`.
@@ -403,10 +413,14 @@ rewrite and the contact chain fails.
 
 ## Test plan: what has no other home
 
-Offline fixtures live in `provider-caldav/tests/fixtures/spelling/`, scrubbed from today's
-probes, `test.local` only, one set each for Stalwart, SabreDAV and Nextcloud, calendar and
-address book, for the six names above. Each test names the change it reverts:
-- the minted id equals the snapshot's id (revert: canonicalising a listed id);
+Offline fixtures live in `provider-caldav/tests/fixtures/spelling/`, scrubbed from the probes
+(harness accounts, `example.com` for the cloud ones): one set each for Stalwart, SabreDAV,
+Nextcloud and Fastmail, calendar and address book, and for iCloud's and Google's calendars with
+the multiget that fills their bodiless sync, for the six names above; iCloud's address book (a raw
+`&`) and Yahoo's (raw names, a multiget refused over a stray `%`) beside them. Each test names the
+change it reverts:
+- every server's snapshot gives the canonical id, and a create of the same `UID` names it by its
+  hash (revert: canonicalising a listed id, or the mint rule);
 - a delta `404` in listing spelling removes exactly the stored row (revert: the removal path);
 - `dav1:ctag:x` takes the CTag path, `ctag:x` alone a snapshot (revert: the strip order);
 - redirect-then-settle gives a direct connect's ids (revert: elision against `base_url`);
@@ -415,12 +429,17 @@ address book, for the six names above. Each test names the change it reverts:
 - a refused member is kept in `present`, absent from objects;
 - an iCloud-shaped `https://p01-caldav.example.net:443/...` collection stays absolute with the
   port dropped; raw `é`, `%zz` and a stray `%` give canonical ids;
-- Yahoo `%2540` fixture: the id is the listed form and the `400` retry still sends `%40`.
+- Yahoo `%2540` fixture: the id is the listed form and the `400` retry still sends `%40`;
+- an `&` a server did not escape is read as sent, iCloud's listing included (revert: the pre-pass
+  in `dav_ampersand.rs`);
+- a multiget names a member listed under an invalid URI canonically (revert: `wire_spelling`).
 
-**Live, `provider-caldav/tests/live_href_spelling.rs`** (Stalwart, SabreDAV, Nextcloud; calendars
-and address books), for each name and a long `UID`:
-1. create through the adapter; the receipt id is canonical; `sync_calendar` into a `SqliteStore`
-   lists it once;
+**Live, `provider-caldav/tests/live_href_spelling.rs`** (Stalwart, SabreDAV, Nextcloud, calendars
+and address books; iCloud's calendars and Fastmail's calendars and address books, from
+`HREF_*`), for each name, written by another client canonically, and three `UID`s the adapter
+creates under a hash name (a long one, one with `/`, one with sub-delims):
+1. the id is canonical and a snapshot lists it once, in the spelling that server lists; a create's
+   receipt id is that id;
 2. change it through a raw client in another spelling with `If-Match`; the delta's `changed`
    holds the receipt's id, `removed` is empty, one store row; patch with the delta's ETag
    succeeds;
@@ -437,14 +456,19 @@ and address books), for each name and a long `UID`:
    second time, zero missing, ids equal per UID (that host's own test, against these servers);
 10. the strict-spelling proxy test above.
 
-Each server's step 1 also asserts the spelling it expects (Stalwart literal, the others
-lower-case) so a server that changes it fails loudly. The Nextcloud harness removes a calendar
-only softly, so the tests delete their objects, not their collection.
+Each server's step 1 also asserts the spelling it expects (Stalwart literal, SabreDAV and Nextcloud
+lower-case, Fastmail and iCloud as PENDING-4) so a server that changes it fails loudly. The
+Nextcloud harness removes a calendar only softly, so the tests delete their objects, not their
+collection. Steps 6 and 10 stand a proxy in front of the server and run on the harnesses only.
+Google's calendar is not driven live (the test empties its collection, and Google makes none to
+spare); its probe and fixtures cover it. The live run found FASTMAIL-1: a card's `UID` holding `,`
+or `;` is now written as a URI in 4.0, in a write and in a patch.
 
-**Unproven:** Google (no live CalDAV path: `GOOGLE-1`, `GOOGLE-2`), Yahoo (offline only), iCloud,
-Fastmail, Radicale, Cyrus, Zimbra. Ids are canonical there (computed, not asked), and any name of
-letters, digits and `-._~@:()` has the spelling the server lists, so almost every object is
-unaffected. For another byte on a server that refuses the canonical spelling, reads find the
+**Unproven:** Radicale, Cyrus, Zimbra, and Yahoo's and Google's write paths beyond spelling (Yahoo
+names an event by its `UID`, lists a window of time and numbers new calendars; Google names a card
+itself and replaces its `UID`), which a change of their own covers. Ids are canonical there
+(computed, not asked), and a minted name holds no escape, so it has the spelling every server
+lists. For another server's name on a server that refuses the canonical spelling, reads find the
 object by the ladder and writes by the verified `404`; nothing is lost, duplicated or reported
 done that is not.
 
@@ -459,11 +483,11 @@ the canonical href, said once).
 **`spec-deviations.md`, "Permitted, and easy to get wrong".** Stalwart (sub-delims literal and the
 account `@` as `%40`; a multiget answered once per requested href; a full snapshot to an unknown
 sync-token), SabreDAV and Nextcloud (lower-case hex; `%2F` in a name `404`; SabreDAV drops a raw
-non-ASCII request line; Nextcloud `400`s a stray `%`). **Yahoo:** a documented, unproven deviation
-(`YAHOO-7`, `YAHOO-8`: the id is the listed `%2540` form, the retry reaches the resource, and a
-write's minted id differs from the listing's). A live run with `tools/yahoo-oauth` is the check; a
-spelling profile is a later step only if it shows a need. The rows land with the adapter change
-that copes with each, with ids assigned at merge time.
+non-ASCII request line; Nextcloud `400`s a stray `%`); Fastmail, iCloud and Google (PENDING-4).
+Departures: ICLOUD-1, GOOGLE-3, YAHOO-16, FASTMAIL-1. **Yahoo's CalDAV** (`YAHOO-7`, `YAHOO-8`: the
+id is the listed `%2540` form, the retry reaches the resource, and a write's minted id differs from
+the listing's) was probed live; what it does beyond spelling is a change of its own. The rows land
+with the adapter change that copes with each, with ids assigned at merge time.
 
 **One engine PR** (squash-merged repository), commits in order: (1) this note; (2) `engine-core`:
 `DavHref`, `HrefContext`, `RekeyIds`, tests, fuzz target; (3) the `store-sqlite` migration and its
@@ -473,12 +497,16 @@ script, fixtures, doc fixes and deviation rows; (5) live tests. The engine gate 
 end.
 
 **Then, in parallel:** each host re-pins and re-keys what it persists in the same release as the
-pin. **Later:** Yahoo's spelling profile if the live run needs it. (A `UID` with `/` is named by its hash from the start: `%2F` is `404` on SabreDAV and Nextcloud. An id already listed under `%2F` is unaffected, and an import finds an earlier copy by its `UID`.)
+pin. (A minted name holds no escape from the start, so a `UID` with `/` is named by its hash:
+`%2F` is `404` on SabreDAV and Nextcloud. An id already listed under an escape is unaffected, and
+an import finds an earlier copy by its `UID`.)
 
 ## Decisions
 
 1. Stalwart's re-key is total, with no exception: one spelling everywhere (alternative D avoids
    it and brings back two spellings of one calendar). Accepted by the owner.
-2. Yahoo's extent beyond `@` needs a live run (`tools/yahoo-oauth`); it does not block this.
-3. The first sighting on Google, iCloud, Fastmail, Radicale or Cyrus is unknown; the verified
-   `404` and the read ladder make a refusal visible and safe there.
+2. Yahoo, Google, iCloud and Fastmail were probed live (December 2026). Their spelling is covered
+   here; Yahoo's and Google's other write behaviour is a change of its own.
+3. The first sighting on Radicale, Cyrus or Zimbra is unknown; the verified `404` and the read
+   ladder make a refusal visible and safe there.
+4. A minted name holds no escape: three cloud servers strand an object over one.
