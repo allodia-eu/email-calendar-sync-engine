@@ -72,6 +72,7 @@ mod page;
 mod provider;
 #[cfg(feature = "http")]
 mod redirect;
+mod refusal;
 mod report;
 mod rule_listing;
 mod rule_write_ending;

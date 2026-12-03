@@ -481,29 +481,8 @@ impl From<JmapError> for ProviderError {
 #[path = "error_tests.rs"]
 mod tests;
 
+pub(crate) use crate::error_cause::{named_properties, set_error_type, set_refusal};
+
 #[cfg(test)]
 #[path = "error_cause_tests.rs"]
 mod cause_tests;
-
-/// The `SetError` a `/set` result reports for `target` under `map` (`notCreated`,
-/// `notUpdated` or `notDestroyed`), if any (RFC 8620 §5.3).
-pub(crate) fn set_refusal<'a>(result: &'a Value, map: &str, target: &str) -> Option<&'a Value> {
-    result.get(map).and_then(|refused| refused.get(target))
-}
-
-/// A `SetError`'s `type`, or `unknown` when it carries none.
-pub(crate) fn set_error_type(set_error: &Value) -> &str {
-    set_error
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-}
-
-/// The ` (properties: a, b)` suffix a [`JmapError::Set`] message carries when it names any.
-fn named_properties(properties: &[String]) -> String {
-    if properties.is_empty() {
-        String::new()
-    } else {
-        format!(" (properties: {})", properties.join(", "))
-    }
-}

@@ -101,3 +101,26 @@ fn limit_named(body: &str) -> Option<String> {
     let limit = problem.get("limit")?.as_str()?;
     CauseCode::new(limit).map(|limit| limit.as_str().to_owned())
 }
+
+/// The `SetError` a `/set` result reports for `target` under `map` (`notCreated`,
+/// `notUpdated` or `notDestroyed`), if any (RFC 8620 §5.3).
+pub(crate) fn set_refusal<'a>(result: &'a Value, map: &str, target: &str) -> Option<&'a Value> {
+    result.get(map).and_then(|refused| refused.get(target))
+}
+
+/// A `SetError`'s `type`, or `unknown` when it carries none.
+pub(crate) fn set_error_type(set_error: &Value) -> &str {
+    set_error
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+}
+
+/// The ` (properties: a, b)` suffix a [`JmapError::Set`] message carries when it names any.
+pub(crate) fn named_properties(properties: &[String]) -> String {
+    if properties.is_empty() {
+        String::new()
+    } else {
+        format!(" (properties: {})", properties.join(", "))
+    }
+}
