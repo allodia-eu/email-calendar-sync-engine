@@ -149,6 +149,7 @@ impl JmapError {
     /// `limit` it names, as for the concurrency refusal. That is safe: a body that reads so is
     /// that refusal, and a `400` runs nothing, so a request wrongly taken for it is only sent
     /// again smaller.
+    #[cfg(feature = "import")]
     pub(crate) fn refuses_request_size(&self) -> bool {
         matches!(self, Self::Status { status: 400, body, .. }
             if names_limit(body.as_str(), "maxSizeRequest"))
