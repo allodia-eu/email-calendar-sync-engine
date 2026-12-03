@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use engine_core::error::FailureClass;
 use engine_provider::{
     Credential, CredentialRequest, CredentialSource, CredentialSubject, FixedCredential, Origin,
-    ProviderError, ProviderResult,
+    ProviderError,
 };
 
 use crate::{
@@ -296,6 +296,7 @@ async fn a_failed_exchange_or_a_server_s_answer_is_not_a_credential_failure() {
 
 /// An object without a credential ends the batch whatever the source's class, so a source that is
 /// down or hung is not asked again, at a deadline each, for every later object.
+#[cfg(feature = "import")]
 #[tokio::test]
 async fn an_object_without_a_credential_ends_the_import_batch() {
     let origin = Origin::new("https", "dav.example.com", 443);
@@ -306,7 +307,8 @@ async fn an_object_without_a_credential_ends_the_import_batch() {
     let answer =
         engine_provider::with_credential(&source, &request, limit, |_| false, attempt).await;
     assert!(crate::dav_import::ending(&answer).is_some());
-    let transport: ProviderResult<()> = Err(ProviderError::retryable("connection reset"));
+    let transport: engine_provider::ProviderResult<()> =
+        Err(ProviderError::retryable("connection reset"));
     assert!(crate::dav_import::ending(&transport).is_none());
 }
 

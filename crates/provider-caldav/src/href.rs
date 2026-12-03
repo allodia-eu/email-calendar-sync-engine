@@ -72,6 +72,7 @@ pub(crate) fn resolve_reference(at: &str, reference: &str) -> Result<String, Cal
 
 /// `sha256-` and the hex SHA-256 of `bytes`: a resource name every schema takes, the same for the
 /// same bytes.
+#[cfg(any(test, feature = "import"))]
 pub(crate) fn hashed_name(bytes: &[u8]) -> String {
     digest_name(&<sha2::Sha256 as sha2::Digest>::digest(bytes).into())
 }
