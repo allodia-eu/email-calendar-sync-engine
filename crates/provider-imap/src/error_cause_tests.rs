@@ -55,6 +55,24 @@ fn a_refusal_carries_its_status_and_the_registered_code_it_names() {
 }
 
 #[test]
+fn a_bye_line_read_whole_names_its_code() {
+    assert_eq!(
+        said(ImapError::bye("* BYE [ALERT] going away")).as_deref(),
+        Some("BYE ALERT")
+    );
+    assert_eq!(said(ImapError::bye("* BYE going away")).as_deref(), Some("BYE"));
+}
+
+#[test]
+fn a_code_outside_the_registry_is_kept_nowhere_not_even_in_debug() {
+    let error = ImapError::no("[XSECRET-bob] words");
+    assert!(!format!("{error:?}").contains("XSECRET"), "{error:?}");
+    let known = ImapError::no("[LIMIT] words");
+    let ImapError::No(reply) = known else { panic!("a NO") };
+    assert!(reply.opens_with("LIMIT"));
+}
+
+#[test]
 fn a_code_the_registry_does_not_list_is_other() {
     assert_eq!(
         said(ImapError::no("[XCUSTOM-CODE] x")).as_deref(),
@@ -160,5 +178,5 @@ fn no_text_a_host_can_read_holds_what_the_server_wrote() {
     assert!(!all.contains("SECRET") && !all.contains("bob"), "{all}");
     // A line the engine did not expect names its length, not its text.
     assert_eq!(echoed(HOSTILE), "<46 bytes>");
-    assert_eq!(echoed("OK"), "OK");
+    assert_eq!(echoed("OK"), "<2 bytes>");
 }

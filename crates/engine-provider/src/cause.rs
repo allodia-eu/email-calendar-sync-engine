@@ -206,16 +206,16 @@ impl FailureCause {
     #[must_use]
     pub fn with_enhanced_code(self, code: &str) -> Self {
         Self {
-            code: CauseCode::enhanced(code),
+            code: CauseCode::enhanced(code).or(self.code),
             ..self
         }
     }
 
-    /// This cause with `code`, unless it is not of a code's shape ([`CauseCode::new`]).
+    /// This cause with `code`, unless it is not of a code's shape ([`CauseCode::new`]), which leaves an earlier code as it was.
     #[must_use]
     pub fn with_code(self, code: &str) -> Self {
         Self {
-            code: CauseCode::new(code),
+            code: CauseCode::new(code).or(self.code),
             ..self
         }
     }
@@ -225,7 +225,7 @@ impl FailureCause {
     #[must_use]
     pub fn with_qualifier(self, qualifier: &str) -> Self {
         Self {
-            qualifier: CauseCode::new(qualifier),
+            qualifier: CauseCode::new(qualifier).or(self.qualifier),
             ..self
         }
     }

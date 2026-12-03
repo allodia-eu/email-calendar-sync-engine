@@ -104,13 +104,15 @@ impl ServerReply {
             .and_then(|rest| rest.split_once(']'))
             .and_then(|(inside, _)| inside.split_whitespace().next())
             .map(str::to_ascii_uppercase);
-        let lead = atom.filter(|atom| CauseCode::new(atom).is_some());
+        let atom = atom.filter(|atom| CauseCode::new(atom).is_some());
         let cause = FailureCause::reply(status);
-        let cause = match lead.as_deref() {
+        let cause = match atom.as_deref() {
             Some(atom) if RESPONSE_CODES.contains(&atom) => cause.with_code(atom),
             Some(_) => cause.with_other_code(),
             None => cause,
         };
+        // Only a registered code is kept as the lead: it shows in `Debug`.
+        let lead = atom.filter(|atom| RESPONSE_CODES.contains(&atom.as_str()));
         Self {
             words: String::new(),
             cause: Some(cause),
@@ -186,19 +188,10 @@ impl From<String> for ServerReply {
     }
 }
 
-/// `text` where it is a token, else its length: the form in which a line the server sent, and
-/// the engine did not expect, is named in an error.
+/// How a line the server sent, and the engine did not expect, is named in an error: by its
+/// length, since even one word of it is the server's to choose.
 pub(crate) fn echoed(text: &str) -> String {
-    let token = !text.is_empty()
-        && text.len() <= 32
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b));
-    if token {
-        text.to_owned()
-    } else {
-        format!("<{} bytes>", text.len())
-    }
+    format!("<{} bytes>", text.len())
 }
 
 impl ImapError {

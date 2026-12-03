@@ -107,3 +107,18 @@ fn a_reason_a_registry_does_not_list_reads_as_other() {
         "NO other"
     );
 }
+
+#[test]
+fn an_input_that_is_no_code_leaves_an_earlier_value_as_it_was() {
+    let cause = FailureCause::http(400)
+        .with_code("limit")
+        .with_qualifier("maxSizeRequest")
+        .with_code("not a code")
+        .with_qualifier("also not")
+        .with_enhanced_code("nope");
+    assert_eq!(cause.to_string(), "HTTP 400 limit maxSizeRequest");
+    let smtp = FailureCause::smtp(550)
+        .with_enhanced_code("5.1.1")
+        .with_enhanced_code("garbage");
+    assert_eq!(smtp.to_string(), "SMTP 550 5.1.1");
+}

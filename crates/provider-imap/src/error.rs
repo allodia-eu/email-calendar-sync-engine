@@ -135,6 +135,8 @@ impl ImapError {
 
     /// Builds an [`ImapError::Bye`].
     pub(crate) fn bye(detail: &str) -> Self {
+        // A `BYE` read whole still has its `* BYE ` on.
+        let detail = detail.strip_prefix("* BYE").unwrap_or(detail).trim_start();
         Self::Bye(ServerReply::completion(ReplyStatus::Bye, detail))
     }
 
