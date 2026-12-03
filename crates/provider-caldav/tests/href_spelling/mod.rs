@@ -1,4 +1,4 @@
-//! The harness for `live_href_spelling.rs`: the three servers, the raw client that plays "another
+//! The harness for `live_href_spelling.rs`: the servers, the raw client that plays "another
 //! client", and what each server is expected to list.
 
 #![allow(dead_code, unreachable_pub)]
@@ -18,18 +18,26 @@ pub enum Listing {
     Literal,
     /// SabreDAV and Nextcloud: every escape in lower-case hex.
     LowerHex,
+    /// Fastmail: `= ! ' *` literal, the rest canonical.
+    Fastmail,
+    /// iCloud's and Google's calendars: `@ : ( )` escaped and `*` literal, the rest canonical.
+    Apple,
 }
 
 pub struct Server {
     pub name: &'static str,
-    pub addr: String,
+    /// The harness's `host:port`, which the proxy steps stand in front of; `None` for a server
+    /// reached over TLS, where those steps are not run.
+    pub addr: Option<String>,
     pub user: String,
     pub pass: String,
     /// Where the adapter connects.
     pub base: String,
+    /// The origin of the homes, which the raw client sends to.
+    pub origin: String,
     /// The calendar and address-book homes, as a request names them (with a literal `@`).
-    pub cal_home: &'static str,
-    pub card_home: &'static str,
+    pub cal_home: String,
+    pub card_home: String,
     pub listing: Listing,
     /// Whether a deleted collection is really gone (Nextcloud keeps it in a trash).
     pub removes_collections: bool,
@@ -54,11 +62,12 @@ pub fn stalwart() -> Option<Server> {
     Some(Server {
         name: "stalwart",
         base: format!("http://{addr}"),
-        addr,
+        origin: format!("http://{addr}"),
+        addr: Some(addr),
         user: std::env::var("HREF_STALWART_USER").unwrap_or_else(|_| "carol@test.local".into()),
         pass: std::env::var("HREF_STALWART_PASS").unwrap_or_else(|_| "harness-carol-pw".into()),
-        cal_home: "/dav/cal/carol@test.local/",
-        card_home: "/dav/card/carol@test.local/",
+        cal_home: "/dav/cal/carol@test.local/".into(),
+        card_home: "/dav/card/carol@test.local/".into(),
         listing: Listing::Literal,
         removes_collections: true,
     })
@@ -69,11 +78,12 @@ pub fn sabredav() -> Option<Server> {
     Some(Server {
         name: "sabredav",
         base: format!("http://{addr}"),
-        addr,
+        origin: format!("http://{addr}"),
+        addr: Some(addr),
         user: std::env::var("SABREDAV_USER").unwrap_or_else(|_| "alice@test.local".into()),
         pass: std::env::var("SABREDAV_PASS").unwrap_or_else(|_| "sabredav-alice-pw".into()),
-        cal_home: "/calendars/alice@test.local/",
-        card_home: "/addressbooks/alice@test.local/",
+        cal_home: "/calendars/alice@test.local/".into(),
+        card_home: "/addressbooks/alice@test.local/".into(),
         listing: Listing::LowerHex,
         removes_collections: true,
     })
@@ -84,17 +94,49 @@ pub fn nextcloud() -> Option<Server> {
     Some(Server {
         name: "nextcloud",
         base: format!("http://{addr}/remote.php/dav/"),
-        addr,
+        origin: format!("http://{addr}"),
+        addr: Some(addr),
         user: std::env::var("NEXTCLOUD_USER").unwrap_or_else(|_| "alice".into()),
         pass: std::env::var("NEXTCLOUD_PASS").unwrap_or_else(|_| "nextcloud-alice-pw".into()),
-        cal_home: "/remote.php/dav/calendars/alice/",
-        card_home: "/remote.php/dav/addressbooks/users/alice/",
+        cal_home: "/remote.php/dav/calendars/alice/".into(),
+        card_home: "/remote.php/dav/addressbooks/users/alice/".into(),
         listing: Listing::LowerHex,
         removes_collections: false,
     })
 }
 
+/// A cloud account, from the environment a wrapper sets: `HREF_<NAME>_USER` and `_PASS`, and for
+/// the kind asked for `HREF_<NAME>_<CAL|CARD>_ORIGIN` and `_HOME`, the home's origin and path.
+/// The adapter connects at the home's origin. `None` when any is unset.
+pub fn cloud(name: &'static str, card: bool) -> Option<Server> {
+    let var = |key: &str| std::env::var(format!("HREF_{}_{key}", name.to_ascii_uppercase())).ok();
+    let kind = if card { "CARD" } else { "CAL" };
+    let origin = var(&format!("{kind}_ORIGIN"))?;
+    let home = var(&format!("{kind}_HOME"))?;
+    Some(Server {
+        name,
+        addr: None,
+        user: var("USER")?,
+        pass: var("PASS")?,
+        base: format!("{origin}/"),
+        origin,
+        cal_home: if card { String::new() } else { home.clone() },
+        card_home: if card { home } else { String::new() },
+        listing: match name {
+            "fastmail" => Listing::Fastmail,
+            _ => Listing::Apple,
+        },
+        removes_collections: true,
+    })
+}
+
 impl Server {
+    /// `base` with its origin replaced by `http://{addr}`: the same server behind a proxy.
+    pub fn base_via(&self, addr: &str) -> String {
+        self.base
+            .replacen(&self.origin, &format!("http://{addr}"), 1)
+    }
+
     /// The spelling this server lists `canonical` (a resource name) in.
     pub fn listed_name(&self, canonical: &str) -> String {
         match self.listing {
@@ -114,6 +156,17 @@ impl Server {
                 name.replace(escaped, literal)
             }),
             Listing::LowerHex => lower_hex(canonical),
+            Listing::Fastmail => [("%3D", "="), ("%21", "!"), ("%27", "'"), ("%2A", "*")]
+                .iter()
+                .fold(canonical.to_owned(), |name, (escaped, literal)| {
+                    name.replace(escaped, literal)
+                }),
+            Listing::Apple => canonical
+                .replace('@', "%40")
+                .replace(':', "%3A")
+                .replace('(', "%28")
+                .replace(')', "%29")
+                .replace("%2A", "*"),
         }
     }
 
@@ -121,7 +174,11 @@ impl Server {
     pub fn collection(&self, card: bool) -> String {
         format!(
             "{}{COLLECTION}/",
-            if card { self.card_home } else { self.cal_home }
+            if card {
+                &self.card_home
+            } else {
+                &self.cal_home
+            }
         )
     }
 
@@ -129,7 +186,7 @@ impl Server {
     pub fn listed_collection(&self, card: bool) -> String {
         match self.listing {
             Listing::Literal => self.collection(card).replace('@', "%40"),
-            Listing::LowerHex => self.collection(card),
+            Listing::LowerHex | Listing::Fastmail | Listing::Apple => self.collection(card),
         }
     }
 }
@@ -202,7 +259,7 @@ impl Raw {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("client"),
-            origin: format!("http://{}", server.addr),
+            origin: server.origin.clone(),
             user: server.user.clone(),
             pass: server.pass.clone(),
         }

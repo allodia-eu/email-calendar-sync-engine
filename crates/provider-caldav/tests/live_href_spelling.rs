@@ -1,16 +1,21 @@
 //! Gated live test of canonical DAV ids against Stalwart, SabreDAV and Nextcloud, calendars and
-//! address books (`docs/design/canonical-dav-hrefs.md`, "Test plan"). Each server runs when its
-//! `*_HTTP_ADDR` is set (`STALWART_HTTP_ADDR`, `SABREDAV_HTTP_ADDR`, `NEXTCLOUD_HTTP_ADDR`) and is
-//! skipped otherwise. Stalwart is driven as `carol@test.local`, which no other live test uses.
+//! address books, and against iCloud's calendars and Fastmail's calendars and address books
+//! (`docs/design/canonical-dav-hrefs.md`, "Test plan"). Each harness runs when its `*_HTTP_ADDR`
+//! is set (`STALWART_HTTP_ADDR`, `SABREDAV_HTTP_ADDR`, `NEXTCLOUD_HTTP_ADDR`), each cloud account
+//! when its `HREF_<NAME>_*` are ([`href_spelling::cloud`]), and is skipped otherwise. Stalwart is
+//! driven as `carol@test.local`, which no other live test uses. Steps 6 and 10 stand a proxy in
+//! front of the server and run on the harnesses only.
 //!
 //! Every test makes a scratch collection of its own, puts what it needs in it, and deletes the
 //! objects afterwards, and the collection where the server really deletes one (Nextcloud keeps
-//! it in a trash, so its collection is reused). Each awkward name, a long `UID` (252 bytes: the
-//! longest Nextcloud takes in a card, whose `uid` column holds 255) and a `UID` holding
-//! a `/` go through steps 1 to 5 and 10 of the note's plan; steps 6 to 8 run once per collection:
+//! it in a trash, so its collection is reused). Each awkward name, written by another client in
+//! its canonical spelling, and three `UID`s the adapter creates under a hash name (a long one, 252
+//! bytes: the longest Nextcloud takes in a card, whose `uid` column holds 255; one holding a `/`;
+//! one holding sub-delims) go through steps 1 to 5 and 10 of the note's plan; steps 6 to 8 run
+//! once per collection:
 //!
-//! 1. a create's receipt id is canonical and is the id a snapshot lists, once, in the spelling the
-//!    server is expected to list it in;
+//! 1. the object's id is canonical and is the id a snapshot lists, once, in the spelling the server
+//!    is expected to list it in; a create's receipt id is that id;
 //! 2. another client changes it in another spelling with `If-Match`: the delta holds the receipt's
 //!    id, removes nothing, and a patch with the delta's ETag succeeds;
 //! 3. the CTag path, called directly, gives the same id;
@@ -103,20 +108,39 @@ async fn lifecycle(
     );
     let (collection, ext) = (server.collection(card), ext(card));
 
-    // 1. The receipt id is canonical, equals the synced id, and the server lists it as expected.
-    let (id, _) = rig.create(uid).await;
-    assert_eq!(DavHref::respell(&id).unwrap(), id, "{label}: canonical");
-    let stem = stem(&id, card);
-    match name {
-        Some(name) => assert_eq!(id, format!("{collection}{name}.{ext}"), "{label}"),
-        None => assert!(
+    // 1. An awkward name is written by another client, canonically, as another app would; any
+    // other `UID` is created through the adapter, which names it by its hash. Either way the id is
+    // canonical, a snapshot lists it once, and the server lists it as expected.
+    let id = if let Some(name) = name {
+        let path = format!("{collection}{name}.{ext}");
+        let put = raw
+            .send(
+                "PUT",
+                &path,
+                &[("Content-Type", content_type(card)), ("If-None-Match", "*")],
+                &object_body(card, uid, "Written elsewhere"),
+            )
+            .await;
+        assert!(
+            (200..300).contains(&put.status),
+            "{label}: raw create {}",
+            put.status
+        );
+        path
+    } else {
+        let (id, _) = rig.create(uid).await;
+        let stem = stem(&id, card);
+        assert!(
             stem.starts_with("sha256-") && stem.len() == 71,
             "{label}: a hash name: {stem}"
-        ),
-    }
-    if let Some(minted) = rig.minted(uid) {
-        assert_eq!(minted, id, "{label}: minted == receipt");
-    }
+        );
+        if let Some(minted) = rig.minted(uid) {
+            assert_eq!(minted, id, "{label}: minted == receipt");
+        }
+        id
+    };
+    assert_eq!(DavHref::respell(&id).unwrap(), id, "{label}: canonical");
+    let stem = stem(&id, card);
     let first = rig.sync(None).await;
     assert!(first.snapshot);
     assert_eq!(
@@ -266,13 +290,13 @@ async fn lifecycle(
 
 async fn scenario(server: Option<Server>, card: bool) {
     let Some(server) = server else {
-        eprintln!("skipping: the server's *_HTTP_ADDR is unset");
+        eprintln!("skipping: the server's *_HTTP_ADDR or HREF_* is unset");
         return;
     };
     let _serial = SERIAL.lock().await;
     let raw = Raw::new(&server);
     prepare(&server, card, &raw).await;
-    let rig = Rig::connect(&server, card, &server.addr).await;
+    let rig = Rig::connect(&server, card).await;
     assert!(
         rig.collection().ends_with(&format!("/{COLLECTION}/")),
         "{}",
@@ -313,4 +337,19 @@ async fn nextcloud_events() {
 #[tokio::test]
 async fn nextcloud_contacts() {
     scenario(href_spelling::nextcloud(), true).await;
+}
+
+#[tokio::test]
+async fn icloud_events() {
+    scenario(href_spelling::cloud("icloud", false), false).await;
+}
+
+#[tokio::test]
+async fn fastmail_events() {
+    scenario(href_spelling::cloud("fastmail", false), false).await;
+}
+
+#[tokio::test]
+async fn fastmail_contacts() {
+    scenario(href_spelling::cloud("fastmail", true), true).await;
 }

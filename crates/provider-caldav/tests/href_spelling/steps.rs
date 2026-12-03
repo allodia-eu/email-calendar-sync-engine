@@ -9,8 +9,8 @@ use super::{
     rig::Rig,
 };
 
-/// The `UID`s every name run covers, with the resource name the engine mints for each (`None`: a
-/// hash name).
+/// The `UID`s every name run covers: each awkward name with the canonical name another client
+/// writes it under, and (`None`) the `UID`s the adapter creates, each under a hash name.
 pub fn names() -> Vec<(String, Option<&'static str>)> {
     let mut all: Vec<(String, Option<&'static str>)> = NAMES
         .iter()
@@ -18,6 +18,7 @@ pub fn names() -> Vec<(String, Option<&'static str>)> {
         .collect();
     all.push(("u".repeat(252), None));
     all.push(("with/slash".to_owned(), None));
+    all.push(("made+by=adapter(1)".to_owned(), None));
     all
 }
 
@@ -59,12 +60,16 @@ pub async fn verified_delete(
     id: &str,
     label: &str,
 ) {
+    let Some(upstream) = server.addr.as_deref() else {
+        eprintln!("  step 10 not run over TLS: {label}");
+        return;
+    };
     // The member's name as the server lists it; the collection part is the adapter's own.
     let last = |path: &str| path.rsplit('/').next().unwrap_or_default().to_owned();
     let allowed = last(listed_path);
     let ext = ext(card);
     let proxy = proxy::start(
-        &server.addr,
+        upstream,
         Behaviour {
             intercept: Box::new(move |request| {
                 let member = request.path.ends_with(&format!(".{ext}"));
@@ -90,7 +95,7 @@ pub async fn verified_delete(
         );
     };
     plant("To delete").await;
-    let behind = Rig::connect(server, card, &proxy.addr).await;
+    let behind = Rig::connect_via(server, card, &proxy.addr).await;
     let synced = behind.sync(None).await;
     assert_eq!(synced.changed.len(), 1, "{label}: read through the proxy");
     behind
@@ -186,11 +191,7 @@ pub async fn collection_steps(server: &Server, card: bool, raw: &Raw, rig: &Rig)
     let label = format!("{} {}", server.name, if card { "card" } else { "event" });
     let mut expected = Vec::new();
     for (uid, name) in names() {
-        let stem = name.map_or_else(|| format!("sha256-{}", "0".repeat(64)), str::to_owned);
-        let _ = stem;
-        let id = rig.minted(&uid);
-        let put_name = name.map_or_else(|| None, |name| Some(server.listed_name(name)));
-        if let Some(put_name) = put_name {
+        if let Some(put_name) = name.map(|name| server.listed_name(name)) {
             let path = format!("{}{put_name}.{ext}", server.listed_collection(card));
             let put = raw
                 .send(
@@ -207,50 +208,20 @@ pub async fn collection_steps(server: &Server, card: bool, raw: &Raw, rig: &Rig)
             );
             expected.push(format!("{collection}{}.{ext}", name.unwrap()));
         }
-        let _ = id;
     }
     expected.sort();
 
     // 6. A proxy strips the bodies: the sync fills them by multiget, one member each.
-    let tag = if card {
-        "address-data"
+    if let Some(upstream) = server.addr.as_deref() {
+        strip_bodies(server, card, upstream, &expected, &label).await;
     } else {
-        "calendar-data"
-    };
-    let stripped = proxy::start(
-        &server.addr,
-        Behaviour {
-            intercept: Box::new(|_| None),
-            rewrite: Box::new(move |request, mut response| {
-                if request.method == "REPORT" && request.body.contains("sync-collection") {
-                    response.body = proxy::strip_element(&response.body, tag);
-                }
-                response
-            }),
-        },
-    );
-    let behind = Rig::connect(server, card, &stripped.addr).await;
-    let filled = behind.sync(None).await;
-    let mut ids: Vec<String> = filled.changed.iter().map(|i| i.id.clone()).collect();
-    ids.sort();
-    assert_eq!(ids, expected, "{label}: each member once, by multiget");
-    let multigets = stripped
-        .seen
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|s| s.body.contains("multiget"))
-        .count();
-    assert!(
-        multigets >= 1,
-        "{label}: the bodies were fetched by multiget"
-    );
-    eprintln!("  step 6 ok: {label} ({multigets} multiget)");
+        eprintln!("  step 6 not run over TLS: {label}");
+    }
 
     // 7. The collection named as `%40` and as `@` is one collection.
     let encoded = collection.replace('@', "%40");
     if card {
-        let other = Rig::connect_to(server, true, &server.addr, &encoded).await;
+        let other = Rig::connect_to(server, true, &server.base, &encoded).await;
         assert_eq!(other.scope_key(), rig.scope_key(), "{label}: one scope");
         assert_eq!(other.collection(), rig.collection());
         let mut again: Vec<String> = other
@@ -291,4 +262,48 @@ pub async fn collection_steps(server: &Server, card: bool, raw: &Raw, rig: &Rig)
         assert!(healed.recovered, "{label}: a recovered cursor is said so");
     }
     eprintln!("  step 8 ok: {label}");
+}
+
+/// Step 6: behind a proxy that strips the bodies from every sync answer.
+async fn strip_bodies(
+    server: &Server,
+    card: bool,
+    upstream: &str,
+    expected: &[String],
+    label: &str,
+) {
+    let tag = if card {
+        "address-data"
+    } else {
+        "calendar-data"
+    };
+    let stripped = proxy::start(
+        upstream,
+        Behaviour {
+            intercept: Box::new(|_| None),
+            rewrite: Box::new(move |request, mut response| {
+                if request.method == "REPORT" && request.body.contains("sync-collection") {
+                    response.body = proxy::strip_element(&response.body, tag);
+                }
+                response
+            }),
+        },
+    );
+    let behind = Rig::connect_via(server, card, &stripped.addr).await;
+    let filled = behind.sync(None).await;
+    let mut ids: Vec<String> = filled.changed.iter().map(|i| i.id.clone()).collect();
+    ids.sort();
+    assert_eq!(ids, expected, "{label}: each member once, by multiget");
+    let multigets = stripped
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.body.contains("multiget"))
+        .count();
+    assert!(
+        multigets >= 1,
+        "{label}: the bodies were fetched by multiget"
+    );
+    eprintln!("  step 6 ok: {label} ({multigets} multiget)");
 }

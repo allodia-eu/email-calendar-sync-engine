@@ -59,24 +59,29 @@ fn credentials(server: &Server) -> Credentials {
 }
 
 impl Rig {
-    /// Connects through `addr` (the server's own, or a proxy's) to the scratch collection, which
-    /// must exist.
-    pub async fn connect(server: &Server, card: bool, addr: &str) -> Self {
-        Self::connect_to(server, card, addr, &server.collection(card)).await
+    /// Connects to the scratch collection, which must exist.
+    pub async fn connect(server: &Server, card: bool) -> Self {
+        Self::connect_to(server, card, &server.base, &server.collection(card)).await
     }
 
-    /// [`connect`](Self::connect), binding the address book named by `book` (any spelling).
-    pub async fn connect_to(server: &Server, card: bool, addr: &str, book: &str) -> Self {
-        let base = if server.name == "nextcloud" {
-            format!("http://{addr}/remote.php/dav/")
-        } else {
-            format!("http://{addr}")
-        };
+    /// [`connect`](Self::connect), through a proxy listening at `addr`.
+    pub async fn connect_via(server: &Server, card: bool, addr: &str) -> Self {
+        Self::connect_to(
+            server,
+            card,
+            &server.base_via(addr),
+            &server.collection(card),
+        )
+        .await
+    }
+
+    /// Connects at `base`, binding the address book named by `book` (any spelling).
+    pub async fn connect_to(server: &Server, card: bool, base: &str, book: &str) -> Self {
         let account = AccountId::try_from("href-spelling-live").unwrap();
         let ua = engine_http::test_server::user_agent();
         for attempt in 0..8 {
             let face = if card {
-                let config = CardDavConfig::new(&base, credentials(server), ua.clone())
+                let config = CardDavConfig::new(base, credentials(server), ua.clone())
                     .with_address_book(book);
                 CardDavProvider::connect(config).await.map(|provider| {
                     let book = provider
@@ -86,7 +91,7 @@ impl Rig {
                     Face::Card(provider, book)
                 })
             } else {
-                let config = CalDavConfig::new(&base, credentials(server), ua.clone());
+                let config = CalDavConfig::new(base, credentials(server), ua.clone());
                 match CalDavProvider::connect(config).await {
                     Ok(provider) => {
                         let listing = provider
