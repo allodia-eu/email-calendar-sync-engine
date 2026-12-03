@@ -105,7 +105,7 @@ where
         }
         return Err(ImapError::protocol(format!(
             "IDLE expected a continuation, got: {}",
-            String::from_utf8_lossy(&line).trim()
+            crate::error_cause::echoed(String::from_utf8_lossy(&line).trim())
         )));
     }
 }
@@ -131,14 +131,12 @@ where
             IdleLine::Changed => return Ok(()),
             IdleLine::Informational => {} // consume and keep reading the IDLE stream
             IdleLine::Bye => {
-                return Err(ImapError::bye(
-                    String::from_utf8_lossy(&line).trim().to_owned(),
-                ));
+                return Err(ImapError::bye(String::from_utf8_lossy(&line).trim()));
             }
             IdleLine::Unexpected => {
                 return Err(ImapError::protocol(format!(
                     "unexpected line while idling: {}",
-                    String::from_utf8_lossy(&line).trim()
+                    crate::error_cause::echoed(String::from_utf8_lossy(&line).trim())
                 )));
             }
         }
@@ -172,16 +170,17 @@ where
             let detail = parts.next().unwrap_or_default().to_owned();
             return match status.to_ascii_uppercase().as_str() {
                 "OK" => Ok(saw_change),
-                "NO" => Err(ImapError::no(detail)),
-                "BAD" => Err(ImapError::bad(detail)),
+                "NO" => Err(ImapError::no(&detail)),
+                "BAD" => Err(ImapError::bad(&detail)),
                 other => Err(ImapError::protocol(format!(
-                    "unknown IDLE completion {other}"
+                    "unknown IDLE completion {}",
+                    crate::error_cause::echoed(other)
                 ))),
             };
         }
         match classify(&line) {
             IdleLine::Changed => saw_change = true,
-            IdleLine::Bye => return Err(ImapError::bye(text.trim().to_owned())),
+            IdleLine::Bye => return Err(ImapError::bye(text.trim())),
             IdleLine::Informational | IdleLine::Unexpected => {}
         }
     }

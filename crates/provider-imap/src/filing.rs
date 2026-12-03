@@ -206,11 +206,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> ImapProvider<S> 
         match result.disposition {
             Disposition::Delivered => {}
             Disposition::Withheld(detail) => return Err(ProviderError::retryable(detail)),
-            Disposition::RejectedPermanent(text) => {
-                return Err(ProviderError::permanent(format!("SMTP rejected: {text}")));
+            Disposition::RejectedPermanent(reply) => {
+                return Err(ProviderError::permanent(format!("SMTP rejected: {reply}"))
+                    .with_cause(reply.cause().cloned()));
             }
-            Disposition::RejectedTransient(text) => {
-                return Err(ProviderError::retryable(format!("SMTP deferred: {text}")));
+            Disposition::RejectedTransient(reply) => {
+                return Err(ProviderError::retryable(format!("SMTP deferred: {reply}"))
+                    .with_cause(reply.cause().cloned()));
             }
             Disposition::Ambiguous(text) => {
                 return Err(ProviderError::needs_confirmation(format!(
@@ -426,8 +428,11 @@ async fn tls_connect(
     server_name: &str,
     tcp: TcpStream,
 ) -> ImapResult<TlsStream<TcpStream>> {
-    let name = ServerName::try_from(server_name.to_owned())
-        .map_err(|e| ImapError::bad(format!("invalid SMTP TLS server name: {e}")))?;
+    let name = ServerName::try_from(server_name.to_owned()).map_err(|e| {
+        ImapError::Bad(crate::ServerReply::from(format!(
+            "invalid SMTP TLS server name: {e}"
+        )))
+    })?;
     deadline::handshake(connector, name, tcp).await
 }
 

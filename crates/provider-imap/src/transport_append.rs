@@ -131,7 +131,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 }
             }
             return Err(ImapError::protocol(format!(
-                "APPEND expected a continuation, got: {text}"
+                "APPEND expected a continuation, got: {}",
+                crate::error_cause::echoed(text)
             )));
         }
     }

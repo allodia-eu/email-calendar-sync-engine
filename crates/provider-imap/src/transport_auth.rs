@@ -13,10 +13,11 @@
 //! A plain password still signs in with `LOGIN`, as it always has: `LOGIN` has no field for an
 //! authorization identity, and nothing else about a password sign-in changes.
 
+use engine_provider::ReplyStatus;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    error::{ImapError, ImapResult},
+    error::{ImapError, ImapResult, ServerReply},
     sasl,
     secret_line::{Part, secret_line},
     transport::{Connection, strip_ascii_prefix},
@@ -201,10 +202,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                     self.send_raw(line.as_bytes()).await?;
                 }
                 // A server may refuse the mechanism outright rather than prompt.
-                SaslLine::Completion(status, detail) => return complete(&status, &detail, ""),
+                SaslLine::Completion(status, detail) => return complete(&status, &detail, None),
             }
         }
-        let mut challenge = String::new();
+        let mut challenge = None;
         for _ in 0..MAX_CONTINUATIONS {
             match self.next_sasl_line(&tag).await? {
                 SaslLine::Continuation(payload) => {
@@ -212,12 +213,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                     // acknowledgement before reporting the failure through the
                     // protocol's own error path — sending none leaves the connection
                     // parked mid-SASL, turning a stale token into a hang.
-                    challenge = sasl::describe_challenge(&payload);
+                    challenge = sasl::challenge_status(&payload);
                     self.send_raw(format!("{}\r\n", exchange.cancel).as_bytes())
                         .await?;
                 }
                 SaslLine::Completion(status, detail) => {
-                    return complete(&status, &detail, &challenge);
+                    return complete(&status, &detail, challenge.as_deref());
                 }
             }
         }
@@ -244,7 +245,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             let Some(rest) = text.strip_prefix(&prefix) else {
                 return Err(ImapError::protocol(format!(
                     "unexpected line during AUTHENTICATE: {}",
-                    text.trim()
+                    crate::error_cause::echoed(text.trim())
                 )));
             };
             let mut parts = rest.trim_end().splitn(2, ' ');
@@ -261,19 +262,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
 /// A `NO` is classed as for `LOGIN` ([`ImapError::refused_sign_in`]): usually a host is told
 /// to refresh the token rather than to retry. A `BAD` is neither: it means the command
 /// itself was refused, which no new token fixes.
-fn complete(status: &str, detail: &str, challenge: &str) -> ImapResult<()> {
-    let described = if challenge.is_empty() {
-        detail.to_owned()
-    } else {
-        format!("{detail} ({challenge})")
-    };
+fn complete(status: &str, detail: &str, challenge: Option<&str>) -> ImapResult<()> {
     match status.to_ascii_uppercase().as_str() {
         "OK" => Ok(()),
-        // `described` opens with `detail`, so the response code is read from it unchanged.
-        "NO" => Err(ImapError::refused_sign_in(described)),
-        "BAD" => Err(ImapError::bad(described)),
+        "NO" => Err(ImapError::refused_sign_in(
+            ServerReply::completion(ReplyStatus::No, detail).with_qualifier(challenge),
+        )),
+        "BAD" => Err(ImapError::Bad(
+            ServerReply::completion(ReplyStatus::Bad, detail).with_qualifier(challenge),
+        )),
         other => Err(ImapError::protocol(format!(
-            "unknown AUTHENTICATE completion {other}"
+            "unknown AUTHENTICATE completion {}",
+            crate::error_cause::echoed(other)
         ))),
     }
 }

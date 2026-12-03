@@ -123,11 +123,15 @@ async fn a_rejected_token_is_acknowledged_so_the_server_can_report_it() {
 
     let err = outcome.expect_err("a rejected token must fail");
     assert!(matches!(err, ImapError::Auth(_)), "{err:?}");
-    // The reason the server gave travels with the error — the only place it says
-    // whether the token was expired, wrongly scoped, or for another account.
+    // The reason the server gave travels with the error as its status, the only place it says
+    // whether the token was expired or refused; its scope and URL are its own text and do not.
     let detail = err.to_string();
     assert!(detail.contains("invalid_token"), "{detail}");
-    assert!(detail.contains("example_scope"), "{detail}");
+    assert!(!detail.contains("example_scope"), "{detail}");
+    assert_eq!(
+        err.cause().map(|cause| cause.to_string()).as_deref(),
+        Some("NO invalid_token")
+    );
 
     // RFC 7628 §3.2.3's acknowledgement: a single %x01, base64 `AQ==`.
     assert!(sent.ends_with("AQ==\r\n"), "{sent}");

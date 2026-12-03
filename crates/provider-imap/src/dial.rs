@@ -137,8 +137,11 @@ pub(crate) async fn open_secured(
     connector: &TlsConnector,
 ) -> Result<(Connection<TlsStream<TcpStream>>, Option<TlsVersion>), ImapError> {
     let tcp = deadline::connect(addr).await?;
-    let server_name = ServerName::try_from(server_name.to_owned())
-        .map_err(|e| ImapError::bad(format!("invalid TLS server name: {e}")))?;
+    let server_name = ServerName::try_from(server_name.to_owned()).map_err(|e| {
+        ImapError::Bad(crate::ServerReply::from(format!(
+            "invalid TLS server name: {e}"
+        )))
+    })?;
     // Implicit TLS wraps the socket now; STARTTLS runs the plaintext handshake command
     // first and upgrades the raw socket in place. Either way the result is one
     // `TlsStream`, so the rest of the dial — and every downstream type — is identical.

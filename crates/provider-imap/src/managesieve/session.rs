@@ -360,9 +360,9 @@ pub(super) fn completed(command: &'static str, completion: Completion) -> SieveR
             command,
             code: completion.code,
         }),
-        Status::Bye => Err(ImapError::bye(format!(
+        Status::Bye => Err(ImapError::Bye(crate::ServerReply::from(format!(
             "the ManageSieve server closed the connection during {command}"
-        ))
+        )))
         .into()),
     }
 }

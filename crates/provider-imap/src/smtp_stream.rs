@@ -81,7 +81,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SmtpStream<S> {
             let code: u16 = trimmed
                 .get(0..3)
                 .and_then(|c| c.parse().ok())
-                .ok_or_else(|| ImapError::protocol(format!("malformed SMTP reply: {trimmed}")))?;
+                .ok_or_else(|| {
+                    ImapError::protocol(format!(
+                        "malformed SMTP reply: {}",
+                        crate::error_cause::echoed(trimmed)
+                    ))
+                })?;
             lines.push(trimmed.get(4..).unwrap_or("").to_owned());
             if trimmed.as_bytes().get(3) != Some(&b'-') {
                 return Ok((code, lines));

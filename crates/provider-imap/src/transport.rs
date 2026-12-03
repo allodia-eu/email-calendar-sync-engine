@@ -102,11 +102,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         if text.starts_with("* OK") || text.starts_with("* PREAUTH") {
             Ok(())
         } else if text.starts_with("* BYE") {
-            Err(ImapError::bye(text.trim().to_owned()))
+            Err(ImapError::bye(text.trim()))
         } else {
             Err(ImapError::protocol(format!(
                 "unexpected greeting: {}",
-                text.trim()
+                crate::error_cause::echoed(text.trim())
             )))
         }
     }
@@ -172,7 +172,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             let Some(rest) = text.strip_prefix(&prefix) else {
                 return Err(ImapError::protocol(format!(
                     "unexpected line: {}",
-                    text.trim()
+                    crate::error_cause::echoed(text.trim())
                 )));
             };
             let mut parts = rest.trim_end().splitn(2, ' ');
@@ -180,9 +180,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             let detail = parts.next().unwrap_or_default().to_owned();
             return match status.to_ascii_uppercase().as_str() {
                 "OK" => Ok(Response { untagged, detail }),
-                "NO" => Err(ImapError::no(detail)),
-                "BAD" => Err(ImapError::bad(detail)),
-                other => Err(ImapError::protocol(format!("unknown completion {other}"))),
+                "NO" => Err(ImapError::no(&detail)),
+                "BAD" => Err(ImapError::bad(&detail)),
+                other => Err(ImapError::protocol(format!(
+                    "unknown completion {}",
+                    crate::error_cause::echoed(other)
+                ))),
             };
         }
     }
@@ -224,7 +227,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         drop(line);
         match self.read_response(&tag).await {
             Ok(_) => Ok(()),
-            Err(ImapError::No(detail)) => Err(ImapError::refused_sign_in(detail)),
+            Err(ImapError::No(reply)) => Err(ImapError::refused_sign_in(reply)),
             Err(other) => Err(other),
         }
     }

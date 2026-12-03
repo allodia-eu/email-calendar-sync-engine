@@ -140,8 +140,11 @@ async fn wrap_tls(
     server_name: &str,
     tcp: TcpStream,
 ) -> ImapResult<TlsStream<TcpStream>> {
-    let name = ServerName::try_from(server_name.to_owned())
-        .map_err(|e| ImapError::bad(format!("invalid SMTP TLS server name: {e}")))?;
+    let name = ServerName::try_from(server_name.to_owned()).map_err(|e| {
+        ImapError::Bad(crate::ServerReply::from(format!(
+            "invalid SMTP TLS server name: {e}"
+        )))
+    })?;
     deadline::handshake(connector, name, tcp).await
 }
 

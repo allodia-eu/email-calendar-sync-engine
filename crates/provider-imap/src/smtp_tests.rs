@@ -142,7 +142,7 @@ async fn a_lost_post_data_acknowledgement_is_ambiguous() {
 }
 
 #[tokio::test]
-async fn a_refused_message_is_rejected_with_its_whole_reply() {
+async fn a_refused_message_is_rejected_with_its_code() {
     let server = script(&[
         "220 mail\r\n",
         "250 OK\r\n",
@@ -166,9 +166,13 @@ async fn a_refused_message_is_rejected_with_its_whole_reply() {
     .await
     .unwrap();
 
+    // The reply's code, and its enhanced status code; its text is the server's own.
+    let Disposition::RejectedPermanent(reply) = result.disposition else {
+        panic!("a 554 is a permanent refusal");
+    };
     assert_eq!(
-        result.disposition,
-        Disposition::RejectedPermanent("5.7.1 message refused 5.7.1 see policy".to_owned())
+        reply.cause().map(ToString::to_string).as_deref(),
+        Some("SMTP 554 5.7.1")
     );
 }
 

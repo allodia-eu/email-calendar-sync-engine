@@ -122,8 +122,11 @@ pub(crate) async fn open_tls(
     endpoint: &SieveEndpoint,
     connector: &TlsConnector,
 ) -> SieveResult<Session<TlsStream<TcpStream>>> {
-    let server_name = ServerName::try_from(endpoint.server_name.clone())
-        .map_err(|_| ImapError::bad("the ManageSieve server name is not a valid TLS name"))?;
+    let server_name = ServerName::try_from(endpoint.server_name.clone()).map_err(|_| {
+        ImapError::Bad(crate::ServerReply::from(
+            "the ManageSieve server name is not a valid TLS name",
+        ))
+    })?;
     let tcp = deadline::connect(&endpoint.addr).await?;
     let mut plain = Session::open(tcp).await?;
     plain.start_tls().await?;

@@ -180,36 +180,33 @@ fn each_mechanism_acknowledges_an_error_challenge_the_way_its_spec_says() {
 }
 
 #[test]
-fn a_challenge_is_decoded_into_the_reason_the_token_was_refused() {
-    // RFC 7628 §4.3's challenge, verbatim — the only place a server says *why*.
+fn a_challenge_gives_the_status_the_token_was_refused_with_and_nothing_else() {
+    // RFC 7628 §4.3's challenge, verbatim: its scope and URL are the server's own text.
     let challenge = "eyJzdGF0dXMiOiJpbnZhbGlkX3Rva2VuIiwic2NvcGUiOiJleGFtcGxlX3Njb3BlIiwib3Blb\
                      mlkLWNvbmZpZ3VyYXRpb24iOiJodHRwczovL2V4YW1wbGUuY29tLy53ZWxsLWtub3duL29wZW5\
                      pZC1jb25maWd1cmF0aW9uIn0=";
-    let described = describe_challenge(challenge);
-    assert!(
-        described.contains("invalid_token") && described.contains("example_scope"),
-        "challenge not decoded: {described}"
+    assert_eq!(
+        challenge_status(challenge).as_deref(),
+        Some("invalid_token")
     );
 }
 
 #[test]
-fn a_hostile_challenge_cannot_forge_a_log_line_or_grow_without_bound() {
-    // Control characters are flattened, so a decoded challenge cannot inject newlines
-    // into whatever the host writes the error to…
-    let framed = crate::base64::encode(b"one\r\nCRITICAL: two");
-    let described = describe_challenge(&framed);
-    assert!(!described.contains('\n') && !described.contains('\r'));
-    assert!(described.contains("CRITICAL: two"));
-
-    // …and the text a server controls is capped.
-    let huge = crate::base64::encode(&vec![b'x'; 4096]);
-    assert_eq!(describe_challenge(&huge).len(), MAX_CHALLENGE_DETAIL);
-
-    // Undecodable base64 is reported verbatim rather than swallowed: a server that
-    // answers with prose is still telling us something.
-    assert_eq!(describe_challenge("not base64!"), "not base64!");
-    // An empty challenge contributes nothing.
-    assert_eq!(describe_challenge("   "), "");
+fn a_hostile_challenge_gives_no_status() {
+    for text in [
+        r#"{"status":"Payroll for bob@example.com"}"#,
+        r#"{"status":7}"#,
+        r#"{"scope":"x"}"#,
+        "one\r\nCRITICAL: two",
+    ] {
+        assert_eq!(
+            challenge_status(&crate::base64::encode(text.as_bytes())),
+            None,
+            "{text}"
+        );
+    }
+    assert_eq!(challenge_status("not base64!"), None);
+    assert_eq!(challenge_status("   "), None);
 }
 
 /// RFC 4616 §4's two examples, verbatim: `\0tim\0tanstaaftanstaaf` (no authorization identity)

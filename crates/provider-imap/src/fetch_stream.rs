@@ -122,7 +122,7 @@ fn stream_completion(line: &[u8], prefix: &str) -> ImapResult<()> {
     let Some(rest) = text.strip_prefix(prefix) else {
         return Err(ImapError::protocol(format!(
             "unexpected line during streamed fetch: {}",
-            text.trim()
+            crate::error_cause::echoed(text.trim())
         )));
     };
     let mut parts = rest.trim_end().splitn(2, ' ');
@@ -130,8 +130,11 @@ fn stream_completion(line: &[u8], prefix: &str) -> ImapResult<()> {
     let detail = parts.next().unwrap_or_default().to_owned();
     match status.to_ascii_uppercase().as_str() {
         "OK" => Ok(()),
-        "NO" => Err(ImapError::no(detail)),
-        "BAD" => Err(ImapError::bad(detail)),
-        other => Err(ImapError::protocol(format!("unknown completion {other}"))),
+        "NO" => Err(ImapError::no(&detail)),
+        "BAD" => Err(ImapError::bad(&detail)),
+        other => Err(ImapError::protocol(format!(
+            "unknown completion {}",
+            crate::error_cause::echoed(other)
+        ))),
     }
 }

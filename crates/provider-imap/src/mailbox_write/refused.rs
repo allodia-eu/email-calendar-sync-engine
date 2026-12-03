@@ -9,7 +9,7 @@ use crate::error::ImapError;
 /// server's error is the `source` either way.
 pub(super) fn refusal(err: ImapError, names_it: bool) -> ProviderError {
     if names_it && err.refuses_name() {
-        ProviderError::refused_by_target(TargetRefusal::NameRefused).with_source(err)
+        err.carrying(ProviderError::refused_by_target(TargetRefusal::NameRefused))
     } else {
         err.into()
     }

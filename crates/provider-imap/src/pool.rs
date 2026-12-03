@@ -345,7 +345,7 @@ fn refuses_sessions(err: &ImapError) -> bool {
             | ImapError::AuthUnsupported(_)
             | ImapError::RateLimited(_)
             | ImapError::Bye(_)
-    ) || matches!(err, ImapError::No(detail) if opens_with_temporary_code(detail))
+    ) || matches!(err, ImapError::No(reply) if opens_with_temporary_code(reply))
 }
 
 /// The two operations that actually touch a connection, so they carry the stream bound the

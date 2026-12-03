@@ -451,18 +451,7 @@ where
 /// Whether a refusal opens with the response code `code` (RFC 5530), the only part of a
 /// `NO` a client may act on: the text after it is the server's prose.
 pub(crate) fn carries_code(err: &ImapError, code: &str) -> bool {
-    let ImapError::No(detail) = err else {
-        return false;
-    };
-    detail
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once(']'))
-        .is_some_and(|(found, _)| {
-            found
-                .split_whitespace()
-                .next()
-                .is_some_and(|atom| atom.eq_ignore_ascii_case(code))
-        })
+    matches!(err, ImapError::No(reply) if reply.opens_with(code))
 }
 
 fn resolved(path: &str) -> ProviderResult<MailboxEditReceipt> {
