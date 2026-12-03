@@ -211,7 +211,8 @@ impl FailureCause {
         }
     }
 
-    /// This cause with `code`, unless it is not of a code's shape ([`CauseCode::new`]), which leaves an earlier code as it was.
+    /// This cause with `code`, unless it is not of a code's shape ([`CauseCode::new`]), which
+    /// leaves an earlier code as it was.
     #[must_use]
     pub fn with_code(self, code: &str) -> Self {
         Self {

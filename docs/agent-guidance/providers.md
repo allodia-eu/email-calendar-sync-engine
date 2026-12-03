@@ -652,7 +652,7 @@ letters, digits and `_ . : -`, starting with a letter, at most 64 bytes (an RFC 
 status code has its own checked constructor, `CauseCode::enhanced`). Prose a server echoes (a
 subject, an address, a name) is not of that shape and is dropped, and the status is kept. Where a
 protocol has a closed registry the adapter maps into it, and a value outside it reads as `other`,
-so a server cannot choose the word: IMAP and ManageSieve response codes, DAV preconditions. Where
+so a server cannot choose the word: IMAP and ManageSieve response codes, DAV preconditions, and JMAP's problem types. `Display` shows the same value as the cause, never a looser reading of the body. Where
 the vocabulary is open (Graph `error.code`, Google `reason`, JMAP error types) only the shape
 rule applies, so a server can still choose which well-formed token it sends; it cannot send
 anything with a space, `@` or `/`, but a single word could pass. Real servers send fixed
@@ -665,15 +665,15 @@ it (`carrying`, or the `From` into `ProviderError`):
 |---|---|---|---|
 | Graph | `GraphError::cause` | HTTP status | `error.code` |
 | Google | `GoogleError::cause` | HTTP status | `error.errors[0].reason`, else `error.status` |
-| JMAP | `JmapError::cause` | HTTP status; `200` for a method or set error | problem `type` without its URN prefix, with its `limit` as qualifier; a method or `SetError` `type`, with the one property a `SetError` names |
+| JMAP | `JmapError::cause` | HTTP status; `200` for a method or set error | the problem `type` of the body's top level, from RFC 8620's four (`unknownCapability`, `notJSON`, `notRequest`, `limit`) else `other`, with its `limit` as qualifier; a method or `SetError` `type`, with the one property a `SetError` names |
 | CalDAV, CardDAV | `CalDavError::cause` | HTTP status | the `DAV:error` precondition, from the RFCs' set; a concurrency refusal's `limit` |
 | IMAP | `ImapError::cause` | `NO`, `BAD`, `BYE` | the leading `[CODE]`, from the IANA registry; an OAuth error's `status` as qualifier |
 | ManageSieve | `SieveError::cause` | `NO` | the response code; a quota's kind as qualifier |
 | SMTP (sign-in and submission) | `ImapError::cause`, `Disposition` | the reply code | the enhanced status code; an OAuth error's `status` |
 
 Read live, by status and code only: Stalwart JMAP `HTTP 200 accountNotFound` (a method error),
-`HTTP 400 unknownCapability` (a problem) and `HTTP 200 notFound` (a set error), and `HTTP 401
-about:blank` for a wrong password (the problem type RFC 7807 gives a body that names none);
+`HTTP 400 unknownCapability` (a problem) and `HTTP 200 notFound` (a set error), and `HTTP 401`
+for a wrong password (its body says `about:blank`, which names no type);
 CalDAV `HTTP 404` (SabreDAV, Nextcloud) or `HTTP 409` (Stalwart) for a calendar that is not
 there, and `HTTP 412` for a held name (SabreDAV and Nextcloud name no precondition the RFCs
 define, so it reads `other`); IMAP `NO CANNOT` (Dovecot) against a bare `NO` (Stalwart) for a

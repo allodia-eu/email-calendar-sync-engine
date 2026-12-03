@@ -175,9 +175,7 @@ where
                 .map(|(validity, uid)| message_key(mailbox.as_str(), validity, uid));
             Ok(Ok(ImportedMessage::created(key).with_kept(stored.kept)))
         }
-        Err(AppendFailure::NotStored(refused))
-            if matches!(&refused, ImapError::No(reply) if reply.opens_with("TOOBIG")) =>
-        {
+        Err(AppendFailure::NotStored(refused)) if matches!(&refused, ImapError::No(reply) if reply.opens_with("TOOBIG")) => {
             Ok(Err(refused.carrying(ProviderError::item_unavailable(
                 "the target refused the message as too large",
             ))))

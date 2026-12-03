@@ -34,6 +34,7 @@ is authoritative for the `provider-caldav` calendar client.
   exact sequence over a `MockStream`. A rejected credential emits no `Authenticated`. The
   observer rides on `ImapConfig` (`config.rs`), so an `ImapWatcher`'s dedicated
   connection — which shares `connect_session` — is observed too.
+- **What a refusal answered** is `ProviderError::cause()`: status and response code (SMTP: reply and enhanced code), never the server's text (`providers.md`, "What a refusal answered").
 - **A refused `LOGIN` is not always a bad credential.** `NO` is `ImapError::Auth`
   (`FailureClass::Authentication`), except a `NO` whose text opens with `[LIMIT]`
   (RFC 5530), which is `ImapError::RateLimited` (`FailureClass::RateLimited`): the server

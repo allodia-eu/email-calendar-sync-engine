@@ -21,7 +21,7 @@ body-download concurrency. Reach for it to capture a fixture from observed bytes
   one email pass as [`EmailChunk`]s, expose their post-connect facts as one
   [`ConnectionInfo`] (capabilities + negotiated transport versions — `providers.md`),
   and classify failures
-  with [`ProviderError`] over the engine-neutral `FailureClass`. The `Provider` trait
+  with [`ProviderError`] over the engine-neutral `FailureClass`; what a refusal answered is `ProviderError::cause()` (`providers.md`, "What a refusal answered"). The `Provider` trait
   is **shaped by JMAP** and kept small: only `connection_info` is required. Every
   data-domain method is **default-able** and gated by capability, so an adapter
   implements just the domains it serves — mail providers override `sync_mailboxes`

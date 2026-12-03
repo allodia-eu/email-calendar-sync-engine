@@ -60,7 +60,10 @@ fn a_bye_line_read_whole_names_its_code() {
         said(ImapError::bye("* BYE [ALERT] going away")).as_deref(),
         Some("BYE ALERT")
     );
-    assert_eq!(said(ImapError::bye("* BYE going away")).as_deref(), Some("BYE"));
+    assert_eq!(
+        said(ImapError::bye("* BYE going away")).as_deref(),
+        Some("BYE")
+    );
 }
 
 #[test]
@@ -68,7 +71,9 @@ fn a_code_outside_the_registry_is_kept_nowhere_not_even_in_debug() {
     let error = ImapError::no("[XSECRET-bob] words");
     assert!(!format!("{error:?}").contains("XSECRET"), "{error:?}");
     let known = ImapError::no("[LIMIT] words");
-    let ImapError::No(reply) = known else { panic!("a NO") };
+    let ImapError::No(reply) = known else {
+        panic!("a NO")
+    };
     assert!(reply.opens_with("LIMIT"));
 }
 
