@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<DAV:multistatus xmlns="urn:ietf:params:xml:ns:caldav"
+              xmlns:AI="http://apple.com/ns/ical/"
+              xmlns:ical="http://www.w3.org/2002/12/cal/ical#"
+              xmlns:CS="http://calendarserver.org/ns/"
+              xmlns:DAV="DAV:">
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/298/</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>99-107</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/298/win-y2026m09.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"103-103"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/298/win-y2026m11.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"104-104"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/298/win-y2026m12.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"105-105"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/298/win-y2027.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"106-106"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+</DAV:multistatus>

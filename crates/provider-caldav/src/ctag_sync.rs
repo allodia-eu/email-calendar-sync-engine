@@ -14,7 +14,7 @@ use crate::{
     dav::{MultiStatus, has_precondition},
     error::CalDavError,
     multiget::{Multigets, fill_bodies},
-    request::{CTAG_PROPFIND, MEMBER_ETAGS_PROPFIND},
+    request::{CALENDAR_MEMBERS_QUERY, CTAG_PROPFIND, MEMBER_ETAGS_PROPFIND},
     target::Target,
     transport::{DavExecutor, DavMethod},
 };
@@ -49,6 +49,17 @@ pub(crate) fn refuses_sync_collection(err: &CalDavError, first: bool) -> bool {
     }
 }
 
+/// How a collection's members are listed, each with its `getetag`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Members {
+    /// A Depth 1 `PROPFIND`: an address book's.
+    Propfind,
+    /// A `calendar-query` over all time ([`CALENDAR_MEMBERS_QUERY`]): a calendar's. It lists the
+    /// members holding an event; one holding none (a task) is no event to this adapter, which
+    /// skips it on every path, so no stored row depends on it.
+    CalendarQuery,
+}
+
 /// A collection read through its CTag.
 pub(crate) enum CtagSync {
     /// The CTag is the one `cursor` holds: nothing changed since.
@@ -61,8 +72,8 @@ pub(crate) enum CtagSync {
     },
 }
 
-/// Reads `collection` through its CTag, fetching each member's `data` with `multiget` when the
-/// CTag differs from the one `cursor` holds.
+/// Reads `collection` through its CTag, listing its members as `members` says and fetching each
+/// member's `data` with `multiget` when the CTag differs from the one `cursor` holds.
 ///
 /// # Errors
 ///
@@ -73,6 +84,7 @@ pub(crate) async fn ctag_sync(
     multigets: &Multigets,
     collection: &DavHref,
     cursor: Option<&SyncState>,
+    members: Members,
     data: &str,
     multiget: fn(&[String]) -> String,
 ) -> Result<CtagSync, CalDavError> {
@@ -93,13 +105,12 @@ pub(crate) async fn ctag_sync(
     if cursor.is_some_and(|cursor| cursor.as_str() == next.as_str()) {
         return Ok(CtagSync::Unchanged(next));
     }
+    let (method, listing) = match members {
+        Members::Propfind => (DavMethod::Propfind, MEMBER_ETAGS_PROPFIND),
+        Members::CalendarQuery => (DavMethod::Report, CALENDAR_MEMBERS_QUERY),
+    };
     let mut members = exec
-        .send(
-            DavMethod::Propfind,
-            target,
-            "1",
-            MEMBER_ETAGS_PROPFIND.into(),
-        )
+        .send(method, target, "1", listing.into())
         .await?
         .into_listing(&reader)?;
     // A listing has no token to continue with: a short one would read as the whole collection.

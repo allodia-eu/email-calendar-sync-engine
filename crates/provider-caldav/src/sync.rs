@@ -26,7 +26,7 @@ use engine_ical::parse_calendar_object;
 use engine_provider::ScopeSync;
 
 use crate::{
-    ctag_sync::{CtagSync, ctag_sync, is_ctag_cursor, refuses_sync_collection},
+    ctag_sync::{CtagSync, Members, ctag_sync, is_ctag_cursor, refuses_sync_collection},
     dav::MultiStatus,
     dav_ids::{DavCalendarId, DavEventId, listed_key, removed_key},
     epoch::{Continuation, in_epoch},
@@ -114,6 +114,7 @@ async fn by_ctag(
         multigets,
         calendar.href(),
         cursor,
+        Members::CalendarQuery,
         "calendar-data",
         calendar_multiget_report,
     )
