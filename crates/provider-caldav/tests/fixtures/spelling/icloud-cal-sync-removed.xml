@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<multistatus xmlns="DAV:">
+    <response xmlns="DAV:">
+        <href>/1234567890/calendars/hrefspelling/</href>
+        <propstat>
+            <prop>
+                
+                    
+                        <getetag xmlns="DAV:">"mx79px5v"</getetag>
+                    
+                
+            </prop>
+            <status>HTTP/1.1 200 OK</status>
+        </propstat>
+        
+    </response>
+    
+    
+    
+        
+            <response xmlns="DAV:">
+                <href>/1234567890/calendars/hrefspelling/at%40colon%3Aparen%28%29.ics</href>
+                
+                
+                    <status>HTTP/1.1 404 Not Found</status>
+                
+            </response>
+        
+        <sync-token>HwoQEgwAAFLqyVFW+AAAAAEYAhgAIhYIyoGlqNmo2emNARDi7ezToLHC+KoBKAA=</sync-token>
+    
+    
+</multistatus>

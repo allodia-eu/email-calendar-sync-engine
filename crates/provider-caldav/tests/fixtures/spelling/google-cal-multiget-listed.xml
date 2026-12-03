@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<D:multistatus xmlns:D="DAV:" xmlns:caldav="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:ical="http://apple.com/ns/ical/">
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/plus%2Beq%3D.ics</D:href>
+  <D:propstat>
+   <D:status>HTTP/1.1 200 OK</D:status>
+   <D:prop>
+    <D:getetag>"63931968229"</D:getetag>
+    <caldav:schedule-tag>"db15bdf5ba445a35"</caldav:schedule-tag>
+    <caldav:calendar-data>BEGIN:VCALENDAR
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+X-WR-CALNAME:alice@example.com
+X-WR-TIMEZONE:Europe/Amsterdam
+BEGIN:VEVENT
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+DTSTAMP:20261203T080349Z
+UID:plus+eq=
+CREATED:20261203T075832Z
+DESCRIPTION:
+LAST-MODIFIED:20261203T080349Z
+LOCATION:
+SEQUENCE:2
+STATUS:CONFIRMED
+SUMMARY:Name 1
+TRANSP:OPAQUE
+END:VEVENT
+END:VCALENDAR
+</caldav:calendar-data>
+   </D:prop>
+  </D:propstat>
+ </D:response>
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/at%40colon%3Aparen%28%29.ics</D:href>
+  <D:propstat>
+   <D:status>HTTP/1.1 200 OK</D:status>
+   <D:prop>
+    <D:getetag>"63931968229"</D:getetag>
+    <caldav:schedule-tag>"dd4ce90f84b8ae71"</caldav:schedule-tag>
+    <caldav:calendar-data>BEGIN:VCALENDAR
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+X-WR-CALNAME:alice@example.com
+X-WR-TIMEZONE:Europe/Amsterdam
+BEGIN:VEVENT
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+DTSTAMP:20261203T080349Z
+UID:at@colon:paren()
+CREATED:20261203T075832Z
+DESCRIPTION:
+LAST-MODIFIED:20261203T080349Z
+LOCATION:
+SEQUENCE:2
+STATUS:CONFIRMED
+SUMMARY:Name 2
+TRANSP:OPAQUE
+END:VEVENT
+END:VCALENDAR
+</caldav:calendar-data>
+   </D:prop>
+  </D:propstat>
+ </D:response>
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/caf%C3%A9.ics</D:href>
+  <D:propstat>
+   <D:status>HTTP/1.1 200 OK</D:status>
+   <D:prop>
+    <D:getetag>"63931968230"</D:getetag>
+    <caldav:schedule-tag>"298b4e27f883182e"</caldav:schedule-tag>
+    <caldav:calendar-data>BEGIN:VCALENDAR
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+X-WR-CALNAME:alice@example.com
+X-WR-TIMEZONE:Europe/Amsterdam
+BEGIN:VEVENT
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+DTSTAMP:20261203T080350Z
+UID:café
+CREATED:20261203T075832Z
+DESCRIPTION:
+LAST-MODIFIED:20261203T080350Z
+LOCATION:
+SEQUENCE:2
+STATUS:CONFIRMED
+SUMMARY:Name 3
+TRANSP:OPAQUE
+END:VEVENT
+END:VCALENDAR
+</caldav:calendar-data>
+   </D:prop>
+  </D:propstat>
+ </D:response>
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/pct%25.ics</D:href>
+  <D:propstat>
+   <D:status>HTTP/1.1 200 OK</D:status>
+   <D:prop>
+    <D:getetag>"63931968230"</D:getetag>
+    <caldav:schedule-tag>"5c6ba65302af68de"</caldav:schedule-tag>
+    <caldav:calendar-data>BEGIN:VCALENDAR
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+X-WR-CALNAME:alice@example.com
+X-WR-TIMEZONE:Europe/Amsterdam
+BEGIN:VEVENT
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+DTSTAMP:20261203T080350Z
+UID:pct%
+CREATED:20261203T075833Z
+DESCRIPTION:
+LAST-MODIFIED:20261203T080350Z
+LOCATION:
+SEQUENCE:2
+STATUS:CONFIRMED
+SUMMARY:Name 4
+TRANSP:OPAQUE
+END:VEVENT
+END:VCALENDAR
+</caldav:calendar-data>
+   </D:prop>
+  </D:propstat>
+ </D:response>
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/q%21%24%26%27*%2C%3B.ics</D:href>
+  <D:propstat>
+   <D:status>HTTP/1.1 200 OK</D:status>
+   <D:prop>
+    <D:getetag>"63931968230"</D:getetag>
+    <caldav:schedule-tag>"9078b2553bf48884"</caldav:schedule-tag>
+    <caldav:calendar-data>BEGIN:VCALENDAR
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+X-WR-CALNAME:alice@example.com
+X-WR-TIMEZONE:Europe/Amsterdam
+BEGIN:VEVENT
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+DTSTAMP:20261203T080350Z
+UID:q!$&amp;'*\,\;
+CREATED:20261203T075833Z
+DESCRIPTION:
+LAST-MODIFIED:20261203T080350Z
+LOCATION:
+SEQUENCE:2
+STATUS:CONFIRMED
+SUMMARY:Name 5
+TRANSP:OPAQUE
+END:VEVENT
+END:VCALENDAR
+</caldav:calendar-data>
+   </D:prop>
+  </D:propstat>
+ </D:response>
+</D:multistatus>

@@ -154,12 +154,13 @@ impl DavHref {
     /// The href a new object is stored under: `collection`, then the name for `uid`, a dot and
     /// `ext` (`"ics"`, `"vcf"`).
     ///
-    /// `uid` is the bytes of the `UID`, written as one segment without reading any escape in it
-    /// (`%` becomes `%25`), or `sha256-` and the hex SHA-256 of them when that would exceed 251
-    /// bytes, so the whole name fits a 255-byte column, or when it holds a `/`: SabreDAV and
-    /// Nextcloud answer a name holding `%2F` with `404`, so such a `UID` is named by its hash like
-    /// an over-long one. An id already listed under `%2F` is unaffected: ids come from listings.
-    /// `collection` is taken as a collection even if it was built as a member.
+    /// The name is `uid` itself when it is at most 251 bytes of RFC 3986 `unreserved`, `@` and `:`,
+    /// and `sha256-` and the hex SHA-256 of `uid` otherwise. So a minted name never holds an
+    /// escape: iCloud's CardDAV stores an escaped name decoded and never serves it again, Google's
+    /// calendar stores `%20` as `+`, and Yahoo's CardDAV drops `( )`. 251 bytes and the extension
+    /// fit a 255-byte name column (Nextcloud on PostgreSQL). Ids already listed under another name
+    /// are unaffected: ids come from listings. `collection` is taken as a collection even if it was
+    /// built as a member.
     #[must_use]
     pub fn mint(collection: &DavHref, uid: &[u8], ext: &str) -> Self {
         let mut href = String::with_capacity(collection.0.len() + uid.len() + ext.len() + 2);

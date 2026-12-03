@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/plus%2Beq=.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"11995c4ca59547024f0df15524e8e5c6c6615ec3"</d:getetag>
+        <c:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:plus+eq=
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 1
+END:VEVENT
+END:VCALENDAR
+]]></c:calendar-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+    <d:propstat>
+      <d:prop>
+        <c:schedule-tag/>
+      </d:prop>
+      <d:status>HTTP/1.1 404 Not Found</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/at@colon:paren().ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"90cf49b3250fd00d943567eab9ec7964fcaf2478"</d:getetag>
+        <c:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:at@colon:paren()
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 2
+END:VEVENT
+END:VCALENDAR
+]]></c:calendar-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+    <d:propstat>
+      <d:prop>
+        <c:schedule-tag/>
+      </d:prop>
+      <d:status>HTTP/1.1 404 Not Found</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/caf%C3%A9.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"5892cb5ddf906f2d9cae5737ed78670a01674162"</d:getetag>
+        <c:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:café
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 3
+END:VEVENT
+END:VCALENDAR
+]]></c:calendar-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+    <d:propstat>
+      <d:prop>
+        <c:schedule-tag/>
+      </d:prop>
+      <d:status>HTTP/1.1 404 Not Found</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/sp%20ace.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"4966f1a35e06dd352c7949b65cfc9dd0f3214f49"</d:getetag>
+        <c:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:sp ace
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 4
+END:VEVENT
+END:VCALENDAR
+]]></c:calendar-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+    <d:propstat>
+      <d:prop>
+        <c:schedule-tag/>
+      </d:prop>
+      <d:status>HTTP/1.1 404 Not Found</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/pct%25.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"f87c2fce78930d205b94a444b4147e275812ca2d"</d:getetag>
+        <c:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:pct%
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 5
+END:VEVENT
+END:VCALENDAR
+]]></c:calendar-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+    <d:propstat>
+      <d:prop>
+        <c:schedule-tag/>
+      </d:prop>
+      <d:status>HTTP/1.1 404 Not Found</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/q!%24%26'*%2C%3B.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"706058c5edfc60abb75d04fecd1b50bf48f3fa39"</d:getetag>
+        <c:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:q!$&'*\,\;
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 6
+END:VEVENT
+END:VCALENDAR
+]]></c:calendar-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+    <d:propstat>
+      <d:prop>
+        <c:schedule-tag/>
+      </d:prop>
+      <d:status>HTTP/1.1 404 Not Found</d:status>
+    </d:propstat>
+  </d:response>
+  <d:sync-token>data:,1796283666-250530</d:sync-token>
+</d:multistatus>

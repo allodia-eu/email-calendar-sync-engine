@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use super::DavHrefError;
 
-/// The longest encoded name a minted href carries verbatim, in bytes: with `.ics` or `.vcf` that
+/// The longest name a minted href carries verbatim, in bytes: with `.ics` or `.vcf` that
 /// is 255, the longest name a server with a 255-byte name column (Nextcloud on PostgreSQL) stored.
 const MAX_VERBATIM_NAME: usize = 251;
 
@@ -72,15 +72,23 @@ pub(super) fn write_segment(bytes: &[u8], out: &mut String) {
     }
 }
 
-/// The name a new object with `uid` is stored under, without its extension: the `UID` bytes
-/// written as one segment, or `sha256-` and the hex SHA-256 of them when that exceeds
-/// [`MAX_VERBATIM_NAME`] or when the `UID` holds a `/`, which SabreDAV and Nextcloud answer `404`
-/// as `%2F` (a name that holds one cannot be written there).
+/// Whether `byte` may stand in a minted name: RFC 3986 `unreserved`, `@` and `:`. A name of these
+/// needs no escape, and every server surveyed stores, lists and serves it as sent. An escaped name
+/// is not safe: iCloud's CardDAV stores it decoded and never serves it again, and Google's calendar
+/// stores `%20` as `+`. Nor are `( )`, which Yahoo's CardDAV drops (`docs/spec-deviations.md`).
+const fn is_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'@' | b':')
+}
+
+/// The name a new object with `uid` is stored under, without its extension: the `UID` itself when
+/// every byte is a [name byte](is_name_byte) and it is at most [`MAX_VERBATIM_NAME`] bytes long,
+/// and `sha256-` and the hex SHA-256 of the `UID` otherwise.
 pub(super) fn minted_name(uid: &[u8]) -> String {
-    let mut name = String::with_capacity(uid.len());
-    write_segment(uid, &mut name);
-    if name.len() <= MAX_VERBATIM_NAME && !uid.contains(&b'/') {
-        return name;
+    if uid.len() <= MAX_VERBATIM_NAME
+        && uid.iter().all(|&byte| is_name_byte(byte))
+        && let Ok(name) = core::str::from_utf8(uid)
+    {
+        return name.to_owned();
     }
     let mut hashed = String::from("sha256-");
     for byte in Sha256::digest(uid) {

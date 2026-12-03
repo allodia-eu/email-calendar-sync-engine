@@ -245,10 +245,10 @@ impl CalDavProvider {
     /// Mints the resource href for a **new** event in `calendar`:
     /// `<collection>/<uid>.ics`, the universal CalDAV convention (RFC 4791 §5.3.2 lets the
     /// client choose the resource name). `calendar` is the href the listing gave it, in any
-    /// spelling. The `uid` is one path segment, its bytes percent-encoded as every id is
-    /// (`engine_core::dav_href`), so the id this returns is the id a listing reports for the
-    /// object once it is stored, on every server; a `UID` too long to be a name, or holding a `/`
-    /// (SabreDAV and Nextcloud refuse `%2F`), is named by its hash.
+    /// spelling. The `uid` is the name when it is 251 bytes or fewer of RFC 3986 `unreserved`, `@`
+    /// and `:`, and its hash names the object otherwise ([`DavHref::mint`]), so the name holds no
+    /// escape and the id this returns is the id a listing reports for the object once it is
+    /// stored, on every server.
     ///
     /// [`create_event`](engine_provider::CalendarWrites::create_event) mints this itself, so a host
     /// does not need it — a create states an [`EventDraft`](engine_provider::EventDraft) and

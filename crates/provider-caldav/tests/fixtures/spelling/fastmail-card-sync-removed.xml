@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:" xmlns:a="urn:ietf:params:xml:ns:carddav">
+  <d:response>
+    <d:href>/dav/addressbooks/user/alice@example.com/hrefspelling/q!%24%26'*%2C%3B.vcf</d:href>
+    <d:status>HTTP/1.1 404 Not Found</d:status>
+  </d:response>
+  <d:sync-token>data:,1796283682-250555</d:sync-token>
+</d:multistatus>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<D:multistatus xmlns:D="DAV:" xmlns:caldav="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:ical="http://apple.com/ns/ical/">
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/plus%2Beq%3D.ics</D:href>
+  <D:status>HTTP/1.1 404 Not Found</D:status>
+ </D:response>
+ <D:sync-token>/caldav/v2/alice%40example.com/events/sync/ChoIn8+XmuO2mAMQn8+XmuO2mAMYBSDU5vHnAxgC</D:sync-token>
+</D:multistatus>

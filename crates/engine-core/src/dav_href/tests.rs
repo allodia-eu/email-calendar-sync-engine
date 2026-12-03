@@ -217,22 +217,18 @@ fn a_dot_inside_a_name_is_not_a_dot_segment() {
 }
 
 #[test]
-fn mint_writes_the_uid_bytes_and_never_reads_them() {
+fn mint_writes_a_plain_uid_and_hashes_any_other() {
     let book = DavHref::collection("/dav/card/work", &home()).unwrap();
     let mint = |uid: &str| DavHref::mint(&book, uid.as_bytes(), "vcf").to_string();
+    let hashed = |uid: &str| format!("/dav/card/work/sha256-{}.vcf", sha256_hex(uid.as_bytes()));
     assert_eq!(mint("plain"), "/dav/card/work/plain.vcf");
-    assert_eq!(mint("a+b=c"), "/dav/card/work/a%2Bb%3Dc.vcf");
     assert_eq!(
-        mint("u@example.org:(1)"),
-        "/dav/card/work/u@example.org:(1).vcf"
+        mint("u@example.org:1"),
+        "/dav/card/work/u@example.org:1.vcf"
     );
-    assert_eq!(mint("pct%41"), "/dav/card/work/pct%2541.vcf");
-    assert_eq!(mint("caf\u{e9} x"), "/dav/card/work/caf%C3%A9%20x.vcf");
-    // A `/` is a name no SabreDAV or Nextcloud takes as `%2F`: the hash names it.
-    assert_eq!(
-        mint("a/b"),
-        format!("/dav/card/work/sha256-{}.vcf", sha256_hex(b"a/b"))
-    );
+    for uid in ["a+b=c", "u@example.org:(1)", "pct%41", "caf\u{e9} x", "a/b"] {
+        assert_eq!(mint(uid), hashed(uid), "{uid:?}");
+    }
 }
 
 #[test]
@@ -249,12 +245,8 @@ fn mint_hashes_a_name_over_251_bytes() {
         hashed.as_str(),
         format!("/c/sha256-{}.ics", sha256_hex(over.as_bytes()))
     );
-    // Counted after encoding: 84 bytes that take three each.
-    let wide = "+".repeat(84);
-    let encoded = DavHref::mint(&book, wide.as_bytes(), "ics");
-    assert!(encoded.as_str().starts_with("/c/sha256-"));
     assert_eq!(
-        encoded.as_str().len(),
+        hashed.as_str().len(),
         "/c/sha256-".len() + 64 + ".ics".len()
     );
 }

@@ -92,15 +92,20 @@ fn a_uid_names_its_resource_verbatim_until_nextcloud_could_not_hold_it() {
         resource_name("capture-1@example.com"),
         "capture-1@example.com"
     );
-    // `:`, `(` and `)` are named as every surveyed server lists them, so a `urn:uuid:` UID's
-    // object has one id from the write and from every listing; the sub-delims the servers list
-    // differently stay encoded.
+    // A `urn:uuid:` UID is its own name; one that would need an escape or a `( )` is named by
+    // its hash, so no server's reading of an escape can strand the object.
     assert_eq!(
         resource_name("urn:uuid:00124367-cad7-8ac6-b2e4-ccfa4a8c9779"),
         "urn:uuid:00124367-cad7-8ac6-b2e4-ccfa4a8c9779"
     );
-    assert_eq!(resource_name("a(b)c"), "a(b)c");
-    assert_eq!(resource_name("a+b;c"), "a%2Bb%3Bc");
+    assert_eq!(
+        resource_name("a(b)c"),
+        crate::href::hashed_name("a(b)c".as_bytes())
+    );
+    assert_eq!(
+        resource_name("a+b;c"),
+        crate::href::hashed_name("a+b;c".as_bytes())
+    );
     // An Outlook meeting UID, 112 hex characters, is its own name.
     let outlook = format!("040000008200E00074C5B7101A82E008{}", "0".repeat(80));
     assert_eq!(resource_name(&outlook), outlook);
