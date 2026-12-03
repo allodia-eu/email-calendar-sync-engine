@@ -247,6 +247,45 @@ fn an_unsupported_report_precondition_is_a_refusal() {
     }
 }
 
+/// A server that refuses the query over all time (one that cannot read a range from year 1) is
+/// listed by the `PROPFIND` every server answers, as before the query: no worse than it was.
+#[tokio::test]
+async fn a_calendar_whose_server_refuses_the_query_is_listed_by_propfind() {
+    for refusal in [400, 403, 405, 501, 500] {
+        let exec = Replay::new(vec![
+            ok(NO_SYNC_TOKEN),
+            ok(&ctag(CALENDAR, "c-1")),
+            status(refusal, ""),
+            ok(&listing(CALENDAR, "a.ics")),
+            ok(EVENT),
+        ]);
+        let result = sync_events(&exec, &Multigets::default(), &calendar(), None)
+            .await
+            .unwrap_or_else(|err| panic!("{refusal}: {err}"));
+        let SyncUpdate::Snapshot { objects, .. } = &result.update else {
+            panic!("a CTag read is a snapshot");
+        };
+        assert_eq!(objects.len(), 1, "{refusal}");
+        let steps: Vec<_> = exec
+            .reads()
+            .iter()
+            .map(|(method, _, depth, _)| (*method, depth.clone()))
+            .collect();
+        assert_eq!(steps[3], (DavMethod::Propfind, "1".to_owned()), "{refusal}");
+    }
+    // A throttle is no refusal of the query: it is the pass's error.
+    let exec = Replay::new(vec![
+        ok(NO_SYNC_TOKEN),
+        ok(&ctag(CALENDAR, "c-1")),
+        status(429, ""),
+    ]);
+    assert!(
+        sync_events(&exec, &Multigets::default(), &calendar(), None)
+            .await
+            .is_err()
+    );
+}
+
 /// Yahoo's calendar: a sync answered with no token (YAHOO-2), so the CTag path reads it, and a
 /// Depth 1 `PROPFIND` that lists only the events near today (YAHOO-20,
 /// `tests/fixtures/yahoo/cal-window-propfind.xml`). The query over all time lists every event,

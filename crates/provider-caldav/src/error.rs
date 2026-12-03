@@ -61,9 +61,12 @@ pub enum CalDavError {
     NotStored(u16),
 
     /// The server asked for credentials only in schemes this account's credential cannot answer:
-    /// a `401` whose challenges are all, say, `Digest` or `Negotiate` for a password, or `Basic`
-    /// for a token. The credential was never sent, so this says nothing about whether it is good,
-    /// and asking the person for it again would not help. Carries the schemes offered.
+    /// a `401` whose challenges are all, say, `Digest` or `Negotiate`, or `Bearer` for a password;
+    /// the credential was never sent. Or it asked for `Basic` and refused the token it was given
+    /// (a token answers `Basic`, since Google asks so and takes one, GOOGLE-5) with another
+    /// challenge that does not ask for one. Either way this says nothing about whether the
+    /// credential is good, and asking the person for it again would not help. Carries the schemes
+    /// offered.
     #[error("the server asks for an authentication method this account cannot use: {0}")]
     UnsupportedAuthentication(String),
 

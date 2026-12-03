@@ -117,6 +117,28 @@ async fn an_options_request_the_server_refuses_reads_as_no_address_books_where_n
     }
 }
 
+/// Only a refusal of the listing says a home holds no address books: a throttle, a server error
+/// or a refused credential is the connect's error, so an expired token is asked again for rather
+/// than read as an account without contacts.
+#[tokio::test]
+async fn a_failed_listing_of_a_home_naming_no_class_is_an_error() {
+    for failure in [
+        refused_options(503),
+        refused_options(429),
+        refused_options(500),
+    ] {
+        let replay = Arc::new(Replay::new(vec![ok(HOME), refused_options(400), failure]));
+        let connected = CardDavProvider::with_executor(
+            Box::new(Arc::clone(&replay)),
+            "/.well-known/carddav",
+            "default",
+            &Steps::default(),
+        )
+        .await;
+        assert!(connected.is_err());
+    }
+}
+
 /// Google's CardDAV answers `OPTIONS` with `400` and lists its address book with `DAV:write`
 /// (GOOGLE-6): the listing decides, and the book is written to.
 #[tokio::test]

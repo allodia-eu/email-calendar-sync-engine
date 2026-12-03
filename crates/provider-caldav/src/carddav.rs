@@ -143,13 +143,18 @@ impl CardDavProvider {
         let collection = bind_collection(&home_href, address_book, &executor.href_context())?;
         // Nothing to list on a server that names classes without `addressbook`, so nothing is
         // spent listing it. One that names none has said nothing (Google answers `OPTIONS` with
-        // `400`, GOOGLE-6): its home is listed, and a home that cannot be listed holds none.
+        // `400`, GOOGLE-6): its home is listed, and a home that refuses the listing holds none.
+        // Any other failure (a throttle, a server error, a refused credential) is the connect's.
         let books = if named {
             list_address_books(executor.as_ref(), &home_href).await?
         } else if classes.is_empty() {
-            list_address_books(executor.as_ref(), &home_href)
-                .await
-                .unwrap_or_default()
+            match list_address_books(executor.as_ref(), &home_href).await {
+                Err(CalDavError::Status {
+                    status: 400 | 403 | 404 | 405 | 501,
+                    ..
+                }) => Vec::new(),
+                listed => listed?,
+            }
         } else {
             Vec::new()
         };

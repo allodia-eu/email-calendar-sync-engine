@@ -130,7 +130,7 @@ impl CredentialScope {
 /// asks for its scheme, and for a bearer token one that asks for `Basic`. Google's CardDAV
 /// challenges a request without a credential for `Basic` only and takes a bearer token
 /// (GOOGLE-5); a server that wants only `Basic` refuses the token with another `Basic` challenge,
-/// which reads as final.
+/// which the client reports as a method this account cannot use.
 fn answerable(offered: &[String], scheme: &str) -> bool {
     asks_for(offered, scheme)
         || (scheme.eq_ignore_ascii_case("bearer") && asks_for(offered, "basic"))

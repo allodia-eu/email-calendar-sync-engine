@@ -185,3 +185,74 @@ async fn a_principal_the_credential_may_not_reach_is_dropped_once_the_home_is_kn
     assert_eq!(found.href, format!("{base}/home/"));
     assert_eq!(found.principal, None, "the refused principal is not kept");
 }
+
+fn token_client(base: &str) -> DavClient {
+    DavClient::new(
+        base,
+        Credentials::Bearer("token-1".to_owned()),
+        &engine_tls::TlsClientConfig::default(),
+        &engine_http::RetryConfig::default(),
+        &engine_http::test_server::user_agent(),
+    )
+    .expect("client")
+}
+
+/// Whether each captured request carried the token, in order.
+fn carried_token(seen: &Mutex<Vec<String>>) -> Vec<bool> {
+    seen.lock()
+        .expect("seen")
+        .iter()
+        .map(|request| {
+            request
+                .to_lowercase()
+                .contains("authorization: bearer token-1")
+        })
+        .collect()
+}
+
+/// Google's CardDAV asks a request without a credential for `Basic` and takes a token
+/// (GOOGLE-5): the token answers.
+#[tokio::test]
+async fn a_token_answers_a_server_that_asks_for_basic_and_takes_it() {
+    let (base, seen) = mock_server_capturing(vec![
+        status(
+            "401 Unauthorized",
+            "WWW-Authenticate: basic realm=\"Google APIs\"\r\n",
+        ),
+        principal_and_home("/home/"),
+    ]);
+    let client = token_client(&base);
+
+    crate::discovery::discover_home(&client, "/", &IgnoreConnectSteps)
+        .await
+        .expect("the token is taken");
+
+    assert_eq!(carried_token(&seen), [false, true]);
+}
+
+/// A server that wants a password refuses the token with another `Basic` challenge: the server
+/// asks for a method this account cannot use, never a refused token another sign-in would mend.
+#[tokio::test]
+async fn a_server_that_refuses_a_token_for_basic_asks_for_another_method() {
+    let basic = || {
+        status(
+            "401 Unauthorized",
+            "WWW-Authenticate: Basic realm=\"dav\"\r\n",
+        )
+    };
+    let (base, _) = mock_server_capturing(vec![basic(), basic()]);
+    let client = token_client(&base);
+
+    let err = crate::discovery::discover_home(&client, "/", &IgnoreConnectSteps)
+        .await
+        .expect_err("a password server");
+
+    assert!(
+        matches!(&err, CalDavError::UnsupportedAuthentication(offered) if offered == "Basic"),
+        "{err:?}"
+    );
+    assert_ne!(
+        err.failure_class(),
+        engine_core::error::FailureClass::Authentication
+    );
+}

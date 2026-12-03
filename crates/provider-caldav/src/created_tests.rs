@@ -68,7 +68,7 @@ async fn a_204_whose_address_answers_is_stored() {
 /// (YAHOO-19): the object's refusal, never retried.
 #[tokio::test]
 async fn a_204_whose_address_holds_nothing_stored_nothing() {
-    let exec = Replay::new(vec![status(404, "")]);
+    let exec = Replay::new(vec![status(404, ""), status(404, "")]);
     let err = created(&exec, &dav("/book/u.vcf"), answered(204, None))
         .await
         .unwrap_err();
@@ -77,6 +77,17 @@ async fn a_204_whose_address_holds_nothing_stored_nothing() {
     let refused = err.refused_write("importing a card");
     assert_eq!(refused.class(), FailureClass::Permanent);
     assert!(refused.to_string().contains("HTTP 204"), "{refused}");
+}
+
+/// A server that stores late, or reads from a replica behind, is read a second time.
+#[tokio::test]
+async fn an_object_found_at_the_second_read_is_stored() {
+    let exec = Replay::new(vec![status(404, ""), ok("BEGIN:VCARD\r\nEND:VCARD\r\n")]);
+    let made = created(&exec, &dav("/book/u.vcf"), answered(204, None))
+        .await
+        .unwrap();
+    assert_eq!(made.at.as_str(), "/book/u.vcf");
+    assert_eq!(exec.seen().len(), 2);
 }
 
 /// A refusal is read as every write's is; a read that fails after a `204` leaves the create
@@ -166,7 +177,9 @@ async fn an_import_the_server_did_not_store_is_refused() {
             "../tests/fixtures/import/stalwart-card-uid-query-empty.xml"
         )),
         wrote(204, None),
-        // Absent in every spelling the read asks (as sent, and with `@` escaped).
+        // Absent in every spelling the read asks (as sent, and with `@` escaped), twice.
+        status(404, ""),
+        status(404, ""),
         status(404, ""),
         status(404, ""),
     ])
@@ -184,7 +197,7 @@ async fn an_import_the_server_did_not_store_is_refused() {
         .await;
     let err = answers.remove(0).unwrap_err();
     assert!(err.is_item_unavailable(), "{err}");
-    assert_eq!(replay.seen().len(), 8, "nothing sent after the read");
+    assert_eq!(replay.seen().len(), 10, "nothing sent after the reads");
 }
 
 /// A sync host's create of a card the server refused, or folded into another and did not store, is
@@ -197,7 +210,8 @@ async fn a_card_refused_or_not_stored_is_the_cards_refusal() {
         membership::Memberships,
     };
     use engine_provider::ContactsProvider;
-    let not_stored = vec![answered(204, None), status(404, ""), status(404, "")];
+    let mut not_stored = vec![answered(204, None)];
+    not_stored.extend((0..4).map(|_| status(404, "")));
     for answers in [vec![status(400, "")], not_stored] {
         let (provider, _) = book_over(answers).await;
         let book = AddressBookId::try_from("/dav/addressbooks/alice/default/").unwrap();

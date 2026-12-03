@@ -52,19 +52,35 @@ pub(crate) async fn created(
         return Ok(Created { at, etag });
     }
     let unconfirmed = |err| CalDavError::Unconfirmed(Box::new(err));
-    let read = exec
-        .send(DavMethod::Get, Target::Href(&at), "0", String::new())
-        .await
-        .map_err(unconfirmed)?;
-    match read.status {
-        200..=299 => Ok(Created {
-            at,
-            etag: etag.or(read.etag),
-        }),
-        404 | 410 => Err(CalDavError::NotStored(status)),
-        _ => Err(unconfirmed(CalDavError::status(read.status, read.body))),
+    for attempt in 0..READS {
+        if attempt > 0 {
+            tokio::time::sleep(REREAD_AFTER).await;
+        }
+        let read = exec
+            .send(DavMethod::Get, Target::Href(&at), "0", String::new())
+            .await
+            .map_err(unconfirmed)?;
+        match read.status {
+            200..=299 => {
+                return Ok(Created {
+                    at,
+                    etag: etag.or(read.etag),
+                });
+            }
+            404 | 410 => {}
+            _ => return Err(unconfirmed(CalDavError::status(read.status, read.body))),
+        }
     }
+    Err(CalDavError::NotStored(status))
 }
+
+/// How many times the address is read before an object found at none of them is
+/// [`CalDavError::NotStored`]: a server that stores late, or answers a read from a replica that
+/// has not caught up, is given a second look.
+const READS: usize = 2;
+
+/// The pause before reading the address again.
+const REREAD_AFTER: core::time::Duration = core::time::Duration::from_secs(1);
 
 /// The member `location` names, when it is a member of the collection `requested` was sent into
 /// (not of one below it).
