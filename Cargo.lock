@@ -456,8 +456,10 @@ dependencies = [
  "idna",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "time",
+ "url",
 ]
 
 [[package]]
@@ -2110,6 +2112,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "engine-core",
+ "engine-provider",
  "engine-search",
  "engine-store",
  "rusqlite",

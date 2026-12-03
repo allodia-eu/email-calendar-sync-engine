@@ -36,7 +36,9 @@ const NC_INVALID: &str = include_str!("../tests/fixtures/import/nextcloud-card-p
 
 const CARD: &str = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:capture-1@example.com\r\n\
                     FN:Captured Person\r\nEMAIL:captured@example.com\r\nEND:VCARD\r\n";
-const HELD_HREF: &str = "/dav/card/bob%40test.local/laneb-capture/capture-1@example.com.vcf";
+/// Where the Stalwart fixtures say the held card is, as the engine names it (Stalwart lists the
+/// account's `@` as `%40`).
+const HELD_HREF: &str = "/dav/card/bob@test.local/laneb-capture/capture-1@example.com.vcf";
 
 fn account() -> AccountId {
     AccountId::try_from("acct").unwrap()
@@ -276,11 +278,11 @@ async fn the_cursor_is_the_books_sync_token_or_its_ctag() {
 
     assert_eq!(
         provider.import_cursor(&account(), &book()).await.unwrap(),
-        SyncState::new("urn:stalwart:davsync:6")
+        SyncState::new("dav1:urn:stalwart:davsync:6")
     );
     assert_eq!(
         provider.import_cursor(&account(), &book()).await.unwrap(),
-        SyncState::new("ctag:9")
+        SyncState::new("dav1:ctag:9")
     );
     assert_eq!(
         provider

@@ -29,6 +29,7 @@ use crate::{
     error::CalDavError,
     href::{redirect_href, resolve_reference},
     request::{CALENDAR_LIST_PROPFIND, CURRENT_USER_PRINCIPAL_PROPFIND, PRINCIPAL_PROPFIND},
+    target::Target,
     transport::{DavExecutor, DavMethod},
 };
 
@@ -216,7 +217,7 @@ async fn propfind_principal(
         let response = exec
             .send(
                 DavMethod::Propfind,
-                &href,
+                Target::Issued(&href),
                 "0",
                 PRINCIPAL_PROPFIND.to_owned(),
             )
@@ -281,7 +282,7 @@ pub(crate) async fn discover_scheduling(
 ) -> Result<bool, CalDavError> {
     authenticate_before_reading(exec, home_href).await;
     Ok(exec
-        .send_options(home_href)
+        .send_options(Target::Issued(home_href))
         .await?
         .advertises(AUTO_SCHEDULE))
 }
@@ -299,7 +300,7 @@ pub(crate) async fn authenticate_before_reading(exec: &dyn DavExecutor, href: &s
     let Ok(response) = exec
         .send(
             DavMethod::Propfind,
-            href,
+            Target::Issued(href),
             "0",
             CURRENT_USER_PRINCIPAL_PROPFIND.to_owned(),
         )
@@ -328,15 +329,16 @@ pub(crate) async fn list_calendars(
     exec: &dyn DavExecutor,
     home_href: &str,
 ) -> Result<Vec<ListedCalendar>, CalDavError> {
+    let target = Target::Issued(home_href);
     let listing = exec
         .send(
             DavMethod::Propfind,
-            home_href,
+            target,
             "1",
             CALENDAR_LIST_PROPFIND.to_owned(),
         )
         .await?
-        .into_multistatus()?;
+        .into_listing(&exec.reader(&target))?;
     listing
         .responses
         .iter()

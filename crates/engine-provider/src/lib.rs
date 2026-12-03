@@ -92,7 +92,7 @@ pub use calendar_write::{
     EventWriteReceipt, InvitationError, Invitee, InviteePatch, InviteeRole, MeetingDraft,
     MeetingText, NewConference, Occurrence, PatchTarget, RecurrenceEdit, ReplyDelivery,
     RsvpResponse, SchedulingIdentity, TextEdit, WritePrecondition, meeting_text,
-    refuse_native_conference,
+    refuse_native_conference, respell_pending_payload,
 };
 pub use capability::Capabilities;
 pub use capability_calendar::{OverrideSurvival, RsvpControls};

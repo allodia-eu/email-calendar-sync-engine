@@ -2,7 +2,11 @@
 //!
 //! All three are small, fixed XML documents (the `sync-collection` REPORT
 //! interpolates the opaque sync-token). They request exactly the properties the
-//! normalizers read, so a server returns nothing extra to parse.
+//! normalizers read, so a server returns nothing extra to parse. A multiget names its members as
+//! the listing it fills in named them: a server that matches the `<href>`s of a multiget by exact
+//! string would answer the canonical spelling `404` for an object it has just listed, and a
+//! snapshot would tombstone it. This is the one request that is not sent in the canonical
+//! spelling, and the answers are keyed canonically all the same.
 
 /// `PROPFIND` (Depth 0) for the principal, its calendar home (RFC 6764 §6) and the addresses
 /// it schedules as (RFC 6638 §2.4.1).

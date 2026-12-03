@@ -4,6 +4,7 @@ use engine_provider::IgnoreConnectSteps;
 
 use super::*;
 use crate::{
+    target::Target,
     test_support::{Replay, ok},
     transport::HttpResponse,
 };
@@ -79,11 +80,11 @@ impl DavExecutor for RefusesToMove {
     async fn send(
         &self,
         method: DavMethod,
-        href: &str,
+        target: Target<'_>,
         depth: &str,
         body: String,
     ) -> Result<HttpResponse, CalDavError> {
-        self.0.send(method, href, depth, body).await
+        self.0.send(method, target, depth, body).await
     }
 
     async fn send_write(
@@ -259,7 +260,7 @@ async fn lists_only_calendar_collections() {
     assert_eq!(calendars.len(), 1);
     assert_eq!(
         calendars[0].0.id.as_str(),
-        "/dav/cal/alice%40test.local/default/"
+        "/dav/cal/alice@test.local/default/"
     );
 }
 

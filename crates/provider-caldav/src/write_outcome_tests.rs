@@ -26,6 +26,7 @@ use crate::{
     carddav_tests::{BOOKS, PRINCIPAL, account},
     error::CalDavError,
     response::HttpResponse,
+    target::Target,
     test_support::{Replay, ok, options},
     transport::{DavClient, DavExecutor, DavMethod, WriteRequest},
     write,
@@ -66,9 +67,15 @@ fn draft() -> EventDraft {
 }
 
 async fn create(base: &str) -> Result<engine_provider::EventWriteReceipt, ProviderError> {
-    write::create_event(&client(base), href(), &draft())
-        .await
-        .map_err(ProviderError::from)
+    write::create_event(
+        &client(base),
+        crate::dav_ids::DavEventId::from(crate::test_support::dav(
+            "/dav/cal/alice/default/evt-1.ics",
+        )),
+        &draft(),
+    )
+    .await
+    .map_err(ProviderError::from)
 }
 
 async fn delete(base: &str) -> Result<(), ProviderError> {
@@ -213,11 +220,11 @@ impl DavExecutor for WritesLive {
     async fn send(
         &self,
         method: DavMethod,
-        href: &str,
+        target: Target<'_>,
         depth: &str,
         body: String,
     ) -> Result<HttpResponse, CalDavError> {
-        self.reads.send(method, href, depth, body).await
+        self.reads.send(method, target, depth, body).await
     }
 
     async fn send_write(&self, request: WriteRequest) -> Result<HttpResponse, CalDavError> {

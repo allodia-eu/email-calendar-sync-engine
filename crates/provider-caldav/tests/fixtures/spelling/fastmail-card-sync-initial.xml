@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:" xmlns:a="urn:ietf:params:xml:ns:carddav">
+  <d:response>
+    <d:href>/dav/addressbooks/user/alice@example.com/hrefspelling/plus%2Beq=.vcf</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"eac663196b71f0011f0f5fd637adf63c3db9af69"</d:getetag>
+        <a:address-data content-type="text/vcard" version="4.0"><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID;VALUE=TEXT:plus+eq=
+FN:Name 1
+N:Name 1;;;;
+END:VCARD
+]]></a:address-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/addressbooks/user/alice@example.com/hrefspelling/at@colon:paren().vcf</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"1c65150dc065696d82c2ddc412f83ee7f5acd2fd"</d:getetag>
+        <a:address-data content-type="text/vcard" version="4.0"><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID;VALUE=TEXT:at@colon:paren()
+FN:Name 2
+N:Name 2;;;;
+END:VCARD
+]]></a:address-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/addressbooks/user/alice@example.com/hrefspelling/caf%C3%A9.vcf</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"a2a50fe0d70828e9c800d31b418dec2f50284d4e"</d:getetag>
+        <a:address-data content-type="text/vcard" version="4.0"><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID;VALUE=TEXT:café
+FN:Name 3
+N:Name 3;;;;
+END:VCARD
+]]></a:address-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/addressbooks/user/alice@example.com/hrefspelling/sp%20ace.vcf</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"f17e28431aed68ac83710ac433dfe5aab7709912"</d:getetag>
+        <a:address-data content-type="text/vcard" version="4.0"><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID;VALUE=TEXT:sp ace
+FN:Name 4
+N:Name 4;;;;
+END:VCARD
+]]></a:address-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/addressbooks/user/alice@example.com/hrefspelling/pct%25.vcf</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"6dca5700f480f18248bb2206625325e56a67a240"</d:getetag>
+        <a:address-data content-type="text/vcard" version="4.0"><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID;VALUE=TEXT:pct%
+FN:Name 5
+N:Name 5;;;;
+END:VCARD
+]]></a:address-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/addressbooks/user/alice@example.com/hrefspelling/q!%24%26'*%2C%3B.vcf</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"6b22478b40fb4d58c91910702c7cdd1456f73aa5"</d:getetag>
+        <a:address-data content-type="text/vcard" version="4.0"><![CDATA[BEGIN:VCARD
+VERSION:4.0
+UID;VALUE=TEXT:q!$&'*\,\;
+FN:Name 6
+N:Name 6;;;;
+END:VCARD
+]]></a:address-data>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:sync-token>data:,1796283682-250554</d:sync-token>
+</d:multistatus>

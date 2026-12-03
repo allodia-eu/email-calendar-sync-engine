@@ -36,6 +36,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use engine_core::{
+    dav_href::DavHref,
     ids::{AccountId, CalendarId, EventId},
     sync::SyncState,
     version::{ETag, RevisionTokens},
@@ -49,10 +50,12 @@ use engine_provider::{
 use crate::{
     CalDavProvider,
     dav::MultiStatus,
+    dav_ids::{DavCalendarId, DavEventId},
     dav_import::{PutAnswer, cursor_of, ending, holder, max_size, name_held_by, read_put},
+    epoch::wrap,
     error::CalDavError,
-    href::collection_href,
     request::{CALENDAR_IMPORT_PROPFIND, uid_query},
+    target::Target,
     transport::{DavExecutor, DavMethod, Precondition, WriteRequest},
 };
 
@@ -80,11 +83,13 @@ impl CalendarImporter for CalDavProvider {
         let props = properties(self.executor(), calendar)
             .await
             .map_err(|err| err.content_free("reading the calendar's cursor"))?;
-        cursor_of(&props).ok_or_else(|| {
-            ProviderError::permanent(
-                "reading the calendar's cursor: it offers neither a sync-token nor a CTag",
-            )
-        })
+        cursor_of(&props)
+            .map(|cursor| wrap(&cursor))
+            .ok_or_else(|| {
+                ProviderError::permanent(
+                    "reading the calendar's cursor: it offers neither a sync-token nor a CTag",
+                )
+            })
     }
 
     async fn import_events(
@@ -135,52 +140,55 @@ impl CalDavProvider {
             event.calendar.clone(),
         ))?;
         let href = self
-            .event_href(&event.calendar, &object.uid)
+            .minted(&event.calendar, &object.uid)
             .map_err(|err| err.content_free("importing an event"))?;
-        let collection = collection_href(event.calendar.as_str())
+        let collection = DavCalendarId::incoming(&event.calendar, &self.executor().href_context())
             .map_err(|err| err.content_free("importing an event"))?;
         let uid = object.uid.as_str();
         let holds = |data: &str| object_uid(data).is_ok_and(|held| held.as_str() == uid);
         let held = || {
             holder(
                 self.executor(),
-                &collection,
+                collection.href(),
                 uid_query(uid),
                 "calendar-data",
                 holds,
             )
         };
-        let key = |href: &str| EventId::try_from(href).ok();
+        let key = |href: DavHref| Some(EventId::from(DavEventId::from(href)));
         if let Some(existing) = held().await? {
-            return Ok(ImportedEvent::existing(key(&existing)));
+            return Ok(ImportedEvent::existing(key(existing)));
         }
         let response = self
             .executor()
             .send_write(WriteRequest {
                 method: DavMethod::Put,
-                href: href.as_str().to_owned(),
+                href: href.href().clone().into(),
                 content_type: Some(ICALENDAR),
                 precondition: Precondition::IfNoneMatch,
                 body: object.ical.as_str().to_owned(),
             })
             .await
             .map_err(|err| err.content_free("importing an event"))?;
-        match read_put(response) {
+        match read_put(
+            response,
+            &self.executor().reader(&Target::Href(href.href())),
+        ) {
             PutAnswer::Stored(etag) => Ok(ImportedEvent::created(
-                href,
+                href.into(),
                 etag.map_or_else(RevisionTokens::none, |etag| {
                     RevisionTokens::from_etag(ETag::new(etag))
                 }),
             )),
             PutAnswer::NameTaken => {
-                name_held_by(self.executor(), href.as_str(), holds).await?;
-                Ok(ImportedEvent::existing(Some(href)))
+                name_held_by(self.executor(), href.href(), holds).await?;
+                Ok(ImportedEvent::existing(Some(href.into())))
             }
             // Stalwart refuses a second `UID` with a `403`, Nextcloud with a `409`, both naming
             // the holder; one that named none is asked for.
-            PutAnswer::HeldBy(Some(named)) => Ok(ImportedEvent::existing(key(&named))),
+            PutAnswer::HeldBy(Some(named)) => Ok(ImportedEvent::existing(key(named))),
             PutAnswer::HeldBy(None) => Ok(ImportedEvent::existing(
-                held().await.ok().flatten().as_deref().and_then(key),
+                held().await.ok().flatten().and_then(key),
             )),
             PutAnswer::Failed(err) => Err(err.refused_write("importing an event")),
         }
@@ -192,9 +200,10 @@ async fn properties(
     exec: &dyn DavExecutor,
     calendar: &CalendarId,
 ) -> Result<MultiStatus, CalDavError> {
+    let calendar = DavCalendarId::incoming(calendar, &exec.href_context())?;
     exec.send(
         DavMethod::Propfind,
-        &collection_href(calendar.as_str())?,
+        Target::Href(calendar.href()),
         "0",
         CALENDAR_IMPORT_PROPFIND.to_owned(),
     )

@@ -4,7 +4,7 @@
 //! `transport_tests.rs` by responsibility.
 
 use super::{http_transport_tests::challenge, *};
-use crate::{Credentials, test_support::mock_server_capturing};
+use crate::{Credentials, target::Target, test_support::mock_server_capturing};
 
 fn ok_body() -> String {
     "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi".to_owned()
@@ -39,10 +39,10 @@ async fn a_trusted_origin_is_sent_the_credential_only_once_it_asks() {
             .is_ok()
     );
     let photo = format!("{moved}/calendars/u/a.png");
-    DavExecutor::get_bytes(&client, &photo)
+    DavExecutor::get_bytes(&client, Target::Issued(&photo))
         .await
         .expect("answered after the challenge");
-    DavExecutor::get_bytes(&client, &photo)
+    DavExecutor::get_bytes(&client, Target::Issued(&photo))
         .await
         .expect("answered again");
 
@@ -66,7 +66,7 @@ async fn a_foreign_photo_host_that_asks_for_the_credential_is_not_sent_it() {
     let (base, _) = mock_server_capturing(vec![]);
     let client = basic_client(&base);
 
-    let err = DavExecutor::get_bytes(&client, &format!("{foreign}/p.png"))
+    let err = DavExecutor::get_bytes(&client, Target::Issued(&format!("{foreign}/p.png")))
         .await
         .expect_err("the challenge stands");
     assert!(err.to_string().contains("401"), "{err}");
@@ -86,7 +86,7 @@ async fn settling_on_a_home_resolves_relative_hrefs_onto_its_origin() {
 
     assert!(client.trust_origin(&home).is_ok());
     assert_eq!(client.settle_on(&home), "/calendars/u/");
-    DavExecutor::get_bytes(&client, "/calendars/u/a.png")
+    DavExecutor::get_bytes(&client, Target::Issued("/calendars/u/a.png"))
         .await
         .expect("get after settling");
 
@@ -145,7 +145,7 @@ async fn a_bare_401_from_a_trusted_origin_is_answered() {
     let (base, seen) = mock_server_capturing(vec![unasked, ok_body()]);
     let client = basic_client(&base);
 
-    DavExecutor::get_bytes(&client, "/principals/a.png")
+    DavExecutor::get_bytes(&client, Target::Issued("/principals/a.png"))
         .await
         .expect("answered after the bare 401");
 

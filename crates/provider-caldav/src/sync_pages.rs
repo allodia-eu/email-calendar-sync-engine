@@ -9,13 +9,13 @@
 
 use std::collections::BTreeSet;
 
-use engine_core::error::FailureClass;
+use engine_core::{dav_href::DavHref, error::FailureClass};
 
 use crate::{
     ctag_sync::refuses_sync_collection,
     dav::{DavResponse, MultiStatus},
     error::CalDavError,
-    multiget::{is_inside, path_key},
+    target::Target,
     transport::{DavExecutor, DavMethod},
 };
 
@@ -23,7 +23,7 @@ impl MultiStatus {
     /// Whether the server stopped listing at a limit: the request-URI's own `<response>` carries
     /// `507 Insufficient Storage` (RFC 6578 §3.6, RFC 4918 §9.2.2). The members before it are
     /// real, and the collection holds more.
-    pub(crate) fn is_truncated(&self, request_uri: &str) -> bool {
+    pub(crate) fn is_truncated(&self, request_uri: &DavHref) -> bool {
         self.responses
             .iter()
             .any(|response| response.is_truncation_of(request_uri))
@@ -35,7 +35,7 @@ impl MultiStatus {
     /// # Errors
     ///
     /// Returns [`CalDavError::Incomplete`] for a truncated answer.
-    pub(crate) fn ensure_complete(&self, request_uri: &str) -> Result<(), CalDavError> {
+    pub(crate) fn ensure_complete(&self, request_uri: &DavHref) -> Result<(), CalDavError> {
         if self.is_truncated(request_uri) {
             return Err(CalDavError::incomplete(
                 "the server stopped at a limit and the request cannot be continued",
@@ -48,8 +48,11 @@ impl MultiStatus {
 impl DavResponse {
     /// Whether this is the server's `507` for `request_uri` itself, the mark of a truncated
     /// listing.
-    pub(crate) fn is_truncation_of(&self, request_uri: &str) -> bool {
-        self.status == Some(507) && !is_inside(self.href(), request_uri)
+    pub(crate) fn is_truncation_of(&self, request_uri: &DavHref) -> bool {
+        self.status == Some(507)
+            && !self
+                .member()
+                .is_some_and(|href| href.is_inside(request_uri))
     }
 }
 
@@ -69,18 +72,20 @@ pub(crate) const MAX_PAGES: usize = 1_000;
 /// after the first has no token, since the cursor would then belong to no page.
 pub(crate) async fn sync_report(
     exec: &dyn DavExecutor,
-    collection: &str,
+    collection: &DavHref,
     token: &str,
     report: fn(&str) -> String,
 ) -> Result<MultiStatus, CalDavError> {
+    let target = Target::Href(collection);
+    let reader = exec.reader(&target);
     let mut whole = MultiStatus::default();
     let mut asked = token.to_owned();
     let mut seen = BTreeSet::from([asked.clone()]);
     for page_number in 0..MAX_PAGES {
         let mut page = exec
-            .send(DavMethod::Report, collection, "1", report(&asked))
+            .send(DavMethod::Report, target, "1", report(&asked))
             .await
-            .and_then(crate::response::HttpResponse::into_multistatus)
+            .and_then(|response| response.into_listing(&reader))
             .map_err(|err| after_first(err, page_number))?;
         let truncated = page.is_truncated(collection);
         page.responses
@@ -117,17 +122,21 @@ pub(crate) async fn sync_report(
 /// it: a member listed on one page and deleted before the next is removed, and the reverse. Within
 /// one page the server's own entries stand as they are.
 fn merge(whole: &mut Vec<DavResponse>, page: &mut Vec<DavResponse>) {
-    let named: BTreeSet<String> = page
-        .iter()
-        .flat_map(|response| response.hrefs.iter().map(|href| path_key(href)))
-        .collect();
-    whole.retain(|response| {
-        !response
-            .hrefs
-            .iter()
-            .any(|href| named.contains(&path_key(href)))
-    });
+    let named: BTreeSet<&str> = page.iter().flat_map(keys).collect();
+    whole.retain(|response| !keys(response).any(|key| named.contains(key)));
     whole.append(page);
+}
+
+/// What a response names, by canonical href where it reads and as the server wrote it where it
+/// does not, so two spellings of one member meet and an unreadable one still meets itself.
+fn keys(response: &DavResponse) -> impl Iterator<Item = &str> {
+    response.listed.iter().map(|listed| {
+        listed
+            .member
+            .as_ref()
+            .or(listed.collection.as_ref())
+            .map_or(listed.raw.as_str(), DavHref::as_str)
+    })
 }
 
 /// An error on a page after the first. A server that answered the first page does the report, so

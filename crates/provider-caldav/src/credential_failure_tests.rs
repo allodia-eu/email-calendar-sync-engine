@@ -11,11 +11,12 @@ use async_trait::async_trait;
 use engine_core::error::FailureClass;
 use engine_provider::{
     Credential, CredentialRequest, CredentialSource, CredentialSubject, FixedCredential, Origin,
-    ProviderError, ProviderResult,
+    ProviderError,
 };
 
 use crate::{
     CalDavConfig, CalDavError, CalDavProvider, CardDavConfig, CardDavProvider,
+    target::Target,
     test_support::{mock_server_capturing, multistatus, redirect},
     transport::{DavClient, DavExecutor, DavMethod},
 };
@@ -76,7 +77,12 @@ async fn propfind(base: &str, source: Arc<dyn CredentialSource>) -> CalDavError 
         &engine_http::test_server::user_agent(),
     )
     .expect("client")
-    .send(DavMethod::Propfind, "/cal/", "0", String::new())
+    .send(
+        DavMethod::Propfind,
+        Target::Issued("/cal/"),
+        "0",
+        String::new(),
+    )
     .await
     .expect_err("no credential answers the challenge")
 }
@@ -152,7 +158,14 @@ async fn a_source_that_never_answers_is_a_credential_failure_at_the_deadline() {
         &engine_http::test_server::user_agent(),
     )
     .expect("client");
-    let propfind = || client.send(DavMethod::Propfind, "/cal/", "0", String::new());
+    let propfind = || {
+        client.send(
+            DavMethod::Propfind,
+            Target::Issued("/cal/"),
+            "0",
+            String::new(),
+        )
+    };
     assert_eq!(propfind().await.expect("answered").status, 207);
 
     // The origin has asked, so the next request asks the source before anything is sent, and
@@ -283,6 +296,7 @@ async fn a_failed_exchange_or_a_server_s_answer_is_not_a_credential_failure() {
 
 /// An object without a credential ends the batch whatever the source's class, so a source that is
 /// down or hung is not asked again, at a deadline each, for every later object.
+#[cfg(feature = "import")]
 #[tokio::test]
 async fn an_object_without_a_credential_ends_the_import_batch() {
     let origin = Origin::new("https", "dav.example.com", 443);
@@ -293,7 +307,8 @@ async fn an_object_without_a_credential_ends_the_import_batch() {
     let answer =
         engine_provider::with_credential(&source, &request, limit, |_| false, attempt).await;
     assert!(crate::dav_import::ending(&answer).is_some());
-    let transport: ProviderResult<()> = Err(ProviderError::retryable("connection reset"));
+    let transport: engine_provider::ProviderResult<()> =
+        Err(ProviderError::retryable("connection reset"));
     assert!(crate::dav_import::ending(&transport).is_none());
 }
 

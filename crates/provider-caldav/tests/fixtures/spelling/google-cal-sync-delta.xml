@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<D:multistatus xmlns:D="DAV:" xmlns:caldav="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:ical="http://apple.com/ns/ical/">
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/plus%2Beq%3D.ics</D:href>
+  <D:propstat>
+   <D:status>HTTP/1.1 200 OK</D:status>
+   <D:prop>
+    <D:getetag>"63931968229"</D:getetag>
+    <caldav:schedule-tag>"db15bdf5ba445a35"</caldav:schedule-tag>
+   </D:prop>
+  </D:propstat>
+  <D:propstat>
+   <D:status>HTTP/1.1 404 Not Found</D:status>
+   <D:prop>
+    <caldav:calendar-data/>
+   </D:prop>
+  </D:propstat>
+ </D:response>
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/at%40colon%3Aparen%28%29.ics</D:href>
+  <D:propstat>
+   <D:status>HTTP/1.1 200 OK</D:status>
+   <D:prop>
+    <D:getetag>"63931968229"</D:getetag>
+    <caldav:schedule-tag>"dd4ce90f84b8ae71"</caldav:schedule-tag>
+   </D:prop>
+  </D:propstat>
+  <D:propstat>
+   <D:status>HTTP/1.1 404 Not Found</D:status>
+   <D:prop>
+    <caldav:calendar-data/>
+   </D:prop>
+  </D:propstat>
+ </D:response>
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/caf%C3%A9.ics</D:href>
+  <D:propstat>
+   <D:status>HTTP/1.1 200 OK</D:status>
+   <D:prop>
+    <D:getetag>"63931968230"</D:getetag>
+    <caldav:schedule-tag>"298b4e27f883182e"</caldav:schedule-tag>
+   </D:prop>
+  </D:propstat>
+  <D:propstat>
+   <D:status>HTTP/1.1 404 Not Found</D:status>
+   <D:prop>
+    <caldav:calendar-data/>
+   </D:prop>
+  </D:propstat>
+ </D:response>
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/pct%25.ics</D:href>
+  <D:propstat>
+   <D:status>HTTP/1.1 200 OK</D:status>
+   <D:prop>
+    <D:getetag>"63931968230"</D:getetag>
+    <caldav:schedule-tag>"5c6ba65302af68de"</caldav:schedule-tag>
+   </D:prop>
+  </D:propstat>
+  <D:propstat>
+   <D:status>HTTP/1.1 404 Not Found</D:status>
+   <D:prop>
+    <caldav:calendar-data/>
+   </D:prop>
+  </D:propstat>
+ </D:response>
+ <D:response xmlns:carddav="urn:ietf:params:xml:ns:carddav" xmlns:cm="http://cal.me.com/_namespace/" xmlns:md="urn:mobileme:davservices">
+  <D:href>/caldav/v2/alice%40example.com/events/q%21%24%26%27*%2C%3B.ics</D:href>
+  <D:propstat>
+   <D:status>HTTP/1.1 200 OK</D:status>
+   <D:prop>
+    <D:getetag>"63931968230"</D:getetag>
+    <caldav:schedule-tag>"9078b2553bf48884"</caldav:schedule-tag>
+   </D:prop>
+  </D:propstat>
+  <D:propstat>
+   <D:status>HTTP/1.1 404 Not Found</D:status>
+   <D:prop>
+    <caldav:calendar-data/>
+   </D:prop>
+  </D:propstat>
+ </D:response>
+ <D:sync-token>/caldav/v2/alice%40example.com/events/sync/ChoI77yzmeO2mAMQ77yzmeO2mAMYBSDU5vHnAxgC</D:sync-token>
+</D:multistatus>

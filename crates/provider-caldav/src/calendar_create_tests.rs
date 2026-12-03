@@ -54,7 +54,7 @@ async fn a_calendar_is_made_under_the_home_and_answered_as_the_server_holds_it()
     assert_eq!(mkcalendar.precondition, Precondition::None);
     let segment = mkcalendar
         .href
-        .strip_prefix("/dav/cal/alice%40test.local/")
+        .strip_prefix("/dav/cal/alice@test.local/")
         .and_then(|rest| rest.strip_suffix('/'))
         .expect("a collection under the home");
     assert_eq!(segment.len(), 32);

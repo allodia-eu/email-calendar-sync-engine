@@ -67,6 +67,7 @@ impl DavClient {
             },
             http,
             base: std::sync::RwLock::new(base),
+            context: std::sync::RwLock::new(engine_core::dav_href::HrefContext::unbound()),
             credential_hosts: None,
             connection: ObservedConnection::default(),
             retry,

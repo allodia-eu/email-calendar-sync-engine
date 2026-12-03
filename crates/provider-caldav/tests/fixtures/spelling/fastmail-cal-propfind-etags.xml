@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="urn:ietf:params:xml:ns:carddav" xmlns:cs="http://calendarserver.org/ns/">
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"1796283666-6-6"</d:getetag>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/plus%2Beq=.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"11995c4ca59547024f0df15524e8e5c6c6615ec3"</d:getetag>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/at@colon:paren().ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"90cf49b3250fd00d943567eab9ec7964fcaf2478"</d:getetag>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/caf%C3%A9.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"5892cb5ddf906f2d9cae5737ed78670a01674162"</d:getetag>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/sp%20ace.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"4966f1a35e06dd352c7949b65cfc9dd0f3214f49"</d:getetag>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/pct%25.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"f87c2fce78930d205b94a444b4147e275812ca2d"</d:getetag>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/dav/calendars/user/alice@example.com/hrefspelling/q!%24%26'*%2C%3B.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"706058c5edfc60abb75d04fecd1b50bf48f3fa39"</d:getetag>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>

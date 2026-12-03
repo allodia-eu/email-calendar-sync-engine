@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use engine_core::dav_href::HrefContext;
 use engine_http::{AuthenticatedClient, Exchange, ObservedConnection, RetryConfig, send_retrying};
 use engine_provider::{CredentialFailure, HttpVersion, TlsVersion};
 use reqwest::Method;
@@ -25,6 +26,7 @@ use crate::{
     error::CalDavError,
     href::single_encoded,
     presentation,
+    target::Target,
     transport::{DavExecutor, DavMethod, HttpResponse, Precondition, WriteRequest},
 };
 
@@ -49,6 +51,10 @@ pub(crate) struct DavClient {
     /// settles on the collection home ([`DavExecutor::settle_on`]). Behind a lock for that
     /// one move; read once per request afterwards.
     base: std::sync::RwLock<reqwest::Url>,
+    /// What an id is read against: the origin of the home the connection settled on, fixed by
+    /// [`DavExecutor::settle_on`] and never by the configured server, so a redirect to a shard
+    /// gives the ids a direct connect gives.
+    context: std::sync::RwLock<HrefContext>,
     /// Which origins receive the credential, and when ([`CredentialScope`]).
     scope: CredentialScope,
     /// The host's older say over which hosts the credential may move to, kept beside the
@@ -315,6 +321,10 @@ impl DavExecutor for DavClient {
         Ok(())
     }
 
+    fn href_context(&self) -> HrefContext {
+        self.context.read().expect("context lock").clone()
+    }
+
     fn settle_on(&self, home: &str) -> String {
         let Ok(url) = reqwest::Url::parse(home) else {
             return home.to_owned();
@@ -322,6 +332,9 @@ impl DavExecutor for DavClient {
         let Ok(origin) = reqwest::Url::parse(&url.origin().ascii_serialization()) else {
             return home.to_owned();
         };
+        if let Ok(context) = HrefContext::at_home(url.as_str()) {
+            *self.context.write().expect("context lock") = context;
+        }
         *self.base.write().expect("base lock") = origin;
         match url.query() {
             Some(query) => format!("{}?{query}", url.path()),
@@ -332,14 +345,14 @@ impl DavExecutor for DavClient {
     async fn send(
         &self,
         method: DavMethod,
-        href: &str,
+        target: Target<'_>,
         depth: &str,
         body: String,
     ) -> Result<HttpResponse, CalDavError> {
         let response = self
             .exchange(
                 method,
-                href,
+                target.as_str(),
                 |request| {
                     request.header("Depth", depth).header(
                         reqwest::header::CONTENT_TYPE,
@@ -353,16 +366,28 @@ impl DavExecutor for DavClient {
         self.collect(response, false).await
     }
 
-    async fn send_options(&self, href: &str) -> Result<HttpResponse, CalDavError> {
+    async fn send_options(&self, target: Target<'_>) -> Result<HttpResponse, CalDavError> {
         let response = self
-            .exchange(DavMethod::Options, href, |request| request, None, true)
+            .exchange(
+                DavMethod::Options,
+                target.as_str(),
+                |request| request,
+                None,
+                true,
+            )
             .await?;
         self.collect(response, false).await
     }
 
-    async fn get_bytes(&self, href: &str) -> Result<Vec<u8>, CalDavError> {
+    async fn get_bytes(&self, target: Target<'_>) -> Result<Vec<u8>, CalDavError> {
         let response = self
-            .exchange(DavMethod::Get, href, |request| request, None, true)
+            .exchange(
+                DavMethod::Get,
+                target.as_str(),
+                |request| request,
+                None,
+                true,
+            )
             .await?;
         self.connection.record(&response);
         let status = response.status().as_u16();
@@ -391,7 +416,7 @@ impl DavExecutor for DavClient {
             body,
         } = request;
         if method == DavMethod::Delete
-            && let Some(refused) = refused_before_delete(self, &href, &precondition).await
+            && let Some(refused) = refused_before_delete(self, href.target(), &precondition).await
         {
             return Ok(refused);
         }
@@ -399,7 +424,7 @@ impl DavExecutor for DavClient {
         let response = self
             .exchange(
                 method,
-                &href,
+                href.as_str(),
                 |mut builder| {
                     if let Some(content_type) = content_type {
                         builder = builder.header(reqwest::header::CONTENT_TYPE, content_type);

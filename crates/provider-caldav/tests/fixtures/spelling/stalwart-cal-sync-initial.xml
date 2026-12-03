@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?><D:multistatus xmlns:D="DAV:" xmlns:A="urn:ietf:params:xml:ns:caldav"><D:response><D:href>/dav/cal/carol%40test.local/hrefspelling/</D:href><D:propstat><D:prop><D:getetag>&quot;1569446463&quot;</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><A:schedule-tag/><A:calendar-data/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/carol%40test.local/hrefspelling/at@colon:paren().ics</D:href><D:propstat><D:prop><D:getetag>&quot;327330408&quot;</D:getetag><A:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:at@colon:paren()
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 1
+END:VEVENT
+END:VCALENDAR
+]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><A:schedule-tag/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/carol%40test.local/hrefspelling/caf%C3%A9.ics</D:href><D:propstat><D:prop><D:getetag>&quot;1722220726&quot;</D:getetag><A:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:café
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 2
+END:VEVENT
+END:VCALENDAR
+]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><A:schedule-tag/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/carol%40test.local/hrefspelling/pct%25.ics</D:href><D:propstat><D:prop><D:getetag>&quot;3021706937&quot;</D:getetag><A:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:pct%
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 4
+END:VEVENT
+END:VCALENDAR
+]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><A:schedule-tag/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/carol%40test.local/hrefspelling/plus+eq=.ics</D:href><D:propstat><D:prop><D:getetag>&quot;3450465282&quot;</D:getetag><A:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:plus+eq=
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 0
+END:VEVENT
+END:VCALENDAR
+]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><A:schedule-tag/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/carol%40test.local/hrefspelling/q!$&amp;&apos;*,;.ics</D:href><D:propstat><D:prop><D:getetag>&quot;307724161&quot;</D:getetag><A:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:q!$&'*\,\;
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 5
+END:VEVENT
+END:VCALENDAR
+]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><A:schedule-tag/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/carol%40test.local/hrefspelling/sp%20ace.ics</D:href><D:propstat><D:prop><D:getetag>&quot;1064968597&quot;</D:getetag><A:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//href-spelling//EN
+BEGIN:VEVENT
+UID:sp ace
+DTSTAMP:20260101T000000Z
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+SUMMARY:Name 3
+END:VEVENT
+END:VCALENDAR
+]]></A:calendar-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><A:schedule-tag/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat></D:response><D:sync-token>urn:stalwart:davsync:2565</D:sync-token></D:multistatus>

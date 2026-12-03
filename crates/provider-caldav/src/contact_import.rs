@@ -16,14 +16,15 @@
 //! - **A card without a `UID`** (vCard 3.0 makes it optional) is named by the hash of its bytes, so
 //!   a retry meets its own earlier write; it cannot be looked up.
 //!
-//! The name is [`resource_name`]'s, as for events: both servers list `uid@example.com.vcf` for a
-//! `PUT` to `uid%40example.com.vcf` (observed live).
+//! The name is `DavHref::mint`'s, as for events, and the id is the canonical href every listing
+//! reports (`engine_core::dav_href`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use engine_core::{
     contact::VcardVersion,
+    dav_href::DavHref,
     ids::{AccountId, AddressBookId, ContactId, Uid},
     sync::SyncState,
     version::{ETag, RevisionTokens},
@@ -37,10 +38,13 @@ use quick_xml::{Reader, events::Event};
 use crate::{
     CardDavProvider,
     dav::MultiStatus,
+    dav_ids::{DavAddressBookId, DavContactId},
     dav_import::{PutAnswer, cursor_of, ending, holder, max_size, name_held_by, read_put},
+    epoch::wrap,
     error::CalDavError,
-    href::{collection_href, hashed_name, resource_name},
+    href::hashed_name,
     request::{CONTACT_IMPORT_PROPFIND, card_uid_query},
+    target::Target,
     transport::{DavExecutor, DavMethod, Precondition, WriteRequest},
 };
 
@@ -65,11 +69,13 @@ impl ContactImporter for CardDavProvider {
         let (props, _) = properties(self.executor.as_ref(), address_book)
             .await
             .map_err(|err| err.content_free("reading the address book's cursor"))?;
-        cursor_of(&props).ok_or_else(|| {
-            ProviderError::permanent(
-                "reading the address book's cursor: it offers neither a sync-token nor a CTag",
-            )
-        })
+        cursor_of(&props)
+            .map(|cursor| wrap(&cursor))
+            .ok_or_else(|| {
+                ProviderError::permanent(
+                    "reading the address book's cursor: it offers neither a sync-token nor a CTag",
+                )
+            })
     }
 
     async fn import_contacts(
@@ -119,14 +125,15 @@ impl CardDavProvider {
                 ));
             }
         };
-        let collection = collection_href(card.address_book.as_str())
-            .map_err(|err| err.content_free("importing a card"))?;
+        let collection =
+            DavAddressBookId::incoming(&card.address_book, &self.executor.href_context())
+                .map_err(|err| err.content_free("importing a card"))?;
         let name = uid.as_ref().map_or_else(
-            || hashed_name(text.as_bytes()),
-            |uid| resource_name(uid.as_str()),
+            || hashed_name(text.as_bytes()).into_bytes(),
+            |uid| uid.as_str().as_bytes().to_vec(),
         );
-        let href = format!("{collection}{name}.vcf");
-        let key = |href: &str| ContactId::try_from(href).ok();
+        let href = DavHref::mint(collection.href(), &name, "vcf");
+        let key = |href: DavHref| Some(ContactId::from(DavContactId::from(href)));
         // A card is the one asked for when it has the same `UID`. A card without one is named by
         // the SHA-256 of its bytes, and the server may rewrite what it stores (Stalwart writes 3.0
         // as 4.0, Nextcloud gives the card a `UID` of its own: observed), so any one card at that
@@ -139,13 +146,13 @@ impl CardDavProvider {
         let held = async || match &uid {
             Some(uid) => holder(
                 self.executor.as_ref(),
-                &collection,
+                collection.href(),
                 card_uid_query(uid.as_str()),
                 "address-data",
                 holds,
             )
             .await
-            .map(|found| found.as_deref().and_then(key)),
+            .map(|found| found.and_then(key)),
             None => Ok(None),
         };
         if let Some(existing) = held().await? {
@@ -155,29 +162,25 @@ impl CardDavProvider {
             .executor
             .send_write(WriteRequest {
                 method: DavMethod::Put,
-                href: href.clone(),
+                href: href.clone().into(),
                 content_type: Some("text/vcard; charset=utf-8"),
                 precondition: Precondition::IfNoneMatch,
                 body: text.to_owned(),
             })
             .await
             .map_err(|err| err.content_free("importing a card"))?;
-        match read_put(response) {
+        match read_put(response, &self.executor.reader(&Target::Href(&href))) {
             PutAnswer::Stored(etag) => Ok(ImportedContact::created(
-                key(&href).ok_or_else(|| {
-                    ProviderError::needs_confirmation(
-                        "importing a card: it was stored under a name the engine cannot hold",
-                    )
-                })?,
+                ContactId::from(DavContactId::from(href)),
                 etag.map_or_else(RevisionTokens::none, |etag| {
                     RevisionTokens::from_etag(ETag::new(etag))
                 }),
             )),
             PutAnswer::NameTaken => {
                 name_held_by(self.executor.as_ref(), &href, holds).await?;
-                Ok(ImportedContact::existing(key(&href)))
+                Ok(ImportedContact::existing(key(href)))
             }
-            PutAnswer::HeldBy(Some(named)) => Ok(ImportedContact::existing(key(&named))),
+            PutAnswer::HeldBy(Some(named)) => Ok(ImportedContact::existing(key(named))),
             PutAnswer::HeldBy(None) => Ok(ImportedContact::existing(held().await.ok().flatten())),
             PutAnswer::Failed(err) => Err(err.refused_write("importing a card")),
         }
@@ -204,10 +207,11 @@ async fn properties(
     exec: &dyn DavExecutor,
     book: &AddressBookId,
 ) -> Result<(MultiStatus, String), CalDavError> {
+    let book = DavAddressBookId::incoming(book, &exec.href_context())?;
     let response = exec
         .send(
             DavMethod::Propfind,
-            book.as_str(),
+            Target::Href(book.href()),
             "0",
             CONTACT_IMPORT_PROPFIND.to_owned(),
         )
@@ -234,7 +238,8 @@ fn limits_of(props: &MultiStatus, body: &str) -> ContactImportLimits {
 /// `version` is 3.0. `None` where the body names no `address-data-type`, so a server that states
 /// nothing is not read as taking nothing; a book naming only other media types takes no vCard.
 fn vcard_versions(body: &str) -> Option<BTreeSet<VcardVersion>> {
-    let mut reader = Reader::from_str(body);
+    let body = crate::dav::escape_stray_ampersands(body);
+    let mut reader = Reader::from_str(&body);
     let mut versions = BTreeSet::new();
     let mut stated = false;
     loop {

@@ -209,12 +209,12 @@ Per event:
 
 Two findings changed the shared create path too:
 
-- **An object's `@`, `:`, `(` and `)` are left unencoded in its name**, since all three servers
-  list `uid@example.com.ics` for a `PUT` to `uid%40example.com.ics`, and the same for the other
-  three (a minted `urn:uuid:` UID has colons). Minted the way it is listed, the id a write answers
-  is the id every later read reports (the live suites assert it for events and cards). The other
-  sub-delims are listed differently by Stalwart and by SabreDAV and Nextcloud, so no spelling
-  matches every server; they stay encoded.
+- **An object's name holds no escape.** A `UID` of `unreserved`, `@` and `:` is its own name, so a
+  minted `urn:uuid:` or `uid@example.com` name is listed as sent on every server and the id a
+  write answers is the id every later read reports (the live suites assert it for events and
+  cards). Any other `UID` is named by its SHA-256, as below: an escape is what servers store, list
+  and serve differently, and iCloud's CardDAV and Google's calendar strand an object over one
+  (`canonical-dav-hrefs.md`, the mint rule).
 - **A name longer than 255 bytes is replaced by the `UID`'s SHA-256.** Measured: Nextcloud 35 on
   PostgreSQL stores a 255-byte name and answers a 260-byte one `500`, which would read as
   retryable; Stalwart and the SabreDAV fixture took 1,004 bytes. An Outlook meeting `UID`, about
@@ -261,7 +261,7 @@ lookup and a collection's properties answer), with what a card changes:
   its own write; it cannot be looked up. Read back after a bare `412`, any one card at that name
   is taken as ours: the servers rewrite what they store (Stalwart writes 3.0 as 4.0, Nextcloud
   gives the card a `UID` of its own, both found live), and only those bytes lead to the name.
-- The name is the event's rule (`href::resource_name`): both servers list the `@` raw.
+- The name is the event's rule (`DavHref::mint`), and the id is the canonical href every listing reports.
   `create_contact` names a card the same way. A create of a draft with no `UID` (one from a
   source without a real one) is given one, since RFC 6352 §5.1 says "vCard components in an
   address book collection MUST have a UID property value": `engine_provider::content_uid_of`,

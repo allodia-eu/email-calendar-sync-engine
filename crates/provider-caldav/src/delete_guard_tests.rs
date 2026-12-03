@@ -33,7 +33,7 @@ fn status(line: &str) -> String {
 fn delete(precondition: Precondition) -> WriteRequest {
     WriteRequest {
         method: DavMethod::Delete,
-        href: "/cal/a.ics".to_owned(),
+        href: crate::test_support::dav("/cal/a.ics").into(),
         content_type: None,
         precondition,
         body: String::new(),
@@ -124,4 +124,23 @@ async fn a_delete_guarded_by_a_superseded_schedule_tag_is_refused_without_being_
 
     assert_eq!(reply.status, 412);
     assert_eq!(methods(&seen), ["PROPFIND"], "no DELETE was sent");
+}
+
+/// A delete re-sent to the spelling a listing gave (`crate::keyed`) is guarded the same way, at
+/// that spelling: the current tag is read there, and a different one is refused. Red when the
+/// guard reads the canonical href instead of the target.
+#[tokio::test]
+async fn a_delete_to_a_listed_spelling_is_guarded_at_that_spelling() {
+    let (base, seen) = mock_server_capturing(vec![etag("\"e2\"")]);
+    let mut request = delete(Precondition::IfMatch("\"e1\"".to_owned()));
+    request.href = crate::transport::WriteTarget::listed_for_test("/cal/a%2bb.ics");
+
+    let reply = client(&base).send_write(request).await.expect("an answer");
+
+    assert_eq!(reply.status, 412);
+    assert!(
+        seen.lock().unwrap()[0].starts_with("PROPFIND /cal/a%2bb.ics "),
+        "{:?}",
+        seen.lock().unwrap()
+    );
 }

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<multistatus xmlns="DAV:">
+
+
+
+
+	<response>
+		<href>/1234567890/carddavhome/card/at@colon:paren().vcf</href>
+		    
+                <propstat>
+            	    <prop>
+            	        <getetag>"mx78xnpi"</getetag>
+            	    </prop>
+            	    <status>HTTP/1.1 200 OK</status>
+                </propstat>
+            
+	</response>
+
+	<response>
+		<href>/1234567890/carddavhome/card/q!$&'*,;.vcf</href>
+		    
+                <propstat>
+            	    <prop>
+            	        <getetag>"mx78xnyt"</getetag>
+            	    </prop>
+            	    <status>HTTP/1.1 200 OK</status>
+                </propstat>
+            
+	</response>
+
+<sync-token>HwoQEgwAAFLqentS2gABAAEYAhgAIhYIvJOl7/D0vv/WARDdyurvkfae4KoBKAA=</sync-token>
+</multistatus>
+
+

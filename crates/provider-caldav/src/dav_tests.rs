@@ -152,18 +152,44 @@ fn an_out_of_range_character_reference_is_an_error_not_a_panic() {
     assert!(parse_multistatus(xml).is_err());
 }
 
+/// A `multistatus` carries no DTD, so only the five predefined entities are declared, and an
+/// `&` that starts none of them is one the server failed to escape: iCloud's CardDAV lists a name
+/// holding `&` raw (ICLOUD-1). It is read as the characters sent, never dropped (which would hand
+/// on a shortened href) and never a refusal of the whole listing.
 #[test]
-fn an_undeclared_entity_is_an_error_not_a_silent_hole() {
-    // A `multistatus` carries no DTD, so only the five predefined entities are
-    // declared. Dropping an unknown one would hand a *truncated* value to the
-    // caller — a shortened href or a mangled iCalendar — which is worse than
-    // refusing the document.
-    let xml = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/cal/&nbsp;/</D:href><D:propstat><D:prop><D:displayname>x</D:displayname></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>";
-    let err = parse_multistatus(xml).unwrap_err();
+fn an_unescaped_ampersand_is_read_as_sent() {
+    let xml = include_str!("../tests/fixtures/spelling/icloud-card-sync-delta.xml");
+    let parsed = parse_multistatus(xml).unwrap();
+    let hrefs: Vec<_> = parsed
+        .responses
+        .iter()
+        .flat_map(|response| response.hrefs.iter().map(String::as_str))
+        .collect();
     assert!(
-        err.to_string().contains("&nbsp;"),
-        "the error should name the entity it could not resolve: {err}"
+        hrefs.contains(&"/1234567890/carddavhome/card/q!$&'*,;.vcf"),
+        "{hrefs:?}"
     );
+    // The listing beside it: the book, the two cards, and three names stored decoded.
+    let listing = include_str!("../tests/fixtures/spelling/icloud-card-propfind-etags.xml");
+    let parsed = parse_multistatus(listing).unwrap();
+    let hrefs: Vec<_> = parsed
+        .responses
+        .iter()
+        .flat_map(|response| response.hrefs.iter().map(String::as_str))
+        .collect();
+    assert_eq!(hrefs.len(), 6, "{hrefs:?}");
+    assert!(hrefs.contains(&"/1234567890/carddavhome/card/sp ace-c95b.vcf"));
+    for (sent, read) in [
+        ("/cal/&nbsp;/", "/cal/&nbsp;/"),
+        ("/cal/R&D.vcf", "/cal/R&D.vcf"),
+        ("/cal/a&b;c&amp;d", "/cal/a&b;c&d"),
+    ] {
+        let xml = format!(
+            "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>{sent}</D:href></D:response></D:multistatus>"
+        );
+        let parsed = parse_multistatus(&xml).unwrap_or_else(|err| panic!("{sent}: {err}"));
+        assert_eq!(parsed.responses[0].hrefs, [read], "{sent}");
+    }
 }
 
 #[test]
@@ -305,32 +331,35 @@ fn an_unauthenticated_property_in_a_failed_propstat_says_nothing() {
 #[test]
 fn a_507_for_the_request_uri_marks_a_truncated_listing() {
     let page = include_str!("../tests/fixtures/truncated/stalwart-sync-page1.xml");
-    let parsed = parse_multistatus(page).unwrap();
-    let collection = "/dav/cal/alice%40test.local/default/";
-    assert!(parsed.is_truncated(collection));
+    let parsed = crate::test_support::located(page);
+    let collection = crate::test_support::dav("/dav/cal/alice%40test.local/default/");
+    assert!(parsed.is_truncated(&collection));
     assert!(
-        parsed.is_truncated("/dav/cal/alice%40test.local/default"),
+        parsed.is_truncated(&crate::test_support::dav(
+            "/dav/cal/alice%40test.local/default"
+        )),
         "a trailing slash does not matter"
     );
     assert!(
-        parsed.is_truncated("/dav/cal/alice@test.local/default/"),
+        parsed.is_truncated(&crate::test_support::dav(
+            "/dav/cal/alice@test.local/default/"
+        )),
         "`@` and `%40` name one path"
     );
     assert_eq!(
         parsed.sync_token.as_deref(),
         Some("urn:stalwart:davsync:23b2:i1200000f9e00000003")
     );
-    assert!(parsed.ensure_complete(collection).is_err());
-    let last = parse_multistatus(include_str!(
+    assert!(parsed.ensure_complete(&collection).is_err());
+    let last = crate::test_support::located(include_str!(
         "../tests/fixtures/truncated/stalwart-sync-page2.xml"
-    ))
-    .unwrap();
-    assert!(!last.is_truncated(collection));
-    assert!(last.ensure_complete(collection).is_ok());
+    ));
+    assert!(!last.is_truncated(&collection));
+    assert!(last.ensure_complete(&collection).is_ok());
 }
 
 #[test]
 fn a_507_for_a_member_is_not_a_truncated_listing() {
     let page = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/c/a.ics</D:href><D:status>HTTP/1.1 507 Insufficient Storage</D:status></D:response></D:multistatus>"#;
-    assert!(!parse_multistatus(page).unwrap().is_truncated("/c/"));
+    assert!(!crate::test_support::located(page).is_truncated(&crate::test_support::dav("/c/")));
 }

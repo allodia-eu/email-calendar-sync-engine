@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use engine_core::{
-    ids::{AccountId, CalendarId},
+    ids::AccountId,
     sync::{SyncState, SyncUpdate},
 };
 use engine_provider::{ContactSourceSync, ContactsProvider, IgnoreConnectSteps};
@@ -14,9 +14,10 @@ use crate::{
     CalDavError, CardDavProvider,
     carddav_tests::{BOOKS, PRINCIPAL},
     ctag_sync::refuses_sync_collection,
+    dav_ids::DavCalendarId,
     multiget::Multigets,
     sync::sync_events,
-    test_support::{Replay, ok, options, status},
+    test_support::{Replay, dav, ok, options, status},
     transport::DavMethod,
 };
 
@@ -60,8 +61,8 @@ N:Lovelace;Ada;;;
 END:VCARD
 </C:address-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"#;
 
-fn calendar() -> CalendarId {
-    CalendarId::try_from(CALENDAR).unwrap()
+fn calendar() -> DavCalendarId {
+    DavCalendarId::from(dav(CALENDAR))
 }
 
 #[tokio::test]
@@ -73,7 +74,7 @@ async fn a_calendar_whose_sync_answer_has_no_token_is_read_through_its_ctag() {
         ok(EVENT),
     ]);
 
-    let result = sync_events(&exec, &Multigets::default(), CALENDAR, &calendar(), None)
+    let result = sync_events(&exec, &Multigets::default(), &calendar(), None)
         .await
         .unwrap();
 
@@ -86,7 +87,7 @@ async fn a_calendar_whose_sync_answer_has_no_token_is_read_through_its_ctag() {
         1,
         "the collection's own entry is not a member"
     );
-    assert_eq!(result.next_cursor.as_str(), "ctag:c-1");
+    assert_eq!(result.next_cursor.as_str(), "dav1:ctag:c-1");
     let reads = exec.reads();
     let steps: Vec<_> = reads
         .iter()
@@ -112,17 +113,11 @@ async fn a_calendar_whose_sync_answer_has_no_token_is_read_through_its_ctag() {
 #[tokio::test]
 async fn a_calendar_held_by_its_ctag_asks_only_for_the_ctag_while_it_stands_still() {
     let exec = Replay::new(vec![ok(&ctag(CALENDAR, "c-1"))]);
-    let cursor = SyncState::new("ctag:c-1");
+    let cursor = SyncState::new("dav1:ctag:c-1");
 
-    let result = sync_events(
-        &exec,
-        &Multigets::default(),
-        CALENDAR,
-        &calendar(),
-        Some(&cursor),
-    )
-    .await
-    .unwrap();
+    let result = sync_events(&exec, &Multigets::default(), &calendar(), Some(&cursor))
+        .await
+        .unwrap();
 
     assert!(
         matches!(&result.update, SyncUpdate::Delta { changed, removed, .. }
@@ -138,21 +133,15 @@ async fn a_calendar_whose_ctag_moved_is_read_again_in_full() {
         ok(&listing(CALENDAR, "a.ics")),
         ok(EVENT),
     ]);
-    let cursor = SyncState::new("ctag:c-1");
+    let cursor = SyncState::new("dav1:ctag:c-1");
 
-    let result = sync_events(
-        &exec,
-        &Multigets::default(),
-        CALENDAR,
-        &calendar(),
-        Some(&cursor),
-    )
-    .await
-    .unwrap();
+    let result = sync_events(&exec, &Multigets::default(), &calendar(), Some(&cursor))
+        .await
+        .unwrap();
 
     // A snapshot, so whatever the listing no longer names is removed.
     assert!(result.is_snapshot());
-    assert_eq!(result.next_cursor.as_str(), "ctag:c-2");
+    assert_eq!(result.next_cursor.as_str(), "dav1:ctag:c-2");
 }
 
 #[tokio::test]
@@ -192,7 +181,7 @@ async fn an_address_book_refusing_sync_collection_with_a_400_is_read_through_its
         1,
         "the address book's own entry is not a member"
     );
-    assert_eq!(sync.next_cursor.as_str(), "ctag:b-1");
+    assert_eq!(sync.next_cursor.as_str(), "dav1:ctag:b-1");
     let reads = replay.reads();
     let multiget = &reads[reads.len() - 1].3;
     assert!(

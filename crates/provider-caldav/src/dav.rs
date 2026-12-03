@@ -9,15 +9,22 @@
 //! removal (RFC 6578). CDATA (the `calendar-data` payload) and entity-escaped
 //! text are both handled by `quick-xml`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
+use engine_core::dav_href::DavHref;
 use quick_xml::{Reader, escape::resolve_predefined_entity, events::Event, name::LocalName};
 
-use crate::error::CalDavError;
+use crate::{error::CalDavError, target::HrefReader};
 
+#[path = "dav_ampersand.rs"]
+mod ampersand;
+pub(crate) use ampersand::escape_stray_ampersands;
 #[path = "dav_components.rs"]
 mod components;
 use components::record_component;
+#[path = "dav_props.rs"]
+mod props;
+pub(crate) use props::Props;
 
 /// A parsed `multistatus`: its member responses and the top-level `sync-token`
 /// (present on a `sync-collection` REPORT, RFC 6578).
@@ -30,12 +37,46 @@ pub(crate) struct MultiStatus {
 }
 
 impl MultiStatus {
+    /// This answer with every response-level href read against `reader`: the request it answers,
+    /// and the home it came from. The one place a listed href becomes an id.
+    #[must_use]
+    pub(crate) fn located(mut self, reader: &HrefReader) -> Self {
+        for response in &mut self.responses {
+            response.listed = response
+                .hrefs
+                .iter()
+                .map(|raw| Listed {
+                    raw: raw.clone(),
+                    resolved: reader.resolve(raw).ok(),
+                    member: reader.member(raw),
+                    collection: reader.collection(raw),
+                })
+                .collect();
+        }
+        self
+    }
+
     /// Whether any response named the requester `<DAV:unauthenticated/>` (RFC 5397 §3).
     pub(crate) fn names_unauthenticated(&self) -> bool {
         self.responses
             .iter()
             .any(|response| response.props.names_unauthenticated())
     }
+}
+
+/// One response-level href as the engine reads it (`MultiStatus::located`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Listed {
+    /// As the server wrote it, XML-unescaped. A member that is refused is kept by this in a
+    /// snapshot's `present` set, so a stored row is not deleted for a name that did not parse.
+    pub raw: String,
+    /// `raw` resolved against the request that returned it: the spelling the server listed the
+    /// member under, which a re-send to it names it by.
+    pub resolved: Option<String>,
+    /// The member this names, or `None` for a collection or an href that cannot be read.
+    pub member: Option<DavHref>,
+    /// The collection this names (a trailing slash is added), or `None` for an unreadable href.
+    pub collection: Option<DavHref>,
 }
 
 /// One `<response>`: its href(s), an optional response-level status (a `404`
@@ -47,6 +88,8 @@ pub(crate) struct DavResponse {
     /// RFC 4918 §14.16 allows several in a status-only response (e.g. a multi-href
     /// removal), so all are kept.
     pub hrefs: Vec<String>,
+    /// The same hrefs read as ids, once the answer is [located](MultiStatus::located).
+    pub listed: Vec<Listed>,
     /// The response-level HTTP status code, if the response carried one directly.
     pub status: Option<u16>,
     /// The successfully-read properties.
@@ -61,110 +104,26 @@ impl DavResponse {
         self.hrefs.first().map_or("", String::as_str)
     }
 
+    /// The member this response names, if it names one that reads.
+    pub(crate) fn member(&self) -> Option<&DavHref> {
+        self.listed.first()?.member.as_ref()
+    }
+
+    /// The collection this response names, if its href reads.
+    pub(crate) fn collection(&self) -> Option<&DavHref> {
+        self.listed.first()?.collection.as_ref()
+    }
+
+    /// Whether this response is the entry for `collection` itself, which a listing of it includes
+    /// and which is not a member.
+    pub(crate) fn is_entry_of(&self, collection: &DavHref) -> bool {
+        self.collection() == Some(collection)
+    }
+
     /// Whether this response reports the resource(s) as removed (a `sync-collection`
     /// `404`, RFC 6578 §3.4).
     pub(crate) fn is_removed(&self) -> bool {
         self.status.is_some_and(|status| status == 404)
-    }
-}
-
-/// The properties read from a response's successful `propstat`s.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Props {
-    /// Leaf/text (or inner-href) properties, keyed by lowercased local name.
-    text: BTreeMap<String, String>,
-    /// The local names of `<resourcetype>`'s child elements (e.g. `collection`,
-    /// `calendar`).
-    resourcetype: BTreeSet<String>,
-    /// The local names of the privileges inside `<current-user-privilege-set>` (e.g.
-    /// `read`, `write-content`), or `None` when the server did not report the property
-    /// at all. The distinction matters: an empty set means "you may do nothing here",
-    /// whereas `None` means "this server does not say".
-    privileges: Option<BTreeSet<String>>,
-    /// Every property reported, keyed like `text`, with the `<href>`s inside it in document
-    /// order: empty for a property that holds none. A property that holds several hrefs
-    /// (`calendar-user-address-set`) is read here, since `text` keeps only one.
-    hrefs: BTreeMap<String, Vec<String>>,
-    /// Whether `current-user-principal` held the `<DAV:unauthenticated/>` pseudo-principal: the
-    /// server answered without knowing who asked (RFC 5397 §3).
-    unauthenticated: bool,
-    /// The component names in `supported-calendar-component-set` (RFC 4791 §5.2.3), uppercased,
-    /// or `None` when the server did not report it.
-    components: Option<BTreeSet<String>>,
-}
-
-impl Props {
-    /// Whether the server named the requester `<DAV:unauthenticated/>` (RFC 5397 §3): it let an
-    /// anonymous request through rather than challenging it.
-    pub(crate) fn names_unauthenticated(&self) -> bool {
-        self.unauthenticated
-    }
-
-    /// The value of the text (or inner-href) property `name`, if present.
-    pub(crate) fn get(&self, name: &str) -> Option<&str> {
-        self.text.get(name).map(String::as_str)
-    }
-
-    /// Every `<href>` inside property `name`, or `None` when the server did not report the
-    /// property. `Some` of an empty slice is a property reported with nothing in it, which is
-    /// a different answer from not reporting it.
-    pub(crate) fn hrefs(&self, name: &str) -> Option<&[String]> {
-        self.hrefs.get(name).map(Vec::as_slice)
-    }
-
-    /// Whether `<resourcetype>` marked this collection a CalDAV calendar.
-    pub(crate) fn is_calendar(&self) -> bool {
-        self.resourcetype.contains("calendar")
-    }
-
-    /// Whether `<resourcetype>` marked this collection a subscription to a feed
-    /// (`CS:subscribed`, the CalendarServer extension).
-    pub(crate) fn is_subscription(&self) -> bool {
-        self.resourcetype.contains("subscribed")
-    }
-
-    /// Whether `<resourcetype>` marked this collection a share of someone else's
-    /// (`CS:shared`, the CalendarServer sharing extension, which the sharee's copy carries).
-    pub(crate) fn is_shared_copy(&self) -> bool {
-        self.resourcetype.contains("shared")
-    }
-
-    /// Whether `<resourcetype>` marked this collection a CardDAV address book.
-    pub(crate) fn is_address_book(&self) -> bool {
-        self.resourcetype.contains("addressbook")
-    }
-
-    /// The reported `current-user-privilege-set` (RFC 3744 §5.4), or `None` when the
-    /// server did not report one.
-    pub(crate) fn privileges(&self) -> Option<&BTreeSet<String>> {
-        self.privileges.as_ref()
-    }
-
-    /// Whether the reported privilege set grants writing *members* of this collection
-    /// — creating, replacing, or deleting a resource inside it.
-    ///
-    /// A write is `DAV:write` (the aggregate) or its `DAV:write-content` part, or the
-    /// `DAV:all` aggregate above both. `DAV:write-properties` is **not** enough:
-    /// SabreDAV grants exactly that on a read-only share, so treating it as a write
-    /// would reintroduce the lie this mapping exists to remove.
-    ///
-    /// **A server that reports no privilege set at all is taken as writable.** RFC 4791
-    /// §2 and RFC 6352 §6 both require WebDAV ACL support, so silence is
-    /// non-conformance rather than a considered "no", and the failure modes are
-    /// asymmetric: guessing "writable" costs a `403` on a write the user attempted,
-    /// while guessing "read-only" hides the edit affordance entirely on a server that
-    /// works fine. The `403` is the backstop.
-    ///
-    /// Calendars and address books share this one predicate deliberately — the
-    /// spellings are the same RFC 3744 privileges, and two copies drifted apart once
-    /// already (the address-book copy did not accept `DAV:all`, making a book that
-    /// reports `{all, read}` permanently read-only).
-    pub(crate) fn grants_member_writes(&self) -> bool {
-        self.privileges.as_ref().is_none_or(|privileges| {
-            ["all", "write", "write-content"]
-                .iter()
-                .any(|privilege| privileges.contains(*privilege))
-        })
     }
 }
 
@@ -177,7 +136,8 @@ impl Props {
 /// merely *mentions* the phrase in prose is not misclassified. Malformed XML
 /// yields `false` (no precondition recognized).
 pub(crate) fn has_precondition(body: &str, local: &str) -> bool {
-    let mut reader = Reader::from_str(body);
+    let body = crate::dav::escape_stray_ampersands(body);
+    let mut reader = Reader::from_str(&body);
     loop {
         match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) => {
@@ -193,12 +153,12 @@ pub(crate) fn has_precondition(body: &str, local: &str) -> bool {
 
 /// Appends the character a `&…;` reference stands for to `text`: a character reference, or one
 /// of the five predefined entities. A `multistatus` or an error body carries no DTD, so any other
-/// entity is undeclared and the document is not well-formed. The one rule every DAV body reader
-/// resolves references by.
+/// `&name;` is an `&` the server failed to escape, and is appended as sent. The one rule every DAV
+/// body reader resolves references by.
 ///
 /// # Errors
 ///
-/// Returns [`CalDavError::Xml`] for a malformed or undeclared reference.
+/// Returns [`CalDavError::Xml`] for a malformed character reference.
 pub(crate) fn push_reference(
     text: &mut String,
     reference: &quick_xml::events::BytesRef<'_>,
@@ -206,17 +166,16 @@ pub(crate) fn push_reference(
     let resolved = reference
         .resolve_char_ref()
         .map_err(|e| CalDavError::xml(e.to_string()))?;
-    match resolved {
-        Some(character) => text.push(character),
-        None => match resolve_predefined_entity(reference) {
-            Some(expansion) => text.push_str(expansion),
-            None => {
-                return Err(CalDavError::xml(format!(
-                    "undeclared entity `&{};` in a DAV body",
-                    &**reference
-                )));
-            }
-        },
+    if let Some(character) = resolved {
+        text.push(character);
+    } else if let Some(expansion) = resolve_predefined_entity(reference) {
+        text.push_str(expansion);
+    } else {
+        // No DTD declares any other entity, so this `&` is one the server failed to escape
+        // (ICLOUD-1): read it as the characters sent.
+        text.push('&');
+        text.push_str(reference);
+        text.push(';');
     }
     Ok(())
 }
@@ -225,7 +184,8 @@ pub(crate) fn push_reference(
 ///
 /// Returns [`CalDavError::Xml`] on malformed XML.
 pub(crate) fn parse_multistatus(xml: &str) -> Result<MultiStatus, CalDavError> {
-    let mut reader = Reader::from_str(xml);
+    let xml = escape_stray_ampersands(xml);
+    let mut reader = Reader::from_str(&xml);
     let mut result = MultiStatus::default();
     let mut path: Vec<String> = Vec::new();
     let mut text = String::new();

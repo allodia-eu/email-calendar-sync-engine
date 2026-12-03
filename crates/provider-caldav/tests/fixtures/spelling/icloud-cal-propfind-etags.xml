@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<multistatus xmlns="DAV:">
+
+    
+    
+    
+        
+        <response xmlns="DAV:">
+            <href>/1234567890/calendars/hrefspelling/</href>
+            
+                <propstat>
+                    <prop>
+                        
+                            
+                                <getetag xmlns="DAV:">"mx79px5u"</getetag>
+                            
+                        
+                    </prop>
+                    <status>HTTP/1.1 200 OK</status>
+                </propstat>
+                
+            
+        </response>
+        
+    
+    
+    
+        
+        <response xmlns="DAV:">
+            <href>/1234567890/calendars/hrefspelling/at%40colon%3Aparen%28%29.ics</href>
+                <propstat>
+                    <prop>
+                        
+                            
+                                <getetag xmlns="DAV:">"mx79q0l0"</getetag>
+                            
+                        
+                    </prop>
+                    <status>HTTP/1.1 200 OK</status>
+                </propstat>
+                
+        </response>
+        
+        <response xmlns="DAV:">
+            <href>/1234567890/calendars/hrefspelling/caf%C3%A9.ics</href>
+                <propstat>
+                    <prop>
+                        
+                            
+                                <getetag xmlns="DAV:">"mx79q0xr"</getetag>
+                            
+                        
+                    </prop>
+                    <status>HTTP/1.1 200 OK</status>
+                </propstat>
+                
+        </response>
+        
+        <response xmlns="DAV:">
+            <href>/1234567890/calendars/hrefspelling/pct%25.ics</href>
+                <propstat>
+                    <prop>
+                        
+                            
+                                <getetag xmlns="DAV:">"mx79q1qw"</getetag>
+                            
+                        
+                    </prop>
+                    <status>HTTP/1.1 200 OK</status>
+                </propstat>
+                
+        </response>
+        
+        <response xmlns="DAV:">
+            <href>/1234567890/calendars/hrefspelling/plus%2Beq%3D.ics</href>
+                <propstat>
+                    <prop>
+                        
+                            
+                                <getetag xmlns="DAV:">"mx79q075"</getetag>
+                            
+                        
+                    </prop>
+                    <status>HTTP/1.1 200 OK</status>
+                </propstat>
+                
+        </response>
+        
+        <response xmlns="DAV:">
+            <href>/1234567890/calendars/hrefspelling/q%21%24%26%27*%2C%3B.ics</href>
+                <propstat>
+                    <prop>
+                        
+                            
+                                <getetag xmlns="DAV:">"mx79q24h"</getetag>
+                            
+                        
+                    </prop>
+                    <status>HTTP/1.1 200 OK</status>
+                </propstat>
+                
+        </response>
+        
+        <response xmlns="DAV:">
+            <href>/1234567890/calendars/hrefspelling/sp%20ace.ics</href>
+                <propstat>
+                    <prop>
+                        
+                            
+                                <getetag xmlns="DAV:">"mx79q1c6"</getetag>
+                            
+                        
+                    </prop>
+                    <status>HTTP/1.1 200 OK</status>
+                </propstat>
+                
+        </response>
+        
+    
+    
+
+
+</multistatus>

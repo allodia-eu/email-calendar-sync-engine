@@ -8,17 +8,19 @@
 //! collection is read in full whenever its CTag (`getctag`, a calendarserver.org extension that
 //! changes with any member) moves, and not at all while it stands still. The cursor is the CTag.
 
-use engine_core::sync::SyncState;
+use engine_core::{dav_href::DavHref, sync::SyncState};
 
 use crate::{
     dav::{MultiStatus, has_precondition},
     error::CalDavError,
     multiget::{Multigets, fill_bodies},
     request::{CTAG_PROPFIND, MEMBER_ETAGS_PROPFIND},
+    target::Target,
     transport::{DavExecutor, DavMethod},
 };
 
-/// What a CTag cursor starts with, telling it apart from a server's sync-token.
+/// What a CTag cursor starts with, telling it apart from a server's sync-token. It is the inner
+/// cursor: [`crate::epoch`] has been taken off first.
 const PREFIX: &str = "ctag:";
 
 /// The cursor a collection whose CTag is `ctag` is read from, in the form [`ctag_sync`] reads.
@@ -69,13 +71,15 @@ pub(crate) enum CtagSync {
 pub(crate) async fn ctag_sync(
     exec: &dyn DavExecutor,
     multigets: &Multigets,
-    collection: &str,
+    collection: &DavHref,
     cursor: Option<&SyncState>,
     data: &str,
     multiget: fn(&[String]) -> String,
 ) -> Result<CtagSync, CalDavError> {
+    let target = Target::Href(collection);
+    let reader = exec.reader(&target);
     let properties = exec
-        .send(DavMethod::Propfind, collection, "0", CTAG_PROPFIND.into())
+        .send(DavMethod::Propfind, target, "0", CTAG_PROPFIND.into())
         .await?
         .into_multistatus()?;
     let ctag = properties
@@ -92,12 +96,12 @@ pub(crate) async fn ctag_sync(
     let mut members = exec
         .send(
             DavMethod::Propfind,
-            collection,
+            target,
             "1",
             MEMBER_ETAGS_PROPFIND.into(),
         )
         .await?
-        .into_multistatus()?;
+        .into_listing(&reader)?;
     // A listing has no token to continue with: a short one would read as the whole collection.
     members.ensure_complete(collection)?;
     fill_bodies(exec, multigets, collection, &mut members, data, multiget).await?;

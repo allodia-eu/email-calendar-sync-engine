@@ -4,7 +4,7 @@
 //! harness servers keep the name and the description), and the answer as the server holds it.
 
 use async_trait::async_trait;
-use engine_core::{contact::AddressBook, ids::AccountId};
+use engine_core::{contact::AddressBook, dav_href::DavHref, ids::AccountId};
 use engine_provider::{AddressBookCollections, NewAddressBook, ProviderError, ProviderResult};
 
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
     carddav_ops::address_book,
     request::{ADDRESS_BOOK_LIST_PROPFIND, mkcol_address_book},
     response::HttpResponse,
+    target::Target,
     transport::{DavMethod, Precondition, WriteRequest},
 };
 
@@ -23,15 +24,21 @@ impl AddressBookCollections for CardDavProvider {
         _account: &AccountId,
         new: &NewAddressBook,
     ) -> ProviderResult<AddressBook> {
-        let href = format!(
-            "{}/{}/",
-            self.home_href.trim_end_matches('/'),
-            fresh_segment()
-        );
+        let href = DavHref::collection(
+            &format!(
+                "{}/{}/",
+                self.home_href.trim_end_matches('/'),
+                fresh_segment()
+            ),
+            &self.executor.href_context(),
+        )
+        .map_err(|_| {
+            ProviderError::invalid_state("the address-book home is not a collection's href")
+        })?;
         self.executor
             .send_write(WriteRequest {
                 method: DavMethod::Mkcol,
-                href: href.clone(),
+                href: href.clone().into(),
                 content_type: Some("application/xml; charset=utf-8"),
                 precondition: Precondition::None,
                 body: mkcol_address_book(&new.name, new.description.as_deref()),
@@ -46,16 +53,17 @@ impl AddressBookCollections for CardDavProvider {
                  in the address-book list",
             )
         };
+        let target = Target::Href(&href);
         let listed = self
             .executor
             .send(
                 DavMethod::Propfind,
-                &href,
+                target,
                 "0",
                 ADDRESS_BOOK_LIST_PROPFIND.to_owned(),
             )
             .await
-            .and_then(HttpResponse::into_multistatus)
+            .and_then(|response| response.into_listing(&self.executor.reader(&target)))
             .map_err(|_| created())?;
         listed
             .responses

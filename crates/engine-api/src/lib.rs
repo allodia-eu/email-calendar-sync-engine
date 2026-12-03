@@ -85,6 +85,9 @@ pub use engine_core::{
         ContactPatch, ContactResource, ContactSourceClass, FieldPatch,
     },
     coverage::SearchCoverage,
+    // The one canonical spelling of a CalDAV or CardDAV href, which a host that persists DAV ids
+    // re-keys them to (`DavHref::respell`, `RekeyIds`) and builds a request's id from.
+    dav_href::{DavHref, DavHrefError, HrefContext, RekeyIds},
     // Every id that appears on a type this facade returns. `Event` carries an `EventId`, a `Uid`
     // and `Memberships<CalendarId>`; without these a host holding an `Event` cannot name the
     // fields it can already read, and would have to depend on `engine-core` directly — the

@@ -1,6 +1,7 @@
 //! Schema steps that add a column to `sync_scope`: facts about what one scope's rows currently
 //! are, written under that scope's lease. v6, the expansion window; v19, the collection tag;
-//! v23, the fetch window; v25, the tzdata release of the expansion window.
+//! v23, the fetch window; v25, the tzdata release of the expansion window. v26 adds no column: it
+//! is the scope-keyed rewrite of DAV hrefs, which lives beside them.
 
 /// Migration v6: the per-scope **expansion window** — the horizon an event scope's
 /// occurrence rows are materialized over, and the zone they were resolved through.
@@ -48,3 +49,9 @@ ALTER TABLE sync_scope ADD COLUMN fetch_end   TEXT;
 pub(crate) const V25: &str = "\
 ALTER TABLE sync_scope ADD COLUMN expansion_tzdata TEXT;
 ";
+
+/// Migration v26: one canonical spelling for every CalDAV and CardDAV href.
+///
+/// No DDL: the step rewrites keys and payloads in place, in the same transaction as the version
+/// bump ([`crate::dav_rekey`]).
+pub(crate) const V26: &str = "";

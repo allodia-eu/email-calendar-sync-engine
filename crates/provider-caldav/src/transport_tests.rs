@@ -8,6 +8,7 @@
 use super::*;
 use crate::{
     Credentials,
+    target::Target,
     test_support::{
         mock_server, mock_server_bytes, mock_server_capturing, multistatus, options_response,
         redirect,
@@ -37,7 +38,7 @@ async fn a_foreign_photo_uri_is_fetched_without_the_account_credentials() {
 
     // The attacker-named host in the card gets no Authorization header at all.
     let foreign_photo = format!("{foreign}/p.png");
-    DavExecutor::get_bytes(&client, &foreign_photo)
+    DavExecutor::get_bytes(&client, Target::Issued(&foreign_photo))
         .await
         .expect("foreign get");
     let sent = foreign_seen.lock().expect("seen").join("\n").to_lowercase();
@@ -46,7 +47,7 @@ async fn a_foreign_photo_uri_is_fetched_without_the_account_credentials() {
         "credentials leaked to a foreign photo host: {sent}"
     );
     // The account's own server still authenticates, once it asks.
-    DavExecutor::get_bytes(&client, "/contacts/ada.jpg")
+    DavExecutor::get_bytes(&client, Target::Issued("/contacts/ada.jpg"))
         .await
         .expect("same-origin get");
     let sent = base_seen.lock().expect("seen").join("\n").to_lowercase();
@@ -76,7 +77,7 @@ async fn binary_get_preserves_non_utf8_photo_bytes() {
     .expect("client");
 
     assert_eq!(
-        DavExecutor::get_bytes(&client, "/contacts/ada.jpg")
+        DavExecutor::get_bytes(&client, Target::Issued("/contacts/ada.jpg"))
             .await
             .expect("binary get"),
         photo
@@ -208,7 +209,7 @@ async fn a_conditional_put_returns_its_new_etag_over_the_live_transport() {
         &client,
         WriteRequest {
             method: DavMethod::Put,
-            href: "/dav/cal/default/e.ics".to_owned(),
+            href: crate::test_support::dav("/dav/cal/default/e.ics").into(),
             content_type: Some("text/calendar"),
             precondition: Precondition::IfNoneMatch,
             body: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".to_owned(),

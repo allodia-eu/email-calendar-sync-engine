@@ -54,6 +54,7 @@ mod delete;
 mod invitation;
 mod meeting_text;
 mod patch;
+mod rekey;
 mod rsvp;
 mod writes;
 
@@ -72,6 +73,7 @@ pub use invitation::{
 };
 pub use meeting_text::{MeetingText, meeting_text};
 pub use patch::{EventEdit, EventPatch, PatchTarget, RecurrenceEdit, TextEdit};
+pub use rekey::respell_pending_payload;
 pub use rsvp::{EventRsvp, ReplyDelivery, RsvpResponse};
 use serde::{Deserialize, Serialize};
 pub use writes::CalendarWrites;

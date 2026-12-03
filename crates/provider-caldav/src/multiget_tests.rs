@@ -1,17 +1,16 @@
 use std::sync::Arc;
 
-use engine_core::{
-    ids::{AccountId, CalendarId},
-    sync::SyncUpdate,
-};
+use engine_core::{ids::AccountId, sync::SyncUpdate};
 use engine_provider::{ContactSourceSync, ContactsProvider, IgnoreConnectSteps};
 
-use super::{Multigets, same_path};
+use super::Multigets;
 use crate::{
     CardDavProvider,
     carddav_tests::{BOOKS, PRINCIPAL},
+    dav_ids::DavCalendarId,
     sync::sync_events,
-    test_support::{Replay, ok, options},
+    target::Target,
+    test_support::{Replay, dav, ok, options},
     transport::DavMethod,
 };
 
@@ -37,9 +36,9 @@ END:VCALENDAR
 #[tokio::test]
 async fn a_member_synced_without_its_calendar_data_is_fetched_by_multiget() {
     let exec = Replay::new(vec![ok(BODILESS_SYNC), ok(EVENT_BODY)]);
-    let calendar = CalendarId::try_from(CALENDAR).unwrap();
+    let calendar = DavCalendarId::from(dav(CALENDAR));
 
-    let result = sync_events(&exec, &Multigets::default(), CALENDAR, &calendar, None)
+    let result = sync_events(&exec, &Multigets::default(), &calendar, None)
         .await
         .unwrap();
 
@@ -48,7 +47,7 @@ async fn a_member_synced_without_its_calendar_data_is_fetched_by_multiget() {
     };
     assert_eq!(objects.len(), 1, "the event arrived");
     assert_eq!(present.len(), 1);
-    assert_eq!(result.next_cursor.as_str(), "token-1");
+    assert_eq!(result.next_cursor.as_str(), "dav1:token-1");
     let reads = exec.reads();
     let (method, href, _, body) = &reads[1];
     assert_eq!(*method, DavMethod::Report);
@@ -82,10 +81,11 @@ END:VCALENDAR
 async fn a_member_keeps_the_href_the_sync_named_it_by() {
     // The store holds the event under the sync's href; a key taken from the multiget's spelling
     // would tombstone it and add it again under a new one.
-    let exec = Replay::new(vec![ok(BODILESS_SYNC), ok(EVENT_BODY_ABSOLUTE)]);
-    let calendar = CalendarId::try_from(CALENDAR).unwrap();
+    let exec = Replay::new(vec![ok(BODILESS_SYNC), ok(EVENT_BODY_ABSOLUTE)])
+        .with_home("https://dav.example.net/");
+    let calendar = DavCalendarId::from(dav(CALENDAR));
 
-    let result = sync_events(&exec, &Multigets::default(), CALENDAR, &calendar, None)
+    let result = sync_events(&exec, &Multigets::default(), &calendar, None)
         .await
         .unwrap();
 
@@ -103,9 +103,9 @@ async fn a_member_keeps_the_href_the_sync_named_it_by() {
 #[tokio::test]
 async fn an_event_the_multiget_returns_without_a_body_stays_present() {
     let exec = Replay::new(vec![ok(BODILESS_SYNC), ok(NO_BODY)]);
-    let calendar = CalendarId::try_from(CALENDAR).unwrap();
+    let calendar = DavCalendarId::from(dav(CALENDAR));
 
-    let result = sync_events(&exec, &Multigets::default(), CALENDAR, &calendar, None)
+    let result = sync_events(&exec, &Multigets::default(), &calendar, None)
         .await
         .unwrap();
 
@@ -197,9 +197,9 @@ const GONE: &str = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/cal
 #[tokio::test]
 async fn a_member_the_multiget_answers_404_for_is_removed() {
     let exec = Replay::new(vec![ok(BODILESS_SYNC), ok(GONE)]);
-    let calendar = CalendarId::try_from(CALENDAR).unwrap();
+    let calendar = DavCalendarId::from(dav(CALENDAR));
 
-    let result = sync_events(&exec, &Multigets::default(), CALENDAR, &calendar, None)
+    let result = sync_events(&exec, &Multigets::default(), &calendar, None)
         .await
         .unwrap();
 
@@ -215,11 +215,13 @@ async fn a_member_the_multiget_answers_404_for_is_removed() {
 
 #[test]
 fn an_absolute_href_names_the_same_resource_as_its_path() {
-    assert!(same_path(
-        "https://p1-dav.test:443/u/calendars/work/",
-        "/u/calendars/work"
-    ));
-    assert!(!same_path("/u/calendars/work/a.ics", "/u/calendars/work/"));
+    let cx = engine_core::dav_href::HrefContext::at_home("https://p1-dav.test/").unwrap();
+    let read = |raw: &str| engine_core::dav_href::DavHref::collection(raw, &cx).unwrap();
+    assert_eq!(
+        read("https://p1-dav.test:443/u/calendars/work/"),
+        read("/u/calendars/work")
+    );
+    assert_ne!(read("/u/calendars/work/a.ics"), read("/u/calendars/work/"));
 }
 
 /// Counts how many requests are in flight at once.
@@ -234,7 +236,7 @@ impl crate::transport::DavExecutor for Overlapping {
     async fn send(
         &self,
         _method: DavMethod,
-        _href: &str,
+        _target: Target<'_>,
         _depth: &str,
         _body: String,
     ) -> Result<crate::transport::HttpResponse, crate::error::CalDavError> {
@@ -270,10 +272,9 @@ fn bodiless(collection: &str, count: usize) -> crate::dav::MultiStatus {
         )
         .unwrap();
     }
-    crate::dav::parse_multistatus(&format!(
+    crate::test_support::located(&format!(
         r#"<D:multistatus xmlns:D="DAV:">{members}</D:multistatus>"#
     ))
-    .unwrap()
 }
 
 #[tokio::test]
@@ -285,7 +286,7 @@ async fn the_multigets_of_a_large_collection_are_in_flight_together() {
     super::fill_bodies(
         &exec,
         &Multigets::default(),
-        CALENDAR,
+        &dav(CALENDAR),
         &mut report,
         "calendar-data",
         crate::request::calendar_multiget_report,
@@ -308,12 +309,13 @@ async fn collections_synced_at_once_share_one_bound() {
     let (mut home, mut work) = (bodiless(CALENDAR, 500), bodiless(WORK, 500));
     let exec = Overlapping::default();
     let multigets = Multigets::default();
+    let (home_href, work_href) = (dav(CALENDAR), dav(WORK));
 
     let (a, b) = tokio::join!(
         super::fill_bodies(
             &exec,
             &multigets,
-            CALENDAR,
+            &home_href,
             &mut home,
             "calendar-data",
             crate::request::calendar_multiget_report,
@@ -321,7 +323,7 @@ async fn collections_synced_at_once_share_one_bound() {
         super::fill_bodies(
             &exec,
             &multigets,
-            WORK,
+            &work_href,
             &mut work,
             "calendar-data",
             crate::request::calendar_multiget_report,
@@ -344,18 +346,12 @@ async fn a_body_fetched_for_a_member_also_reported_removed_lands_on_the_listed_e
     // The multiget answer must fill the `200` entry, not the `404` one that shares its href;
     // otherwise the member is present with no body and its change is never applied.
     let exec = Replay::new(vec![ok(LISTED_THEN_REMOVED), ok(EVENT_BODY)]);
-    let calendar = CalendarId::try_from(CALENDAR).unwrap();
-    let cursor = engine_core::sync::SyncState::new("token-1");
+    let calendar = DavCalendarId::from(dav(CALENDAR));
+    let cursor = engine_core::sync::SyncState::new("dav1:token-1");
 
-    let result = sync_events(
-        &exec,
-        &Multigets::default(),
-        CALENDAR,
-        &calendar,
-        Some(&cursor),
-    )
-    .await
-    .unwrap();
+    let result = sync_events(&exec, &Multigets::default(), &calendar, Some(&cursor))
+        .await
+        .unwrap();
 
     let SyncUpdate::Delta {
         changed, removed, ..
@@ -366,4 +362,36 @@ async fn a_body_fetched_for_a_member_also_reported_removed_lands_on_the_listed_e
     assert_eq!(changed.len(), 1, "the listed member's body arrived");
     assert_eq!(changed[0].title, "Standup");
     assert_eq!(removed.as_slice(), []);
+}
+
+/// A sync answer listing names raw, as Yahoo's CardDAV and iCloud's do: a stray `%`, a space and a
+/// non-ASCII byte, none a valid URI, beside a valid one with literal sub-delims.
+const RAW_SYNC: &str = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/dav/cal/alice/default/pct%.ics</D:href><D:propstat><D:prop><D:getetag>\"e1\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/alice/default/sp ace.ics</D:href><D:propstat><D:prop><D:getetag>\"e2\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/alice/default/caf\u{e9}.ics</D:href><D:propstat><D:prop><D:getetag>\"e3\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/alice/default/plus+eq=.ics</D:href><D:propstat><D:prop><D:getetag>\"e4\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:sync-token>token-1</D:sync-token></D:multistatus>";
+
+/// Yahoo's CardDAV answers a multiget naming `pct%` with `500`, and its `pct%25` with the card
+/// (`tests/fixtures/spelling/yahoo-card-multiget-*`). A listed spelling that is a valid URI is
+/// sent as listed; any other is sent canonical, since no server can read it as a URI anyway.
+#[tokio::test]
+async fn a_member_listed_under_an_invalid_uri_is_asked_for_canonically() {
+    let exec = Replay::new(vec![
+        ok(RAW_SYNC),
+        ok(r#"<D:multistatus xmlns:D="DAV:"></D:multistatus>"#),
+    ]);
+    let calendar = DavCalendarId::from(dav(CALENDAR));
+    sync_events(&exec, &Multigets::default(), &calendar, None)
+        .await
+        .unwrap();
+    let reads = exec.reads();
+    let body = &reads[1].3;
+    for href in [
+        "/dav/cal/alice/default/pct%25.ics",
+        "/dav/cal/alice/default/sp%20ace.ics",
+        "/dav/cal/alice/default/caf%C3%A9.ics",
+        "/dav/cal/alice/default/plus+eq=.ics",
+    ] {
+        assert!(
+            body.contains(&format!("<d:href>{href}</d:href>")),
+            "{href} in {body}"
+        );
+    }
 }

@@ -11,6 +11,7 @@
 
 use crate::{
     request::{MEMBER_ETAGS_PROPFIND, SCHEDULE_TAG_PROPFIND},
+    target::Target,
     transport::{DavExecutor, DavMethod, HttpResponse, Precondition},
 };
 
@@ -20,7 +21,7 @@ use crate::{
 /// `If-Schedule-Tag-Match` (RFC 6638 §3.2.10) against its `schedule-tag`.
 pub(crate) async fn refused_before_delete(
     exec: &dyn DavExecutor,
-    href: &str,
+    href: Target<'_>,
     guard: &Precondition,
 ) -> Option<HttpResponse> {
     let (body, property, expected) = match guard {
@@ -49,7 +50,7 @@ pub(crate) async fn refused_before_delete(
 
 /// An entity tag's opaque value, so a quoted `ETag` header and a `getetag` written without its
 /// quotes, or as weak, compare equal: a false mismatch would refuse every delete.
-fn opaque(etag: &str) -> &str {
+pub(crate) fn opaque(etag: &str) -> &str {
     let etag = etag.trim();
     let etag = etag.strip_prefix("W/").unwrap_or(etag);
     etag.strip_circumfix('"', '"').unwrap_or(etag)

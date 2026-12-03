@@ -32,6 +32,9 @@ async fn direct_fetch_patch_delete_and_photos_use_exact_guards() {
         ok(CONTACTS),
         wrote(204, Some("\"v2\"")),
         wrote(404, None),
+        // The card is asked for in each spelling it has (one), and is not there: gone, so the
+        // 404 stands (`crate::keyed`).
+        status(404, ""),
         status(200, "uri-photo"),
     ]));
     let provider = CardDavProvider::with_executor(
@@ -210,11 +213,11 @@ impl crate::transport::DavExecutor for OwnServerOnly {
     async fn send(
         &self,
         method: crate::transport::DavMethod,
-        href: &str,
+        target: crate::target::Target<'_>,
         depth: &str,
         body: String,
     ) -> Result<crate::transport::HttpResponse, crate::CalDavError> {
-        self.0.send(method, href, depth, body).await
+        self.0.send(method, target, depth, body).await
     }
 
     async fn send_write(

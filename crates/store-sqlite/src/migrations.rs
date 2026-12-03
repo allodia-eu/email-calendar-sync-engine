@@ -25,7 +25,7 @@
 use engine_store::{Result, SchemaStatus, StoreError};
 use rusqlite::{Connection, Transaction};
 
-use crate::{backfill, convert::backend, schema};
+use crate::{backfill, convert::backend, dav_rekey, schema};
 
 /// One migration step: its DDL, and optionally a data move that must land with it.
 ///
@@ -83,6 +83,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(schema::V23),
     Migration::sql(schema::V24),
     Migration::sql(schema::V25),
+    Migration::filled(schema::V26, dav_rekey::dav_hrefs),
 ];
 
 /// Brings `conn` up to the latest schema version.

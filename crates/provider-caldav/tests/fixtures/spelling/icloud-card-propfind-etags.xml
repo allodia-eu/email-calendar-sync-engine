@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<multistatus xmlns="DAV:">
+
+	<response>
+		<href>/1234567890/carddavhome/card/</href>
+		
+		<propstat>
+			<prop>
+
+<getetag>"k4zhcndf"</getetag>
+
+</prop>
+			<status>HTTP/1.1 200 OK</status>
+		</propstat>
+
+</response>
+
+<response>
+		<href>/1234567890/carddavhome/card/at@colon:paren().vcf</href>
+		
+		<propstat>
+			<prop>
+
+<getetag>"mx78xnpi"</getetag>
+
+</prop>
+			<status>HTTP/1.1 200 OK</status>
+		</propstat>
+
+</response>
+
+	<response>
+		<href>/1234567890/carddavhome/card/café-4774.vcf</href>
+		
+		<propstat>
+			<prop>
+
+<getetag>"mx78q8kr"</getetag>
+
+</prop>
+			<status>HTTP/1.1 200 OK</status>
+		</propstat>
+
+</response>
+
+<response>
+		<href>/1234567890/carddavhome/card/plus eq=-2d40.vcf</href>
+		
+		<propstat>
+			<prop>
+
+<getetag>"mx78q83x"</getetag>
+
+</prop>
+			<status>HTTP/1.1 200 OK</status>
+		</propstat>
+
+</response>
+
+	<response>
+		<href>/1234567890/carddavhome/card/q!$&'*,;.vcf</href>
+		
+		<propstat>
+			<prop>
+
+<getetag>"mx78xnyt"</getetag>
+
+</prop>
+			<status>HTTP/1.1 200 OK</status>
+		</propstat>
+
+</response>
+
+	<response>
+		<href>/1234567890/carddavhome/card/sp ace-c95b.vcf</href>
+		
+		<propstat>
+			<prop>
+
+<getetag>"mx78q8tk"</getetag>
+
+</prop>
+			<status>HTTP/1.1 200 OK</status>
+		</propstat>
+
+</response>
+
+</multistatus>

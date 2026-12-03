@@ -25,16 +25,19 @@
 use std::collections::BTreeMap;
 
 use engine_core::{
-    ids::{ProviderKey, SharedAccountId},
+    dav_href::{DavHref, HrefContext},
+    ids::SharedAccountId,
     sync::SearchDomain,
 };
 use engine_provider::{CalendarUserAddresses, SharedAccount, StoreDomains};
 
 use crate::{
     dav::{MultiStatus, Props},
+    dav_ids::DavShared,
     discovery::follow,
     error::CalDavError,
     request::{CALENDAR_LIST_PROPFIND, DELEGATION_PROPFIND, PRINCIPAL_DESCRIPTION_PROPFIND},
+    target::Target,
     transport::{DavExecutor, DavMethod},
 };
 
@@ -58,19 +61,21 @@ pub(crate) async fn list(
         .map(|response| response.props.clone())
         .unwrap_or_default();
 
-    // Each candidate principal, by URL, with its description once one is read.
-    let mut candidates: BTreeMap<String, Option<Props>> = BTreeMap::new();
+    // Each candidate principal, by canonical href, with the URL it was named by and its
+    // description once one is read.
+    let mut candidates: BTreeMap<String, (String, Option<Props>)> = BTreeMap::new();
     let mut order = Vec::new();
     let mut add = |url: String, described: Option<Props>| {
-        if same_resource(&url, user_principal) {
+        if same_principal(exec, &url, user_principal) {
             return;
         }
-        let entry = candidates.entry(url.clone()).or_insert_with(|| {
-            order.push(url);
-            None
+        let key = principal_key(exec, &url);
+        let entry = candidates.entry(key.clone()).or_insert_with(|| {
+            order.push(key);
+            (url, None)
         });
-        if entry.is_none() {
-            *entry = described;
+        if entry.1.is_none() {
+            entry.1 = described;
         }
     };
     for set in ["calendar-proxy-read-for", "calendar-proxy-write-for"] {
@@ -91,7 +96,7 @@ pub(crate) async fn list(
         };
         for response in &listing.responses {
             if let Ok(url) = follow(exec, &collection, response.href())
-                && !same_resource(&url, &collection)
+                && !same_principal(exec, &url, &collection)
             {
                 add(url, Some(response.props.clone()));
             }
@@ -99,8 +104,11 @@ pub(crate) async fn list(
     }
 
     let mut stores = Vec::new();
-    for principal in order {
-        let described = match candidates.remove(&principal).flatten() {
+    for key in order {
+        let Some((principal, described)) = candidates.remove(&key) else {
+            continue;
+        };
+        let described = match described {
             Some(props) => Some(props),
             None => describe(exec, &principal).await?,
         };
@@ -114,7 +122,7 @@ pub(crate) async fn list(
             continue;
         };
         if reads_a_calendar(exec, &home).await? {
-            stores.push(project(&principal, &props)?);
+            stores.push(project(exec, &principal, &props)?);
         }
     }
     Ok(stores)
@@ -167,7 +175,12 @@ async fn propfind(
     body: &str,
 ) -> Result<Option<MultiStatus>, CalDavError> {
     let response = exec
-        .send(DavMethod::Propfind, href, depth, body.to_owned())
+        .send(
+            DavMethod::Propfind,
+            Target::Issued(href),
+            depth,
+            body.to_owned(),
+        )
         .await?;
     if matches!(response.status, 401 | 403 | 404 | 405) {
         return Ok(None);
@@ -175,11 +188,16 @@ async fn propfind(
     response.into_multistatus().map(Some)
 }
 
-fn project(principal: &str, props: &Props) -> Result<SharedAccount, CalDavError> {
-    let handle = SharedAccountId::new(
-        ProviderKey::new(principal.to_owned())
-            .map_err(|e| CalDavError::protocol(format!("bad principal URL {principal:?}: {e}")))?,
-    );
+fn project(
+    exec: &dyn DavExecutor,
+    principal: &str,
+    props: &Props,
+) -> Result<SharedAccount, CalDavError> {
+    // The handle keeps its origin whatever the home's: binding starts discovery there, on a
+    // connection that has not settled anywhere yet.
+    let handle = DavHref::collection(&exec.absolute(principal), &HrefContext::unbound())
+        .map(|href| SharedAccountId::from(DavShared::from(href)))
+        .map_err(|_| CalDavError::protocol("a shared principal is not a collection's href"))?;
     let address = principal_address(props);
     let name = props
         .get("displayname")
@@ -194,11 +212,17 @@ fn project(principal: &str, props: &Props) -> Result<SharedAccount, CalDavError>
     })
 }
 
-/// Whether two absolute URLs name the same resource: a trailing slash and the encoding of
-/// `@` (Stalwart writes `%40`, SabreDAV a bare `@`) do not make a different principal.
-pub(crate) fn same_resource(a: &str, b: &str) -> bool {
-    let canonical = |url: &str| url.trim_end_matches('/').replace("%40", "@");
-    canonical(a) == canonical(b)
+/// The canonical href of the principal `url` names, with the origin it was named on: what two
+/// spellings of one principal share. A URL that does not read stands for itself.
+pub(crate) fn principal_key(exec: &dyn DavExecutor, url: &str) -> String {
+    DavHref::collection(&exec.absolute(url), &HrefContext::unbound())
+        .map_or_else(|_| url.to_owned(), |href| href.as_str().to_owned())
+}
+
+/// Whether two URLs name the same principal: whatever the spelling of its `@` (Stalwart writes
+/// `%40`, SabreDAV a bare `@`) and with or without a trailing slash, as one canonical href.
+pub(crate) fn same_principal(exec: &dyn DavExecutor, a: &str, b: &str) -> bool {
+    principal_key(exec, a) == principal_key(exec, b)
 }
 
 #[cfg(test)]

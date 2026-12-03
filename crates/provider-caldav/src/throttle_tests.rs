@@ -81,7 +81,7 @@ fn create(
         client,
         WriteRequest {
             method: DavMethod::Put,
-            href: "/dav/cal/default/e.ics".to_owned(),
+            href: crate::test_support::dav("/dav/cal/default/e.ics").into(),
             content_type: Some("text/calendar"),
             precondition: Precondition::IfNoneMatch,
             body: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".to_owned(),

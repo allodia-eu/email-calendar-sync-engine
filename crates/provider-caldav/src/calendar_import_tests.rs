@@ -17,7 +17,6 @@ use engine_provider::{
 
 use crate::{
     CalDavProvider,
-    href::resource_name,
     response::HttpResponse,
     test_support::{Replay, ok, options, status, wrote},
     transport::{DavMethod, Precondition},
@@ -46,9 +45,10 @@ UID:capture-1@example.com\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20270105T100000
 DTEND:20270105T110000Z\r\nSUMMARY:Captured\r\nORGANIZER:mailto:bob@example.com\r\n\
 ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:carol@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
-/// Where the Stalwart fixtures say the held object is.
+/// Where the Stalwart fixtures say the held object is, as the engine names it: Stalwart lists
+/// the account's `@` as `%40`.
 pub(super) const HELD_HREF: &str =
-    "/dav/cal/bob%40test.local/laneb-capture/capture-1@example.com.ics";
+    "/dav/cal/bob@test.local/laneb-capture/capture-1@example.com.ics";
 
 pub(super) fn account() -> AccountId {
     AccountId::try_from("acct").unwrap()
@@ -59,7 +59,7 @@ pub(super) fn work() -> CalendarId {
 }
 
 pub(super) fn ours() -> EventId {
-    EventId::try_from("/dav/cal/alice%40test.local/work/capture-1@example.com.ics").unwrap()
+    EventId::try_from("/dav/cal/alice@test.local/work/capture-1@example.com.ics").unwrap()
 }
 
 pub(super) fn event(text: &str) -> EventImport {
@@ -132,7 +132,7 @@ async fn an_event_nobody_holds_is_stored_where_its_uid_names_it_telling_nobody()
         .iter()
         .find(|read| read.0 == DavMethod::Report)
         .expect("a lookup");
-    assert_eq!(query.1, "/dav/cal/alice%40test.local/work/");
+    assert_eq!(query.1, "/dav/cal/alice@test.local/work/");
     assert_eq!(query.2, "1");
     assert!(
         query.3.contains(">capture-1@example.com</c:text-match>"),
@@ -378,11 +378,11 @@ async fn the_cursor_is_the_calendars_sync_token_or_its_ctag() {
 
     assert_eq!(
         provider.import_cursor(&account(), &work()).await.unwrap(),
-        SyncState::new("urn:stalwart:davsync:463")
+        SyncState::new("dav1:urn:stalwart:davsync:463")
     );
     assert_eq!(
         provider.import_cursor(&account(), &work()).await.unwrap(),
-        SyncState::new("ctag:7")
+        SyncState::new("dav1:ctag:7")
     );
     let asked = replay.reads().last().expect("asked").3.clone();
     assert!(asked.contains("<d:sync-token/>") && asked.contains("<cs:getctag/>"));
@@ -463,35 +463,4 @@ async fn two_step(extra: Option<&str>) -> CalDavProvider {
     CalDavProvider::with_executor(Box::new(replay), "/.well-known/caldav", &IgnoreConnectSteps)
         .await
         .expect("discovery")
-}
-
-#[test]
-fn a_uid_names_its_resource_verbatim_until_nextcloud_could_not_hold_it() {
-    assert_eq!(
-        resource_name("capture-1@example.com"),
-        "capture-1@example.com"
-    );
-    // `:`, `(` and `)` are named as every surveyed server lists them, so a `urn:uuid:` UID's
-    // object has one id from the write and from every listing; the sub-delims the servers list
-    // differently stay encoded.
-    assert_eq!(
-        resource_name("urn:uuid:00124367-cad7-8ac6-b2e4-ccfa4a8c9779"),
-        "urn:uuid:00124367-cad7-8ac6-b2e4-ccfa4a8c9779"
-    );
-    assert_eq!(resource_name("a(b)c"), "a(b)c");
-    assert_eq!(resource_name("a+b;c"), "a%2Bb%3Bc");
-    // An Outlook meeting UID, 112 hex characters, is its own name.
-    let outlook = format!("040000008200E00074C5B7101A82E008{}", "0".repeat(80));
-    assert_eq!(resource_name(&outlook), outlook);
-    // 251 bytes plus `.ics` is the longest name Nextcloud stored (measured).
-    let longest = "u".repeat(251);
-    assert_eq!(resource_name(&longest), longest);
-    let hashed = resource_name(&"u".repeat(252));
-    assert!(hashed.starts_with("sha256-"), "{hashed}");
-    assert_eq!(hashed.len(), "sha256-".len() + 64);
-    assert_eq!(
-        hashed,
-        resource_name(&"u".repeat(252)),
-        "the same UID, the same name"
-    );
 }

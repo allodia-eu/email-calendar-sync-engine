@@ -32,22 +32,22 @@ async fn public_config_builders_and_invalid_connect_are_explicit() {
 
 #[test]
 fn collection_uri_and_stable_resource_helpers_cover_edge_input() {
+    let cx = engine_core::dav_href::HrefContext::unbound();
     assert_eq!(
-        bind_collection("/dav/books/alice/", "team")
+        bind_collection("/dav/books/alice/", "team", &cx)
             .unwrap()
+            .href()
             .as_str(),
         "/dav/books/alice/team/"
     );
     assert_eq!(
-        bind_collection("/ignored/", "/dav/books/alice/team/")
+        bind_collection("/ignored/", "/dav/books/alice/team/", &cx)
             .unwrap()
+            .href()
             .as_str(),
         "/dav/books/alice/team/"
     );
-    assert_eq!(
-        crate::href::resource_name("Ada + Zoë@example.test"),
-        "Ada%20%2B%20Zo%C3%AB@example.test"
-    );
+    // A multiget names a member as the listing did, XML-escaped.
     let report = crate::request::addressbook_multiget_report(&["/book/a&b.vcf".to_owned()]);
     assert!(report.contains("/book/a&amp;b.vcf"));
 
@@ -175,8 +175,9 @@ async fn a_relative_redirect_after_an_origin_change_stays_on_the_new_origin() {
 fn a_card_removed_then_listed_again_is_not_tombstoned() {
     // The same Stalwart report shape as for events (#340): a 404, then a 200 for one href.
     let body = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/dav/books/alice/team/a.vcf</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response><D:response><D:href>/dav/books/alice/team/a.vcf</D:href><D:propstat><D:prop><D:getetag>\"v2\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/books/alice/team/b.vcf</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response></D:multistatus>";
-    let report = crate::dav::parse_multistatus(body).unwrap();
-    let book = engine_core::ids::AddressBookId::try_from("/dav/books/alice/team/").unwrap();
+    let report = crate::test_support::located(body);
+    let book =
+        crate::dav_ids::DavAddressBookId::from(crate::test_support::dav("/dav/books/alice/team/"));
     let update = crate::carddav_ops::contact_update(&report, &book, true, false);
     let removed: Vec<&str> = update
         .removed()

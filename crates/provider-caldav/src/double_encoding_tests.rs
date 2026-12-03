@@ -3,6 +3,7 @@
 
 use crate::{
     href::single_encoded,
+    target::Target,
     test_support::mock_server_capturing,
     transport::{Credentials, DavClient, DavExecutor, DavMethod, Precondition, WriteRequest},
 };
@@ -66,7 +67,7 @@ async fn a_refused_doubly_encoded_href_is_asked_once_more_encoded_once() {
     let reply = client
         .send_write(WriteRequest {
             method: DavMethod::Put,
-            href: "/cal/131/uid%2540example.invalid.ics".to_owned(),
+            href: crate::test_support::dav("/cal/131/uid%2540example.invalid.ics").into(),
             content_type: Some("text/calendar; charset=utf-8"),
             precondition: Precondition::IfMatch("\"e1\"".to_owned()),
             body: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".to_owned(),
@@ -97,7 +98,12 @@ async fn a_400_to_an_href_with_nothing_encoded_twice_is_the_answer() {
     let client = client(&base);
 
     let reply = client
-        .send(DavMethod::Report, "/cal/131/", "1", "<x/>".to_owned())
+        .send(
+            DavMethod::Report,
+            Target::Issued("/cal/131/"),
+            "1",
+            "<x/>".to_owned(),
+        )
         .await
         .expect("an answer");
 
@@ -114,7 +120,7 @@ async fn an_unguarded_write_is_not_respelled() {
     let reply = client(&base)
         .send_write(WriteRequest {
             method: DavMethod::Put,
-            href: "/cal/131/100%2541.ics".to_owned(),
+            href: crate::test_support::dav("/cal/131/100%2541.ics").into(),
             content_type: Some("text/calendar; charset=utf-8"),
             precondition: Precondition::None,
             body: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".to_owned(),
@@ -147,7 +153,7 @@ async fn a_concurrency_refusal_is_not_respelled() {
     let reply = client
         .send(
             DavMethod::Report,
-            "/cal/131/uid%2540example.invalid.ics",
+            Target::Issued("/cal/131/uid%2540example.invalid.ics"),
             "0",
             "<x/>".to_owned(),
         )

@@ -14,7 +14,7 @@ use engine_core::{
     time::TimeZoneId,
     version::CollectionTag,
 };
-use engine_provider::{IgnoreConnectSteps, Provider};
+use engine_provider::{CalendarWrites, EventDraft, IgnoreConnectSteps, Provider};
 use engine_recurrence::Horizon;
 use engine_store::{ManualClock, StoreRead, WorkerId};
 use engine_sync::{IgnoreCommits, sync_calendar};
@@ -23,7 +23,7 @@ use store_sqlite::SqliteStore;
 
 use super::*;
 use crate::{
-    href::{collection_href, redirect_href, resolve_reference},
+    href::{redirect_href, resolve_reference},
     test_support::{Replay, ok, options},
 };
 
@@ -69,19 +69,6 @@ async fn load<T: DeserializeOwned>(
     serde_json::from_value(payload).expect("deserialize stored object")
 }
 
-#[test]
-fn a_calendar_is_named_by_its_collection_href_alone() {
-    // An absolute collection path is used verbatim, with its trailing slash.
-    assert_eq!(collection_href("/shared/team").unwrap(), "/shared/team/");
-    // A full-URL href (as some servers return) passes through unchanged.
-    assert_eq!(
-        collection_href("https://dav.example.com/cal/x/").unwrap(),
-        "https://dav.example.com/cal/x/"
-    );
-    // A bare name would be a second spelling of a listed calendar, with a scope of its own.
-    assert!(collection_href("work").is_err());
-}
-
 /// Stalwart names its principal at `/dav/cal/` but answers the address set only on the
 /// principal itself, so the provider asks the principal when a host asks it.
 #[tokio::test]
@@ -118,11 +105,17 @@ async fn exposes_dav_scopes_and_the_calendar_capabilities() {
         }
     );
     // Each calendar's events sync under a scope keyed by that calendar's href.
-    for href in [
-        "/dav/cal/alice%40test.local/default/",
-        "/dav/cal/alice%40test.local/work/",
+    for (listed, href) in [
+        (
+            "/dav/cal/alice%40test.local/default/",
+            "/dav/cal/alice@test.local/default/",
+        ),
+        (
+            "/dav/cal/alice@test.local/work/",
+            "/dav/cal/alice@test.local/work/",
+        ),
     ] {
-        match provider.event_scope(&account, &CalendarId::try_from(href).unwrap()) {
+        match provider.event_scope(&account, &CalendarId::try_from(listed).unwrap()) {
             SyncScope::DavCollection { collection, .. } => assert_eq!(collection.as_str(), href),
             other => panic!("expected a DavCollection scope, got {other:?}"),
         }
@@ -273,29 +266,34 @@ async fn mints_a_resource_href_under_the_calendar_it_is_given() {
     let calendar = default_calendar();
     // The conventional `<collection>/<uid>.ics`, with the UID encoded as one segment but its
     // `@` kept: the form Stalwart, SabreDAV and Nextcloud list the object under afterwards
-    // (observed live), so the minted href is the id every later read reports.
+    // (observed live), so the minted href is the id every later read reports (canonical on every
+    // server).
     let href = provider
         .event_href(&calendar, &Uid::new("oneoff-2001@test.local").unwrap())
         .unwrap();
     assert_eq!(
         href.as_str(),
-        "/dav/cal/alice%40test.local/default/oneoff-2001@test.local.ics"
+        "/dav/cal/alice@test.local/default/oneoff-2001@test.local.ics"
     );
-    // A path-unsafe UID (space, slash) is percent-encoded into one segment, so the
+    // A path-unsafe UID (space, slash) is one segment, so the
     // href stays a single valid resource name.
     let odd = provider
         .event_href(&calendar, &Uid::new("a b/c").unwrap())
         .unwrap();
+    // The `/` makes it a name SabreDAV and Nextcloud refuse as `%2F`: the hash names it.
     assert_eq!(
         odd.as_str(),
-        "/dav/cal/alice%40test.local/default/a%20b%2Fc.ics"
+        format!(
+            "/dav/cal/alice@test.local/default/{}.ics",
+            crate::href::hashed_name(b"a b/c")
+        )
     );
     // Another calendar of the same home, by its href; never by a bare name.
     let uid = Uid::new("x@test.local").unwrap();
     let work = CalendarId::try_from("/dav/cal/alice%40test.local/work/").unwrap();
     assert_eq!(
         provider.event_href(&work, &uid).unwrap().as_str(),
-        "/dav/cal/alice%40test.local/work/x@test.local.ics"
+        "/dav/cal/alice@test.local/work/x@test.local.ics"
     );
     assert!(
         provider
@@ -355,7 +353,7 @@ async fn a_create_is_written_into_the_calendar_its_draft_names() {
 
     assert_eq!(
         receipt.event.as_str(),
-        "/dav/cal/alice%40test.local/work/new@test.local.ics"
+        "/dav/cal/alice@test.local/work/new@test.local.ics"
     );
     assert_eq!(replay.writes()[0].href, receipt.event.as_str());
 }
@@ -420,7 +418,10 @@ async fn a_patch_round_trips_raw_ical_preserving_non_jscalendar_properties() {
         .await
         .expect("patch");
 
-    assert_eq!(receipt.event, href);
+    assert_eq!(
+        receipt.event.as_str(),
+        "/dav/cal/alice@test.local/default/rt-9001.ics"
+    );
     assert_eq!(receipt.revisions.etag, Some(ETag::new("\"rt-v2\"")));
 
     // The PUT body still carries the X- property and the VALARM — nothing the projection

@@ -14,7 +14,7 @@ use engine_provider::{Deadlines, ProviderError};
 use tokio::time::Instant;
 
 use super::{DavClient, DavExecutor, DavMethod, Precondition, WriteRequest};
-use crate::Credentials;
+use crate::{Credentials, target::Target};
 
 /// Longer than any bound under test, so only a missing bound reaches it.
 const GUARD: Duration = Duration::from_hours(1);
@@ -62,7 +62,12 @@ async fn a_silent_server_fails_a_report_retryable_after_the_reply_bound() {
 
     let (outcome, elapsed) = held_until(
         server.has_received(1),
-        timed(client.send(DavMethod::Report, "/calendars/alice/", "1", body)),
+        timed(client.send(
+            DavMethod::Report,
+            Target::Issued("/calendars/alice/"),
+            "1",
+            body,
+        )),
     )
     .await;
 
@@ -76,7 +81,7 @@ async fn a_write_whose_reply_never_comes_may_have_been_applied() {
     let client = client(server.url());
     let write = WriteRequest {
         method: DavMethod::Put,
-        href: "/calendars/alice/default/e.ics".to_owned(),
+        href: crate::test_support::dav("/calendars/alice/default/e.ics").into(),
         content_type: Some("text/calendar; charset=utf-8"),
         precondition: Precondition::IfNoneMatch,
         body: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".to_owned(),
@@ -99,7 +104,8 @@ async fn a_body_that_keeps_arriving_is_never_cut_off() {
     let base = trickling(head, "x".repeat(1000), 5, Duration::from_secs(50)).await;
     let client = client(&base);
 
-    let (outcome, elapsed) = timed(client.get_bytes(&format!("{base}/photo.png"))).await;
+    let (outcome, elapsed) =
+        timed(client.get_bytes(Target::Issued(&format!("{base}/photo.png")))).await;
 
     assert_eq!(outcome.expect("a steady body arrives").len(), 5000);
     assert!(elapsed > BOUNDS.reply() + BOUNDS.stall(), "{elapsed:?}");

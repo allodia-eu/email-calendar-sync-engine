@@ -1,0 +1,88 @@
+<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">
+ <d:response>
+  <d:href>/remote.php/dav/addressbooks/users/alice/hrefspelling/plus%2beq%3d.vcf</d:href>
+  <d:propstat>
+   <d:prop>
+    <d:getetag>&quot;62307beb149e00586b61e36f2171f9a8&quot;</d:getetag>
+    <card:address-data>BEGIN:VCARD&#13;
+VERSION:4.0&#13;
+UID:plus+eq=&#13;
+FN:Name 0&#13;
+END:VCARD&#13;</card:address-data>
+   </d:prop>
+   <d:status>HTTP/1.1 200 OK</d:status>
+  </d:propstat>
+ </d:response>
+ <d:response>
+  <d:href>/remote.php/dav/addressbooks/users/alice/hrefspelling/at@colon:paren().vcf</d:href>
+  <d:propstat>
+   <d:prop>
+    <d:getetag>&quot;af8e8b5cd92972a0a3a4aece74132afd&quot;</d:getetag>
+    <card:address-data>BEGIN:VCARD&#13;
+VERSION:4.0&#13;
+UID:at@colon:paren()&#13;
+FN:Name 1&#13;
+END:VCARD&#13;</card:address-data>
+   </d:prop>
+   <d:status>HTTP/1.1 200 OK</d:status>
+  </d:propstat>
+ </d:response>
+ <d:response>
+  <d:href>/remote.php/dav/addressbooks/users/alice/hrefspelling/caf%c3%a9.vcf</d:href>
+  <d:propstat>
+   <d:prop>
+    <d:getetag>&quot;0ffb0e52f41e5545004ab36ab30889b1&quot;</d:getetag>
+    <card:address-data>BEGIN:VCARD&#13;
+VERSION:4.0&#13;
+UID:café&#13;
+FN:Name 2&#13;
+END:VCARD&#13;</card:address-data>
+   </d:prop>
+   <d:status>HTTP/1.1 200 OK</d:status>
+  </d:propstat>
+ </d:response>
+ <d:response>
+  <d:href>/remote.php/dav/addressbooks/users/alice/hrefspelling/sp%20ace.vcf</d:href>
+  <d:propstat>
+   <d:prop>
+    <d:getetag>&quot;0be244d689b6905310100bcf6b894b02&quot;</d:getetag>
+    <card:address-data>BEGIN:VCARD&#13;
+VERSION:4.0&#13;
+UID:sp ace&#13;
+FN:Name 3&#13;
+END:VCARD&#13;</card:address-data>
+   </d:prop>
+   <d:status>HTTP/1.1 200 OK</d:status>
+  </d:propstat>
+ </d:response>
+ <d:response>
+  <d:href>/remote.php/dav/addressbooks/users/alice/hrefspelling/pct%25.vcf</d:href>
+  <d:propstat>
+   <d:prop>
+    <d:getetag>&quot;0c32c0cd76a068c577a6ca5bfa993639&quot;</d:getetag>
+    <card:address-data>BEGIN:VCARD&#13;
+VERSION:4.0&#13;
+UID:pct%&#13;
+FN:Name 4&#13;
+END:VCARD&#13;</card:address-data>
+   </d:prop>
+   <d:status>HTTP/1.1 200 OK</d:status>
+  </d:propstat>
+ </d:response>
+ <d:response>
+  <d:href>/remote.php/dav/addressbooks/users/alice/hrefspelling/q%21%24%26%27%2a%2c%3b.vcf</d:href>
+  <d:propstat>
+   <d:prop>
+    <d:getetag>&quot;09444f8080fb79d804c37b9172eb245d&quot;</d:getetag>
+    <card:address-data>BEGIN:VCARD&#13;
+VERSION:4.0&#13;
+UID:q!$&amp;'*,;&#13;
+FN:Name 5&#13;
+END:VCARD&#13;</card:address-data>
+   </d:prop>
+   <d:status>HTTP/1.1 200 OK</d:status>
+  </d:propstat>
+ </d:response>
+ <d:sync-token>http://sabre.io/ns/sync/7</d:sync-token>
+</d:multistatus>

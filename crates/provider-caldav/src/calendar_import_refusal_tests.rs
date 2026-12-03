@@ -92,7 +92,7 @@ async fn a_holder_named_with_an_entity_is_the_href_it_stands_for() {
     let (answer, _) = import_one(vec![ok(PROPS), ok(NONE_HELD), status(409, body)]).await;
     assert_eq!(
         key(&answer.expect("linked")),
-        Some("/dav/cal/alice%40test.local/work/a&b.ics")
+        Some("/dav/cal/alice@test.local/work/a%26b.ics")
     );
 }
 
@@ -138,7 +138,7 @@ async fn a_lookup_only_reads_the_uid() {
     let (answer, replay) = import_one(vec![ok(PROPS), ok(held)]).await;
     assert_eq!(
         answer.expect("linked").key,
-        Some(EventId::try_from("/dav/cal/alice%40test.local/work/held.ics").unwrap())
+        Some(EventId::try_from("/dav/cal/alice@test.local/work/held.ics").unwrap())
     );
     assert!(replay.writes().is_empty());
 }
