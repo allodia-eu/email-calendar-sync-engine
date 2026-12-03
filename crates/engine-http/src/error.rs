@@ -55,7 +55,8 @@ impl SendError {
             reached
         };
         Self {
-            cause: Cause::Http(err),
+            // The request's address names what it is about, and the client's error repeats it.
+            cause: Cause::Http(err.without_url()),
             reached,
         }
     }
@@ -147,7 +148,7 @@ impl From<reqwest::Error> for SendError {
 
 #[cfg(test)]
 mod tests {
-    use core::time::Duration;
+    use core::{fmt::Write as _, time::Duration};
 
     use super::{Reached, SendError};
 
@@ -191,5 +192,38 @@ mod tests {
         assert!(!err.is_timeout(), "{err}");
         assert!(std::error::Error::source(&err).is_some());
         assert_ne!(err.to_string(), "");
+    }
+
+    /// A request's address names what it is about (a mailbox, an event's uid, a blob), and the
+    /// client's own error repeats it, in its text and in its `Debug`. A failed exchange says
+    /// that it failed and how, never where.
+    #[tokio::test]
+    async fn a_failed_exchange_does_not_name_the_address_it_was_for() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("free port")
+            .port();
+        let refused = crate::client(
+            &engine_tls::TlsClientConfig::bundled(),
+            &crate::test_server::user_agent(),
+        )
+        .build()
+        .expect("client")
+        .get(format!(
+            "http://127.0.0.1:{port}/users/bob@example.com/events/SECRET-UID.ics?q=SECRET-QUERY"
+        ))
+        .send()
+        .await
+        .expect_err("nothing listens there");
+        let err = SendError::http(refused, Reached::Possibly);
+        let mut all = format!("{err} {err:?}");
+        let mut next = std::error::Error::source(&err);
+        while let Some(source) = next {
+            let _ = write!(all, " {source} {source:?}");
+            next = source.source();
+        }
+        for leak in ["SECRET", "bob@example.com", "/users/"] {
+            assert!(!all.contains(leak), "{leak} in {all}");
+        }
     }
 }
