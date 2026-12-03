@@ -1,6 +1,6 @@
 # Design note: one provider-neutral `CredentialSource`
 
-Status: accepted; steps 1 to 5 of "Phasing" have landed (`engine_provider::credential`,
+Status: accepted; steps 1 to 6 of "Phasing" have landed (`engine_provider::credential`,
 IMAP/SMTP on it, the IMAP authorization identity, JMAP on `engine_http::AuthenticatedClient`,
 CalDAV, CardDAV and Talk on the same client, and Microsoft Graph and the Google APIs on it too,
 with Google's IMAP and API halves bound to one credential subject). Every protocol path now asks. The direction is principle 7 of
@@ -636,8 +636,34 @@ These live in `mail-calendar/crates/mailcal-account`, read-only here:
    subject refused. With the replacement disabled, each of those but the challenge-less `401` and the
    binding fails; with Graph's departure removed, the challenge-less test fails; with the
    subject check removed, the binding test fails.
-6. **Endpoints and `bind` for the direct host**: shared HTTP clients, per-subject caches, the IMAP
-   pool registry with a process ceiling, and the eviction defaults with their host overrides.
+6. **Endpoints and `bind` for the direct host.** Landed as built:
+   - `engine_provider::SubjectCache<V>` is a bounded LRU with an idle TTL, keyed by
+     `CredentialSubject`; `EndpointLimits` holds its defaults (10,000 subjects, 15 minutes), which a
+     host overrides. Its `Debug` prints counts only.
+   - `engine_http::HttpEndpoint` builds the HTTP client once (no redirect, no cookie store) and
+     `bind(source)` gives an `AuthenticatedClient`. **The request gate is per subject, not per
+     endpoint** (a departure from the note's first sketch): a server's `maxConcurrentRequests` and
+     its throttling are per account, so one gate for the endpoint would make users wait on one
+     another. `bind_gated` keeps a host-supplied gate for the single-account constructors.
+   - `JmapEndpoint`, `DavEndpoint`, `GraphEndpoint`, `GoogleEndpoint` and `ImapEndpoint`: `new`,
+     `bind(source)` (cheap, no I/O) and `forget(subject)`. JMAP caches the session document, the
+     latched scheme and the observed connection per subject; a cached session makes no request.
+     It is dropped for that subject only, on a changed `sessionState` or a refused credential.
+     DAV caches the discovered homes and the origins the subject's credential was admitted to
+     (re-admitted through `permits` on reuse). Graph and Google have no session: they share the
+     client, and the per-subject state is the gate.
+   - `ImapEndpoint` keeps one pool per server and subject. Dials use the subject's latest bound
+     source, and every connection of a pool signs in as the account its first one named. A
+     process-wide ceiling on sockets (default 256) is held by each `Connection` for as long as it
+     lives, **a watch (IDLE) included**. A dial that finds no free socket first closes the resting
+     connections of the least recently used pool with no worker out; a connection a worker holds
+     and a watch's socket are never closed for that. Otherwise it waits under the dial deadline
+     and fails `Retryable`. Pools idle past five minutes, with no account holding them, are
+     forgotten.
+   - Every existing constructor (`connect`, `new`, `from_credential_source`) is a private endpoint
+     plus one bind, so there is one code path. Nothing is breaking.
+   - Proven offline by fakes that answer by `Authorization`, and live on Stalwart with two accounts
+     (JMAP sessions, DAV discovery). Google is offline only.
 
 Then, in the order of `north-star.md` ("Direction"): the query seam, `engine-direct` over the
 endpoints, and the capability-trait split, which can assume one credential seam.
