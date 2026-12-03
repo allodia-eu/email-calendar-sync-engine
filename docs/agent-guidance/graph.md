@@ -470,9 +470,8 @@ are account-level, so any folder-bound provider makes them.
   code): a name of 1,006 and one of 262 characters (`PROBE-` and 1,000 or 256) both answered
   `400 ErrorFolderSavePropertyError`; a name with a control character, with a backslash and
   with a slash each answered `201`, so Graph takes those and the server decides what a name
-  holds. The probe's folders were deleted. Where between 256 and 262 the limit lies is not
-  measured, and the answer's wording was not captured (`error/folder_save_property_error.json`
-  holds the code alone).
+  holds. The probe's folders were deleted. The adapter reads only the code, so
+  `error/folder_save_property_error.json` holds the code alone.
 - **A duplicate create is answered with the existing folder**: on `409` or
   `ErrorFolderExists` the parent's `childFolders` is read and a folder of **exactly** that
   name is the success a retry meets. One differing only in case is a `Conflict`, as are a
