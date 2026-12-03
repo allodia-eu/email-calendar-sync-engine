@@ -132,16 +132,6 @@ fn problem_suffix(body: &ServerText) -> String {
 }
 
 impl JmapError {
-    /// Whether the server refused the credential (a `401` that survived the replacement), so a
-    /// session cached under it can no longer be trusted.
-    pub(crate) fn is_credential_refusal(&self) -> bool {
-        match self {
-            Self::Status { status, .. } => *status == 401,
-            Self::Credential(source) => source.is_credential_failure(),
-            _ => false,
-        }
-    }
-
     /// Builds a [`JmapError::Status`].
     pub(crate) fn status(status: u16, body: impl Into<String>) -> Self {
         Self::Status {
