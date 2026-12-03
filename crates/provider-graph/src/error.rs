@@ -49,7 +49,7 @@ pub enum GraphError {
 
     /// A response was not the JSON the protocol requires.
     #[error("malformed Graph JSON: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(engine_provider::JsonFault),
 
     /// A response was structurally not what the protocol requires (a missing `id`,
     /// an absent `value` array or `@odata.deltaLink`, …).
@@ -233,6 +233,13 @@ fn transport_class(err: &engine_http::SendError) -> FailureClass {
 }
 
 /// A client error outside any exchange, such as a client that could not be built.
+/// A response that is not the JSON a read needs, without what it held.
+impl From<serde_json::Error> for GraphError {
+    fn from(err: serde_json::Error) -> Self {
+        Self::Json(err.into())
+    }
+}
+
 impl From<reqwest::Error> for GraphError {
     fn from(err: reqwest::Error) -> Self {
         Self::Transport(err.into())

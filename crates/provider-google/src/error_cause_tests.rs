@@ -79,3 +79,15 @@ fn no_text_a_host_can_read_holds_what_the_server_wrote() {
         assert_eq!(error.cause().and_then(|c| c.code()), None);
     }
 }
+
+#[test]
+fn a_typed_json_error_does_not_echo_the_value_it_refused() {
+    let refused = serde_json::from_value::<u32>(serde_json::json!("SECRET-bob@example.com"))
+        .expect_err("a string is no number");
+    let error: ProviderError = GoogleError::from(refused).into();
+    let all = texts(&error);
+    for leak in ["SECRET", "bob", "example.com"] {
+        assert!(!all.contains(leak), "{leak} in {all}");
+    }
+    assert!(error.cause().is_none());
+}

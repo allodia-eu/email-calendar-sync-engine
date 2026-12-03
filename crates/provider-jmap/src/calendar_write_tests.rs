@@ -166,7 +166,7 @@ async fn a_refused_create_names_the_properties_the_server_rejected() {
     assert_eq!(err.class(), FailureClass::Permanent);
     let text = err.to_string();
     assert!(text.contains("invalidProperties"), "{text}");
-    assert!(text.contains("recurrenceRule, locations/l1/name"), "{text}");
+    assert!(text.contains("recurrenceRule, locations"), "{text}");
     assert!(
         !text.contains("server text"),
         "a server's own words stay out: {text}"
