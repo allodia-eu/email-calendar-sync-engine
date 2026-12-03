@@ -196,7 +196,7 @@ async fn blob_get(
         if let Some(raw) = data.remove(blob) {
             outcomes.insert(*index, Ok(raw));
         } else if gone.contains(blob) {
-            let err = JmapError::protocol(format!("blob {blob} not found"));
+            let err = JmapError::protocol("a blob asked for was not found");
             outcomes.insert(
                 *index,
                 Err(ProviderError::new(FailureClass::Permanent, err.to_string())),

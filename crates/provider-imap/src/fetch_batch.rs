@@ -65,7 +65,7 @@ where
             let Some((mailbox, validity, uid)) = parsed else {
                 yield (
                     index,
-                    Err(ProviderError::invalid_state(format!("unparseable IMAP message key: {key}"))),
+                    Err(ProviderError::invalid_state("unparseable IMAP message key")),
                 );
                 continue;
             };

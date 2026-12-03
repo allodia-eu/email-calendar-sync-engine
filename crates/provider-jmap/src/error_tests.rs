@@ -318,10 +318,7 @@ fn a_status_error_shows_its_code_and_never_the_server_s_text() {
 
 #[test]
 fn a_body_that_is_not_problem_details_shows_the_status_alone() {
-    for body in [
-        "<html>Account alice@example.com locked</html>",
-        "",
-    ] {
+    for body in ["<html>Account alice@example.com locked</html>", ""] {
         assert_eq!(JmapError::status(503, body).to_string(), "JMAP HTTP 503");
     }
     // A type that is none of the problem types RFC 8620 defines reads as `other`.

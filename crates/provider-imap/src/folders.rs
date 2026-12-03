@@ -112,10 +112,9 @@ impl<S> ImapProvider<S> {
         {
             return Ok(());
         }
-        Err(ProviderError::invalid_state(format!(
-            "{:?} is not a folder of the shared mailbox this provider is bound to",
-            folder.as_str()
-        )))
+        Err(ProviderError::invalid_state(
+            "that is not a folder of the shared mailbox this provider is bound to",
+        ))
     }
 }
 

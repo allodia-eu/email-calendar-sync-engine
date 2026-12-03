@@ -121,6 +121,7 @@ async fn an_unparseable_key_is_invalid_state() {
     let key = ProviderKey::new("jmap:Mxyz").unwrap();
     let err = fetch_message_source(&mut conn, &key).await.unwrap_err();
     assert_eq!(err.class(), FailureClass::InvalidState);
+    assert!(!err.detail().contains("Mxyz"), "the key is not shown: {err}");
     assert!(
         !written(&recorded).contains("EXAMINE"),
         "{}",

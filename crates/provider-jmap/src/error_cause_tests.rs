@@ -139,9 +139,13 @@ fn a_problem_type_is_one_of_the_closed_set_or_other_and_never_the_servers_uri() 
         let body = format!(r#"{{"type":"{hostile}"}}"#);
         let error = JmapError::status(400, body);
         assert_eq!(said(error).as_deref(), Some("HTTP 400 other"));
-        let error = ProviderError::from(JmapError::status(400, format!(r#"{{"type":"{hostile}"}}"#)));
+        let error =
+            ProviderError::from(JmapError::status(400, format!(r#"{{"type":"{hostile}"}}"#)));
         let shown = texts(&error);
-        assert!(!shown.contains("alice") && !shown.contains("x.test"), "{shown}");
+        assert!(
+            !shown.contains("alice") && !shown.contains("x.test"),
+            "{shown}"
+        );
     }
     for known in ["unknownCapability", "notJSON", "notRequest", "limit"] {
         let body = format!(r#"{{"type":"urn:ietf:params:jmap:error:{known}"}}"#);
@@ -155,15 +159,25 @@ fn a_problem_type_is_one_of_the_closed_set_or_other_and_never_the_servers_uri() 
 #[test]
 fn about_blank_names_no_type_and_only_the_top_level_type_counts() {
     assert_eq!(
-        said(JmapError::status(401, r#"{"type":"about:blank","status":401}"#)).as_deref(),
+        said(JmapError::status(
+            401,
+            r#"{"type":"about:blank","status":401}"#
+        ))
+        .as_deref(),
         Some("HTTP 401")
     );
     // A string value "type" earlier in the body does not hide the real type, and a nested
     // `type` does not win over the top-level one.
     let body = r#"{"detail":"\"type\":\"urn:ietf:params:jmap:error:notJSON\"","extra":{"type":"urn:ietf:params:jmap:error:notRequest"},"type":"urn:ietf:params:jmap:error:limit"}"#;
-    assert_eq!(said(JmapError::status(400, body)).as_deref(), Some("HTTP 400 limit"));
+    assert_eq!(
+        said(JmapError::status(400, body)).as_deref(),
+        Some("HTTP 400 limit")
+    );
     let nested = r#"{"extra":{"type":"urn:ietf:params:jmap:error:notRequest"}}"#;
-    assert_eq!(said(JmapError::status(400, nested)).as_deref(), Some("HTTP 400"));
+    assert_eq!(
+        said(JmapError::status(400, nested)).as_deref(),
+        Some("HTTP 400")
+    );
 }
 
 #[test]

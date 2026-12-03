@@ -120,7 +120,7 @@ async fn resolve_with(
         && probed_id(&probed)? == own
     {
         return Err(ProviderError::permanent(format!(
-            "{address:?} is this credential's own {}, not one shared with it",
+            "the address is this credential's own {}, not one shared with it",
             probe.what
         )));
     }
@@ -166,7 +166,7 @@ fn classify(err: GraphError, address: &str, probe: &Probe) -> ProviderError {
         // simply not shared, and Graph will not say which.
         404 => {
             let error = ProviderError::permanent(format!(
-                "no {} at {address:?} that this credential can open ({code:?})",
+                "no {} at that address that this credential can open ({code:?})",
                 probe.what
             ));
             err.carrying(error)

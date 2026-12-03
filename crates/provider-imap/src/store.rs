@@ -197,10 +197,9 @@ impl MailStore {
     /// not a handle discovery could have produced for this credential.
     pub(crate) fn shared(namespaces: &Namespaces, handle: &str) -> ProviderResult<Self> {
         let not_a_store = || {
-            ProviderError::invalid_state(format!(
-                "{handle:?} is not a store under any namespace this server shares with the \
-                 credential"
-            ))
+            ProviderError::invalid_state(
+                "the handle is not a store under any namespace this server shares with the credential",
+            )
         };
         let (namespace, _) = namespaces.foreign_owner(handle).ok_or_else(not_a_store)?;
         namespace.owner_of(handle).ok_or_else(not_a_store)?;
