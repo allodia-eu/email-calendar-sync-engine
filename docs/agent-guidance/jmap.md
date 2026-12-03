@@ -181,7 +181,7 @@ account with neither could send no message, so it imports nothing.
   `maxObjectsInGet`, and mail, mailbox, contact and event writes send one object per request.
 - **Importing the same message twice stores it twice on Stalwart**, which answers `created` for
   the second copy. `alreadyExists` is a MAY in RFC 8621 §4.8, so a host that needs idempotence
-  keeps its own record (the migrator's ledger) and never relies on the server.
+  keeps its own record and never relies on the server.
 - **The limits are the session's.** `mail_import_limits` states `maxSizeUpload` (or, with no
   `uploadUrl`, `maxSizeBlobSet`) and `maxMailboxesPerEmail` (`null` is no limit, RFC 8621
   §1.3.1); `MailImportLimits::check` refuses a message over either before anything is sent.
