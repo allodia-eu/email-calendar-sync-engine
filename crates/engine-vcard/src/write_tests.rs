@@ -146,16 +146,22 @@ fn a_hostile_value_cannot_inject_vcard_properties() {
     );
 }
 
+/// A card named only by its full name is written with an empty `N` in 4.0 too, as in 3.0, where
+/// it is required: Google's CardDAV refuses a card without `N` (`400`) and fills it in from `FN`
+/// (GOOGLE-4). An empty `N` adds no name the card does not have, and reads back as none.
 #[test]
-fn a_name_without_components_writes_no_n_in_4_0_and_an_empty_one_in_3_0() {
+fn a_name_without_components_writes_an_empty_n_in_both_versions() {
     let mut plain = writable_card();
     plain.name = Some(ContactName {
         full: Some("Ada".into()),
         ..ContactName::default()
     });
-    let v4 = written(&plain, VcardVersion::V4);
-    assert!(!v4.contains("\r\nN:") && !v4.contains("\r\nN;"), "{v4}");
-    assert!(written(&plain, VcardVersion::V3).contains("\r\nN:;;;;\r\n"));
+    for version in [VcardVersion::V4, VcardVersion::V3] {
+        let text = written(&plain, version);
+        assert!(text.contains("\r\nFN:Ada\r\n"), "{text}");
+        assert!(text.contains("\r\nN:;;;;\r\n"), "{version}: {text}");
+        assert_eq!(read(&text).name, plain.name, "{text}");
+    }
 
     // A card with no name still has the `FN` both versions require.
     let mut nameless = writable_card();

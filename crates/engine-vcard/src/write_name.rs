@@ -23,7 +23,8 @@ pub(crate) fn formatted_name(card: &ContactCard) -> String {
         .unwrap_or_default()
 }
 
-/// `FN`, which both versions require, then `N` (required in 3.0) and its sort strings.
+/// `FN`, which both versions require, then `N` (required in 3.0, and written in 4.0 too) and its
+/// sort strings.
 pub(crate) fn name_lines(card: &ContactCard, version: VcardVersion) -> Vec<String> {
     let v4 = version >= VcardVersion::V4;
     let empty = ContactName::default();
@@ -57,9 +58,10 @@ pub(crate) fn name_lines(card: &ContactCard, version: VcardVersion) -> Vec<Strin
         .iter()
         .map(|key| name.sort_as.get(*key).map_or("", String::as_str))
         .collect();
-    let has_components = slots.iter().any(|slot| !slot.is_empty());
     let sorted = sort.iter().any(|value| !value.is_empty());
-    if v4 && (has_components || sorted) {
+    // `N` is optional in 4.0 but written even without parts, as 3.0 requires: Google's CardDAV
+    // refuses a card without it (GOOGLE-4), and an empty one names nothing the card does not.
+    if v4 {
         let mut params = Vec::new();
         if sorted {
             // One list, quoted whole (RFC 6350 §5.9); an item cannot hold the `,` between items.
