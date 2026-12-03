@@ -152,18 +152,44 @@ fn an_out_of_range_character_reference_is_an_error_not_a_panic() {
     assert!(parse_multistatus(xml).is_err());
 }
 
+/// A `multistatus` carries no DTD, so only the five predefined entities are declared, and an
+/// `&` that starts none of them is one the server failed to escape: iCloud's CardDAV lists a name
+/// holding `&` raw (ICLOUD-1). It is read as the characters sent, never dropped (which would hand
+/// on a shortened href) and never a refusal of the whole listing.
 #[test]
-fn an_undeclared_entity_is_an_error_not_a_silent_hole() {
-    // A `multistatus` carries no DTD, so only the five predefined entities are
-    // declared. Dropping an unknown one would hand a *truncated* value to the
-    // caller — a shortened href or a mangled iCalendar — which is worse than
-    // refusing the document.
-    let xml = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/cal/&nbsp;/</D:href><D:propstat><D:prop><D:displayname>x</D:displayname></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>";
-    let err = parse_multistatus(xml).unwrap_err();
+fn an_unescaped_ampersand_is_read_as_sent() {
+    let xml = include_str!("../tests/fixtures/spelling/icloud-card-sync-delta.xml");
+    let parsed = parse_multistatus(xml).unwrap();
+    let hrefs: Vec<_> = parsed
+        .responses
+        .iter()
+        .flat_map(|response| response.hrefs.iter().map(String::as_str))
+        .collect();
     assert!(
-        err.to_string().contains("&nbsp;"),
-        "the error should name the entity it could not resolve: {err}"
+        hrefs.contains(&"/1234567890/carddavhome/card/q!$&'*,;.vcf"),
+        "{hrefs:?}"
     );
+    // The listing beside it: the book, the two cards, and three names stored decoded.
+    let listing = include_str!("../tests/fixtures/spelling/icloud-card-propfind-etags.xml");
+    let parsed = parse_multistatus(listing).unwrap();
+    let hrefs: Vec<_> = parsed
+        .responses
+        .iter()
+        .flat_map(|response| response.hrefs.iter().map(String::as_str))
+        .collect();
+    assert_eq!(hrefs.len(), 6, "{hrefs:?}");
+    assert!(hrefs.contains(&"/1234567890/carddavhome/card/sp ace-c95b.vcf"));
+    for (sent, read) in [
+        ("/cal/&nbsp;/", "/cal/&nbsp;/"),
+        ("/cal/R&D.vcf", "/cal/R&D.vcf"),
+        ("/cal/a&b;c&amp;d", "/cal/a&b;c&d"),
+    ] {
+        let xml = format!(
+            "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>{sent}</D:href></D:response></D:multistatus>"
+        );
+        let parsed = parse_multistatus(&xml).unwrap_or_else(|err| panic!("{sent}: {err}"));
+        assert_eq!(parsed.responses[0].hrefs, [read], "{sent}");
+    }
 }
 
 #[test]

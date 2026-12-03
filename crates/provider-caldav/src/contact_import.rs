@@ -238,7 +238,8 @@ fn limits_of(props: &MultiStatus, body: &str) -> ContactImportLimits {
 /// `version` is 3.0. `None` where the body names no `address-data-type`, so a server that states
 /// nothing is not read as taking nothing; a book naming only other media types takes no vCard.
 fn vcard_versions(body: &str) -> Option<BTreeSet<VcardVersion>> {
-    let mut reader = Reader::from_str(body);
+    let body = crate::dav::escape_stray_ampersands(body);
+    let mut reader = Reader::from_str(&body);
     let mut versions = BTreeSet::new();
     let mut stated = false;
     loop {

@@ -16,6 +16,9 @@ use quick_xml::{Reader, escape::resolve_predefined_entity, events::Event, name::
 
 use crate::{error::CalDavError, target::HrefReader};
 
+#[path = "dav_ampersand.rs"]
+mod ampersand;
+pub(crate) use ampersand::escape_stray_ampersands;
 #[path = "dav_components.rs"]
 mod components;
 use components::record_component;
@@ -133,7 +136,8 @@ impl DavResponse {
 /// merely *mentions* the phrase in prose is not misclassified. Malformed XML
 /// yields `false` (no precondition recognized).
 pub(crate) fn has_precondition(body: &str, local: &str) -> bool {
-    let mut reader = Reader::from_str(body);
+    let body = crate::dav::escape_stray_ampersands(body);
+    let mut reader = Reader::from_str(&body);
     loop {
         match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) => {
@@ -149,12 +153,12 @@ pub(crate) fn has_precondition(body: &str, local: &str) -> bool {
 
 /// Appends the character a `&…;` reference stands for to `text`: a character reference, or one
 /// of the five predefined entities. A `multistatus` or an error body carries no DTD, so any other
-/// entity is undeclared and the document is not well-formed. The one rule every DAV body reader
-/// resolves references by.
+/// `&name;` is an `&` the server failed to escape, and is appended as sent. The one rule every DAV
+/// body reader resolves references by.
 ///
 /// # Errors
 ///
-/// Returns [`CalDavError::Xml`] for a malformed or undeclared reference.
+/// Returns [`CalDavError::Xml`] for a malformed character reference.
 pub(crate) fn push_reference(
     text: &mut String,
     reference: &quick_xml::events::BytesRef<'_>,
@@ -162,17 +166,16 @@ pub(crate) fn push_reference(
     let resolved = reference
         .resolve_char_ref()
         .map_err(|e| CalDavError::xml(e.to_string()))?;
-    match resolved {
-        Some(character) => text.push(character),
-        None => match resolve_predefined_entity(reference) {
-            Some(expansion) => text.push_str(expansion),
-            None => {
-                return Err(CalDavError::xml(format!(
-                    "undeclared entity `&{};` in a DAV body",
-                    &**reference
-                )));
-            }
-        },
+    if let Some(character) = resolved {
+        text.push(character);
+    } else if let Some(expansion) = resolve_predefined_entity(reference) {
+        text.push_str(expansion);
+    } else {
+        // No DTD declares any other entity, so this `&` is one the server failed to escape
+        // (ICLOUD-1): read it as the characters sent.
+        text.push('&');
+        text.push_str(reference);
+        text.push(';');
     }
     Ok(())
 }
@@ -181,7 +184,8 @@ pub(crate) fn push_reference(
 ///
 /// Returns [`CalDavError::Xml`] on malformed XML.
 pub(crate) fn parse_multistatus(xml: &str) -> Result<MultiStatus, CalDavError> {
-    let mut reader = Reader::from_str(xml);
+    let xml = escape_stray_ampersands(xml);
+    let mut reader = Reader::from_str(&xml);
     let mut result = MultiStatus::default();
     let mut path: Vec<String> = Vec::new();
     let mut text = String::new();

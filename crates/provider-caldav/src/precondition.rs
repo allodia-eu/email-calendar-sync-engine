@@ -10,7 +10,8 @@ use crate::dav::push_reference;
 /// refused. Whether the body names the precondition at all is
 /// [`has_precondition`](crate::dav::has_precondition).
 pub(crate) fn precondition_href(body: &str, local: &str) -> Option<String> {
-    let mut reader = Reader::from_str(body);
+    let body = crate::dav::escape_stray_ampersands(body);
+    let mut reader = Reader::from_str(&body);
     let mut inside = false;
     let mut href: Option<String> = None;
     loop {
@@ -72,8 +73,12 @@ mod tests {
             precondition_href(body, "no-uid-conflict").as_deref(),
             Some("/cal/a&b.ics")
         );
-        let undeclared = body.replace("&amp;", "&nope;");
-        assert_eq!(precondition_href(&undeclared, "no-uid-conflict"), None);
+        // An `&` the server failed to escape is read as sent.
+        let unescaped = body.replace("&amp;", "&");
+        assert_eq!(
+            precondition_href(&unescaped, "no-uid-conflict").as_deref(),
+            Some("/cal/a&b.ics")
+        );
     }
 
     #[test]
