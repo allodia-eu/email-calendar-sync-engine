@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use engine_core::ids::SharedAccountId;
 use engine_provider::{ConnectObserver, CredentialSource, FixedCredential};
 use engine_tls::TlsClientConfig;
 
@@ -22,6 +23,9 @@ pub struct CardDavConfig {
     pub discovery_path: String,
     /// Home-relative name or absolute href of the bound address book.
     pub address_book: String,
+    /// The shared store this provider opens instead of the credential's own; set through
+    /// [`CardDavConfig::with_shared_account`].
+    pub(crate) shared_account: Option<SharedAccountId>,
     /// Shared TLS trust policy.
     pub tls: TlsClientConfig,
     /// Shared throttling policy (`docs/agent-guidance/http-throttling.md`).
@@ -51,6 +55,7 @@ impl core::fmt::Debug for CardDavConfig {
             .field("source", &self.source)
             .field("discovery_path", &self.discovery_path)
             .field("address_book", &self.address_book)
+            .field("shared_account", &self.shared_account)
             .field("tls", &self.tls)
             .field("retry", &self.retry)
             .field("user_agent", &self.user_agent)
@@ -108,6 +113,7 @@ impl CardDavConfig {
             base_url,
             source,
             address_book: "default".into(),
+            shared_account: None,
             tls: TlsClientConfig::default(),
             retry: engine_http::RetryConfig::default(),
             user_agent,
@@ -134,6 +140,16 @@ impl CardDavConfig {
     #[must_use]
     pub fn with_discovery_path(mut self, path: impl Into<String>) -> Self {
         self.discovery_path = path.into();
+        self
+    }
+
+    /// Opens the address books of the shared store `handle` names instead of the credential's
+    /// own: a handle [`list_shared_accounts`](engine_provider::Provider::list_shared_accounts)
+    /// reported, which is that store's principal URL. Discovery starts at that principal and
+    /// settles on its address-book home, or fails the connect.
+    #[must_use]
+    pub fn with_shared_account(mut self, handle: SharedAccountId) -> Self {
+        self.shared_account = Some(handle);
         self
     }
 

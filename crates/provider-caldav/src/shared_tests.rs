@@ -39,7 +39,7 @@ async fn stalwart_offers_the_principals_whose_homes_answer_and_skips_the_refused
         ok(&fixture("shared-home-stalwart-support.xml")),
     ]));
     let me = format!("{STALWART}/dav/pal/alice%40test.local/");
-    let stores = list(exec.as_ref(), &me).await.unwrap();
+    let stores = list(exec.as_ref(), &me, Holding::Calendars).await.unwrap();
     assert_eq!(
         summary(&stores),
         [
@@ -105,7 +105,7 @@ async fn sabredav_offers_its_delegations_and_skips_a_home_that_grants_nothing() 
         ok(&fixture("shared-home-sabredav-support.xml")),
     ]));
     let me = format!("{SABREDAV}/principals/alice@test.local/");
-    let stores = list(exec.as_ref(), &me).await.unwrap();
+    let stores = list(exec.as_ref(), &me, Holding::Calendars).await.unwrap();
     assert_eq!(
         summary(&stores),
         [
@@ -137,7 +137,7 @@ async fn nextcloud_offers_its_delegation_though_it_will_not_list_principals() {
     ]);
     let origin = "http://127.0.0.1:18182";
     let me = format!("{origin}/remote.php/dav/principals/users/alice/");
-    let stores = list(&exec, &me).await.unwrap();
+    let stores = list(&exec, &me, Holding::Calendars).await.unwrap();
     assert_eq!(
         summary(&stores),
         [(
@@ -154,9 +154,13 @@ async fn a_home_listed_but_closed_is_not_offered() {
     // listed with every property `403`.
     let exec = Replay::new(vec![ok(&fixture("shared-home-sabredav-bob.xml"))]);
     assert!(
-        !reads_a_calendar(&exec, &format!("{SABREDAV}/calendars/bob@test.local/"))
-            .await
-            .unwrap()
+        !reads_a_collection(
+            &exec,
+            &format!("{SABREDAV}/calendars/bob@test.local/"),
+            Holding::Calendars
+        )
+        .await
+        .unwrap()
     );
 }
 
@@ -176,9 +180,13 @@ async fn a_delegation_without_a_principal_collection_is_described_on_its_own() {
         ok(dave),
         ok(&fixture("shared-home-sabredav-dave.xml")),
     ]);
-    let stores = list(&exec, "https://dav.example.test/principals/alice/")
-        .await
-        .unwrap();
+    let stores = list(
+        &exec,
+        "https://dav.example.test/principals/alice/",
+        Holding::Calendars,
+    )
+    .await
+    .unwrap();
     assert_eq!(stores.len(), 1);
     // No display name: the address labels it.
     assert_eq!(stores[0].name, "dave@example.test");
@@ -201,16 +209,20 @@ async fn a_server_fault_fails_the_listing_rather_than_shortening_it() {
         status(500, "boom"),
     ]);
     let me = format!("{STALWART}/dav/pal/alice%40test.local/");
-    list(&exec, &me).await.unwrap_err();
+    list(&exec, &me, Holding::Calendars).await.unwrap_err();
 }
 
 #[tokio::test]
 async fn a_principal_that_answers_no_routes_has_nothing_to_offer() {
     let exec = Replay::new(vec![status(404, "")]);
     assert_eq!(
-        list(&exec, "https://dav.example.test/principals/alice/")
-            .await
-            .unwrap(),
+        list(
+            &exec,
+            "https://dav.example.test/principals/alice/",
+            Holding::Calendars
+        )
+        .await
+        .unwrap(),
         []
     );
 }

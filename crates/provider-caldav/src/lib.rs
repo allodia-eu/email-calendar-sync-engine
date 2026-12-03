@@ -49,6 +49,7 @@ mod calendar_import;
 mod carddav;
 mod carddav_config;
 mod carddav_ops;
+mod carddav_shared;
 mod carddav_sync;
 mod contact_create;
 #[cfg(feature = "import")]
