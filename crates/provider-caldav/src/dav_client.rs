@@ -256,15 +256,23 @@ impl DavClient {
         if presentation::unanswerable_by_any(&offered) {
             return Err(CalDavError::UnsupportedAuthentication(offered.join(", ")));
         }
-        self.http
+        // A token sent to a challenge that asked only for `Basic` (GOOGLE-5).
+        let token_for_basic = std::sync::atomic::AtomicBool::new(false);
+        let sent = self
+            .http
             .send(
                 build()?,
                 Exchange::Ordinary,
                 |builder, credential| {
                     // A kind HTTP cannot carry has no scheme, and `present` refuses it.
                     if let Some(scheme) = engine_http::credential_scheme(credential) {
+                        if scheme.eq_ignore_ascii_case("bearer")
+                            && !engine_http::asks_for(&offered, "bearer")
+                        {
+                            token_for_basic.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
                         // A trusted origin that asked only for the method this kind of
-                        // credential is not (Basic, for a token): say so, rather than leave a
+                        // credential is not (Bearer, for a password): say so, rather than leave a
                         // `401` that reads as the credential being refused.
                         if let Some(offered) = self.scope.unanswerable(url, &challenge, scheme) {
                             return Err(CalDavError::UnsupportedAuthentication(offered));
@@ -275,7 +283,17 @@ impl DavClient {
                 },
                 engine_http::judge_by_scheme,
             )
-            .await
+            .await?;
+        // A server that wants a password refuses the token with another challenge that does not
+        // ask for one: it asks for a method this account cannot use, which another sign-in would
+        // not mend.
+        if token_for_basic.load(std::sync::atomic::Ordering::Relaxed)
+            && sent.status() == reqwest::StatusCode::UNAUTHORIZED
+            && !engine_http::asks_for(&engine_http::offered_schemes(sent.headers()), "bearer")
+        {
+            return Err(CalDavError::UnsupportedAuthentication(offered.join(", ")));
+        }
+        Ok(sent)
     }
 }
 

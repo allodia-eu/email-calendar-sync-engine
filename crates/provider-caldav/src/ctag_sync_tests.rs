@@ -98,9 +98,17 @@ async fn a_calendar_whose_sync_answer_has_no_token_is_read_through_its_ctag() {
         [
             (DavMethod::Report, "1"),
             (DavMethod::Propfind, "0"),
-            (DavMethod::Propfind, "1"),
+            (DavMethod::Report, "1"),
             (DavMethod::Report, "1"),
         ]
+    );
+    // The members are listed by a query over all time: Yahoo's Depth 1 `PROPFIND` lists only the
+    // events of a window around today (YAHOO-20).
+    let members = &reads[2].3;
+    assert!(members.contains("<c:calendar-query"), "{members}");
+    assert!(
+        members.contains(r#"<c:time-range start="00010101T000000Z" end="99991231T235959Z"/>"#),
+        "{members}"
     );
     let multiget = &reads[3].3;
     assert!(multiget.contains("<c:calendar-multiget"), "{multiget}");
@@ -237,4 +245,86 @@ fn an_unsupported_report_precondition_is_a_refusal() {
             ));
         }
     }
+}
+
+/// A server that refuses the query over all time (one that cannot read a range from year 1) is
+/// listed by the `PROPFIND` every server answers, as before the query: no worse than it was.
+#[tokio::test]
+async fn a_calendar_whose_server_refuses_the_query_is_listed_by_propfind() {
+    for refusal in [400, 403, 405, 501, 500] {
+        let exec = Replay::new(vec![
+            ok(NO_SYNC_TOKEN),
+            ok(&ctag(CALENDAR, "c-1")),
+            status(refusal, ""),
+            ok(&listing(CALENDAR, "a.ics")),
+            ok(EVENT),
+        ]);
+        let result = sync_events(&exec, &Multigets::default(), &calendar(), None)
+            .await
+            .unwrap_or_else(|err| panic!("{refusal}: {err}"));
+        let SyncUpdate::Snapshot { objects, .. } = &result.update else {
+            panic!("a CTag read is a snapshot");
+        };
+        assert_eq!(objects.len(), 1, "{refusal}");
+        let steps: Vec<_> = exec
+            .reads()
+            .iter()
+            .map(|(method, _, depth, _)| (*method, depth.clone()))
+            .collect();
+        assert_eq!(steps[3], (DavMethod::Propfind, "1".to_owned()), "{refusal}");
+    }
+    // A throttle is no refusal of the query: it is the pass's error.
+    let exec = Replay::new(vec![
+        ok(NO_SYNC_TOKEN),
+        ok(&ctag(CALENDAR, "c-1")),
+        status(429, ""),
+    ]);
+    assert!(
+        sync_events(&exec, &Multigets::default(), &calendar(), None)
+            .await
+            .is_err()
+    );
+}
+
+/// Yahoo's calendar: a sync answered with no token (YAHOO-2), so the CTag path reads it, and a
+/// Depth 1 `PROPFIND` that lists only the events near today (YAHOO-20,
+/// `tests/fixtures/yahoo/cal-window-propfind.xml`). The query over all time lists every event,
+/// from 1950 to 2150 and a series begun in 1990, and the multiget reads each, the two Yahoo lists
+/// doubly encoded included.
+#[tokio::test]
+async fn a_yahoo_calendar_is_read_whole_through_its_ctag() {
+    const COLLECTION: &str = "/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/";
+    let exec = Replay::new(vec![
+        ok(NO_SYNC_TOKEN),
+        ok(&ctag(COLLECTION, "c-1")),
+        ok(include_str!("../tests/fixtures/yahoo/cal-query-wide.xml")),
+        ok(include_str!(
+            "../tests/fixtures/yahoo/cal-multiget-wide.xml"
+        )),
+    ]);
+    let result = sync_events(
+        &exec,
+        &Multigets::default(),
+        &DavCalendarId::from(dav(COLLECTION)),
+        None,
+    )
+    .await
+    .unwrap();
+    let SyncUpdate::Snapshot { objects, .. } = &result.update else {
+        panic!("a CTag read is a snapshot");
+    };
+    let mut uids: Vec<&str> = objects.iter().map(|event| event.uid.as_str()).collect();
+    uids.sort_unstable();
+    assert_eq!(
+        uids,
+        [
+            "p+q",
+            "r1950",
+            "r2010",
+            "r2150",
+            "rnow",
+            "rrecur1990",
+            "x@example.org"
+        ]
+    );
 }

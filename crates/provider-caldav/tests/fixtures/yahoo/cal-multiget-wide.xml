@@ -1,0 +1,374 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<DAV:multistatus xmlns="urn:ietf:params:xml:ns:caldav"
+              xmlns:AI="http://apple.com/ns/ical/"
+              xmlns:ical="http://www.w3.org/2002/12/cal/ical#"
+              xmlns:CS="http://calendarserver.org/ns/"
+              xmlns:DAV="DAV:">
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/x%2540example.org.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"115-115"</DAV:getetag>
+        <calendar-data><![CDATA[BEGIN:VCALENDAR
+PRODID://Yahoo//Calendar//EN
+VERSION:2.0
+BEGIN:VEVENT
+SUMMARY:Range x@example.org
+CLASS:PUBLIC
+DTSTART;TZID=Etc/UTC:20261211T090000
+DTEND;TZID=Etc/UTC:20261211T235900
+PRIORITY:0
+SEQUENCE:0
+STATUS:CONFIRMED
+UID:x@example.org
+DTSTAMP:20260101T000000Z
+CREATED:20261203T074425Z
+ORGANIZER;CN=Alice Example;SENT-BY="mailto:alice@example.com":mailt
+ o:alice@example.com
+X-YAHOO-YID:a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9
+TRANSP:OPAQUE
+STATUS:CONFIRMED
+X-YAHOO-USER-STATUS:BUSY
+X-YAHOO-EVENT-STATUS:BUSY
+END:VEVENT
+BEGIN:VTIMEZONE
+TZID:Etc/UTC
+LAST-MODIFIED:20231222T233358Z
+TZURL:https://www.tzurl.org/zoneinfo/Etc/UTC
+X-LIC-LOCATION:Etc/UTC
+X-PROLEPTIC-TZNAME:UTC
+BEGIN:STANDARD
+TZNAME:UTC
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0000
+DTSTART:16010101T000000
+END:STANDARD
+END:VTIMEZONE
+END:VCALENDAR
+]]></calendar-data>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+    <DAV:propstat>
+      <DAV:prop>
+        <schedule-tag/>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 404 not_found</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/p%252Bq.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"116-116"</DAV:getetag>
+        <calendar-data><![CDATA[BEGIN:VCALENDAR
+PRODID://Yahoo//Calendar//EN
+VERSION:2.0
+BEGIN:VEVENT
+SUMMARY:Range p+q
+CLASS:PUBLIC
+DTSTART;TZID=Etc/UTC:20261212T090000
+DTEND;TZID=Etc/UTC:20261212T235900
+PRIORITY:0
+SEQUENCE:0
+STATUS:CONFIRMED
+UID:p+q
+DTSTAMP:20260101T000000Z
+CREATED:20261203T075316Z
+ORGANIZER;CN=Alice Example;SENT-BY="mailto:alice@example.com":mailt
+ o:alice@example.com
+X-YAHOO-YID:a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9
+TRANSP:OPAQUE
+STATUS:CONFIRMED
+X-YAHOO-USER-STATUS:BUSY
+X-YAHOO-EVENT-STATUS:BUSY
+END:VEVENT
+BEGIN:VTIMEZONE
+TZID:Etc/UTC
+LAST-MODIFIED:20231222T233358Z
+TZURL:https://www.tzurl.org/zoneinfo/Etc/UTC
+X-LIC-LOCATION:Etc/UTC
+X-PROLEPTIC-TZNAME:UTC
+BEGIN:STANDARD
+TZNAME:UTC
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0000
+DTSTART:16010101T000000
+END:STANDARD
+END:VTIMEZONE
+END:VCALENDAR
+]]></calendar-data>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+    <DAV:propstat>
+      <DAV:prop>
+        <schedule-tag/>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 404 not_found</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/r1950.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"117-117"</DAV:getetag>
+        <calendar-data><![CDATA[BEGIN:VCALENDAR
+PRODID://Yahoo//Calendar//EN
+VERSION:2.0
+BEGIN:VEVENT
+SUMMARY:Range r1950
+DESCRIPTION:changed
+CLASS:PUBLIC
+DTSTART;TZID=Etc/UTC:19500105T090000
+DTEND;TZID=Etc/UTC:19500105T235900
+PRIORITY:0
+SEQUENCE:1
+STATUS:CONFIRMED
+UID:r1950
+DTSTAMP:20261203T091751Z
+CREATED:20261203T091746Z
+ORGANIZER;CN=Alice Example;SENT-BY="mailto:alice@example.com":mailt
+ o:alice@example.com
+X-YAHOO-YID:a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9
+TRANSP:OPAQUE
+STATUS:CONFIRMED
+X-YAHOO-USER-STATUS:BUSY
+X-YAHOO-EVENT-STATUS:BUSY
+END:VEVENT
+BEGIN:VTIMEZONE
+TZID:Etc/UTC
+LAST-MODIFIED:20231222T233358Z
+TZURL:https://www.tzurl.org/zoneinfo/Etc/UTC
+X-LIC-LOCATION:Etc/UTC
+X-PROLEPTIC-TZNAME:UTC
+BEGIN:STANDARD
+TZNAME:UTC
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0000
+DTSTART:16010101T000000
+END:STANDARD
+END:VTIMEZONE
+END:VCALENDAR
+]]></calendar-data>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+    <DAV:propstat>
+      <DAV:prop>
+        <schedule-tag/>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 404 not_found</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/r2150.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"111-111"</DAV:getetag>
+        <calendar-data><![CDATA[BEGIN:VCALENDAR
+PRODID://Yahoo//Calendar//EN
+VERSION:2.0
+BEGIN:VEVENT
+SUMMARY:Range r2150
+CLASS:PUBLIC
+DTSTART;TZID=Etc/UTC:21500105T090000
+DTEND;TZID=Etc/UTC:21500105T235900
+PRIORITY:0
+SEQUENCE:0
+STATUS:CONFIRMED
+UID:r2150
+DTSTAMP:20260101T000000Z
+CREATED:20261203T091747Z
+ORGANIZER;CN=Alice Example;SENT-BY="mailto:alice@example.com":mailt
+ o:alice@example.com
+X-YAHOO-YID:a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9
+TRANSP:OPAQUE
+STATUS:CONFIRMED
+X-YAHOO-USER-STATUS:BUSY
+X-YAHOO-EVENT-STATUS:BUSY
+END:VEVENT
+BEGIN:VTIMEZONE
+TZID:Etc/UTC
+LAST-MODIFIED:20231222T233358Z
+TZURL:https://www.tzurl.org/zoneinfo/Etc/UTC
+X-LIC-LOCATION:Etc/UTC
+X-PROLEPTIC-TZNAME:UTC
+BEGIN:STANDARD
+TZNAME:UTC
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0000
+DTSTART:16010101T000000
+END:STANDARD
+END:VTIMEZONE
+END:VCALENDAR
+]]></calendar-data>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+    <DAV:propstat>
+      <DAV:prop>
+        <schedule-tag/>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 404 not_found</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/r2010.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"112-112"</DAV:getetag>
+        <calendar-data><![CDATA[BEGIN:VCALENDAR
+PRODID://Yahoo//Calendar//EN
+VERSION:2.0
+BEGIN:VEVENT
+SUMMARY:Range r2010
+CLASS:PUBLIC
+DTSTART;TZID=Etc/UTC:20100105T090000
+DTEND;TZID=Etc/UTC:20100105T235900
+PRIORITY:0
+SEQUENCE:0
+STATUS:CONFIRMED
+UID:r2010
+DTSTAMP:20260101T000000Z
+CREATED:20261203T091747Z
+ORGANIZER;CN=Alice Example;SENT-BY="mailto:alice@example.com":mailt
+ o:alice@example.com
+X-YAHOO-YID:a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9
+TRANSP:OPAQUE
+STATUS:CONFIRMED
+X-YAHOO-USER-STATUS:BUSY
+X-YAHOO-EVENT-STATUS:BUSY
+END:VEVENT
+BEGIN:VTIMEZONE
+TZID:Etc/UTC
+LAST-MODIFIED:20231222T233358Z
+TZURL:https://www.tzurl.org/zoneinfo/Etc/UTC
+X-LIC-LOCATION:Etc/UTC
+X-PROLEPTIC-TZNAME:UTC
+BEGIN:STANDARD
+TZNAME:UTC
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0000
+DTSTART:16010101T000000
+END:STANDARD
+END:VTIMEZONE
+END:VCALENDAR
+]]></calendar-data>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+    <DAV:propstat>
+      <DAV:prop>
+        <schedule-tag/>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 404 not_found</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/rrecur1990.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"113-113"</DAV:getetag>
+        <calendar-data><![CDATA[BEGIN:VCALENDAR
+PRODID://Yahoo//Calendar//EN
+VERSION:2.0
+BEGIN:VEVENT
+SUMMARY:Range rrecur1990
+CLASS:PUBLIC
+DTSTART;TZID=Etc/UTC:19900105T090000
+DTEND;TZID=Etc/UTC:19900105T235900
+PRIORITY:0
+SEQUENCE:0
+STATUS:CONFIRMED
+UID:rrecur1990
+DTSTAMP:20260101T000000Z
+CREATED:20261203T091748Z
+ORGANIZER;CN=Alice Example;SENT-BY="mailto:alice@example.com":mailt
+ o:alice@example.com
+RRULE:FREQ=YEARLY;INTERVAL=1
+X-YAHOO-YID:a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9
+TRANSP:OPAQUE
+STATUS:CONFIRMED
+X-YAHOO-USER-STATUS:BUSY
+X-YAHOO-EVENT-STATUS:BUSY
+END:VEVENT
+BEGIN:VTIMEZONE
+TZID:Etc/UTC
+LAST-MODIFIED:20231222T233358Z
+TZURL:https://www.tzurl.org/zoneinfo/Etc/UTC
+X-LIC-LOCATION:Etc/UTC
+X-PROLEPTIC-TZNAME:UTC
+BEGIN:STANDARD
+TZNAME:UTC
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0000
+DTSTART:16010101T000000
+END:STANDARD
+END:VTIMEZONE
+END:VCALENDAR
+]]></calendar-data>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+    <DAV:propstat>
+      <DAV:prop>
+        <schedule-tag/>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 404 not_found</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/rnow.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"114-114"</DAV:getetag>
+        <calendar-data><![CDATA[BEGIN:VCALENDAR
+PRODID://Yahoo//Calendar//EN
+VERSION:2.0
+BEGIN:VEVENT
+SUMMARY:Range rnow
+CLASS:PUBLIC
+DTSTART;TZID=Etc/UTC:20261210T090000
+DTEND;TZID=Etc/UTC:20261210T235900
+PRIORITY:0
+SEQUENCE:0
+STATUS:CONFIRMED
+UID:rnow
+DTSTAMP:20260101T000000Z
+CREATED:20261203T091748Z
+ORGANIZER;CN=Alice Example;SENT-BY="mailto:alice@example.com":mailt
+ o:alice@example.com
+X-YAHOO-YID:a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9
+TRANSP:OPAQUE
+STATUS:CONFIRMED
+X-YAHOO-USER-STATUS:BUSY
+X-YAHOO-EVENT-STATUS:BUSY
+END:VEVENT
+BEGIN:VTIMEZONE
+TZID:Etc/UTC
+LAST-MODIFIED:20231222T233358Z
+TZURL:https://www.tzurl.org/zoneinfo/Etc/UTC
+X-LIC-LOCATION:Etc/UTC
+X-PROLEPTIC-TZNAME:UTC
+BEGIN:STANDARD
+TZNAME:UTC
+TZOFFSETFROM:+0000
+TZOFFSETTO:+0000
+DTSTART:16010101T000000
+END:STANDARD
+END:VTIMEZONE
+END:VCALENDAR
+]]></calendar-data>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+    <DAV:propstat>
+      <DAV:prop>
+        <schedule-tag/>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 404 not_found</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+</DAV:multistatus>

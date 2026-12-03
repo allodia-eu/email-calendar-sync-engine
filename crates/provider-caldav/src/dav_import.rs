@@ -14,20 +14,21 @@ use engine_core::{dav_href::DavHref, error::FailureClass, sync::SyncState};
 use engine_provider::{ProviderError, ProviderResult};
 
 use crate::{
+    created::{Created, created},
     ctag_sync::ctag_cursor,
     dav::{MultiStatus, has_precondition},
     error::CalDavError,
     precondition::precondition_href,
     response::HttpResponse,
-    target::{HrefReader, Target},
+    target::Target,
     transport::{DavExecutor, DavMethod},
 };
 
 /// What a `PUT` with `If-None-Match: *` came back as.
 #[derive(Debug)]
 pub(crate) enum PutAnswer {
-    /// Stored, with the `ETag` the server reported.
-    Stored(Option<String>),
+    /// Stored, under the id and with the `ETag` the answer gave ([`created`]).
+    Stored(Created),
     /// Our own name is taken (a bare `412`): by an earlier attempt of this import, or by an
     /// object that has nothing to do with it, which [`name_held_by`] tells apart.
     NameTaken,
@@ -39,15 +40,24 @@ pub(crate) enum PutAnswer {
     Failed(CalDavError),
 }
 
-/// Reads `response`, the answer to an import's `PUT`, whose hrefs resolve against `reader`.
-pub(crate) fn read_put(response: HttpResponse, reader: &HrefReader) -> PutAnswer {
+/// Reads `response`, the answer to an import's `PUT` to `requested`: a `2xx` as every create
+/// reads one ([`created`]), a refusal naming the holder of the `UID` with the holder read against
+/// the request.
+pub(crate) async fn read_put(
+    exec: &dyn DavExecutor,
+    requested: &DavHref,
+    response: HttpResponse,
+) -> PutAnswer {
     if (200..300).contains(&response.status) {
-        return PutAnswer::Stored(response.etag);
+        return match created(exec, requested, response).await {
+            Ok(stored) => PutAnswer::Stored(stored),
+            Err(err) => PutAnswer::Failed(err),
+        };
     }
     if matches!(response.status, 403 | 409) && has_precondition(&response.body, "no-uid-conflict") {
         return PutAnswer::HeldBy(
             precondition_href(&response.body, "no-uid-conflict")
-                .and_then(|raw| reader.member(&raw)),
+                .and_then(|raw| exec.reader(&Target::Href(requested)).member(&raw)),
         );
     }
     let failed = CalDavError::status(response.status, response.body)

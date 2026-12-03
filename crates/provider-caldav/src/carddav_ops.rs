@@ -12,7 +12,7 @@ use engine_core::{
 use engine_provider::{ConnectObserver, ConnectStep, ProviderResult};
 
 use crate::{
-    ctag_sync::{CtagSync, ctag_sync},
+    ctag_sync::{CtagSync, Members, ctag_sync},
     dav::{DavResponse, MultiStatus},
     dav_ids::{DavAddressBookId, DavContactId, listed_key, removed_key},
     discovery::{authenticate_before_reading, follow, trusted_start},
@@ -211,6 +211,7 @@ pub(crate) async fn fallback_contact_sync(
         multigets,
         book.href(),
         cursor,
+        Members::Propfind,
         "address-data",
         addressbook_multiget_as_stored,
     )

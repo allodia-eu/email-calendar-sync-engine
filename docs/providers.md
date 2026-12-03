@@ -298,9 +298,11 @@ assumed.
 CardDAV advertises `contacts` and contact groups/photos **when the server advertises
 address books** (the `addressbook` token in the `DAV:` header of an `OPTIONS` on the
 address-book home, RFC 6352 §6.1), and guarded writes when the bound address book
-grants write privileges. A home without the token connects with no contact
-capabilities and each pass reads as `ContactSourceSync::Unavailable`. Mail methods are
-not supported.
+grants write privileges. A home whose `DAV:` header names other classes and not this one
+connects with no contact capabilities and each pass reads as
+`ContactSourceSync::Unavailable`. A home that names no class at all (Google answers the
+`OPTIONS` with `400`, GOOGLE-6) is listed, and the address books it holds decide. Mail methods
+are not supported.
 
 ### Connection example
 

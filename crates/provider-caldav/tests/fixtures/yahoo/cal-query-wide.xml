@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<DAV:multistatus xmlns="urn:ietf:params:xml:ns:caldav"
+              xmlns:AI="http://apple.com/ns/ical/"
+              xmlns:ical="http://www.w3.org/2002/12/cal/ical#"
+              xmlns:CS="http://calendarserver.org/ns/"
+              xmlns:DAV="DAV:">
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/x%2540example.org.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"115-115"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/p%252Bq.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"116-116"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/r1950.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"110-110"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/r2150.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"111-111"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/r2010.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"112-112"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/rrecur1990.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"113-113"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+  <DAV:response>
+    <DAV:href>/dav/a0b1c2d3e4f5g6h7i8j9k0l1m2n3o4p5q6r7s8t9/Calendar/307/rnow.ics</DAV:href>
+    <DAV:propstat>
+      <DAV:prop>
+    <DAV:getetag>"114-114"</DAV:getetag>
+      </DAV:prop>
+      <DAV:status>HTTP/1.1 200 ok</DAV:status>
+    </DAV:propstat>
+  </DAV:response>
+</DAV:multistatus>

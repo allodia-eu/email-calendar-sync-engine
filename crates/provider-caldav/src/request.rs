@@ -113,6 +113,19 @@ pub(crate) const MEMBER_ETAGS_PROPFIND: &str = concat!(
     r#"<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>"#,
 );
 
+/// Lists a calendar's events with their ETags, for the CTag fallback: a `calendar-query` (RFC 4791
+/// §7.8) over every time a `DATE-TIME` can name. Yahoo's Depth 1 `PROPFIND` of a calendar lists
+/// only the events of a window around today, and its query with a time range lists them all
+/// (YAHOO-20).
+pub(crate) const CALENDAR_MEMBERS_QUERY: &str = concat!(
+    r#"<?xml version="1.0" encoding="utf-8"?>"#,
+    r#"<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">"#,
+    r#"<d:prop><d:getetag/></d:prop><c:filter><c:comp-filter name="VCALENDAR">"#,
+    r#"<c:comp-filter name="VEVENT">"#,
+    r#"<c:time-range start="00010101T000000Z" end="99991231T235959Z"/>"#,
+    r#"</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>"#,
+);
+
 /// Reads a calendar object's `schedule-tag` (RFC 6638 §3.2.10), for a delete guarded by one.
 pub(crate) const SCHEDULE_TAG_PROPFIND: &str = concat!(
     r#"<?xml version="1.0" encoding="utf-8"?>"#,

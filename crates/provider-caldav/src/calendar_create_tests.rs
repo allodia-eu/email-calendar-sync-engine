@@ -1,7 +1,7 @@
 //! `MKCALENDAR` and the read-back, over the answers Stalwart gave to the same requests
 //! (`tests/fixtures/import/`). Proven live in `tests/common/import.rs`.
 
-use std::sync::Arc;
+use std::{fmt::Write as _, sync::Arc};
 
 use engine_core::{error::FailureClass, ids::AccountId};
 use engine_provider::{CalendarCollections, IgnoreConnectSteps, NewCalendar, ProviderResult};
@@ -16,10 +16,42 @@ use crate::{
 const PRINCIPAL: &str = include_str!("../tests/fixtures/principal.xml");
 const CREATED: &str = include_str!("../tests/fixtures/import/stalwart-created-listing.xml");
 
+/// A calendar home listing the calendars `calendars` names, as `(href, name)`.
+fn home(calendars: &[(&str, &str)]) -> String {
+    let mut body =
+        String::from(r#"<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">"#);
+    for (href, name) in calendars {
+        let _ = write!(
+            body,
+            "<D:response><D:href>{href}</D:href><D:propstat><D:prop><D:resourcetype><D:collection/>\
+             <C:calendar/></D:resourcetype><D:displayname>{name}</D:displayname>\
+             <D:current-user-privilege-set><D:privilege><D:write/></D:privilege>\
+             </D:current-user-privilege-set></D:prop><D:status>HTTP/1.1 200 OK</D:status>\
+             </D:propstat></D:response>"
+        );
+    }
+    body.push_str("</D:multistatus>");
+    body
+}
+
+const OTHER: (&str, &str) = ("/dav/cal/alice@test.local/131/", "Other");
+
 async fn create(
     after: Vec<HttpResponse>,
 ) -> (ProviderResult<engine_core::calendar::Calendar>, Arc<Replay>) {
-    let mut responses = vec![ok(PRINCIPAL), options(Some("1, 3, calendar-access"))];
+    create_after(&home(&[OTHER]), after).await
+}
+
+/// [`create`] in a home that lists `before` when asked first.
+async fn create_after(
+    before: &str,
+    after: Vec<HttpResponse>,
+) -> (ProviderResult<engine_core::calendar::Calendar>, Arc<Replay>) {
+    let mut responses = vec![
+        ok(PRINCIPAL),
+        options(Some("1, 3, calendar-access")),
+        ok(before),
+    ];
     responses.extend(after);
     let replay = Arc::new(Replay::new(responses));
     let provider = CalDavProvider::with_executor(
@@ -113,6 +145,51 @@ async fn a_create_whose_answer_was_lost_or_not_read_back_may_exist() {
     let not_a_calendar = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/x/</D:href>\
         <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>\
         <D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>";
-    let (made, _) = create(vec![wrote(201, None), ok(not_a_calendar)]).await;
+    let (made, _) = create(vec![
+        wrote(201, None),
+        ok(not_a_calendar),
+        ok(&home(&[OTHER])),
+    ])
+    .await;
     assert!(made.unwrap_err().requires_confirmation());
+}
+
+/// Yahoo files a new calendar under a number of its own, whatever the request named (YAHOO-21):
+/// the read-back finds nothing there, and the calendar made is the one the home did not hold
+/// before; of several, the one of its name. Two of the name are not told apart.
+#[tokio::test]
+async fn a_calendar_the_server_filed_elsewhere_is_found_in_the_home() {
+    let made_here = ("/dav/cal/alice@test.local/287/", "Imported & Kept");
+    let not_here = || vec![status(404, "")];
+    let mut answers = vec![wrote(201, None)];
+    answers.extend(not_here());
+    answers.push(ok(&home(&[OTHER, made_here])));
+    let (made, replay) = create(answers).await;
+    let calendar = made.expect("found in the home");
+    assert_eq!(calendar.id.as_str(), made_here.0);
+    assert_eq!(calendar.name, "Imported & Kept");
+    let last = replay.reads().last().map(|read| (read.0, read.2.clone()));
+    assert_eq!(last, Some((DavMethod::Propfind, "1".to_owned())));
+
+    let twin = ("/dav/cal/alice@test.local/288/", "Imported & Kept");
+    let mut answers = vec![wrote(201, None)];
+    answers.extend(not_here());
+    answers.push(ok(&home(&[OTHER, made_here, twin])));
+    let (made, _) = create(answers).await;
+    assert!(made.unwrap_err().requires_confirmation());
+
+    // A server that rewrote the name: the one new calendar is still the one made.
+    let renamed = ("/dav/cal/alice@test.local/289/", "Imported and Kept");
+    let mut answers = vec![wrote(201, None)];
+    answers.extend(not_here());
+    answers.push(ok(&home(&[OTHER, renamed])));
+    let (made, _) = create(answers).await;
+    assert_eq!(made.expect("the one new calendar").id.as_str(), renamed.0);
+
+    // A home that held one of the name before: the new one is the other.
+    let mut answers = vec![wrote(201, None)];
+    answers.extend(not_here());
+    answers.push(ok(&home(&[made_here, twin])));
+    let (made, _) = create_after(&home(&[made_here]), answers).await;
+    assert_eq!(made.expect("the new one").id.as_str(), twin.0);
 }

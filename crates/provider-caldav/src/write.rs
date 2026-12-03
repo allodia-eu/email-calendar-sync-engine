@@ -56,9 +56,12 @@ pub(crate) async fn create_event(
     draft: &EventDraft,
 ) -> Result<EventWriteReceipt, CalDavError> {
     let ical = build_event_ical(draft)?;
-    put(exec, &href, &ical, Precondition::IfNoneMatch)
-        .await
-        .map(|revisions| EventWriteReceipt::new(href.into(), draft.uid.clone(), revisions))
+    let (event, revisions) = put_new(exec, &href, &ical).await?;
+    Ok(EventWriteReceipt::new(
+        event.into(),
+        draft.uid.clone(),
+        revisions,
+    ))
 }
 
 /// Applies an edit to a stored event: patch the stored `RawIcal` in place, then `PUT` the
@@ -235,9 +238,17 @@ pub(crate) async fn put_event(
         WritePrecondition::IfAbsent => Precondition::IfNoneMatch,
     };
     let event = DavEventId::incoming(&write.event, &exec.href_context())?;
-    put(exec, &event, &write.ical, precondition)
-        .await
-        .map(|revisions| EventWriteReceipt::new(event.into(), write.uid.clone(), revisions))
+    let (event, revisions) = if matches!(precondition, Precondition::IfNoneMatch) {
+        put_new(exec, &event, &write.ical).await?
+    } else {
+        let revisions = put(exec, &event, &write.ical, precondition).await?;
+        (event, revisions)
+    };
+    Ok(EventWriteReceipt::new(
+        event.into(),
+        write.uid.clone(),
+        revisions,
+    ))
 }
 
 /// Removes an event, or **one occurrence** of it.
@@ -341,6 +352,28 @@ async fn put(
     Ok(etag.map_or_else(RevisionTokens::none, |etag| {
         RevisionTokens::from_etag(ETag::new(etag))
     }))
+}
+
+/// [`put`] of a new event under `If-None-Match: *`: the id is the one the answer names
+/// ([`created`](crate::created::created)), which is `href` unless the server named it itself.
+async fn put_new(
+    exec: &dyn DavExecutor,
+    href: &DavEventId,
+    ical: &RawIcal,
+) -> Result<(DavEventId, RevisionTokens), CalDavError> {
+    let request = WriteRequest {
+        method: DavMethod::Put,
+        href: href.href().clone().into(),
+        content_type: Some(ICALENDAR_CONTENT_TYPE),
+        precondition: Precondition::IfNoneMatch,
+        body: ical.as_str().to_owned(),
+    };
+    let created =
+        crate::created::created(exec, href.href(), exec.send_write(request).await?).await?;
+    let revisions = created.etag.map_or_else(RevisionTokens::none, |etag| {
+        RevisionTokens::from_etag(ETag::new(etag))
+    });
+    Ok((DavEventId::from(created.at), revisions))
 }
 
 /// The `If-Match` precondition for a guard, or none when the caller read an event that

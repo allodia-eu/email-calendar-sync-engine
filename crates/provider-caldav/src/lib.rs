@@ -53,6 +53,7 @@ mod carddav_sync;
 mod contact_create;
 #[cfg(feature = "import")]
 mod contact_import;
+mod created;
 mod credential_hosts;
 mod credential_scope;
 mod ctag_sync;

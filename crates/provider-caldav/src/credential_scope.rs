@@ -17,9 +17,9 @@
 //!   ever receive the credential.
 //! - **answered**: trusted origins that receive the credential with every request. None starts
 //!   here, the configured server included: an origin joins once it has asked, with a `401` whose
-//!   `WWW-Authenticate` offers the scheme the credential is for, and is then sent it for as long as
-//!   the connection lasts, the reuse RFC 9110 §11.5 allows "if a prior request has been
-//!   authorized".
+//!   `WWW-Authenticate` offers the scheme the credential is for (or `Basic`, for a bearer token,
+//!   GOOGLE-5), and is then sent it for as long as the connection lasts, the reuse RFC 9110 §11.5
+//!   allows "if a prior request has been authorized".
 //!
 //! A URL named by remote content, such as a vCard `PHOTO;VALUE=uri`, is never trusted, so it is
 //! fetched without the credential even when it asks for one.
@@ -105,7 +105,7 @@ impl CredentialScope {
         scheme: &str,
     ) -> Option<String> {
         let offered = offered_schemes(headers);
-        if !self.trusts(url) || asks_for(&offered, scheme) {
+        if !self.trusts(url) || answerable(&offered, scheme) {
             return None;
         }
         Some(offered.join(", "))
@@ -115,7 +115,7 @@ impl CredentialScope {
     /// `scheme` should answer: the origin is trusted and offers the scheme. An origin that
     /// qualifies is answered from then on.
     pub(crate) fn answers(&self, url: &Url, headers: &HeaderMap, scheme: &str) -> bool {
-        if !self.trusts(url) || !asks_for(&offered_schemes(headers), scheme) {
+        if !self.trusts(url) || !answerable(&offered_schemes(headers), scheme) {
             return false;
         }
         self.answered
@@ -124,6 +124,16 @@ impl CredentialScope {
             .insert(origin_of(url));
         true
     }
+}
+
+/// Whether a credential presented under `scheme` answers a challenge offering `offered`: one that
+/// asks for its scheme, and for a bearer token one that asks for `Basic`. Google's CardDAV
+/// challenges a request without a credential for `Basic` only and takes a bearer token
+/// (GOOGLE-5); a server that wants only `Basic` refuses the token with another `Basic` challenge,
+/// which the client reports as a method this account cannot use.
+fn answerable(offered: &[String], scheme: &str) -> bool {
+    asks_for(offered, scheme)
+        || (scheme.eq_ignore_ascii_case("bearer") && asks_for(offered, "basic"))
 }
 
 /// The origin a scope keys on: scheme, host and effective port.

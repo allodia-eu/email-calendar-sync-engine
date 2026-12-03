@@ -169,10 +169,10 @@ impl CardDavProvider {
             })
             .await
             .map_err(|err| err.content_free("importing a card"))?;
-        match read_put(response, &self.executor.reader(&Target::Href(&href))) {
-            PutAnswer::Stored(etag) => Ok(ImportedContact::created(
-                ContactId::from(DavContactId::from(href)),
-                etag.map_or_else(RevisionTokens::none, |etag| {
+        match read_put(self.executor.as_ref(), &href, response).await {
+            PutAnswer::Stored(stored) => Ok(ImportedContact::created(
+                ContactId::from(DavContactId::from(stored.at)),
+                stored.etag.map_or_else(RevisionTokens::none, |etag| {
                     RevisionTokens::from_etag(ETag::new(etag))
                 }),
             )),

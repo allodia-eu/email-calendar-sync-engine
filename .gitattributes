@@ -20,3 +20,4 @@ crates/provider-imap/tests/fixtures/managesieve/*.txt -text
 crates/provider-caldav/tests/fixtures/spelling/fastmail-cal-sync-initial.xml -text
 crates/provider-caldav/tests/fixtures/spelling/fastmail-card-sync-initial.xml -text
 crates/provider-caldav/tests/fixtures/spelling/icloud-cal-multiget-listed.xml -text
+crates/provider-caldav/tests/fixtures/yahoo/cal-multiget-wide.xml -text

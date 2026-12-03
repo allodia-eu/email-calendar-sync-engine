@@ -190,7 +190,11 @@ Per event:
 4. `PUT` with `If-None-Match: *` to the name minted from the `UID` (`CalDavProvider::event_href`,
    the one rule every create uses). A bare `412`: the name is read (`GET`), and the event is
    already there only when the object there has our `UID`; another is a `Conflict`.
-   `403`/`409` with `no-uid-conflict`: already there, under the href the refusal names.
+   `403`/`409` with `no-uid-conflict`: already there, under the href the refusal names. A `201`
+   whose `Location` names a member of the calendar or book is stored under that member (Google
+   names a card itself, GOOGLE-4); any other `2xx` is checked by reading the address, and nothing
+   there is the object's refusal (Yahoo folds a card into another and stores nothing, YAHOO-19).
+   Every create reads its answer so (`created.rs`).
    Everything else is judged by the one write classifier (`CalDavError::write_refusal`), which the
    sync create path reads too:
 
