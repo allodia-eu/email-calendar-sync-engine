@@ -95,6 +95,12 @@ impl JmapError {
     }
 }
 
+/// What a `SetError` the server answered for an object says: its type and the one property it
+/// names. For an adapter that turns a refusal into an error of its own words.
+pub(crate) fn set_error_cause(refusal: &Value) -> Option<FailureCause> {
+    JmapError::refused("", refusal).cause()
+}
+
 /// The `limit` a problem document names (RFC 8620 §3.6.1), where it is a token.
 fn limit_named(body: &str) -> Option<String> {
     let problem: Value = serde_json::from_str(body).ok()?;

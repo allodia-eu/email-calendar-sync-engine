@@ -246,6 +246,11 @@ fn stored(id: &str, message: &MessageImport) -> ProviderResult<ImportedMessage> 
 
 /// What a refused `Email/import` entry means.
 fn import_refusal(creation: &str, refusal: &Value) -> ProviderResult<ImportedMessage> {
+    let cause = crate::error_cause::set_error_cause(refusal);
+    refused_import(creation, refusal).map_err(|error| error.with_cause(cause))
+}
+
+fn refused_import(creation: &str, refusal: &Value) -> ProviderResult<ImportedMessage> {
     match set_error_type(refusal) {
         // The server says the message is there; without its id the answer is to find it, not
         // to send it again (RFC 8621 §4.8 requires the id).
@@ -279,6 +284,11 @@ fn import_refusal(creation: &str, refusal: &Value) -> ProviderResult<ImportedMes
 
 /// What a refused inline blob means for its message.
 fn blob_refusal(creation: &str, refusal: &Value) -> ProviderError {
+    let cause = crate::error_cause::set_error_cause(refusal);
+    refused_blob(creation, refusal).with_cause(cause)
+}
+
+fn refused_blob(creation: &str, refusal: &Value) -> ProviderError {
     match set_error_type(refusal) {
         "tooLarge" => ProviderError::item_unavailable("the target refused the message (tooLarge)"),
         // The upload quota: the same wall as a `429` from the upload URL, measured on Stalwart.

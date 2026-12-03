@@ -116,9 +116,9 @@ impl Categories {
                 // changed after the categories above were read. Exchange answers it for a Sent
                 // copy it is still writing a moment after the copy appears (live), so another
                 // attempt reads them again rather than settling the edit.
-                GraphError::Status { status: 412, .. } => {
-                    ProviderError::retryable("the message changed while its categories were set")
-                }
+                changed @ GraphError::Status { status: 412, .. } => changed.carrying(
+                    ProviderError::retryable("the message changed while its categories were set"),
+                ),
                 other => other.into(),
             })?;
         ProviderKey::new(id).map_err(|err| ProviderError::permanent(err.to_string()))

@@ -328,7 +328,9 @@ async fn rename(client: &GoogleClient, id: &str, name: &str) -> ProviderResult<(
         .await
     {
         Ok(_) => Ok(()),
-        Err(err) if is_not_found(&err) => Err(ProviderError::conflict("the label is gone")),
+        Err(err) if is_not_found(&err) => {
+            Err(err.carrying(ProviderError::conflict("the label is gone")))
+        }
         Err(err) => Err(name_refusal(err)),
     }
 }

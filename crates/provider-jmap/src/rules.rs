@@ -318,6 +318,11 @@ async fn write(
 /// clear: `refused_by_target(StorageFull)`. Anything else keeps its class. The server's description
 /// quotes the script, so it is never carried.
 pub(crate) fn refused_script(key: &str, refusal: &Value) -> ProviderError {
+    let cause = crate::error_cause::set_error_cause(refusal);
+    refused_as_script(key, refusal).with_cause(cause)
+}
+
+fn refused_as_script(key: &str, refusal: &Value) -> ProviderError {
     match set_error_type(refusal) {
         kind @ ("invalidSieve" | "invalidScript") => ProviderError::item_unavailable(format!(
             "the server refused the rules script as invalid Sieve ({kind})"
