@@ -121,7 +121,10 @@ impl CardDavProvider {
             &config.user_agent,
         )?
         .with_credential_hosts(config.credential_hosts);
-        let start = config.shared_account.as_ref().map(|store| store.as_str());
+        let start = config
+            .shared_account
+            .as_ref()
+            .map(engine_core::ids::SharedAccountId::as_str);
         let book = &config.address_book;
         match start {
             Some(store) => Self::bound_to(Box::new(client), store, book, observer).await,

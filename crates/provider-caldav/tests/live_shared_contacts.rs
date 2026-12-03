@@ -131,7 +131,10 @@ async fn live_a_read_only_shared_book_is_read_and_offers_no_write() {
     let dave = bound_to(&harness, CALENDAR_SHARE_OWNER, "shared").await;
     let books = books(&dave).await;
     assert_eq!(
-        books.iter().map(|book| book.name.as_str()).collect::<Vec<_>>(),
+        books
+            .iter()
+            .map(|book| book.name.as_str())
+            .collect::<Vec<_>>(),
         [SHARED_ADDRESS_BOOK_NAME],
         "only the book dave shares is listed"
     );
@@ -149,7 +152,11 @@ async fn live_a_writable_shared_book_takes_a_card_and_gives_it_back() {
         return;
     };
     let group = bound_to(&harness, SHARED_GROUP_ACCOUNT, "default").await;
-    assert!(emails(&group).await.contains(&GROUP_CONTACT_EMAIL.to_owned()));
+    assert!(
+        emails(&group)
+            .await
+            .contains(&GROUP_CONTACT_EMAIL.to_owned())
+    );
     let destination = group
         .contact_destination()
         .expect("the group's book takes writes");
@@ -177,7 +184,11 @@ async fn live_a_writable_shared_book_takes_a_card_and_gives_it_back() {
         )
         .await
         .expect("create in the group's book");
-    assert!(emails(&group).await.contains(&"live-carddav-shared@test.local".to_owned()));
+    assert!(
+        emails(&group)
+            .await
+            .contains(&"live-carddav-shared@test.local".to_owned())
+    );
     let stored = group
         .fetch_contact(&account(), &created.contact)
         .await
@@ -186,5 +197,9 @@ async fn live_a_writable_shared_book_takes_a_card_and_gives_it_back() {
         .delete_contact(&account(), &stored)
         .await
         .expect("delete from the group's book");
-    assert!(!emails(&group).await.contains(&"live-carddav-shared@test.local".to_owned()));
+    assert!(
+        !emails(&group)
+            .await
+            .contains(&"live-carddav-shared@test.local".to_owned())
+    );
 }

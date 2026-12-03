@@ -131,7 +131,10 @@ async fn live_a_read_only_shared_book_is_read_and_offers_no_write() {
     let dave = bound_to(&harness, CALENDAR_SHARE_OWNER).await;
     let books = books(&dave).await;
     assert_eq!(
-        books.iter().map(|book| book.name.as_str()).collect::<Vec<_>>(),
+        books
+            .iter()
+            .map(|book| book.name.as_str())
+            .collect::<Vec<_>>(),
         [SHARED_ADDRESS_BOOK_NAME]
     );
     assert!(!books[0].is_writable, "{books:?}");

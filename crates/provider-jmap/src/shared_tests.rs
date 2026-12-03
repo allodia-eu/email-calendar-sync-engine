@@ -189,7 +189,10 @@ async fn a_probe_that_fails_for_another_reason_fails_the_listing() {
 async fn only_the_domains_an_account_claims_and_the_server_serves_are_asked() {
     let mut doc = session_doc();
     // A server without calendars or contacts: the probe asks for mail alone.
-    for urn in ["urn:ietf:params:jmap:calendars", "urn:ietf:params:jmap:contacts"] {
+    for urn in [
+        "urn:ietf:params:jmap:calendars",
+        "urn:ietf:params:jmap:contacts",
+    ] {
         doc["capabilities"].as_object_mut().unwrap().remove(urn);
     }
     // And an account not claiming mail is not asked about it.
