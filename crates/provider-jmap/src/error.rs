@@ -141,6 +141,14 @@ impl JmapError {
         }
     }
 
+    /// Whether the server refused the request for its size (`400`, `limit: maxSizeRequest`).
+    /// Nothing in it ran, and a smaller request may be taken: servers hold requests to less than
+    /// the `maxSizeRequest` their session states (`spec-deviations.md`).
+    pub(crate) fn refuses_request_size(&self) -> bool {
+        matches!(self, Self::Status { status: 400, body, .. }
+            if names_limit(body.as_str(), "maxSizeRequest"))
+    }
+
     /// Records when the server said this would clear, from [`engine_http::Sent::stated_wait`].
     #[must_use]
     pub(crate) fn with_retry_after(mut self, wait: Option<core::time::Duration>) -> Self {
@@ -358,12 +366,17 @@ fn status_class(status: u16, body: &str) -> FailureClass {
 /// is a body no pass fetches again. Observed against Stalwart, which applies its
 /// `maxConcurrentRequests` to blob downloads as well as to the API endpoint.
 fn is_concurrency_limit(body: &str) -> bool {
+    names_limit(body, "maxConcurrentRequests")
+}
+
+/// Whether `body` is a problem-details document naming `limit` (RFC 8620 §3.6.1).
+fn names_limit(body: &str, limit: &str) -> bool {
     let Ok(problem) = serde_json::from_str::<serde_json::Value>(body) else {
         return false;
     };
     problem.get("type").and_then(serde_json::Value::as_str)
         == Some("urn:ietf:params:jmap:error:limit")
-        && problem.get("limit").and_then(serde_json::Value::as_str) == Some("maxConcurrentRequests")
+        && problem.get("limit").and_then(serde_json::Value::as_str) == Some(limit)
 }
 
 /// Reads JMAP's concurrency refusal out of the `400` that carries it.

@@ -171,6 +171,12 @@ account with neither could send no message, so it imports nothing.
   that the largest blob's base64 still fits its 10 MB request. The offline suite sweeps message
   sizes and checks every request it sends is within the limit and leaves no room for another
   message beyond the budget's fixed slack.
+- **A server may hold requests to less than it states** (STALWART-13: about its
+  `maxUploadSize`). A refused request (`400`, `limit: maxSizeRequest`) ran nothing, so it is
+  sent again smaller, not failed: the rest of the batch is packed to half its cost, and a single
+  message goes by the `uploadUrl` or is `item_unavailable`. Other batch paths do not pack by
+  size: reads are bounded by `maxCallsInRequest` and `maxObjectsInGet`, and mail, mailbox, contact
+  and event writes send one object per request.
 - **The limits are the session's.** `mail_import_limits` states `maxSizeUpload` (or, with no
   `uploadUrl`, `maxSizeBlobSet`) and `maxMailboxesPerEmail` (`null` is no limit, RFC 8621
   §1.3.1); `MailImportLimits::check` refuses a message over either before anything is sent.

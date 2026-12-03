@@ -56,7 +56,7 @@ pub(crate) struct Item {
 
 impl Item {
     /// The bytes it adds to a request.
-    fn cost(&self) -> u64 {
+    pub(crate) fn cost(&self) -> u64 {
         self.entry
             + match self.route {
                 Route::Inline => INLINE_REF + base64_len(self.len) + BLOB_ENTRY,
@@ -91,6 +91,15 @@ impl Budget {
             bytes: limits.max_size_request.saturating_sub(envelope),
             objects: limits.max_objects_in_set.max(1),
             inline,
+        }
+    }
+
+    /// This budget with requests held below `bytes`: what a server taught by refusing a request
+    /// of that size, which its session did not state.
+    pub(crate) fn below(&self, bytes: u64) -> Self {
+        Self {
+            bytes: self.bytes.min(bytes),
+            ..*self
         }
     }
 

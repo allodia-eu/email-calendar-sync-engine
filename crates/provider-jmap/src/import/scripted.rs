@@ -38,12 +38,27 @@ pub(crate) struct Scripted {
     /// Uploads in flight now, and the most there ever were at once.
     pub(crate) in_flight: AtomicUsize,
     pub(crate) peak: AtomicUsize,
+    /// The most bytes a request may be, past which it is refused whole as a server that holds
+    /// to a smaller limit than its session states does (`maxSizeRequest`, a `400`); none by
+    /// default.
+    pub(crate) cap: Mutex<Option<usize>>,
+    /// The requests refused for their size.
+    pub(crate) too_big: AtomicUsize,
 }
 
 #[async_trait]
 impl Executor for Arc<Scripted> {
     async fn execute(&self, request: &Request) -> Result<Response, JmapError> {
         let wire = request.to_json();
+        if let Some(cap) = *self.cap.lock().unwrap()
+            && serde_json::to_vec(&wire).unwrap().len() > cap
+        {
+            self.too_big.fetch_add(1, Ordering::SeqCst);
+            return Err(JmapError::status(
+                400,
+                r#"{"type":"urn:ietf:params:jmap:error:limit","limit":"maxSizeRequest"}"#,
+            ));
+        }
         self.sent.lock().unwrap().push(wire.clone());
         // Past its script, it stores whatever it is sent.
         let reply = self.replies.lock().unwrap().pop_front();
@@ -121,6 +136,8 @@ pub(crate) fn target(
         uploaded: Mutex::default(),
         in_flight: AtomicUsize::new(0),
         peak: AtomicUsize::new(0),
+        cap: Mutex::new(None),
+        too_big: AtomicUsize::new(0),
     });
     (
         JmapProvider::with_executor(Box::new(scripted.clone())),
