@@ -14,7 +14,7 @@
 /// use engine_provider::ServerText;
 ///
 /// let body = ServerText::from("no folder called Payroll");
-/// assert_eq!(format!("{body:?}"), "ServerText(23 bytes)");
+/// assert_eq!(format!("{body:?}"), "ServerText(24 bytes)");
 /// assert_eq!(body.as_str(), "no folder called Payroll");
 /// ```
 #[derive(Clone, PartialEq, Eq, Default)]
