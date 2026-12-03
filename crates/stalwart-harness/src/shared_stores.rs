@@ -13,8 +13,8 @@
 
 use crate::{Harness, HarnessError, HttpResponse, http};
 
-/// Address of the account that shares **one calendar and nothing else** with the seeded
-/// account, read-only — the calendar-only half of the fixture, as bob's INBOX is the
+/// Address of the account that shares **one calendar and one address book, and no mail** with
+/// the seeded account, read-only: the half of the fixture without mail, as bob's INBOX is the
 /// mail-only half.
 ///
 /// Not env-overridable, like [`SHARED_GROUP_ACCOUNT`](crate::SHARED_GROUP_ACCOUNT): it exists
