@@ -75,6 +75,7 @@ mod redirect;
 mod report;
 mod rule_listing;
 mod rule_write_ending;
+mod server_text;
 mod shared;
 mod sources;
 mod stream;
@@ -135,6 +136,7 @@ pub use report::{
 };
 pub use rule_listing::{RuleListing, digest_hex};
 pub use rule_write_ending::RuleWriteEnding;
+pub use server_text::ServerText;
 pub use shared::{SharedAccount, SharedAccounts, StoreDomains};
 pub use sources::{SourceStream, one_at_a_time};
 pub use stream::{EmailChunk, EmailStream, PassMode, split_page};
