@@ -25,7 +25,8 @@ use reqwest::RequestBuilder;
 use serde_json::Value;
 
 use crate::{
-    error::GraphError, provider::MAX_CONCURRENT_SOURCE_FETCHES, transport::GraphTransport,
+    GraphEndpoint, error::GraphError, provider::MAX_CONCURRENT_SOURCE_FETCHES,
+    transport::GraphTransport,
 };
 
 /// The production reqwest transport: bearer auth + immutable-id preference.
@@ -62,22 +63,37 @@ impl HttpTransport {
         retry: &RetryConfig,
         user_agent: &engine_http::UserAgent,
     ) -> Result<Self, GraphError> {
-        let retry = retry.clone().labelled("graph");
-        // What Exchange Online allows one mailbox, stated once for the whole account: the
-        // gate is the host's, shared by every provider it connected for this account, and
-        // the number is the adapter's because only the adapter knows the server
-        // (`engine_http::RequestGate`). A folder-bound provider that bounded itself would
-        // be 56 ceilings of four.
-        retry.gate().narrow_to(MAX_CONCURRENT_SOURCE_FETCHES);
-        // Not echoed: a host may have put a credential in it.
-        let configured = reqwest::Url::parse(base)
-            .map_err(|_| GraphError::protocol("the Graph base is not an absolute URL"))?;
-        Ok(Self {
-            http: AuthenticatedClient::new(tls, user_agent, configured, source, retry.clone())?,
-            anonymous: engine_http::client(tls, user_agent).build()?,
-            connection: ObservedConnection::default(),
+        let gate = retry.gate().clone();
+        let endpoint = GraphEndpoint::new(
+            base,
+            tls,
             retry,
-        })
+            user_agent,
+            engine_provider::EndpointLimits::new().with_max_subjects(1),
+        )?;
+        Ok(endpoint.transport(source, Some(gate)))
+    }
+
+    /// A transport sending on `http`, the bound client of the account, with content URLs
+    /// fetched on `anonymous`. What Exchange Online allows one mailbox is stated once for the
+    /// whole account: the gate is the account's, shared by every provider the host connected
+    /// for it, and the number is the adapter's because only the adapter knows the server
+    /// (`engine_http::RequestGate`). A folder-bound provider that bounded itself would be 56
+    /// ceilings of four.
+    pub(crate) fn from_parts(http: AuthenticatedClient, anonymous: reqwest::Client) -> Self {
+        http.gate().narrow_to(MAX_CONCURRENT_SOURCE_FETCHES);
+        Self {
+            retry: http.retry().clone(),
+            http,
+            anonymous,
+            connection: ObservedConnection::default(),
+        }
+    }
+
+    /// The account's request gate.
+    #[cfg(test)]
+    pub(crate) fn gate(&self) -> &engine_http::RequestGate {
+        self.http.gate()
     }
 
     /// Sends `request` with the account's token, through the account's client, and records the

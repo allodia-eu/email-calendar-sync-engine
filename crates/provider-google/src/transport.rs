@@ -276,10 +276,7 @@ impl GoogleClient {
     ) -> Result<Self, GoogleError> {
         let subject = source.subject().clone();
         let transport = HttpTransport::new(base, source, tls, retry, user_agent)?;
-        Ok(Self {
-            subject: Some(subject),
-            ..Self::with_transport(Box::new(transport), base.to_owned())
-        })
+        Ok(Self::with_transport(Box::new(transport), base.to_owned()).signed_in_as(subject))
     }
 
     /// Wraps a transport and API root (the seam offline tests construct).
@@ -289,6 +286,13 @@ impl GoogleClient {
             base,
             subject: None,
         }
+    }
+
+    /// Records who the account's source signs in as, which
+    /// [`GmailProvider::with_imap`](crate::GmailProvider::with_imap) checks the IMAP half against.
+    pub(crate) fn signed_in_as(mut self, subject: CredentialSubject) -> Self {
+        self.subject = Some(subject);
+        self
     }
 
     /// Who the account's source signs in as; `None` only for a transport a test builds.
