@@ -125,3 +125,78 @@ async fn a_principal_naming_no_address_book_home_fails_rather_than_binding_the_u
     assert!(result.is_err(), "{result:?}");
     assert_eq!(exec.reads().len(), 1, "alice's own principal was asked");
 }
+
+/// What a host drives: a config bound to dave's store connects over the real HTTP client to his
+/// address-book home, read-only as he shares it, and the bound provider still lists every store
+/// the credential reaches, from the credential's own principal.
+#[tokio::test]
+async fn a_config_bound_to_a_store_connects_to_its_home_and_still_lists_the_stores() {
+    use engine_core::{
+        dav_href::{DavHref, HrefContext},
+        ids::SharedAccountId,
+    };
+    use engine_provider::{ContactsProvider, Provider, SharedAccounts};
+
+    use crate::{
+        carddav_config::CardDavConfig,
+        dav_ids::DavShared,
+        test_support::{mock_server_capturing, multistatus, options_response},
+        transport::Credentials,
+    };
+
+    let refused = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let (base, seen) = mock_server_capturing(vec![
+        // The bound connect: dave's principal, the probe for the requester, his home's
+        // classes, his books.
+        multistatus(&fixture("shared-book-principal-stalwart-dave.xml")),
+        multistatus(r#"<d:multistatus xmlns:d="DAV:"/>"#),
+        options_response("1, 3, addressbook"),
+        multistatus(&fixture("shared-books-stalwart-dave.xml")),
+        // The listing, from alice's own principal.
+        multistatus(&fixture("shared-delegation-stalwart.xml")),
+        multistatus(&fixture("shared-principals-stalwart.xml")),
+        refused.to_owned(),
+        multistatus(&fixture("shared-books-stalwart-dave.xml")),
+        multistatus(&fixture("shared-books-stalwart-support.xml")),
+    ]);
+    let dave = DavHref::collection(
+        &format!("{base}/dav/pal/dave%40test.local/"),
+        &HrefContext::unbound(),
+    )
+    .unwrap();
+    let config = CardDavConfig::new(
+        base,
+        Credentials::Basic {
+            username: "alice".to_owned(),
+            password: "pw".to_owned(),
+        },
+        engine_http::test_server::user_agent(),
+    )
+    .with_retry(engine_http::RetryConfig::default())
+    .with_shared_account(SharedAccountId::from(DavShared::from(dave)))
+    .with_address_book("shared");
+    let provider = CardDavProvider::connect(config).await.unwrap();
+
+    // Discovery starts at dave's principal, never at alice's own.
+    let first = seen.lock().unwrap()[0]
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(first.starts_with("PROPFIND /dav/pal/dave"), "{first}");
+    let capabilities = provider.connection_info().capabilities;
+    assert!(capabilities.contacts());
+    assert_eq!(capabilities.shared_accounts(), SharedAccounts::Enumerable);
+    assert!(
+        provider.contact_destination().is_none(),
+        "dave shares his book read-only"
+    );
+    let stores = provider.list_shared_accounts().await.unwrap();
+    assert_eq!(
+        stores
+            .iter()
+            .map(|store| store.address.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("dave@test.local"), Some("support@test.local")]
+    );
+}
