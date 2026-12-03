@@ -21,7 +21,7 @@ use engine_core::{
     mail::{EmailAddress, Mailbox},
     sync::SyncUpdate,
 };
-use engine_provider::{Draft, MailEdit, MailboxEdit, MailboxWrites, Provider};
+use engine_provider::{Draft, MailEdit, MailboxEdit, MailboxWrites, Provider, TargetRefusal};
 use provider_google::{GmailProvider, GoogleClient};
 
 /// The test account's own address; the probe is self-addressed, so nothing leaves the mailbox.
@@ -233,4 +233,50 @@ async fn labels_behave_as_folders_across_create_rename_move_trash_and_delete() {
     if let Err(err) = provider.edit_mail(&account(), &MailEdit::delete(key)).await {
         eprintln!("cleanup delete gave up (leaving the probe): {err}");
     }
+}
+
+/// Gmail answers `400 invalidArgument` to a label name it will not hold (over 225 characters,
+/// or a system label's name), and the adapter says so as the neutral refusal of the name, on a
+/// create and on a rename, with Gmail's words out of the error. A label of an ordinary name is
+/// made beside it, so the refusal cannot be a create that never went out.
+#[tokio::test]
+async fn a_name_gmail_refuses_is_a_refusal_of_the_name() {
+    let Some(token) = token() else {
+        eprintln!("skipping live Gmail name test: GOOGLE_ACCESS_TOKEN unset");
+        return;
+    };
+    let provider = provider(token);
+    let marker = std::process::id();
+    let ordinary = apply(
+        &provider,
+        MailboxEdit::create(format!("NameRefusal-{marker}"), None),
+    )
+    .await
+    .expect("a create names its label");
+    for name in ["L".repeat(300), "Inbox".to_owned()] {
+        let created = provider
+            .edit_mailbox(&account(), &MailboxEdit::create(name.clone(), None))
+            .await
+            .expect_err("Gmail refuses the name");
+        let renamed = provider
+            .edit_mailbox(
+                &account(),
+                &MailboxEdit::Update {
+                    target: ordinary.clone(),
+                    name,
+                    parent: None,
+                },
+            )
+            .await
+            .expect_err("and the same name on a rename");
+        for err in [created, renamed] {
+            assert_eq!(
+                err.target_refusal(),
+                Some(TargetRefusal::NameRefused),
+                "{err}"
+            );
+            assert!(!err.detail().contains("Invalid label"), "{err}");
+        }
+    }
+    apply(&provider, MailboxEdit::Delete { target: ordinary }).await;
 }

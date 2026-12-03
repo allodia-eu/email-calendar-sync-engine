@@ -19,12 +19,14 @@ use std::num::{NonZeroU64, NonZeroUsize};
 
 use async_trait::async_trait;
 use engine_core::{
-    ids::{AccountId, MailboxId},
+    ids::{AccountId, MailboxId, ProviderKey},
     sync::SyncState,
 };
 use engine_provider::{
     ProviderError, ProviderResult,
-    import::{ImportedMessage, MailImportLimits, MailImporter, MessageImport, not_sent},
+    import::{
+        CreationMark, ImportedMessage, MailImportLimits, MailImporter, MessageImport, not_sent,
+    },
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -41,6 +43,14 @@ use crate::{
 
 #[async_trait]
 impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> MailImporter for ImapProvider<S> {
+    fn creation_mark(&self, key: &ProviderKey) -> Option<CreationMark> {
+        let (mailbox, validity, uid) = crate::mail::parse_message_key(key.as_str())?;
+        Some(CreationMark::new(
+            format!("v{validity}@{mailbox}"),
+            u64::from(uid),
+        ))
+    }
+
     async fn mail_import_limits(&self, _account: &AccountId) -> ProviderResult<MailImportLimits> {
         let session = self.session().await?;
         Ok(limits_of(&session))

@@ -379,3 +379,44 @@ async fn an_event_change_the_answer_never_names_is_unconfirmed() {
         assert!(err.requires_confirmation(), "{arguments}: {err}");
     }
 }
+
+#[tokio::test]
+async fn a_create_refused_for_a_uid_the_account_holds_is_a_conflict() {
+    // What Stalwart answers a retried create (RFC 9610 §3: one card of a `uid` per account).
+    let held = |verb: &str| {
+        answer(
+            verb,
+            &json!({ "notCreated": { "new": {
+                "type": "invalidProperties", "properties": ["uid"]
+            } } }),
+        )
+    };
+    let err = provider(vec![held("ContactCard/set")])
+        .create_contact(&account(), &card_draft())
+        .await
+        .expect_err("refused");
+    assert_eq!(err.class(), FailureClass::Conflict, "{err}");
+    assert!(!err.requires_confirmation(), "{err}");
+    let err = provider(vec![held("CalendarEvent/set")])
+        .create_event(&account(), &draft())
+        .await
+        .expect_err("refused");
+    assert_eq!(err.class(), FailureClass::Conflict, "{err}");
+}
+
+#[tokio::test]
+async fn a_create_refused_for_more_than_its_uid_stays_permanent() {
+    for properties in [json!(["uid", "name"]), json!([]), json!(["name"])] {
+        let refused = answer(
+            "ContactCard/set",
+            &json!({ "notCreated": { "new": {
+                "type": "invalidProperties", "properties": properties
+            } } }),
+        );
+        let err = provider(vec![refused])
+            .create_contact(&account(), &card_draft())
+            .await
+            .expect_err("refused");
+        assert_eq!(err.class(), FailureClass::Permanent, "{properties}: {err}");
+    }
+}

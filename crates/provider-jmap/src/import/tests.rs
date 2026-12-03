@@ -10,6 +10,13 @@ use super::{scripted::*, *};
 use crate::provider::provider_test_support::fixture;
 
 #[tokio::test]
+async fn jmap_ids_carry_no_creation_order() {
+    let (provider, _) = target(session(|_| {}), vec![], vec![]);
+    let key = engine_core::ids::ProviderKey::new("e1").unwrap();
+    assert_eq!(provider.creation_mark(&key), None);
+}
+
+#[tokio::test]
 async fn the_limits_are_the_session_s() {
     let (provider, _) = target(session(|_| {}), vec![], vec![]);
     let limits = provider.mail_import_limits(&account()).await.unwrap();

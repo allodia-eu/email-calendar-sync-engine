@@ -29,6 +29,7 @@
 use engine_core::{ids::MailboxId, mail::MailboxRole};
 use engine_provider::{
     Capabilities, CreateRoleError, MailboxEdit, MailboxEditReceipt, ProviderError, ProviderResult,
+    TargetRefusal,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -218,22 +219,20 @@ fn child_path(
     name: &str,
 ) -> ProviderResult<String> {
     if name.is_empty() {
-        return Err(ProviderError::invalid_state(
-            "a folder name cannot be empty",
-        ));
+        return Err(ProviderError::refused_name("a folder name cannot be empty"));
     }
     reject_control_chars(name)?;
     let delimiter = tree.delimiter(parent.map(MailboxId::as_str));
     if let Some(d) = &delimiter
         && name.contains(d.as_str())
     {
-        return Err(ProviderError::invalid_state(format!(
+        return Err(ProviderError::refused_name(format!(
             "a folder name cannot contain the server's hierarchy delimiter '{d}'"
         )));
     }
     let Some(parent) = parent else {
         if name.eq_ignore_ascii_case("INBOX") {
-            return Err(ProviderError::invalid_state("INBOX is reserved"));
+            return Err(ProviderError::refused_name("INBOX is reserved"));
         }
         return Ok(store.qualify(name));
     };
@@ -305,6 +304,9 @@ where
                 } else {
                     ProviderError::invalid_state("the server will not give a folder that role")
                 })
+            }
+            _ if err.refuses_name() => {
+                Err(ProviderError::refused_by_target(TargetRefusal::NameRefused).with_source(err))
             }
             _ => Err(err.into()),
         },

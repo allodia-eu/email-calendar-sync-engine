@@ -22,6 +22,7 @@ mod calendar;
 #[cfg(feature = "import-conformance")]
 pub mod conformance;
 mod contact;
+mod creation;
 mod message;
 mod reply;
 mod rules;
@@ -31,8 +32,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 pub use calendar::{CalendarImportLimits, CalendarImporter, EventImport, ImportedEvent};
 pub use contact::{ContactImport, ContactImportLimits, ContactImporter, ImportedContact};
+pub use creation::CreationMark;
 use engine_core::{
-    ids::{AccountId, MailboxId},
+    ids::{AccountId, MailboxId, ProviderKey},
     sync::SyncState,
 };
 pub use message::{ImportedMessage, MailImportLimits, MessageImport};
@@ -50,6 +52,21 @@ pub trait MailImporter: Send + Sync {
     ///
     /// Returns a classified [`ProviderError`] when the target cannot be asked.
     async fn mail_import_limits(&self, account: &AccountId) -> ProviderResult<MailImportLimits>;
+
+    /// Where the message stored under `key` stands in the order its folder created messages
+    /// in, or `None` where the target's keys carry no creation order (the default).
+    ///
+    /// Pure: it reads the key an importer or a listing of this adapter issued and asks the
+    /// target nothing. A host that must tell which of several identical messages in a folder
+    /// is the newest, such as one of its own writes still in flight beside an older copy,
+    /// compares their marks. IMAP answers from the key (`UID`s only grow within one
+    /// `UIDVALIDITY`, RFC 9051 §2.3.1.1). JMAP answers `None`: its ids are opaque and no sort
+    /// it offers is the order of creation (`receivedAt` is the date the message carries, which
+    /// an import keeps). A host rewriting the message to mark it would no longer be importing
+    /// it as it was, so there is no other route.
+    fn creation_mark(&self, _key: &ProviderKey) -> Option<CreationMark> {
+        None
+    }
 
     /// The target's cursor for `mailbox`, read now: a delta from it, through the target's own
     /// [`Provider::stream_email`](crate::Provider::stream_email), lists every message stored in
@@ -144,6 +161,10 @@ pub fn not_sent(ending: &ProviderError) -> ProviderError {
 /// [`MailImporter`].
 #[async_trait]
 impl<T: MailImporter + ?Sized> MailImporter for Box<T> {
+    fn creation_mark(&self, key: &ProviderKey) -> Option<CreationMark> {
+        (**self).creation_mark(key)
+    }
+
     async fn mail_import_limits(&self, account: &AccountId) -> ProviderResult<MailImportLimits> {
         (**self).mail_import_limits(account).await
     }
@@ -169,6 +190,10 @@ impl<T: MailImporter + ?Sized> MailImporter for Box<T> {
 /// `Arc<dyn Provider>` and its `Arc<dyn MailImporter>` passes either on.
 #[async_trait]
 impl<T: MailImporter + ?Sized> MailImporter for Arc<T> {
+    fn creation_mark(&self, key: &ProviderKey) -> Option<CreationMark> {
+        (**self).creation_mark(key)
+    }
+
     async fn mail_import_limits(&self, account: &AccountId) -> ProviderResult<MailImportLimits> {
         (**self).mail_import_limits(account).await
     }

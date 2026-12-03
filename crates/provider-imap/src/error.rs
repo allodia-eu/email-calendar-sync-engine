@@ -211,6 +211,23 @@ pub(crate) fn opens_with_temporary_code(detail: &str) -> bool {
         .any(|code| opens_with_code(detail, code))
 }
 
+impl ImapError {
+    /// Whether a refused `CREATE` is the server refusing the folder's name, not its own state or
+    /// a wait. Servers say it with `[CANNOT]` (Dovecot, a name too long or malformed), `[LIMIT]`
+    /// or `[CONTACTADMIN]` (RFC 5530), or with no code at all (Stalwart); any other code names
+    /// something else and keeps its own meaning.
+    pub(crate) fn refuses_name(&self) -> bool {
+        let Self::No(detail) = self else {
+            return false;
+        };
+        let codeless = !detail.starts_with('[');
+        let named = ["CANNOT", "LIMIT", "CONTACTADMIN"]
+            .iter()
+            .any(|code| opens_with_code(detail, code));
+        (codeless || named) && self.target_refusal().is_none()
+    }
+}
+
 /// Whether a completion's text opens with the argument-less response code `code`. A code
 /// is only a code at the start of the text (RFC 3501 `resp-text`), and it is an atom, so
 /// case does not matter.

@@ -91,6 +91,8 @@ pub(crate) struct PassPage<T: SyncObject> {
     pub(crate) total: Option<usize>,
     /// The cursor the pass ends on, on its last page only.
     pub(crate) next_cursor: Option<SyncState>,
+    /// Whether the pass ended before the server's changes did.
+    pub(crate) cut_short: bool,
 }
 
 impl<'f, 'a> MemberPass<'f, 'a> {
@@ -146,6 +148,7 @@ impl<'f, 'a> MemberPass<'f, 'a> {
                         present: Vec::new(),
                         total: None,
                         next_cursor: Some(since),
+                        cut_short: true,
                     }),
                     other => Ok(self.delta(other?)),
                 }
@@ -188,6 +191,7 @@ impl<'f, 'a> MemberPass<'f, 'a> {
             present: page.present,
             total: page.total,
             next_cursor,
+            cut_short: false,
         })
     }
 
@@ -206,6 +210,7 @@ impl<'f, 'a> MemberPass<'f, 'a> {
             present: Vec::new(),
             total: None,
             next_cursor,
+            cut_short: false,
         }
     }
 }

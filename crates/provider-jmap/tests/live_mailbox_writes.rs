@@ -18,7 +18,7 @@ use engine_core::{
     mail::{EmailAddress, Mailbox, MailboxRole, Message, MessageMetadata},
     sync::SyncUpdate,
 };
-use engine_provider::{Draft, MailEdit, MailboxEdit, MailboxWrites, Provider};
+use engine_provider::{Draft, MailEdit, MailboxEdit, MailboxWrites, Provider, TargetRefusal};
 use provider_jmap::{Credentials, JmapConfig, JmapProvider};
 use stalwart_harness::Harness;
 
@@ -240,4 +240,47 @@ async fn a_trashed_folder_keeps_its_mail_and_a_deleted_one_takes_it_along() {
             .any(|m| m.id.key() == &kept),
         "the message went with its folder"
     );
+}
+
+/// Stalwart refuses a mailbox name over its length limit, and the adapter says so as the
+/// neutral refusal of the name, on a create and on a rename, with the server's words out of the
+/// error. An ordinary name made beside it shows the create path itself works.
+#[tokio::test]
+async fn a_name_the_server_refuses_is_a_refusal_of_the_name() {
+    let Some(harness) = Harness::from_env() else {
+        return;
+    };
+    let provider = connect(&harness).await;
+    let ordinary = create(&provider, &unique("name-refusal"), None).await;
+    let too_long = format!("{}{}", unique("name-refusal-long"), "L".repeat(1200));
+
+    let created = provider
+        .edit_mailbox(&account(), &MailboxEdit::create(too_long.clone(), None))
+        .await
+        .expect_err("the server refuses a name of 1200 characters");
+    let renamed = provider
+        .edit_mailbox(
+            &account(),
+            &MailboxEdit::Update {
+                target: ordinary.clone(),
+                name: too_long,
+                parent: None,
+            },
+        )
+        .await
+        .expect_err("and the same name on a rename");
+    for err in [created, renamed] {
+        assert_eq!(err.class(), FailureClass::InvalidState, "{err}");
+        assert_eq!(
+            err.target_refusal(),
+            Some(TargetRefusal::NameRefused),
+            "{err}"
+        );
+        assert!(!err.detail().contains("LLLL"), "{err}");
+    }
+    assert!(
+        folder(&provider, &ordinary).await.is_some(),
+        "the refused rename left the folder where it was"
+    );
+    delete(&provider, &ordinary).await;
 }

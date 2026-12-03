@@ -207,6 +207,36 @@ async fn email_delta_pages_follow_has_more_changes() {
     let last = chunks.last().unwrap();
     assert!(!last.is_reconcile_final(), "a delta never tombstones");
     assert_eq!(last.advance_to.as_ref().unwrap().as_str(), "s3");
+    assert!(
+        !last.is_cut_short(),
+        "a delta that reached its end is whole"
+    );
+}
+
+#[tokio::test]
+async fn a_delta_that_ends_early_past_its_first_page_says_so() {
+    // Page two meets `cannotCalculateChanges`: the pass ends at page one's state, cut short.
+    let page1 = json!({
+        "methodResponses": [
+            ["Email/changes", { "newState": "s2", "hasMoreChanges": true, "created": ["e1"], "updated": [], "destroyed": [] }, "0"],
+            ["Email/get", { "state": "s2", "list": [{ "id": "e1", "mailboxIds": { "a": true } }], "notFound": [] }, "1"],
+            ["Email/get", { "state": "s2", "list": [], "notFound": [] }, "2"]
+        ]
+    });
+    let stuck =
+        json!({ "methodResponses": [["error", { "type": "cannotCalculateChanges" }, "0"]] });
+    let p = provider(vec![page1, stuck]);
+    let chunks = drain(p.stream_email(
+        &account(),
+        Some(&SyncState::new("s1")),
+        SyncWindow::full().into(),
+        1,
+        0,
+    ))
+    .await;
+    let last = chunks.last().unwrap();
+    assert_eq!(last.advance_to.as_ref().unwrap().as_str(), "s2");
+    assert!(last.is_cut_short() && upserted(&chunks) == 1);
 }
 
 #[tokio::test]

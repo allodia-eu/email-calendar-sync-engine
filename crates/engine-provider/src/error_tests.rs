@@ -81,6 +81,7 @@ fn a_refusal_by_the_target_s_state_says_which_and_is_not_a_wait() {
         TargetRefusal::StorageFull,
         TargetRefusal::NoSuchContainer,
         TargetRefusal::ReadOnlyContainer,
+        TargetRefusal::NameRefused,
     ];
     let mut details = std::collections::BTreeSet::new();
     for reason in reasons {

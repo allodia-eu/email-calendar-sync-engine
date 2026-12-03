@@ -311,7 +311,11 @@ impl ContactsProvider for JmapProvider {
                 "create": { CREATION_ID: object }
             }))
             .await?;
-        check_set_error(&result, "notCreated", CREATION_ID)?;
+        if let Some(refusal) = set_refusal(&result, "notCreated", CREATION_ID) {
+            return Err(JmapError::refused_create(CREATION_ID, refusal)
+                .after_write()
+                .into());
+        }
         let id = result
             .get("created")
             .and_then(|created| created.get(CREATION_ID))

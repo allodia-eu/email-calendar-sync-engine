@@ -74,6 +74,13 @@ pub enum JmapError {
         properties: Vec<String>,
     },
 
+    /// A create refused because the account already holds an object of the `uid` it carries
+    /// (`invalidProperties` naming `uid` and nothing else), which is what a create retried after
+    /// a lost answer meets (RFC 9610 §3 allows one card of a `uid` per account; Stalwart
+    /// refuses a second event too). The same answer CardDAV and CalDAV give as a conflict.
+    #[error("JMAP create refused for object '{0}': the account already holds that uid")]
+    UidHeld(String),
+
     /// The batched response carried no answer to a call that was sent.
     #[error("no method response for call '{0}'")]
     MissingResponse(CallId),
@@ -187,6 +194,22 @@ impl JmapError {
         }
     }
 
+    /// [`refused`](Self::refused) for a create's `SetError`, where one that names only `uid`
+    /// is [`UidHeld`](Self::UidHeld).
+    pub(crate) fn refused_create(object_id: impl Into<String>, set_error: &Value) -> Self {
+        let refused = Self::refused(object_id, set_error);
+        match refused {
+            Self::Set {
+                object_id,
+                error_type,
+                properties,
+            } if error_type == "invalidProperties" && properties == ["uid"] => {
+                Self::UidHeld(object_id)
+            }
+            other => other,
+        }
+    }
+
     /// What this error is as the failure of a submission: the class it always has, except
     /// for an exchange that failed after the request may have reached the server. That one
     /// may have sent the message, so it needs confirming and is never retried
@@ -244,6 +267,7 @@ impl JmapError {
             | Self::Session(_)
             | Self::Credential(_)
             | Self::Refused(_)
+            | Self::UidHeld(_)
             | Self::Unsettled(_)
             | Self::Unconfirmed(_) => false,
         };
@@ -278,6 +302,7 @@ impl JmapError {
             Self::Method { error_type, .. } => method_class(error_type),
             Self::Credential(source) => source.class(),
             Self::Set { error_type, .. } => set_error_class(error_type),
+            Self::UidHeld(_) => FailureClass::Conflict,
             Self::Unsettled(_) => FailureClass::Retryable,
             // Never retried as it stands: the first attempt may have landed.
             Self::Unconfirmed(_) => FailureClass::InvalidState,

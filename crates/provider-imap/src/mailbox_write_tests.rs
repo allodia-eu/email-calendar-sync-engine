@@ -438,3 +438,48 @@ mod names;
 // A create that asks for a role.
 #[path = "mailbox_write_role_tests.rs"]
 mod roles;
+
+#[tokio::test]
+async fn a_create_the_server_refuses_for_its_name_is_a_refusal_of_the_name() {
+    // `[CANNOT]` is Dovecot's word for a name too long or malformed, Stalwart's answer carries no
+    // code, and RFC 5530 names `[LIMIT]` and `[CONTACTADMIN]` for a server's own limits.
+    for reply in [
+        "a3 NO [CANNOT] Mailbox name too long\r\n",
+        "a3 NO [LIMIT] Too many folders\r\n",
+        "a3 NO [CONTACTADMIN] Not allowed\r\n",
+        "a3 NO Mailbox name is too long.\r\n",
+    ] {
+        let create = MailboxEdit::create("Receipts", None);
+        let (result, _) = run(TREE, &[reply], &create).await;
+        let err = result.unwrap_err();
+        assert_eq!(
+            err.target_refusal(),
+            Some(engine_provider::TargetRefusal::NameRefused),
+            "{reply}"
+        );
+        assert!(
+            !err.detail().contains("long"),
+            "the server's words stay out: {err}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_create_refused_for_another_reason_keeps_that_reason() {
+    for (reply, reason) in [
+        (
+            "a3 NO [OVERQUOTA] Full\r\n",
+            Some(engine_provider::TargetRefusal::StorageFull),
+        ),
+        (
+            "a3 NO [NOPERM] Read-only\r\n",
+            Some(engine_provider::TargetRefusal::ReadOnlyContainer),
+        ),
+        ("a3 NO [UNAVAILABLE] Try later\r\n", None),
+        ("a3 NO [INUSE] Busy\r\n", None),
+    ] {
+        let create = MailboxEdit::create("Receipts", None);
+        let (result, _) = run(TREE, &[reply], &create).await;
+        assert_eq!(result.unwrap_err().target_refusal(), reason, "{reply}");
+    }
+}

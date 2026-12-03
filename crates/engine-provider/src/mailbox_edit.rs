@@ -197,7 +197,7 @@ impl MailboxEdit {
 /// rides along as the [`source`](std::error::Error::source), so a host can tell which rule.
 impl From<MailboxNameError> for ProviderError {
     fn from(error: MailboxNameError) -> Self {
-        ProviderError::invalid_state(error.to_string()).with_source(error)
+        ProviderError::refused_name(error.to_string()).with_source(error)
     }
 }
 

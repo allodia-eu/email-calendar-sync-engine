@@ -10,7 +10,7 @@
 //! the message actually is — not the same mail twice, and not the folder it just left.
 
 use engine_api::{Engine, StreamTuning};
-use engine_provider::{CalendarSync, CalendarWrites, PassMode};
+use engine_provider::{CalendarSync, CalendarWrites};
 use engine_sync::IgnoreCommits;
 
 use super::*;
@@ -91,18 +91,15 @@ impl Provider for FolderProvider {
         _fetch_batch: usize,
         _chunk_size: usize,
     ) -> EmailStream<'a> {
-        let chunk = EmailChunk {
-            mode: PassMode::Additive,
-            changed: [self.message.clone()]
+        let chunk = EmailChunk::additive(
+            [self.message.clone()]
                 .into_iter()
                 .chain(self.others.clone())
                 .collect(),
-            patched: Vec::new(),
-            removed: Vec::new(),
-            present: Vec::new(),
-            total: Some(1 + self.others.len()),
-            advance_to: Some(SyncState::new(format!("{}-cursor-1", self.folder))),
-        };
+            Vec::new(),
+            Some(1 + self.others.len()),
+            SyncState::new(format!("{}-cursor-1", self.folder)),
+        );
         Box::pin(futures_util::stream::iter(vec![Ok(chunk)]))
     }
 }

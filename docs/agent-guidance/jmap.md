@@ -549,7 +549,9 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   - Paged changes apply in order, the last page to mention an object deciding whether it
     exists. A `hasMoreChanges` that does not move `newState` is treated as
     `cannotCalculateChanges` (§5.2), so the pass recovers with a snapshot rather than
-    paging forever.
+    paging forever. Past the first page the same answer ends the pass at the last state
+    applied and the final chunk says so (`EmailChunk::is_cut_short`), since the cursor it
+    advances to is not the end of the server's changes.
   - A container's one `Foo/get` is refused once a server holds more calendars or address
     books than one `/get` carries; there is no `/query` to page them by.
 
@@ -822,7 +824,7 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   RFC 8620 does not promise that, so a server that reorders would refuse the parent until a
   retry. Names are the server's to judge (RFC 8621 §2 asks only for a non-empty Net-Unicode
   name): the adapter refuses none itself, a trash's included, and an `invalidProperties`
-  naming only `name` is `InvalidState`. `mailbox_writes` rides the `mail_writes` gate. Live:
+  naming only `name` is `InvalidState` with the neutral `TargetRefusal::NameRefused` (Stalwart's length limit, proven live on a create and a rename). `mailbox_writes` rides the `mail_writes` gate. Live:
   `tests/live_mailbox_writes.rs`, as the scratch account `carol@`.
 - **A create with a role** sends `role` in the same `create` (RFC 8621 §2), so
   `mailbox_create_role` rides `mailbox_writes`, and the refusal follows it: a role asked of an

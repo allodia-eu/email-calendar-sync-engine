@@ -133,7 +133,7 @@ pub(crate) async fn create_event(
     let result = write(executor, &req, &call).await?;
 
     if let Some(refusal) = set_refusal(&result, "notCreated", CREATION_ID) {
-        return Err(JmapError::refused(CREATION_ID, refusal).after_write());
+        return Err(JmapError::refused_create(CREATION_ID, refusal).after_write());
     }
     // The server-assigned id is the whole point of the `created` map; a create the server
     // neither confirmed nor rejected may or may not exist, never a silent success.

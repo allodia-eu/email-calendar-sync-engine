@@ -58,9 +58,11 @@ cached; photo upload and deletion are deferred.
   mints another, so an outbox create persisted before an upgrade does not meet its earlier
   write. A host with an identity (a migration host: its pair and the source `ContactId`) sets
   `uid` itself. Stalwart stores a JMAP Card sent without a `uid` as it is (STALWART-11). A
-  retry after a lost answer is refused on JMAP as `invalidProperties` (RFC 9610 §3) where
-  CardDAV answers `Conflict`; aligning them (as `mailbox_write.rs` reclassifies by the
-  property named) is a follow-up. **An import does not mint**: a card without a `UID` is stored
+  retry after a lost answer is refused on JMAP as `invalidProperties` naming only `uid`
+  (RFC 9610 §3), which the adapter answers as `Conflict` (`JmapError::UidHeld`), as CardDAV
+  does; proven live in `provider-jmap/tests/live_duplicate_uid.rs`. A create's `invalidProperties` naming
+  anything more stays `Permanent`. A JMAP event create meets the same refusal on Stalwart and is
+  answered the same way. **An import does not mint**: a card without a `UID` is stored
   as sent, against RFC 6352 §5.1 (Stalwart keeps it so; Nextcloud gives it one of its own).
 
 ## Normalized card and raw preservation
