@@ -243,8 +243,8 @@ async fn a_trashed_folder_keeps_its_mail_and_a_deleted_one_takes_it_along() {
 }
 
 /// Stalwart refuses a mailbox name over its length limit, and the adapter says so as the
-/// neutral refusal of the name, on a create and on a rename, with the server's words out of the
-/// error. An ordinary name made beside it shows the create path itself works.
+/// neutral refusal of the name, on a create and on a rename, with the server's words out of its
+/// detail. An ordinary name made beside it shows the create path itself works.
 #[tokio::test]
 async fn a_name_the_server_refuses_is_a_refusal_of_the_name() {
     let Some(harness) = Harness::from_env() else {

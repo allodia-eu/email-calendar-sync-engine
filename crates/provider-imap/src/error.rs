@@ -212,19 +212,12 @@ pub(crate) fn opens_with_temporary_code(detail: &str) -> bool {
 }
 
 impl ImapError {
-    /// Whether a refused `CREATE` is the server refusing the folder's name, not its own state or
-    /// a wait. Servers say it with `[CANNOT]` (Dovecot, a name too long or malformed), `[LIMIT]`
-    /// or `[CONTACTADMIN]` (RFC 5530), or with no code at all (Stalwart); any other code names
-    /// something else and keeps its own meaning.
+    /// Whether a refused `CREATE` or `RENAME` is the server saying it cannot make the folder
+    /// of that name: `[CANNOT]` (RFC 5530; Dovecot's answer to a name too long or malformed).
+    /// `[LIMIT]`, `[CONTACTADMIN]` and a bare `NO` are as likely a folder count, a permission
+    /// or a quota, so they keep their class.
     pub(crate) fn refuses_name(&self) -> bool {
-        let Self::No(detail) = self else {
-            return false;
-        };
-        let codeless = !detail.starts_with('[');
-        let named = ["CANNOT", "LIMIT", "CONTACTADMIN"]
-            .iter()
-            .any(|code| opens_with_code(detail, code));
-        (codeless || named) && self.target_refusal().is_none()
+        matches!(self, Self::No(detail) if opens_with_code(detail, "CANNOT"))
     }
 }
 

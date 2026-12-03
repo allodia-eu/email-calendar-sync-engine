@@ -423,10 +423,7 @@ fn refused(object: &str, error: &Value) -> ProviderError {
     let about_name_only = error
         .get("properties")
         .and_then(Value::as_array)
-        .is_some_and(|p| {
-            p.iter().any(|v| v.as_str() == Some("name"))
-                && !p.iter().any(|v| v.as_str() == Some("parentId"))
-        });
+        .is_some_and(|p| p.len() == 1 && p[0].as_str() == Some("name"));
     match kind {
         "alreadyExists" => ProviderError::conflict(format!("{object}: a sibling has that name")),
         "invalidProperties" if about_name_only => {

@@ -214,6 +214,28 @@ async fn a_name_the_server_refuses_says_so_on_a_create_and_a_rename() {
 }
 
 #[tokio::test]
+async fn an_invalid_properties_naming_more_than_the_name_is_not_a_refusal_of_the_name() {
+    for properties in [
+        json!(["name", "role"]),
+        json!(["name", "parentId"]),
+        json!([]),
+    ] {
+        let refused = answer(
+            "Mailbox/set",
+            &json!({ "notCreated": { "new": {
+                "type": "invalidProperties", "properties": properties
+            } } }),
+        );
+        let (provider, _exec) = recording(vec![refused]);
+        let err = provider
+            .edit_mailbox(&account(), &MailboxEdit::create("x", None))
+            .await
+            .unwrap_err();
+        assert_eq!(err.target_refusal(), None, "{properties}");
+    }
+}
+
+#[tokio::test]
 async fn a_silently_dropped_update_is_never_a_success() {
     let dropped = answer("Mailbox/set", &json!({ "updated": {} }));
     let (result, _) = edit(vec![dropped], &rename("i", "x", None)).await;

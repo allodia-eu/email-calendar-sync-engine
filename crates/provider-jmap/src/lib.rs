@@ -86,6 +86,7 @@ mod submit;
 mod submit_body;
 mod sync_ops;
 mod transport;
+mod uid_lookup;
 mod vacation;
 mod vacation_include;
 mod walk;

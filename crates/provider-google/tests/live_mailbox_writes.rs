@@ -237,7 +237,7 @@ async fn labels_behave_as_folders_across_create_rename_move_trash_and_delete() {
 
 /// Gmail answers `400 invalidArgument` to a label name it will not hold (over 225 characters,
 /// or a system label's name), and the adapter says so as the neutral refusal of the name, on a
-/// create and on a rename, with Gmail's words out of the error. A label of an ordinary name is
+/// create and on a rename, with Gmail's words out of its detail. A label of an ordinary name is
 /// made beside it, so the refusal cannot be a create that never went out.
 #[tokio::test]
 async fn a_name_gmail_refuses_is_a_refusal_of_the_name() {

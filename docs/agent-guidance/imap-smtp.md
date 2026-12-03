@@ -896,11 +896,12 @@ credential.
   `providers.md` → "Import"): `OVERQUOTA` is `TargetRefusal::StorageFull`, `TRYCREATE` and
   `NONEXISTENT` are `NoSuchContainer`, `NOPERM` is `ReadOnlyContainer`. Each was
   `InvalidState` already; the reason says which, under the engine's own words. A `BAD` never
-  is one: it is the request's fault. A refused `CREATE` that is none of those, carrying
-  `[CANNOT]` (Dovecot: too long, adjacent delimiters), `[LIMIT]`, `[CONTACTADMIN]` or no code
-  (Stalwart: too long, too deep), is `NameRefused`; the adapter's own refusals of an empty
-  name, a delimiter in it or a top-level `INBOX` are too. `ImapError::refuses_name`; live in
-  `live_mailbox_name_refusal.rs`.
+  is one: it is the request's fault. A refused `CREATE` or `RENAME` carrying
+  `[CANNOT]` (Dovecot: too long, adjacent delimiters) is `NameRefused`, as are the adapter's own
+  refusals of an empty name, a delimiter in it or a top-level `INBOX`. `[LIMIT]`,
+  `[CONTACTADMIN]` and a bare `NO` are as likely a folder count, a permission or a quota, so
+  they keep their class. Stalwart answers a bare `NO` to a name too long or too deep: there a
+  refused name cannot be told from any other refusal. Live: `live_mailbox_name_refusal.rs`.
 - **`put_draft` / `delete_draft` (no SMTP).** A draft is `APPEND`ed into the account's
   Drafts folder (resolved by `\Drafts` SPECIAL-USE, else creating `Drafts`) flagged
   `\Draft \Seen`, so keeping a draft works against any IMAP server even where SMTP

@@ -74,10 +74,11 @@ pub enum JmapError {
         properties: Vec<String>,
     },
 
-    /// A create refused because the account already holds an object of the `uid` it carries
-    /// (`invalidProperties` naming `uid` and nothing else), which is what a create retried after
-    /// a lost answer meets (RFC 9610 §3 allows one card of a `uid` per account; Stalwart
-    /// refuses a second event too). The same answer CardDAV and CalDAV give as a conflict.
+    /// A create refused because the account already holds an object of the `uid` it carries,
+    /// which is what a create retried after a lost answer meets (RFC 9610 §3 allows one card
+    /// of a `uid` per account; Stalwart refuses a second event too). Only set once a lookup by
+    /// `uid` has found the copy ([`crate::uid_lookup`]). The same answer CardDAV and CalDAV
+    /// give as a conflict.
     #[error("JMAP create refused for object '{0}': the account already holds that uid")]
     UidHeld(String),
 
@@ -194,20 +195,11 @@ impl JmapError {
         }
     }
 
-    /// [`refused`](Self::refused) for a create's `SetError`, where one that names only `uid`
-    /// is [`UidHeld`](Self::UidHeld).
-    pub(crate) fn refused_create(object_id: impl Into<String>, set_error: &Value) -> Self {
-        let refused = Self::refused(object_id, set_error);
-        match refused {
-            Self::Set {
-                object_id,
-                error_type,
-                properties,
-            } if error_type == "invalidProperties" && properties == ["uid"] => {
-                Self::UidHeld(object_id)
-            }
-            other => other,
-        }
+    /// Whether this is an `invalidProperties` that names `uid` and nothing else. On a create
+    /// that is what a held `uid` draws, and so does a `uid` the server refuses for its form.
+    pub(crate) fn names_only_uid(&self) -> bool {
+        matches!(self, Self::Set { error_type, properties, .. }
+            if error_type == "invalidProperties" && *properties == ["uid"])
     }
 
     /// What this error is as the failure of a submission: the class it always has, except

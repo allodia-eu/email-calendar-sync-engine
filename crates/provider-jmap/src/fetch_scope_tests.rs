@@ -286,6 +286,40 @@ async fn more_changes_without_a_new_state_recovers_with_a_snapshot() {
     assert_eq!(exec.request_count(), 2);
 }
 
+/// Events and contacts are read whole, not streamed, so a delta that gets stuck past its first
+/// page delivers nothing of it: the pass recovers with a snapshot, and no pass ends short.
+#[tokio::test]
+async fn a_delta_stuck_past_its_first_page_recovers_with_a_snapshot_not_a_short_pass() {
+    let first = serde_json::json!({ "methodResponses": [
+        ["CalendarEvent/changes", { "accountId": "c", "oldState": "s1", "newState": "s2",
+            "hasMoreChanges": true, "created": [], "updated": [], "destroyed": [] }, "0"],
+        ["CalendarEvent/get", { "accountId": "c", "state": "s2", "list": [] }, "1"],
+        ["CalendarEvent/get", { "accountId": "c", "state": "s2", "list": [] }, "2"]
+    ] });
+    let stuck = serde_json::json!({
+        "methodResponses": [["error", { "type": "cannotCalculateChanges" }, "0"]]
+    });
+    let snapshot = serde_json::json!({ "methodResponses": [
+        ["CalendarEvent/query", { "accountId": "c", "queryState": "q1", "ids": [],
+            "position": 0, "total": 0, "canCalculateChanges": false }, "0"],
+        ["CalendarEvent/get", { "accountId": "c", "state": "s3", "list": [] }, "1"]
+    ] });
+    let (provider, _) = super::provider_test_support::recording(vec![first, stuck, snapshot]);
+
+    let sync = provider
+        .sync_events(
+            &account(),
+            &any_calendar(),
+            Some(&SyncState::new("s1")),
+            whole(),
+        )
+        .await
+        .unwrap();
+
+    assert!(sync.update.is_snapshot(), "{:?}", sync.update);
+    assert_eq!(sync.next_cursor.as_str(), "s3");
+}
+
 /// JMAP's event state is account-wide, so which calendar asks for it does not matter.
 fn any_calendar() -> engine_core::ids::CalendarId {
     engine_core::ids::CalendarId::try_from("any").unwrap()

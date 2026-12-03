@@ -326,7 +326,8 @@ fn holds(existing: &Listed, attribute: Option<&str>) -> ProviderResult<()> {
 
 /// Why a `RENAME` did not go through.
 enum Refused {
-    /// The server cannot put a folder there (`[CANNOT]`), which a trash can recover from.
+    /// The server cannot put a folder there (`[CANNOT]`): it refuses the name, which a trash
+    /// can recover from.
     Cannot,
     /// Anything else, already classified.
     Other(ProviderError),
@@ -335,7 +336,7 @@ enum Refused {
 impl From<Refused> for ProviderError {
     fn from(refused: Refused) -> Self {
         match refused {
-            Refused::Cannot => ProviderError::invalid_state("the server cannot put a folder there"),
+            Refused::Cannot => ProviderError::refused_name("the server cannot put a folder there"),
             Refused::Other(err) => err,
         }
     }

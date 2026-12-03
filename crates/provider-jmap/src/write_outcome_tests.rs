@@ -23,7 +23,7 @@ use crate::{
     Credentials, JmapConfig, JmapProvider,
     error::JmapError,
     executor::Executor,
-    provider::provider_test_support::{FakeExecutor, account, provider},
+    provider::provider_test_support::{FakeExecutor, account, provider, recording},
     request::Request,
     response::Response,
     session::Session,
@@ -380,28 +380,99 @@ async fn an_event_change_the_answer_never_names_is_unconfirmed() {
     }
 }
 
+/// A create refused `invalidProperties` naming only `uid`, as Stalwart refuses a held one.
+fn uid_refused(verb: &str) -> serde_json::Value {
+    answer(
+        verb,
+        &json!({ "notCreated": { "new": {
+            "type": "invalidProperties", "properties": ["uid"]
+        } } }),
+    )
+}
+
+/// What the lookup of the uid answers: the ids of what holds it.
+fn query_answer(verb: &str, ids: &[&str]) -> serde_json::Value {
+    answer(verb, &json!({ "ids": ids, "total": ids.len() }))
+}
+
+/// The calls a fake received, as (method, arguments).
+fn sent(exec: &FakeExecutor) -> Vec<(String, serde_json::Value)> {
+    exec.requests
+        .lock()
+        .unwrap()
+        .iter()
+        .flat_map(|r| r["methodCalls"].as_array().unwrap().clone())
+        .map(|c| (c[0].as_str().unwrap().to_owned(), c[1].clone()))
+        .collect()
+}
+
 #[tokio::test]
-async fn a_create_refused_for_a_uid_the_account_holds_is_a_conflict() {
-    // What Stalwart answers a retried create (RFC 9610 §3: one card of a `uid` per account).
-    let held = |verb: &str| {
-        answer(
-            verb,
-            &json!({ "notCreated": { "new": {
-                "type": "invalidProperties", "properties": ["uid"]
-            } } }),
-        )
-    };
-    let err = provider(vec![held("ContactCard/set")])
+async fn a_create_refused_for_a_uid_the_account_holds_is_a_conflict_once_a_copy_is_found() {
+    let (p, exec) = recording(vec![
+        uid_refused("ContactCard/set"),
+        query_answer("ContactCard/query", &["held"]),
+    ]);
+    let err = p
         .create_contact(&account(), &card_draft())
         .await
         .expect_err("refused");
     assert_eq!(err.class(), FailureClass::Conflict, "{err}");
     assert!(!err.requires_confirmation(), "{err}");
-    let err = provider(vec![held("CalendarEvent/set")])
+    let calls = sent(&exec);
+    let uid = calls[0].1["create"]["new"]["uid"].clone();
+    assert_eq!(calls[1].0, "ContactCard/query");
+    assert_eq!(calls[1].1["filter"], json!({ "uid": uid }));
+    assert_eq!(calls[1].1["accountId"], calls[0].1["accountId"]);
+
+    let (p, exec) = recording(vec![
+        uid_refused("CalendarEvent/set"),
+        query_answer("CalendarEvent/query", &["held"]),
+    ]);
+    let err = p
         .create_event(&account(), &draft())
         .await
         .expect_err("refused");
     assert_eq!(err.class(), FailureClass::Conflict, "{err}");
+    let calls = sent(&exec);
+    assert_eq!(calls[1].0, "CalendarEvent/query");
+    assert_eq!(
+        calls[1].1["filter"],
+        json!({ "uid": "evt-1@test.local", "inCalendar": "b" })
+    );
+}
+
+#[tokio::test]
+async fn a_uid_refusal_with_no_copy_to_find_is_not_a_conflict() {
+    // A malformed or over-long uid is refused the same way, and there is nothing to read back.
+    let (p, _) = recording(vec![
+        uid_refused("ContactCard/set"),
+        query_answer("ContactCard/query", &[]),
+    ]);
+    let err = p
+        .create_contact(&account(), &card_draft())
+        .await
+        .expect_err("refused");
+    assert_eq!(err.class(), FailureClass::Permanent, "{err}");
+    let (p, _) = recording(vec![
+        uid_refused("CalendarEvent/set"),
+        query_answer("CalendarEvent/query", &[]),
+    ]);
+    let err = p
+        .create_event(&account(), &draft())
+        .await
+        .expect_err("refused");
+    assert_eq!(err.class(), FailureClass::Permanent, "{err}");
+}
+
+#[tokio::test]
+async fn a_uid_refusal_whose_lookup_fails_stays_permanent() {
+    let failed = json!({ "methodResponses": [["error", { "type": "serverFail" }, "0"]] });
+    let (p, _) = recording(vec![uid_refused("ContactCard/set"), failed]);
+    let err = p
+        .create_contact(&account(), &card_draft())
+        .await
+        .expect_err("refused");
+    assert_eq!(err.class(), FailureClass::Permanent, "{err}");
 }
 
 #[tokio::test]

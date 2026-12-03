@@ -25,6 +25,7 @@ use crate::{
     error::{JmapError, set_error_type, set_refusal},
     executor, fetch, fetch_scope,
     request::{Request, capability},
+    uid_lookup,
 };
 
 const CREATION_ID: &str = "new";
@@ -305,16 +306,26 @@ impl ContactsProvider for JmapProvider {
         draft: &ContactDraft,
     ) -> ProviderResult<ContactWriteReceipt> {
         let object = contact_write::create_object(draft);
+        let account = self.contact_account()?;
         let result = self
             .contact_set(json!({
-                "accountId": self.contact_account()?,
+                "accountId": account,
                 "create": { CREATION_ID: object }
             }))
             .await?;
         if let Some(refusal) = set_refusal(&result, "notCreated", CREATION_ID) {
-            return Err(JmapError::refused_create(CREATION_ID, refusal)
-                .after_write()
-                .into());
+            let uid = object.get("uid").cloned().unwrap_or(Value::Null);
+            let refusal = uid_lookup::create_refusal(
+                self.executor.as_ref(),
+                &[capability::CORE, capability::CONTACTS],
+                "ContactCard",
+                &account,
+                json!({ "uid": uid }),
+                CREATION_ID,
+                refusal,
+            )
+            .await;
+            return Err(refusal.after_write().into());
         }
         let id = result
             .get("created")

@@ -440,33 +440,24 @@ mod names;
 mod roles;
 
 #[tokio::test]
-async fn a_create_the_server_refuses_for_its_name_is_a_refusal_of_the_name() {
-    // `[CANNOT]` is Dovecot's word for a name too long or malformed, Stalwart's answer carries no
-    // code, and RFC 5530 names `[LIMIT]` and `[CONTACTADMIN]` for a server's own limits.
-    for reply in [
-        "a3 NO [CANNOT] Mailbox name too long\r\n",
-        "a3 NO [LIMIT] Too many folders\r\n",
-        "a3 NO [CONTACTADMIN] Not allowed\r\n",
-        "a3 NO Mailbox name is too long.\r\n",
-    ] {
-        let create = MailboxEdit::create("Receipts", None);
-        let (result, _) = run(TREE, &[reply], &create).await;
-        let err = result.unwrap_err();
-        assert_eq!(
-            err.target_refusal(),
-            Some(engine_provider::TargetRefusal::NameRefused),
-            "{reply}"
-        );
-        assert!(
-            !err.detail().contains("long"),
-            "the server's words stay out: {err}"
-        );
-    }
+async fn a_create_refused_with_cannot_is_a_refusal_of_the_name() {
+    let create = MailboxEdit::create("Receipts", None);
+    let (result, _) = run(TREE, &["a3 NO [CANNOT] Mailbox name too long\r\n"], &create).await;
+    let err = result.unwrap_err();
+    assert_eq!(
+        err.target_refusal(),
+        Some(engine_provider::TargetRefusal::NameRefused)
+    );
+    assert!(!err.detail().contains("long"), "{err}");
 }
 
 #[tokio::test]
-async fn a_create_refused_for_another_reason_keeps_that_reason() {
+async fn a_create_refused_for_anything_else_is_not_a_refusal_of_the_name() {
+    // A bare `NO` and `[LIMIT]` may be a permission, a quota or a count of folders.
     for (reply, reason) in [
+        ("a3 NO Mailbox name is too long.\r\n", None),
+        ("a3 NO [LIMIT] Too many folders\r\n", None),
+        ("a3 NO [CONTACTADMIN] Not allowed\r\n", None),
         (
             "a3 NO [OVERQUOTA] Full\r\n",
             Some(engine_provider::TargetRefusal::StorageFull),
@@ -482,4 +473,18 @@ async fn a_create_refused_for_another_reason_keeps_that_reason() {
         let (result, _) = run(TREE, &[reply], &create).await;
         assert_eq!(result.unwrap_err().target_refusal(), reason, "{reply}");
     }
+}
+
+#[tokio::test]
+async fn a_rename_refused_with_cannot_is_a_refusal_of_the_name() {
+    let rename = MailboxEdit::Update {
+        target: id("Work/2024/Q1"),
+        name: "Bills".into(),
+        parent: None,
+    };
+    let (result, _) = run(TREE, &["a3 NO [CANNOT] Mailbox name too long\r\n"], &rename).await;
+    assert_eq!(
+        result.unwrap_err().target_refusal(),
+        Some(engine_provider::TargetRefusal::NameRefused)
+    );
 }
