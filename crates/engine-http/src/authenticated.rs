@@ -45,7 +45,7 @@ use engine_provider::{
     Credential, CredentialFailure, CredentialProtocol, CredentialRequest, CredentialSource,
     Deadlines, Origin, with_credential,
 };
-use reqwest::{Client, Method, Request, RequestBuilder, StatusCode, Url, redirect::Policy};
+use reqwest::{Client, Method, Request, RequestBuilder, StatusCode, Url};
 
 use crate::{Exchange, RetryConfig, SendError, Sent, send_retrying};
 
@@ -119,15 +119,37 @@ impl AuthenticatedClient {
         source: Arc<dyn CredentialSource>,
         retry: RetryConfig,
     ) -> Result<Self, SendError> {
-        let client = crate::deadline::client_for(tls, user_agent, &configured)
-            .redirect(Policy::none())
-            .build()?;
-        Ok(Self {
+        let gate = retry.gate().clone();
+        let endpoint = crate::HttpEndpoint::new(
+            tls,
+            user_agent,
+            configured,
+            retry,
+            engine_provider::EndpointLimits::new().with_max_subjects(1),
+        )?;
+        Ok(endpoint.bind_gated(source, gate))
+    }
+
+    /// Assembled by [`HttpEndpoint`](crate::HttpEndpoint), the one place a client is built.
+    pub(crate) fn from_parts(
+        client: Client,
+        configured: Url,
+        source: Arc<dyn CredentialSource>,
+        retry: RetryConfig,
+    ) -> Self {
+        Self {
             client,
             configured,
             source,
             retry,
-        })
+        }
+    }
+
+    /// The account's request gate, to [`narrow`](crate::RequestGate::narrow_to) to what its
+    /// server allows once the server has said.
+    #[must_use]
+    pub fn gate(&self) -> &crate::RequestGate {
+        self.retry.gate()
     }
 
     /// A request to `url`, to fill in and [`send`](Self::send).
