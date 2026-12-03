@@ -254,10 +254,14 @@ async fn all_recipients_rejected_skips_data_and_is_permanent() {
     .await
     .unwrap();
 
-    assert!(matches!(
-        result.disposition,
-        Disposition::RejectedPermanent(_)
-    ));
+    let Disposition::RejectedPermanent(reply) = &result.disposition else {
+        panic!("a permanent rejection: {:?}", result.disposition);
+    };
+    // The reply of the recipient the server refused, by code and enhanced code, not its words.
+    assert_eq!(
+        reply.cause().map(ToString::to_string).as_deref(),
+        Some("SMTP 550 5.1.2")
+    );
     assert!(!result.recipients[0].accepted);
     // No DATA is sent when nobody accepted.
     assert!(!written(&recorded).contains("DATA\r\n"));

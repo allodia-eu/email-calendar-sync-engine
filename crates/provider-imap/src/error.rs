@@ -88,6 +88,7 @@ pub enum ImapError {
 
 impl ImapError {
     /// Builds an [`ImapError::Auth`].
+    #[cfg(test)]
     pub(crate) fn auth(words: impl Into<String>) -> Self {
         Self::Auth(ServerReply::words(words))
     }

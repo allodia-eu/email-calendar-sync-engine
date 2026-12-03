@@ -70,6 +70,10 @@ async fn a_refused_password_is_a_refusal_that_may_ask_for_another() {
             .await
             .unwrap_err();
         assert!(err.is_sign_in_refusal(), "{err:?}");
+        assert_eq!(
+            err.cause().map(|cause| cause.to_string()).as_deref(),
+            Some("NO"),
+        );
         assert!(
             !err.to_string().contains("Authentication failed"),
             "no server text: {err}"

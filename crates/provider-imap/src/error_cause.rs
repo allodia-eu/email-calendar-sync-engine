@@ -118,6 +118,14 @@ impl ServerReply {
         }
     }
 
+    /// This reply, worded as the engine words it beside what the server answered.
+    pub(crate) fn worded(self, words: impl Into<String>) -> Self {
+        Self {
+            words: words.into(),
+            ..self
+        }
+    }
+
     /// An SMTP reply of `code` whose text is `text`: the code, and the RFC 3463 enhanced status
     /// code (`5.7.8`) where the text opens with one. The rest of the text is not kept.
     pub(crate) fn smtp(code: u16, text: &str) -> Self {

@@ -269,9 +269,13 @@ where
     }
 
     let mut recipients = Vec::with_capacity(to.len());
+    let mut first_refusal = None;
     for address in to {
         smtp.write_line(&format!("RCPT TO:<{address}>")).await?;
         let (code, text) = smtp.read_reply().await?;
+        if !is_success(code) && first_refusal.is_none() {
+            first_refusal = Some(ServerReply::smtp(code, &text));
+        }
         recipients.push(Recipient {
             address: address.clone(),
             accepted: is_success(code),
@@ -282,9 +286,11 @@ where
         let _ = smtp.write_line("QUIT").await;
         return Ok(SmtpResult {
             recipients,
-            disposition: Disposition::RejectedPermanent(ServerReply::from(
-                "all recipients rejected",
-            )),
+            disposition: Disposition::RejectedPermanent(
+                first_refusal
+                    .unwrap_or_else(|| ServerReply::from("no recipient"))
+                    .worded("all recipients rejected"),
+            ),
         });
     }
 

@@ -84,7 +84,38 @@ async fn a_name_the_server_refuses_is_a_refusal_of_the_name() {
             );
             let expected = says_cannot.then_some(TargetRefusal::NameRefused);
             assert_eq!(err.target_refusal(), expected, "{label} {verb}: {err}");
+            // What the server answered, by status and code: Dovecot's `[CANNOT]`, Stalwart's
+            // bare `NO`.
+            let cause = err.cause().map(ToString::to_string).unwrap_or_default();
+            println!("{label} {verb}: cause [{cause}]");
+            assert_eq!(
+                cause,
+                if *says_cannot { "NO CANNOT" } else { "NO" },
+                "{label} {verb}"
+            );
         }
+        // A folder that is not there.
+        let missing = provider
+            .edit_mailbox(
+                &account,
+                &MailboxEdit::Update {
+                    target: engine_core::ids::MailboxId::try_from(
+                        format!("NoSuch{nanos}").as_str(),
+                    )
+                    .unwrap(),
+                    name: format!("Renamed{nanos}"),
+                    parent: None,
+                },
+            )
+            .await
+            .expect_err("a folder that is not there");
+        let cause = missing.cause().map(ToString::to_string).unwrap_or_default();
+        println!("{label} rename of a missing folder: cause [{cause}]");
+        // The adapter may refuse it from its own listing, with no server answer behind it.
+        assert!(
+            cause.is_empty() || cause.starts_with("NO"),
+            "{label}: {cause}"
+        );
         let listed = folders(&provider).await;
         assert!(
             listed
