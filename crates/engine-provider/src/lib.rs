@@ -108,7 +108,8 @@ pub use contact::{
 pub use content_uid::{ContentUid, content_uid_of};
 pub use credential::{
     Credential, CredentialFailure, CredentialProtocol, CredentialRequest, CredentialSource,
-    CredentialSubject, FixedCredential, Origin, Secret, permitted, with_credential,
+    CredentialSubject, EndpointLimits, FixedCredential, Origin, Secret, SubjectCache, permitted,
+    with_credential,
 };
 pub use deadline::Deadlines;
 pub use draft_receipt::DraftReceipt;
