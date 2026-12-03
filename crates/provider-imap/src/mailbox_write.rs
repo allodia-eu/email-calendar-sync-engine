@@ -32,6 +32,9 @@ use engine_provider::{
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
+mod refused;
+use refused::{Refused, parent_path, refusal};
+
 use crate::{
     error::ImapError, store::MailStore, target::reject_control_chars, transport::Connection,
 };
@@ -159,7 +162,12 @@ where
     match edit {
         MailboxEdit::Create { name, parent, .. } => {
             let path = child_path(&tree, store, parent.as_ref(), name)?;
-            create(connection, &tree, store, &path, role).await?;
+            // A `[CANNOT]` is about the name only where the parent can hold a folder at all.
+            let parent_holds = parent
+                .as_ref()
+                .and_then(|p| tree.get(p.as_str()))
+                .is_none_or(|folder| !folder.has_attribute("\\Noinferiors"));
+            create(connection, &tree, store, &path, role, parent_holds).await?;
             subscribe(connection, &path).await;
             resolved(&path)
         }
@@ -186,7 +194,7 @@ where
                     Ok(()) => return resolved(&path),
                     // A Trash that cannot hold folders after all: empty the folders
                     // into it instead.
-                    Err(Refused::Cannot) => {}
+                    Err(Refused::Cannot(_)) => {}
                     Err(Refused::Other(err)) => return Err(err),
                 }
             }
@@ -218,22 +226,20 @@ fn child_path(
     name: &str,
 ) -> ProviderResult<String> {
     if name.is_empty() {
-        return Err(ProviderError::invalid_state(
-            "a folder name cannot be empty",
-        ));
+        return Err(ProviderError::refused_name("a folder name cannot be empty"));
     }
     reject_control_chars(name)?;
     let delimiter = tree.delimiter(parent.map(MailboxId::as_str));
     if let Some(d) = &delimiter
         && name.contains(d.as_str())
     {
-        return Err(ProviderError::invalid_state(format!(
+        return Err(ProviderError::refused_name(format!(
             "a folder name cannot contain the server's hierarchy delimiter '{d}'"
         )));
     }
     let Some(parent) = parent else {
         if name.eq_ignore_ascii_case("INBOX") {
-            return Err(ProviderError::invalid_state("INBOX is reserved"));
+            return Err(ProviderError::refused_name("INBOX is reserved"));
         }
         return Ok(store.qualify(name));
     };
@@ -262,6 +268,7 @@ async fn create<S>(
     store: &MailStore,
     path: &str,
     attribute: Option<&str>,
+    parent_holds: bool,
 ) -> ProviderResult<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -306,7 +313,7 @@ where
                     ProviderError::invalid_state("the server will not give a folder that role")
                 })
             }
-            _ => Err(err.into()),
+            _ => Err(refusal(err, parent_holds)),
         },
     }
 }
@@ -319,23 +326,6 @@ fn holds(existing: &Listed, attribute: Option<&str>) -> ProviderResult<()> {
             "a folder of that name is already there without that role",
         )),
         _ => Ok(()),
-    }
-}
-
-/// Why a `RENAME` did not go through.
-enum Refused {
-    /// The server cannot put a folder there (`[CANNOT]`), which a trash can recover from.
-    Cannot,
-    /// Anything else, already classified.
-    Other(ProviderError),
-}
-
-impl From<Refused> for ProviderError {
-    fn from(refused: Refused) -> Self {
-        match refused {
-            Refused::Cannot => ProviderError::invalid_state("the server cannot put a folder there"),
-            Refused::Other(err) => err,
-        }
     }
 }
 
@@ -369,8 +359,11 @@ where
         connection.quoted_name(to)
     );
     if let Err(err) = connection.command(&command).await {
-        return Err(if carries_code(&err, "CANNOT") {
-            Refused::Cannot
+        let delimiter = tree.delimiter(Some(from));
+        let in_place =
+            parent_path(from, delimiter.as_deref()) == parent_path(to, delimiter.as_deref());
+        return Err(if err.refuses_name() {
+            Refused::Cannot(refusal(err, in_place))
         } else if carries_code(&err, "NONEXISTENT") || carries_code(&err, "ALREADYEXISTS") {
             Refused::Other(ProviderError::conflict(err.to_string()))
         } else {

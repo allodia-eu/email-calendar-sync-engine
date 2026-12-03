@@ -125,6 +125,12 @@ pub enum TargetRefusal {
     /// The credential may not write into the container (a read-only or shared mailbox, calendar
     /// or address book). Granting the right, or choosing another container, clears it.
     ReadOnlyContainer,
+    /// The target will not make a folder of this name: too long, too deep, a character or a
+    /// shape its store cannot hold, or a limit the operator set. The adapter's own transport
+    /// refuses the names it cannot carry before anything is sent
+    /// ([`validate_mailbox_name`](engine_core::mail::validate_mailbox_name)); this is the
+    /// server's refusal of a name that was sent. Another name clears it, a retry does not.
+    NameRefused,
 }
 
 impl TargetRefusal {
@@ -134,6 +140,7 @@ impl TargetRefusal {
             Self::StorageFull => "the target refused: the account's storage is full",
             Self::NoSuchContainer => "the target refused: the container does not exist",
             Self::ReadOnlyContainer => "the target refused: the container may not be written",
+            Self::NameRefused => "the target refused: it will not make a folder of that name",
         }
     }
 }
@@ -248,6 +255,18 @@ impl ProviderError {
         Self {
             target_refusal: Some(reason),
             ..Self::new(FailureClass::InvalidState, reason.detail())
+        }
+    }
+
+    /// A folder name the target will not take, whether its transport cannot carry it (refused
+    /// before anything is sent) or the server refused it:
+    /// [`InvalidState`](FailureClass::InvalidState) with [`TargetRefusal::NameRefused`]. `detail`
+    /// is the engine's own words for the rule, never the name or the server's text.
+    #[must_use]
+    pub fn refused_name(detail: impl Into<String>) -> Self {
+        Self {
+            target_refusal: Some(TargetRefusal::NameRefused),
+            ..Self::new(FailureClass::InvalidState, detail)
         }
     }
 

@@ -408,3 +408,19 @@ async fn a_boxed_imap_provider_reaches_its_importer_through_the_accessor() {
 
 #[path = "import_failure_tests.rs"]
 mod failures;
+
+#[tokio::test]
+async fn a_key_s_uid_is_its_place_in_the_order_its_folder_created_messages_in() {
+    let (provider, _) = provider(&[]).await;
+    let mark = |key: &str| provider.creation_mark(&ProviderKey::new(key).unwrap());
+
+    let (first, second) = (mark("imap:v7:u3@Archive"), mark("imap:v7:u12@Archive"));
+    assert!(first.is_some() && first < second, "{first:?} {second:?}");
+    // A folder renumbered under a new UIDVALIDITY, or another folder, has no order against it.
+    assert_eq!(first.partial_cmp(&mark("imap:v8:u30@Archive")), None);
+    assert_eq!(first.partial_cmp(&mark("imap:v7:u30@Other")), None);
+    // What is not an IMAP message key has no mark.
+    for key in ["draft:abc", "imap:v7:u3@", "jmap-id", "imap:vx:u1@A"] {
+        assert_eq!(mark(key), None, "{key}");
+    }
+}

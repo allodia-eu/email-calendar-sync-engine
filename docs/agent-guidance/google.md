@@ -425,7 +425,10 @@ nesting lives in the name alone (above):
 Label ids never move, so every receipt names the id the edit started with, and a trash names
 none. A create's or rename's name that is empty, or that carries a `/`, which Gmail would read
 as nesting and so make a label nobody asked for, is refused as `InvalidState` before any
-request, the label list included. A system label, a system parent and the synthetic archive home
+request, the label list included, and so is a name Gmail itself refuses (`400 invalidArgument`,
+"Invalid label name": over 225 characters, or a system label's name in any case) from
+`labels.create` and `labels.patch`. Both carry `TargetRefusal::NameRefused` (live:
+`live_mailbox_writes.rs`). A system label, a system parent and the synthetic archive home
 are refused as `InvalidState` too, after the label list is read and before any change is
 sent. A label gone from the list is a `Conflict`.
 

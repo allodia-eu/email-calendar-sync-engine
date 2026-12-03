@@ -58,10 +58,18 @@ cached; photo upload and deletion are deferred.
   mints another, so an outbox create persisted before an upgrade does not meet its earlier
   write. A host with an identity (a migration host: its pair and the source `ContactId`) sets
   `uid` itself. Stalwart stores a JMAP Card sent without a `uid` as it is (STALWART-11). A
-  retry after a lost answer is refused on JMAP as `invalidProperties` (RFC 9610 §3) where
-  CardDAV answers `Conflict`; aligning them (as `mailbox_write.rs` reclassifies by the
-  property named) is a follow-up. **An import does not mint**: a card without a `UID` is stored
-  as sent, against RFC 6352 §5.1 (Stalwart keeps it so; Nextcloud gives it one of its own).
+  retry after a lost answer is refused on JMAP as `invalidProperties` naming only `uid`
+  (RFC 9610 §3). A malformed `uid` draws the same answer, so the adapter looks the `uid` up
+  (`ContactCard/query`, filtered by `uid`, in the create's account) and answers `Conflict`, as
+  CardDAV does, only where a copy is found (`JmapError::UidHeld`); with none it stays
+  `Permanent`, and so does a refusal naming more than `uid`. A JMAP event create meets the same
+  refusal on Stalwart and is answered the same way, the lookup (`CalendarEvent/query`)
+  filtered by `uid` and `inCalendar`, which is Stalwart's name for the filter
+  (`inCalendars` is `unsupportedFilter`). A lookup that itself fails (a throttle, a refused
+  credential, a lost connection) is that failure, with its own class, not a `Permanent`
+  refusal. Live: `provider-jmap/tests/live_duplicate_uid.rs`; Stalwart accepts a 100 000 byte
+  `uid`, so the none-found branch is pinned offline. **An import does not mint**: a card
+  without a `UID` is stored as sent, against RFC 6352 §5.1 (Stalwart keeps it so; Nextcloud gives it one of its own).
 
 ## Normalized card and raw preservation
 

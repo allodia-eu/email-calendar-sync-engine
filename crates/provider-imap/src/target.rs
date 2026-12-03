@@ -90,7 +90,7 @@ fn guard_validity(mailbox: &str, open: u32, key_validity: u32) -> ProviderResult
 /// escapes only `"`/`\`). Shared with the move-destination check in [`crate::mutate`].
 pub(crate) fn reject_control_chars(name: &str) -> ProviderResult<()> {
     if name.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
-        return Err(ProviderError::invalid_state(
+        return Err(ProviderError::refused_name(
             "mailbox name contains a control character",
         ));
     }

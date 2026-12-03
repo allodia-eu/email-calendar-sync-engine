@@ -26,7 +26,10 @@ mod plan;
 mod rules;
 mod wire;
 
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::{
+    collections::VecDeque,
+    num::{NonZeroU64, NonZeroUsize},
+};
 
 use async_trait::async_trait;
 use engine_core::{
@@ -38,7 +41,7 @@ use engine_provider::{
     import::{ImportedMessage, MailImportLimits, MailImporter, MessageImport, not_sent},
 };
 use futures_util::{StreamExt, stream};
-use plan::{Budget, Route};
+use plan::{Budget, Item, Route};
 use serde_json::json;
 use wire::{Blob, Entry};
 
@@ -214,15 +217,31 @@ async fn import(
         items.push(item);
     }
 
+    let mut pending: VecDeque<(Entry<'_>, Item)> = entries.into_iter().zip(items).collect();
+    let mut budget = budget;
     let mut ended: Option<ProviderError> = None;
-    for group in budget.pack(&items) {
-        let group: Vec<Entry<'_>> = group.into_iter().map(|at| entries[at].clone()).collect();
+    while !pending.is_empty() {
         if let Some(ending) = &ended {
-            for entry in &group {
+            for (entry, _) in pending.drain(..) {
                 answers[entry.index] = Some(Err(not_sent(ending)));
             }
+            break;
+        }
+        ended = divert(
+            executor,
+            account,
+            batch,
+            &mut pending,
+            &budget,
+            &mut answers,
+        )
+        .await;
+        if ended.is_some() || pending.is_empty() {
             continue;
         }
+        let queued: Vec<Item> = pending.iter().map(|(_, item)| *item).collect();
+        let sent: Vec<(Entry<'_>, Item)> = pending.drain(..budget.first_len(&queued)).collect();
+        let group: Vec<Entry<'_>> = sent.iter().map(|(entry, _)| entry.clone()).collect();
         let built = wire::build(account, &group);
         match executor.execute(&built.request).await {
             Ok(response) => {
@@ -231,6 +250,26 @@ async fn import(
                     answers[entry.index] = Some(answer);
                 }
                 ended = read.ending;
+            }
+            // The server holds requests to less than its session says. Nothing in this one ran,
+            // so it is sent again smaller, and the rest of the batch is packed to that size.
+            Err(failed) if failed.refuses_request_size() => {
+                let cost: u64 = sent.iter().map(|(_, item)| item.cost()).sum();
+                match &sent[..] {
+                    // Already as small as it gets: no request carries it.
+                    [(entry, item)] if item.route == Route::ByUrl => {
+                        answers[entry.index] = Some(Err(ProviderError::item_unavailable(
+                            "the message does not fit a request the target takes",
+                        )));
+                        continue;
+                    }
+                    // Inline, it is over what the server takes: it, and any like it, go by URL.
+                    [_] => budget = budget.below(cost - 1),
+                    _ => budget = budget.below(cost / 2),
+                }
+                for pair in sent.into_iter().rev() {
+                    pending.push_front(pair);
+                }
             }
             Err(failed) => {
                 let failed = failure(failed, Stored::Possibly);
@@ -245,6 +284,61 @@ async fn import(
         .into_iter()
         .map(|answer| answer.expect("every message is answered"))
         .collect()
+}
+
+/// Sends the queued messages that went inline but are over what `budget` now holds a request to
+/// to the `uploadUrl`, and queues them as going by it, so a server that holds requests to less
+/// than it states costs one refused request, not one per message. Returns the failure that
+/// stopped the uploads, where one reaches every message.
+async fn divert(
+    executor: &dyn Executor,
+    account: &JmapAccountId,
+    batch: &[MessageImport],
+    pending: &mut VecDeque<(Entry<'_>, Item)>,
+    budget: &Budget,
+    answers: &mut [Option<ProviderResult<ImportedMessage>>],
+) -> Option<ProviderError> {
+    let over: Vec<usize> = pending
+        .iter()
+        .filter(|(_, item)| item.route == Route::Inline && !budget.fits(item))
+        .map(|(entry, _)| entry.index)
+        .collect();
+    if over.is_empty() {
+        return None;
+    }
+    let (mut uploaded, ending) = upload_all(executor, account, batch, &over).await;
+    let mut queue = VecDeque::with_capacity(pending.len());
+    for (entry, item) in pending.drain(..) {
+        if !over.contains(&entry.index) {
+            queue.push_back((entry, item));
+            continue;
+        }
+        match uploaded.remove(&entry.index) {
+            Some(Ok(id)) => {
+                let entry = Entry {
+                    blob: Blob::Uploaded(id),
+                    ..entry
+                };
+                queue.push_back((
+                    entry,
+                    Item {
+                        route: Route::ByUrl,
+                        ..item
+                    },
+                ));
+            }
+            Some(Err(failed)) => answers[entry.index] = Some(Err(failed)),
+            // The uploads stopped before this one.
+            None => {
+                answers[entry.index] = Some(Err(ending.as_ref().map_or_else(
+                    || ProviderError::item_unavailable("the message was not uploaded"),
+                    not_sent,
+                )));
+            }
+        }
+    }
+    *pending = queue;
+    ending
 }
 
 /// The blob ids of the messages at `indexes`, uploaded to the account's `uploadUrl` at most
@@ -355,5 +449,7 @@ fn copy(err: &ProviderError) -> ProviderError {
 mod batch_tests;
 #[cfg(test)]
 mod scripted;
+#[cfg(test)]
+mod size_refusal_tests;
 #[cfg(test)]
 mod tests;

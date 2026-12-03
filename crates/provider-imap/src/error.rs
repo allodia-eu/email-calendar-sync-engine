@@ -211,6 +211,16 @@ pub(crate) fn opens_with_temporary_code(detail: &str) -> bool {
         .any(|code| opens_with_code(detail, code))
 }
 
+impl ImapError {
+    /// Whether a refused `CREATE` or `RENAME` is the server saying it cannot make the folder
+    /// of that name: `[CANNOT]` (RFC 5530; Dovecot's answer to a name too long or malformed).
+    /// `[LIMIT]`, `[CONTACTADMIN]` and a bare `NO` are as likely a folder count, a permission
+    /// or a quota, so they keep their class.
+    pub(crate) fn refuses_name(&self) -> bool {
+        crate::mailbox_write::carries_code(self, "CANNOT")
+    }
+}
+
 /// Whether a completion's text opens with the argument-less response code `code`. A code
 /// is only a code at the start of the text (RFC 3501 `resp-text`), and it is an atom, so
 /// case does not matter.

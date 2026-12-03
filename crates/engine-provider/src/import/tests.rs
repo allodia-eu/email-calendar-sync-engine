@@ -15,7 +15,7 @@ use engine_core::{
     time::UtcDateTime,
 };
 
-use super::{ImportedMessage, MailImportLimits, MailImporter, MessageImport};
+use super::{CreationMark, ImportedMessage, MailImportLimits, MailImporter, MessageImport};
 use crate::{ProviderError, ProviderResult};
 
 fn mailbox(id: &str) -> MailboxId {
@@ -142,6 +142,11 @@ struct Recording {
 
 #[async_trait]
 impl MailImporter for Recording {
+    fn creation_mark(&self, key: &ProviderKey) -> Option<CreationMark> {
+        let position = key.as_str().strip_prefix('u')?.parse().ok()?;
+        Some(CreationMark::new("recording", position))
+    }
+
     async fn mail_import_limits(&self, _: &AccountId) -> ProviderResult<MailImportLimits> {
         Ok(self.limits)
     }
@@ -231,6 +236,38 @@ async fn a_boxed_or_shared_importer_delegates_every_method_to_the_one_inside() {
     let shared: Arc<dyn MailImporter> = Arc::new(recording());
     assert_eq!(drive(&shared).await, expected);
     assert_eq!(drive(&Arc::new(recording())).await, expected);
+
+    let (first, second) = (key("u1"), key("u2"));
+    let marks = |importer: &dyn MailImporter| {
+        (importer.creation_mark(&first) < importer.creation_mark(&second)).then_some(())
+    };
+    assert!(marks(&boxed).is_some() && marks(&shared).is_some());
+    assert_eq!(boxed.creation_mark(&key("other")), None);
+}
+
+/// An importer that says nothing of order has none: the default is `None`.
+#[test]
+fn an_importer_that_does_not_say_has_no_creation_mark() {
+    struct Silent;
+    #[async_trait]
+    impl MailImporter for Silent {
+        async fn mail_import_limits(&self, _: &AccountId) -> ProviderResult<MailImportLimits> {
+            unreachable!()
+        }
+
+        async fn import_cursor(&self, _: &AccountId, _: &MailboxId) -> ProviderResult<SyncState> {
+            unreachable!()
+        }
+
+        async fn import_messages(
+            &self,
+            _: &AccountId,
+            _: &[MessageImport],
+        ) -> Vec<ProviderResult<ImportedMessage>> {
+            unreachable!()
+        }
+    }
+    assert_eq!(Silent.creation_mark(&key("u1")), None);
 }
 
 /// A provider that can import, as an adapter that implements both traits is.

@@ -438,3 +438,7 @@ mod names;
 // A create that asks for a role.
 #[path = "mailbox_write_role_tests.rs"]
 mod roles;
+
+// A create or rename the server refuses, and whether it is about the name.
+#[path = "mailbox_write_refusal_tests.rs"]
+mod refusals;

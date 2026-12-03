@@ -106,6 +106,8 @@ pub struct EmailChunk {
     /// - [`PassMode::Reconcile`]: `None` on every chunk except the **last**, which carries the
     ///   final cursor and triggers tombstoning.
     pub advance_to: Option<SyncState>,
+    /// See [`is_cut_short`](EmailChunk::is_cut_short).
+    cut_short: bool,
 }
 
 impl EmailChunk {
@@ -126,6 +128,7 @@ impl EmailChunk {
             present: Vec::new(),
             total,
             advance_to: Some(checkpoint),
+            cut_short: false,
         }
     }
 
@@ -147,6 +150,7 @@ impl EmailChunk {
             present: Vec::new(),
             total,
             advance_to: None,
+            cut_short: false,
         }
     }
 
@@ -166,6 +170,7 @@ impl EmailChunk {
             present,
             total,
             advance_to: None,
+            cut_short: false,
         }
     }
 
@@ -187,6 +192,7 @@ impl EmailChunk {
             removed: Vec::new(),
             total,
             advance_to: Some(cursor),
+            cut_short: false,
         }
     }
 
@@ -195,6 +201,23 @@ impl EmailChunk {
     pub fn with_patched(mut self, patched: Vec<MailStateChange>) -> Self {
         self.patched = patched;
         self
+    }
+
+    /// Marks this as the last chunk of a pass that ended before the server's changes did.
+    #[must_use]
+    pub fn with_cut_short(mut self) -> Self {
+        self.cut_short = true;
+        self
+    }
+
+    /// Whether the pass this chunk ends stopped before the server's changes ran out.
+    ///
+    /// The cursor advances to where the pass got and the next pass continues from it; until one
+    /// comes back without the mark, the passes are not the whole difference since the first
+    /// one's cursor. Only an additive delta is cut short: a snapshot that cannot finish fails.
+    #[must_use]
+    pub fn is_cut_short(&self) -> bool {
+        self.cut_short
     }
 
     /// Whether this is the final chunk of a [`PassMode::Reconcile`] pass (the one
@@ -238,6 +261,7 @@ pub fn split_page(
                 present,
                 total,
                 advance_to: None,
+                cut_short: false,
             },
         };
     if changed.is_empty() {

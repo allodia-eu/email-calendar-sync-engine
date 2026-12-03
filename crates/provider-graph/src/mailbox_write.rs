@@ -96,7 +96,8 @@ async fn create(
     parent: Option<&MailboxId>,
 ) -> ProviderResult<MailboxId> {
     let parent = parent.map_or(ROOT, MailboxId::as_str);
-    let body = serde_json::to_vec(&json!({ "displayName": name })).map_err(GraphError::from)?;
+    let request = json!({ "displayName": name });
+    let body = serde_json::to_vec(&request).map_err(GraphError::from)?;
     match client
         .post(
             &client.url(&format!("/mailFolders/{parent}/childFolders")),
@@ -113,7 +114,7 @@ async fn create(
             // Taken by a name differing only in case, which is not the folder asked for.
             None => Err(conflict(err, "a folder of that name already exists there")),
         },
-        Err(err) => Err(err.into()),
+        Err(err) => Err(name_refusal(err, &request)),
     }
 }
 
@@ -135,11 +136,18 @@ async fn relocate(
     };
 
     if req_str(&current, "displayName")? != name {
-        let body = serde_json::to_vec(&json!({ "displayName": name })).map_err(GraphError::from)?;
+        let request = json!({ "displayName": name });
+        let body = serde_json::to_vec(&request).map_err(GraphError::from)?;
         client
             .patch(&client.url(&path), "application/json", None, body)
             .await
-            .map_err(|err| refusal(err, "the destination already holds a folder of that name"))?;
+            .map_err(|err| {
+                if refuses_name(&err, &request) {
+                    name_refusal(err, &request)
+                } else {
+                    refusal(err, "the destination already holds a folder of that name")
+                }
+            })?;
     }
 
     if opt_str(&current, "parentFolderId") == Some(destination.as_str()) {
@@ -224,6 +232,27 @@ fn folder_id(doc: Option<&Value>) -> ProviderResult<MailboxId> {
 fn name_taken(err: &GraphError) -> bool {
     matches!(err, GraphError::Status { status: 409, .. })
         || matches!(err, GraphError::Status { code: Some(code), .. } if code == "ErrorFolderExists")
+}
+
+/// Whether `err` answers `request`, which carries nothing but a folder's name, with the `400`
+/// Graph gives a name it refuses (`ErrorFolderSavePropertyError`: observed for names of 262 and
+/// 1,006 characters, `docs/agent-guidance/graph.md`). The same code on a request that carries
+/// anything else may be about that, so it is not read as the name's.
+fn refuses_name(err: &GraphError, request: &Value) -> bool {
+    matches!(err, GraphError::Status { status: 400, code: Some(code), .. }
+        if code == "ErrorFolderSavePropertyError")
+        && request
+            .as_object()
+            .is_some_and(|body| body.len() == 1 && body.contains_key("displayName"))
+}
+
+/// `err` as the refusal of the name `request` carries, where it is one, else as classified.
+fn name_refusal(err: GraphError, request: &Value) -> ProviderError {
+    if refuses_name(&err, request) {
+        ProviderError::refused_name("the server refused the folder's name").with_source(err)
+    } else {
+        err.into()
+    }
 }
 
 /// Whether Graph answered that the folder, or any item, is not there.

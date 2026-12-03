@@ -121,7 +121,7 @@ impl Provider for JmapProvider {
             };
             let mut mode: Option<PassMode> = None;
             let mut total: Option<usize> = None;
-            let final_cursor = loop {
+            let (final_cursor, cut_short) = loop {
                 let page = pass.next(message_from_json, &updated).await?;
                 total = page.total.or(total);
                 // Decide the pass mode once, from the first page: a snapshot (first sync or
@@ -143,7 +143,7 @@ impl Provider for JmapProvider {
                     yield chunk;
                 }
                 if let Some(cursor) = page.next_cursor {
-                    break cursor;
+                    break (cursor, page.cut_short);
                 }
             };
             // The final marker carries the cursor (and, for reconcile, tombstones
@@ -153,7 +153,8 @@ impl Provider for JmapProvider {
                 // snapshot may have tombstoned what the band stored, and starts it over.
                 PassMode::Additive => {
                     let final_cursor = crate::email_band::carried(final_cursor, band.as_ref());
-                    EmailChunk::additive(Vec::new(), Vec::new(), total, final_cursor)
+                    let last = EmailChunk::additive(Vec::new(), Vec::new(), total, final_cursor);
+                    if cut_short { last.with_cut_short() } else { last }
                 }
                 PassMode::Reconcile => {
                     EmailChunk::reconcile_last(Vec::new(), Vec::new(), total, final_cursor)

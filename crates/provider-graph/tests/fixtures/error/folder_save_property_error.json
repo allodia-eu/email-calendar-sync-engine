@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "ErrorFolderSavePropertyError",
+    "message": "Scrubbed: the answer's wording was not captured, only its status and code."
+  }
+}

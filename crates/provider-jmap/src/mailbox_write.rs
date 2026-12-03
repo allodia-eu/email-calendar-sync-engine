@@ -33,7 +33,7 @@ use engine_core::{
 };
 use engine_provider::{
     Capabilities, CreateRoleError, MailboxEdit, MailboxEditReceipt, MailboxWrites, Provider,
-    ProviderError, ProviderResult,
+    ProviderError, ProviderResult, TargetRefusal,
 };
 use serde_json::{Map, Value, json};
 
@@ -423,14 +423,11 @@ fn refused(object: &str, error: &Value) -> ProviderError {
     let about_name_only = error
         .get("properties")
         .and_then(Value::as_array)
-        .is_some_and(|p| {
-            p.iter().any(|v| v.as_str() == Some("name"))
-                && !p.iter().any(|v| v.as_str() == Some("parentId"))
-        });
+        .is_some_and(|p| p.len() == 1 && p[0].as_str() == Some("name"));
     match kind {
         "alreadyExists" => ProviderError::conflict(format!("{object}: a sibling has that name")),
         "invalidProperties" if about_name_only => {
-            ProviderError::invalid_state(format!("{object}: the server refused the name"))
+            ProviderError::refused_by_target(TargetRefusal::NameRefused)
         }
         "invalidProperties" => {
             ProviderError::conflict(format!("{object}: the destination is not a valid parent"))

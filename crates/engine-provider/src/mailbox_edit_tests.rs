@@ -36,6 +36,10 @@ fn a_refused_name_is_invalid_state_and_its_detail_is_the_rule() {
     let error = ProviderError::from(MailboxNameError::Separator);
     assert_eq!(error.class(), FailureClass::InvalidState);
     assert_eq!(error.detail(), MailboxNameError::Separator.to_string());
+    assert_eq!(
+        error.target_refusal(),
+        Some(crate::TargetRefusal::NameRefused)
+    );
 }
 
 #[test]

@@ -74,6 +74,14 @@ pub enum JmapError {
         properties: Vec<String>,
     },
 
+    /// A create refused because the account already holds an object of the `uid` it carries,
+    /// which is what a create retried after a lost answer meets (RFC 9610 §3 allows one card
+    /// of a `uid` per account; Stalwart refuses a second event too). Only set once a lookup by
+    /// `uid` has found the copy. The same answer CardDAV and CalDAV
+    /// give as a conflict.
+    #[error("JMAP create refused for object '{0}': the account already holds that uid")]
+    UidHeld(String),
+
     /// The batched response carried no answer to a call that was sent.
     #[error("no method response for call '{0}'")]
     MissingResponse(CallId),
@@ -133,6 +141,21 @@ impl JmapError {
         }
     }
 
+    /// Whether the server refused the request for its size (`400`, `limit: maxSizeRequest`).
+    /// Nothing in it ran, and a smaller request may be taken: servers hold requests to less than
+    /// the `maxSizeRequest` their session states (Stalwart v1.0.2 did, STALWART-13 in
+    /// `spec-deviations.md`), or a limit may change after the session was read.
+    ///
+    /// The response's content type is not checked, only the body: the problem `type` and the
+    /// `limit` it names, as for the concurrency refusal. That is safe: a body that reads so is
+    /// that refusal, and a `400` runs nothing, so a request wrongly taken for it is only sent
+    /// again smaller.
+    #[cfg(feature = "import")]
+    pub(crate) fn refuses_request_size(&self) -> bool {
+        matches!(self, Self::Status { status: 400, body, .. }
+            if names_limit(body.as_str(), "maxSizeRequest"))
+    }
+
     /// Records when the server said this would clear, from [`engine_http::Sent::stated_wait`].
     #[must_use]
     pub(crate) fn with_retry_after(mut self, wait: Option<core::time::Duration>) -> Self {
@@ -185,6 +208,13 @@ impl JmapError {
                 .map(str::to_owned)
                 .collect(),
         }
+    }
+
+    /// Whether this is an `invalidProperties` that names `uid` and nothing else. On a create
+    /// that is what a held `uid` draws, and so does a `uid` the server refuses for its form.
+    pub(crate) fn names_only_uid(&self) -> bool {
+        matches!(self, Self::Set { error_type, properties, .. }
+            if error_type == "invalidProperties" && *properties == ["uid"])
     }
 
     /// What this error is as the failure of a submission: the class it always has, except
@@ -244,6 +274,7 @@ impl JmapError {
             | Self::Session(_)
             | Self::Credential(_)
             | Self::Refused(_)
+            | Self::UidHeld(_)
             | Self::Unsettled(_)
             | Self::Unconfirmed(_) => false,
         };
@@ -278,6 +309,7 @@ impl JmapError {
             Self::Method { error_type, .. } => method_class(error_type),
             Self::Credential(source) => source.class(),
             Self::Set { error_type, .. } => set_error_class(error_type),
+            Self::UidHeld(_) => FailureClass::Conflict,
             Self::Unsettled(_) => FailureClass::Retryable,
             // Never retried as it stands: the first attempt may have landed.
             Self::Unconfirmed(_) => FailureClass::InvalidState,
@@ -341,12 +373,17 @@ fn status_class(status: u16, body: &str) -> FailureClass {
 /// is a body no pass fetches again. Observed against Stalwart, which applies its
 /// `maxConcurrentRequests` to blob downloads as well as to the API endpoint.
 fn is_concurrency_limit(body: &str) -> bool {
+    names_limit(body, "maxConcurrentRequests")
+}
+
+/// Whether `body` is a problem-details document naming `limit` (RFC 8620 §3.6.1).
+fn names_limit(body: &str, limit: &str) -> bool {
     let Ok(problem) = serde_json::from_str::<serde_json::Value>(body) else {
         return false;
     };
     problem.get("type").and_then(serde_json::Value::as_str)
         == Some("urn:ietf:params:jmap:error:limit")
-        && problem.get("limit").and_then(serde_json::Value::as_str) == Some("maxConcurrentRequests")
+        && problem.get("limit").and_then(serde_json::Value::as_str) == Some(limit)
 }
 
 /// Reads JMAP's concurrency refusal out of the `400` that carries it.

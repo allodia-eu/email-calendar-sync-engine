@@ -112,7 +112,8 @@ async fn create(
     });
     let created = client
         .post(&client.url(LABELS), "application/json", encode(&body)?)
-        .await?
+        .await
+        .map_err(name_refusal)?
         .ok_or_else(|| GoogleError::protocol("labels.create returned no label"))?;
     resolved(req_str(&created, "id")?)
 }
@@ -292,10 +293,10 @@ fn prefix(all: &[Label], parent: Option<&MailboxId>) -> ProviderResult<String> {
 /// for. Only a create's and a rename's name: a trash keeps no label.
 fn own_name(name: &str) -> ProviderResult<()> {
     if name.is_empty() {
-        return Err(ProviderError::invalid_state("a label name cannot be empty"));
+        return Err(ProviderError::refused_name("a label name cannot be empty"));
     }
     if name.contains('/') {
-        return Err(ProviderError::invalid_state(
+        return Err(ProviderError::refused_name(
             "a label name cannot contain '/', which Gmail reads as nesting",
         ));
     }
@@ -328,7 +329,24 @@ async fn rename(client: &GoogleClient, id: &str, name: &str) -> ProviderResult<(
     {
         Ok(_) => Ok(()),
         Err(err) if is_not_found(&err) => Err(ProviderError::conflict("the label is gone")),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(name_refusal(err)),
+    }
+}
+
+/// A `400 invalidArgument` from a label write: the only thing a create or rename sends that a
+/// server can find invalid is the name (too long, a reserved or system label's name, a control
+/// character), so that is what it refused.
+fn name_refusal(err: GoogleError) -> ProviderError {
+    match &err {
+        GoogleError::Status {
+            status: 400,
+            reason: Some(reason),
+            ..
+        } if reason == "invalidArgument" => {
+            ProviderError::refused_by_target(engine_provider::TargetRefusal::NameRefused)
+                .with_source(err)
+        }
+        _ => err.into(),
     }
 }
 

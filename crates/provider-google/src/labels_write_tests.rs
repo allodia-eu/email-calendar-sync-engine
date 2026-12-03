@@ -26,6 +26,8 @@ async fn edit(
     super::edit(client, change, &capabilities).await
 }
 
+const INVALID_LABEL_NAME: &str = include_str!("../tests/fixtures/error/invalid_label_name.json");
+
 fn labels() -> serde_json::Value {
     json!({ "labels": [
         { "id": "INBOX", "name": "INBOX", "type": "system" },
@@ -380,6 +382,10 @@ async fn a_name_gmail_would_nest_or_cannot_hold_is_refused_before_any_request() 
             let err = edit(&client, change).await.unwrap_err();
             assert_eq!(err.class(), FailureClass::InvalidState, "{change:?}");
             assert!(err.detail().starts_with("a label name cannot"), "{err}");
+            assert_eq!(
+                err.target_refusal(),
+                Some(engine_provider::TargetRefusal::NameRefused)
+            );
         }
         let sent = log.lock().unwrap();
         assert!(sent.is_empty(), "{name:?} sent {} requests", sent.len());
@@ -398,4 +404,37 @@ async fn a_name_gmail_would_nest_or_cannot_hold_is_refused_before_any_request() 
     let receipt = edit(&client, &create).await.unwrap();
     assert_eq!(receipt.mailbox, Some(id("Label_9")));
     assert_eq!(writes(&log.lock().unwrap()).len(), 1);
+}
+
+#[tokio::test]
+async fn a_name_gmail_refuses_is_a_refusal_of_the_name() {
+    // The answer as Gmail gave it to an over-long name (`400 INVALID_ARGUMENT`).
+    let refused = || Err((400, json(INVALID_LABEL_NAME)));
+    for (change, route) in [
+        (
+            MailboxEdit::create("Receipts", None),
+            "POST /users/me/labels",
+        ),
+        (
+            MailboxEdit::Update {
+                target: id("Label_4"),
+                name: "Receipts".into(),
+                parent: None,
+            },
+            "PATCH /users/me/labels/Label_4",
+        ),
+    ] {
+        let (client, _) = recording_client(vec![
+            ("GET /users/me/labels", Ok(labels())),
+            (route, refused()),
+        ]);
+        let err = edit(&client, &change).await.unwrap_err();
+        assert_eq!(err.class(), FailureClass::InvalidState, "{change:?}");
+        assert_eq!(
+            err.target_refusal(),
+            Some(engine_provider::TargetRefusal::NameRefused),
+            "{change:?}"
+        );
+        assert!(!err.detail().contains("Invalid label name"), "{err}");
+    }
 }
