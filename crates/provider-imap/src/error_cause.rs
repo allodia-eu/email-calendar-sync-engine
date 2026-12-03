@@ -97,8 +97,9 @@ impl ServerReply {
     }
 
     /// A tagged completion or `BYE` with `status`, whose text is `detail`: `[CODE ...] prose`.
-    /// The prose is not kept.
-    pub(crate) fn completion(status: ReplyStatus, detail: &str) -> Self {
+    /// The prose is not kept. How a caller builds a reply as the adapter reads one, in a test.
+    #[must_use]
+    pub fn completion(status: ReplyStatus, detail: &str) -> Self {
         let atom = detail
             .strip_prefix('[')
             .and_then(|rest| rest.split_once(']'))

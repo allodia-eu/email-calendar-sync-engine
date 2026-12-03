@@ -97,7 +97,7 @@ fn a_reason_that_is_prose_falls_back_to_the_status() {
     let body = r#"{"error":{"code":403,"status":"PERMISSION_DENIED","errors":[{"reason":"bob@example.com"}]}}"#;
     let error: ProviderError = GoogleError::status(403, body).into();
     assert_eq!(
-        error.cause().map(|c| c.to_string()).as_deref(),
+        error.cause().map(ToString::to_string).as_deref(),
         Some("HTTP 403 PERMISSION_DENIED")
     );
 }
@@ -107,7 +107,7 @@ fn the_people_error_info_reason_is_the_code_and_the_one_reader_says_it_expired()
     let body = r#"{"error":{"code":400,"status":"FAILED_PRECONDITION","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"EXPIRED_SYNC_TOKEN"}]}}"#;
     let error: ProviderError = GoogleError::status(400, body).into();
     assert_eq!(
-        error.cause().map(|c| c.to_string()).as_deref(),
+        error.cause().map(ToString::to_string).as_deref(),
         Some("HTTP 400 EXPIRED_SYNC_TOKEN")
     );
     assert!(is_expired_sync_token(body));
