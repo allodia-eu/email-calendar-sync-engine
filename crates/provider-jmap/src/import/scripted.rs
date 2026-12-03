@@ -42,8 +42,8 @@ pub(crate) struct Scripted {
     /// to a smaller limit than its session states does (`maxSizeRequest`, a `400`); none by
     /// default.
     pub(crate) cap: Mutex<Option<usize>>,
-    /// The requests refused for their size.
-    pub(crate) too_big: AtomicUsize,
+    /// The requests refused for their size, as sent; `sent` holds the ones taken.
+    pub(crate) refused: Mutex<Vec<Value>>,
 }
 
 #[async_trait]
@@ -53,7 +53,7 @@ impl Executor for Arc<Scripted> {
         if let Some(cap) = *self.cap.lock().unwrap()
             && serde_json::to_vec(&wire).unwrap().len() > cap
         {
-            self.too_big.fetch_add(1, Ordering::SeqCst);
+            self.refused.lock().unwrap().push(wire);
             return Err(JmapError::status(
                 400,
                 r#"{"type":"urn:ietf:params:jmap:error:limit","limit":"maxSizeRequest"}"#,
@@ -137,7 +137,7 @@ pub(crate) fn target(
         in_flight: AtomicUsize::new(0),
         peak: AtomicUsize::new(0),
         cap: Mutex::new(None),
-        too_big: AtomicUsize::new(0),
+        refused: Mutex::default(),
     });
     (
         JmapProvider::with_executor(Box::new(scripted.clone())),

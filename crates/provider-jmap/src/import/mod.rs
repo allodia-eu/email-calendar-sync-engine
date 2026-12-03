@@ -26,7 +26,10 @@ mod plan;
 mod rules;
 mod wire;
 
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::{
+    collections::VecDeque,
+    num::{NonZeroU64, NonZeroUsize},
+};
 
 use async_trait::async_trait;
 use engine_core::{
@@ -214,8 +217,7 @@ async fn import(
         items.push(item);
     }
 
-    let mut pending: std::collections::VecDeque<(Entry<'_>, Item)> =
-        entries.into_iter().zip(items).collect();
+    let mut pending: VecDeque<(Entry<'_>, Item)> = entries.into_iter().zip(items).collect();
     let mut budget = budget;
     let mut ended: Option<ProviderError> = None;
     while !pending.is_empty() {
@@ -225,9 +227,20 @@ async fn import(
             }
             break;
         }
+        ended = divert(
+            executor,
+            account,
+            batch,
+            &mut pending,
+            &budget,
+            &mut answers,
+        )
+        .await;
+        if ended.is_some() || pending.is_empty() {
+            continue;
+        }
         let queued: Vec<Item> = pending.iter().map(|(_, item)| *item).collect();
-        let take = budget.pack(&queued)[0].len();
-        let sent: Vec<(Entry<'_>, Item)> = pending.drain(..take).collect();
+        let sent: Vec<(Entry<'_>, Item)> = pending.drain(..budget.first_len(&queued)).collect();
         let group: Vec<Entry<'_>> = sent.iter().map(|(entry, _)| entry.clone()).collect();
         let built = wire::build(account, &group);
         match executor.execute(&built.request).await {
@@ -241,25 +254,21 @@ async fn import(
             // The server holds requests to less than its session says. Nothing in this one ran,
             // so it is sent again smaller, and the rest of the batch is packed to that size.
             Err(failed) if failed.refuses_request_size() => {
-                if let [(entry, item)] = &sent[..] {
-                    let (next, ending) =
-                        alone(executor, account, batch, entry, *item, &mut answers).await;
-                    pending.extend(next.map(|next| {
-                        (
-                            next,
-                            Item {
-                                route: Route::ByUrl,
-                                ..*item
-                            },
-                        )
-                    }));
-                    ended = ending;
-                } else {
-                    budget =
-                        budget.below(sent.iter().map(|(_, item)| item.cost()).sum::<u64>() / 2);
-                    for pair in sent.into_iter().rev() {
-                        pending.push_front(pair);
+                let cost: u64 = sent.iter().map(|(_, item)| item.cost()).sum();
+                match &sent[..] {
+                    // Already as small as it gets: no request carries it.
+                    [(entry, item)] if item.route == Route::ByUrl => {
+                        answers[entry.index] = Some(Err(ProviderError::item_unavailable(
+                            "the message does not fit a request the target takes",
+                        )));
+                        continue;
                     }
+                    // Inline, it is over what the server takes: it, and any like it, go by URL.
+                    [_] => budget = budget.below(cost - 1),
+                    _ => budget = budget.below(cost / 2),
+                }
+                for pair in sent.into_iter().rev() {
+                    pending.push_front(pair);
                 }
             }
             Err(failed) => {
@@ -277,39 +286,59 @@ async fn import(
         .collect()
 }
 
-/// A message whose request alone was refused for its size: where it went inline, it goes to the
-/// `uploadUrl` and is sent again (the entry returned); else it, or one that already went by URL,
-/// is answered unavailable, as larger than a request the target takes. The second is the
-/// failure that stopped the upload, where one reaches every message.
-async fn alone<'a>(
+/// Sends the queued messages that went inline but are over what `budget` now holds a request to
+/// to the `uploadUrl`, and queues them as going by it, so a server that holds requests to less
+/// than it states costs one refused request, not one per message. Returns the failure that
+/// stopped the uploads, where one reaches every message.
+async fn divert(
     executor: &dyn Executor,
     account: &JmapAccountId,
     batch: &[MessageImport],
-    entry: &Entry<'a>,
-    item: Item,
+    pending: &mut VecDeque<(Entry<'_>, Item)>,
+    budget: &Budget,
     answers: &mut [Option<ProviderResult<ImportedMessage>>],
-) -> (Option<Entry<'a>>, Option<ProviderError>) {
-    if item.route == Route::Inline {
-        let (mut uploaded, ending) = upload_all(executor, account, batch, &[entry.index]).await;
+) -> Option<ProviderError> {
+    let over: Vec<usize> = pending
+        .iter()
+        .filter(|(_, item)| item.route == Route::Inline && !budget.fits(item))
+        .map(|(entry, _)| entry.index)
+        .collect();
+    if over.is_empty() {
+        return None;
+    }
+    let (mut uploaded, ending) = upload_all(executor, account, batch, &over).await;
+    let mut queue = VecDeque::with_capacity(pending.len());
+    for (entry, item) in pending.drain(..) {
+        if !over.contains(&entry.index) {
+            queue.push_back((entry, item));
+            continue;
+        }
         match uploaded.remove(&entry.index) {
             Some(Ok(id)) => {
-                let next = Entry {
+                let entry = Entry {
                     blob: Blob::Uploaded(id),
-                    ..entry.clone()
+                    ..entry
                 };
-                return (Some(next), ending);
+                queue.push_back((
+                    entry,
+                    Item {
+                        route: Route::ByUrl,
+                        ..item
+                    },
+                ));
             }
-            Some(Err(failed)) => {
-                answers[entry.index] = Some(Err(failed));
-                return (None, ending);
+            Some(Err(failed)) => answers[entry.index] = Some(Err(failed)),
+            // The uploads stopped before this one.
+            None => {
+                answers[entry.index] = Some(Err(ending.as_ref().map_or_else(
+                    || ProviderError::item_unavailable("the message was not uploaded"),
+                    not_sent,
+                )));
             }
-            None => {}
         }
     }
-    answers[entry.index] = Some(Err(ProviderError::item_unavailable(
-        "the message does not fit a request the target takes",
-    )));
-    (None, None)
+    *pending = queue;
+    ending
 }
 
 /// The blob ids of the messages at `indexes`, uploaded to the account's `uploadUrl` at most

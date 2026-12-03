@@ -174,9 +174,14 @@ account with neither could send no message, so it imports nothing.
 - **A server may hold requests to less than it states** (STALWART-13: about its
   `maxUploadSize`). A refused request (`400`, `limit: maxSizeRequest`) ran nothing, so it is
   sent again smaller, not failed: the rest of the batch is packed to half its cost, and a single
-  message goes by the `uploadUrl` or is `item_unavailable`. Other batch paths do not pack by
-  size: reads are bounded by `maxCallsInRequest` and `maxObjectsInGet`, and mail, mailbox, contact
-  and event writes send one object per request.
+  message refused inline lowers the ceiling to just under its own cost. Messages queued over the
+  ceiling then go to the `uploadUrl` up front, so a large mailbox costs a few refused requests,
+  not one per message; one refused even by URL, or with no `uploadUrl`, is `item_unavailable`.
+  Other batch paths do not pack by size: reads are bounded by `maxCallsInRequest` and
+  `maxObjectsInGet`, and mail, mailbox, contact and event writes send one object per request.
+- **Importing the same message twice stores it twice on Stalwart**, which answers `created` for
+  the second copy. `alreadyExists` is a MAY in RFC 8621 §4.8, so a host that needs idempotence
+  keeps its own record (the migrator's ledger) and never relies on the server.
 - **The limits are the session's.** `mail_import_limits` states `maxSizeUpload` (or, with no
   `uploadUrl`, `maxSizeBlobSet`) and `maxMailboxesPerEmail` (`null` is no limit, RFC 8621
   §1.3.1); `MailImportLimits::check` refuses a message over either before anything is sent.

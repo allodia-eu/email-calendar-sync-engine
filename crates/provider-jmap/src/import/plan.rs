@@ -126,26 +126,39 @@ impl Budget {
         }
     }
 
-    /// Packs `items` into requests, in order: each request is the positions of the items it
-    /// carries. Every request is within the byte and object budgets, unless one by-URL entry is
-    /// larger than a whole request, which then travels alone.
-    pub(crate) fn pack(&self, items: &[Item]) -> Vec<Vec<usize>> {
-        let mut requests = Vec::new();
-        let mut current: Vec<usize> = Vec::new();
+    /// How many of `items`, from the first, one request carries: within the byte and object
+    /// budgets, and at least one, which travels alone where it is larger than a whole request.
+    pub(crate) fn first_len(&self, items: &[Item]) -> usize {
         let mut spent = 0;
-        for (at, item) in items.iter().enumerate() {
+        let mut taken = 0;
+        for item in items {
             let cost = item.cost();
-            if !current.is_empty() && (current.len() == self.objects || spent + cost > self.bytes) {
-                requests.push(std::mem::take(&mut current));
-                spent = 0;
+            if taken > 0 && (taken == self.objects || spent + cost > self.bytes) {
+                break;
             }
-            current.push(at);
+            taken += 1;
             spent += cost;
         }
-        if !current.is_empty() {
-            requests.push(current);
+        taken
+    }
+
+    /// Packs `items` into requests, in order: each request is the positions of the items it
+    /// carries ([`first_len`](Self::first_len), repeatedly).
+    #[cfg(test)]
+    pub(crate) fn pack(&self, items: &[Item]) -> Vec<Vec<usize>> {
+        let mut requests = Vec::new();
+        let mut at = 0;
+        while at < items.len() {
+            let taken = self.first_len(&items[at..]);
+            requests.push((at..at + taken).collect());
+            at += taken;
         }
         requests
+    }
+
+    /// Whether `item` is within this budget as a request of its own.
+    pub(crate) fn fits(&self, item: &Item) -> bool {
+        item.cost() <= self.bytes
     }
 }
 

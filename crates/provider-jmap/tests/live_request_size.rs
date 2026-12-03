@@ -74,6 +74,14 @@ async fn live_a_request_over_the_servers_own_size_is_split_not_failed() {
     harness
         .wait_until_ready(std::time::Duration::from_secs(30))
         .expect("harness ready");
+    // The control: at the shipped size, the request the lowered server refuses is taken.
+    let session = harness.jmap_session().unwrap();
+    let account_id = session["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+        .as_str()
+        .unwrap();
+    let (control, _) = post_blob(&harness, account_id, 90_000);
+    eprintln!("90,000 bytes (120,000 on the wire) at maxUploadSize {SHIPPED}: {control}");
+    assert_eq!(control, 200);
     harness
         .update_settings("Jmap", &json!({ "maxUploadSize": LOWERED }))
         .expect("lower maxUploadSize");
@@ -145,7 +153,17 @@ async fn lowered(harness: &Harness) {
             });
             assert!(!stored.already_there, "message {n}");
         }
-        // Each landed once: the folder holds exactly three messages.
+        // A message over the lowered size on its own goes by the upload URL.
+        let alone = MessageImport::new(
+            mail("alone", run, 80_000),
+            Memberships::new([folder.clone()]).unwrap(),
+        );
+        let landed = importer.import_messages(&account(), &[alone]).await;
+        let landed = landed[0]
+            .as_ref()
+            .unwrap_or_else(|err| panic!("by URL: {err}"));
+        assert!(!landed.already_there);
+        // Each landed once: the folder holds exactly four messages.
         let query = json!({
             "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
             "methodCalls": [["Email/query", {
@@ -165,7 +183,7 @@ async fn lowered(harness: &Harness) {
                 .as_array()
                 .unwrap()
                 .len(),
-            3
+            4
         );
     })
     .catch_unwind()

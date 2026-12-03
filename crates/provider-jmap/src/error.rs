@@ -144,6 +144,11 @@ impl JmapError {
     /// Whether the server refused the request for its size (`400`, `limit: maxSizeRequest`).
     /// Nothing in it ran, and a smaller request may be taken: servers hold requests to less than
     /// the `maxSizeRequest` their session states (`spec-deviations.md`).
+    ///
+    /// The response's content type is not checked, only the body: the problem `type` and the
+    /// `limit` it names, as for the concurrency refusal. That is safe: a body that reads so is
+    /// that refusal, and a `400` runs nothing, so a request wrongly taken for it is only sent
+    /// again smaller.
     pub(crate) fn refuses_request_size(&self) -> bool {
         matches!(self, Self::Status { status: 400, body, .. }
             if names_limit(body.as_str(), "maxSizeRequest"))
