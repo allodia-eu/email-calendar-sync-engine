@@ -39,10 +39,18 @@ pub(crate) fn escape_stray_ampersands(xml: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// The longest reference body looked for, so a long body with many stray `&` is read in linear
+/// time. The predefined entities and any character number are far shorter.
+const MAX_REFERENCE: usize = 64;
+
 /// Whether `rest`, the text after an `&`, is the rest of a well-formed reference: a name or a
-/// decimal or hex character number, then `;`.
+/// decimal or hex character number, then `;`, within [`MAX_REFERENCE`] bytes.
 fn starts_reference(rest: &str) -> bool {
-    let Some(end) = rest.find(';') else {
+    let Some(end) = rest
+        .bytes()
+        .take(MAX_REFERENCE + 1)
+        .position(|byte| byte == b';')
+    else {
         return false;
     };
     let body = &rest[..end];
@@ -73,6 +81,10 @@ mod tests {
             ("<h>end&</h>", "<h>end&amp;</h>"),
             ("<h>&#;</h>", "<h>&amp;#;</h>"),
             ("<h>&#x;</h>", "<h>&amp;#x;</h>"),
+            (
+                "<h>&aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;</h>",
+                "<h>&amp;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;</h>",
+            ),
         ] {
             assert_eq!(escape_stray_ampersands(sent), escaped, "{sent}");
         }

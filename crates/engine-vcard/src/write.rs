@@ -70,7 +70,9 @@ pub fn write(card: &ContactCard, version: VcardVersion) -> Result<RawVcard, Vcar
 
 /// A `UID`'s value as written: a URI in 4.0 (RFC 6350 §6.7.6), whose `,` and `;` stay as they
 /// are, and text in 3.0 (RFC 2426 §3.6.7), escaped as text. Fastmail reads a 4.0 `UID` without
-/// unescaping it, so `a\,b` would be another card there (FASTMAIL-1).
+/// unescaping it, so `a\,b` would be another card there (FASTMAIL-1). A `\` is no URI character
+/// and is still written `\\`, which the other servers read back as `\` and Fastmail does not: no
+/// spelling of a `UID` holding one is the same card on both.
 pub(crate) fn uid_value(uid: &str, version: VcardVersion) -> String {
     if version >= VcardVersion::V4 {
         escape_uri(uid)

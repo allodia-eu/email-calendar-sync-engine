@@ -69,11 +69,13 @@ pub fn patch(base: &str, patch: &ContactPatch) -> Result<RawVcard, VcardError> {
     Ok(RawVcard::new(join(&lines)))
 }
 
-/// Writes a 4.0 card's `UID` line as [`write()`](crate::write) writes one: `UID:`, the value
-/// unescaped and written as a URI, without a group or `VALUE=text`. A card served with its `UID`
-/// escaped as text (`UID:a\,b` from Stalwart, `UID;VALUE=TEXT:a\,b` from Fastmail) then goes back
-/// in the form every server reads as the same card; Fastmail refuses its own served form
-/// (FASTMAIL-1). A 3.0 card's `UID` is text, and stays as it was served.
+/// Writes a 4.0 card's `UID` line as [`write()`](crate::write) writes one: `UID:` and the value,
+/// unescaped and written as a URI, with no group and no parameter (a `UID` carries none but
+/// `VALUE`). A card served with its `UID` escaped as text (`UID:a\,b` from Stalwart,
+/// `UID;VALUE=TEXT:a\,b` from Fastmail) then goes back in the form every server reads as the same
+/// card; Fastmail refuses its own served form (FASTMAIL-1). A served value is read as escaped, so a
+/// URI holding a raw `\` before `,` loses it; no surveyed server serves one. A 3.0 card's `UID` is
+/// text, and stays as it was served.
 fn rewrite_uid(lines: &mut [String], version: VcardVersion) {
     if version < VcardVersion::V4 {
         return;
