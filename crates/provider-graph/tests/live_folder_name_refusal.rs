@@ -70,15 +70,19 @@ async fn probes(http: &reqwest::Client, token: &str) -> Vec<String> {
         "{GRAPH}/mailFolders/msgfolderroot/childFolders?$top=100&$select=id,displayName"
     ));
     while let Some(next) = url {
-        let page: Value = http
+        let answer = http
             .get(next)
             .bearer_auth(token)
             .send()
             .await
-            .expect("list the root's folders")
-            .json()
-            .await
-            .expect("a JSON folder page");
+            .expect("list the root's folders");
+        // A refused listing would read as "no PROBE- folder" and prove nothing.
+        assert!(
+            answer.status().is_success(),
+            "listing the root's folders: HTTP {}",
+            answer.status().as_u16()
+        );
+        let page: Value = answer.json().await.expect("a JSON folder page");
         for folder in page["value"].as_array().into_iter().flatten() {
             if folder["displayName"]
                 .as_str()
@@ -105,6 +109,8 @@ async fn live_graph_folder_names_it_refuses() {
         "a PROBE- folder is already there: remove it first"
     );
 
+    // Checked only after the clean-up, so an unexpected answer leaves no folder behind.
+    let mut unexpected = Vec::new();
     for (label, name) in names() {
         let answer = http
             .post(format!("{GRAPH}/mailFolders/msgfolderroot/childFolders"))
@@ -121,10 +127,10 @@ async fn live_graph_folder_names_it_refuses() {
             code(&body)
         };
         eprintln!("{label}: HTTP {} code {code}", status.as_u16());
-        assert!(
-            status.is_client_error() || status.is_success(),
-            "{label}: unexpected status {status}"
-        );
+        let signed_in = status.as_u16() != 401 && status.as_u16() != 403;
+        if !(signed_in && (status.is_client_error() || status.is_success())) {
+            unexpected.push(format!("{label}: unexpected status {status}"));
+        }
     }
 
     // Whatever was made goes, so nothing is left.
@@ -147,4 +153,5 @@ async fn live_graph_folder_names_it_refuses() {
         probes(&http, &token).await.is_empty(),
         "no PROBE- folder remains"
     );
+    assert!(unexpected.is_empty(), "{unexpected:?}");
 }

@@ -217,7 +217,7 @@ impl ImapError {
     /// `[LIMIT]`, `[CONTACTADMIN]` and a bare `NO` are as likely a folder count, a permission
     /// or a quota, so they keep their class.
     pub(crate) fn refuses_name(&self) -> bool {
-        matches!(self, Self::No(detail) if opens_with_code(detail, "CANNOT"))
+        crate::mailbox_write::carries_code(self, "CANNOT")
     }
 }
 

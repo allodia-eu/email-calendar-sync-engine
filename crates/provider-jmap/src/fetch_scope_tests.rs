@@ -320,6 +320,44 @@ async fn a_delta_stuck_past_its_first_page_recovers_with_a_snapshot_not_a_short_
     assert_eq!(sync.next_cursor.as_str(), "s3");
 }
 
+/// The same for contacts: the first page's changes are not delivered, the snapshot is.
+#[tokio::test]
+async fn a_contact_delta_stuck_past_its_first_page_recovers_with_a_snapshot() {
+    let first = serde_json::json!({ "methodResponses": [
+        ["ContactCard/changes", { "accountId": "c", "oldState": "s1", "newState": "s2",
+            "hasMoreChanges": true, "created": [], "updated": [], "destroyed": [] }, "0"],
+        ["ContactCard/get", { "accountId": "c", "state": "s2", "list": [] }, "1"],
+        ["ContactCard/get", { "accountId": "c", "state": "s2", "list": [] }, "2"]
+    ] });
+    let stuck = serde_json::json!({
+        "methodResponses": [["error", { "type": "cannotCalculateChanges" }, "0"]]
+    });
+    let snapshot = serde_json::json!({ "methodResponses": [
+        ["ContactCard/query", { "accountId": "c", "queryState": "q1", "ids": [],
+            "position": 0, "total": 0, "canCalculateChanges": false }, "0"],
+        ["ContactCard/get", { "accountId": "c", "state": "s3", "list": [] }, "1"]
+    ] });
+    let (provider, _) = super::provider_test_support::recording(vec![first, stuck, snapshot]);
+
+    let ContactSourceSync::Available {
+        sync,
+        cursor_recovered,
+    } = provider
+        .sync_contacts(&account(), Some(&SyncState::new("s1")))
+        .await
+        .unwrap()
+    else {
+        panic!("contacts are available");
+    };
+
+    assert!(
+        cursor_recovered && sync.update.is_snapshot(),
+        "{:?}",
+        sync.update
+    );
+    assert_eq!(sync.next_cursor.as_str(), "s3");
+}
+
 /// JMAP's event state is account-wide, so which calendar asks for it does not matter.
 fn any_calendar() -> engine_core::ids::CalendarId {
     engine_core::ids::CalendarId::try_from("any").unwrap()

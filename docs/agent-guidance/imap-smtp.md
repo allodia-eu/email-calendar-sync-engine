@@ -897,8 +897,10 @@ credential.
   `NONEXISTENT` are `NoSuchContainer`, `NOPERM` is `ReadOnlyContainer`. Each was
   `InvalidState` already; the reason says which, under the engine's own words. A `BAD` never
   is one: it is the request's fault. A refused `CREATE` or `RENAME` carrying
-  `[CANNOT]` (Dovecot: too long, adjacent delimiters) is `NameRefused`, as are the adapter's own
-  refusals of an empty name, a delimiter in it or a top-level `INBOX`. `[LIMIT]`,
+  `[CANNOT]` (Dovecot: too long, adjacent delimiters) is `NameRefused`, except where a rename
+  changes the parent or a create's parent is `\Noinferiors`: there `[CANNOT]` may as well say
+  the parent cannot hold the folder, and keeps its class. The adapter's own refusals of an
+  empty name, a delimiter in it or a top-level `INBOX` are `NameRefused` too. `[LIMIT]`,
   `[CONTACTADMIN]` and a bare `NO` are as likely a folder count, a permission or a quota, so
   they keep their class. Stalwart answers a bare `NO` to a name too long or too deep: there a
   refused name cannot be told from any other refusal. Live: `live_mailbox_name_refusal.rs`.

@@ -65,9 +65,11 @@ cached; photo upload and deletion are deferred.
   `Permanent`, and so does a refusal naming more than `uid`. A JMAP event create meets the same
   refusal on Stalwart and is answered the same way, the lookup (`CalendarEvent/query`)
   filtered by `uid` and `inCalendar`, which is Stalwart's name for the filter
-  (`inCalendars` is `unsupportedFilter`). Live: `provider-jmap/tests/live_duplicate_uid.rs`;
-  Stalwart accepts a 100 000 byte `uid`, so the none-found branch is pinned offline. **An import does not mint**: a card without a `UID` is stored
-  as sent, against RFC 6352 §5.1 (Stalwart keeps it so; Nextcloud gives it one of its own).
+  (`inCalendars` is `unsupportedFilter`). A lookup that itself fails (a throttle, a refused
+  credential, a lost connection) is that failure, with its own class, not a `Permanent`
+  refusal. Live: `provider-jmap/tests/live_duplicate_uid.rs`; Stalwart accepts a 100 000 byte
+  `uid`, so the none-found branch is pinned offline. **An import does not mint**: a card
+  without a `UID` is stored as sent, against RFC 6352 §5.1 (Stalwart keeps it so; Nextcloud gives it one of its own).
 
 ## Normalized card and raw preservation
 
