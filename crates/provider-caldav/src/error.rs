@@ -53,6 +53,13 @@ pub enum CalDavError {
     #[error("the server listed only part of the collection: {0}")]
     Incomplete(String),
 
+    /// A create (`PUT` with `If-None-Match: *`) answered with a `2xx` other than `201`, after which
+    /// nothing is at the address: the server stored no object of its own. Yahoo's CardDAV folds a
+    /// card into another of the same name so (YAHOO-19). Permanent: sent again, it is folded again.
+    /// Carries the status the server answered.
+    #[error("the server answered the create with HTTP {0} and stored nothing")]
+    NotStored(u16),
+
     /// The server asked for credentials only in schemes this account's credential cannot answer:
     /// a `401` whose challenges are all, say, `Digest` or `Negotiate` for a password, or `Basic`
     /// for a token. The credential was never sent, so this says nothing about whether it is good,
@@ -155,6 +162,7 @@ impl CalDavError {
             | Self::Ical(_)
             | Self::Protocol(_)
             | Self::Incomplete(_)
+            | Self::NotStored(_)
             | Self::UnsupportedAuthentication(_)
             | Self::Credential(_)
             | Self::Unconfirmed(_) => false,
@@ -180,6 +188,7 @@ impl CalDavError {
             | Self::Ical(_)
             | Self::Protocol(_)
             | Self::Incomplete(_)
+            | Self::NotStored(_)
             | Self::UnsupportedAuthentication(_) => FailureClass::Permanent,
             // The source's own class: a broker that is down is retried, consent that is gone is
             // the person's to give again.
@@ -297,6 +306,9 @@ impl CalDavError {
                 format!("{what}: the server's answer was malformed")
             }
             Self::Incomplete(_) => format!("{what}: the server listed only part of the collection"),
+            Self::NotStored(status) => {
+                format!("{what}: the server answered HTTP {status} and stored nothing")
+            }
             Self::Ical(_) => format!("{what}: the object is not valid iCalendar"),
             Self::UnsupportedAuthentication(_) => {
                 format!("{what}: the server asks for an authentication method this account lacks")

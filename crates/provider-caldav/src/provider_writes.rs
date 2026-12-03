@@ -11,7 +11,7 @@ use engine_provider::{
     EventWrite, EventWriteReceipt, ProviderResult,
 };
 
-use crate::{CalDavProvider, discovery, error::CalDavError, provider::CALDAV_RSVP};
+use crate::{CalDavProvider, discovery, provider::CALDAV_RSVP};
 
 #[async_trait]
 impl CalendarWrites for CalDavProvider {
@@ -26,7 +26,7 @@ impl CalendarWrites for CalDavProvider {
         let href = self.minted(&draft.calendar, &draft.uid)?;
         crate::write::create_event(self.executor.as_ref(), href, draft)
             .await
-            .map_err(CalDavError::into_write_error)
+            .map_err(|err| err.into_write_error("writing an event"))
     }
 
     async fn patch_event(
@@ -51,7 +51,7 @@ impl CalendarWrites for CalDavProvider {
     ) -> ProviderResult<EventWriteReceipt> {
         crate::write::put_event(self.executor.as_ref(), write)
             .await
-            .map_err(CalDavError::into_write_error)
+            .map_err(|err| err.into_write_error("writing an event"))
     }
 
     /// [`event_href`](CalDavProvider::event_href), the rule every create here uses.

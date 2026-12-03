@@ -2,7 +2,9 @@
 //!
 //! RFC 6352 §6.1: a server supporting CardDAV advertises the `addressbook` class in the `DAV:`
 //! header of an `OPTIONS` response. A server that does not is one with no contacts for this
-//! account, which is a capability the host reads, not a failure.
+//! account, which is a capability the host reads, not a failure. One that names no class at all
+//! has said nothing (Google answers `OPTIONS` with `400`, GOOGLE-6): its home is listed, and the
+//! address books there decide.
 
 use std::sync::{Arc, Mutex};
 
@@ -89,20 +91,39 @@ async fn a_server_without_the_addressbook_class_offers_no_contacts() {
     ));
 }
 
-#[tokio::test]
-async fn an_options_request_the_server_refuses_reads_as_no_address_books() {
-    // A `405` carries no `DAV:` header; refusing the whole connect over it would turn a
-    // server that has nothing to offer into an error.
-    let refused = HttpResponse {
-        status: 405,
+fn refused_options(status: u16) -> HttpResponse {
+    HttpResponse {
+        status,
         body: String::new(),
         location: None,
         etag: None,
         dav: None,
         retry_after: None,
-    };
-    let (provider, _) = connect(vec![ok(HOME), refused]).await;
-    assert!(!provider.connection_info().capabilities.contacts());
+    }
+}
+
+#[tokio::test]
+async fn an_options_request_the_server_refuses_reads_as_no_address_books_where_none_is_listed() {
+    // A `405` carries no `DAV:` header; refusing the whole connect over it would turn a
+    // server that has nothing to offer into an error. The home is listed, and holds none; a
+    // home that cannot be listed holds none either.
+    for listing in [
+        ok(r#"<D:multistatus xmlns:D="DAV:"></D:multistatus>"#),
+        refused_options(404),
+    ] {
+        let (provider, _) = connect(vec![ok(HOME), refused_options(405), listing]).await;
+        assert!(!provider.connection_info().capabilities.contacts());
+        assert!(provider.contact_destination().is_none());
+    }
+}
+
+/// Google's CardDAV answers `OPTIONS` with `400` and lists its address book with `DAV:write`
+/// (GOOGLE-6): the listing decides, and the book is written to.
+#[tokio::test]
+async fn a_server_naming_no_class_offers_the_address_books_it_lists() {
+    let (provider, _) = connect(vec![ok(HOME), refused_options(400), ok(BOOKS)]).await;
+    assert!(provider.connection_info().capabilities.contacts());
+    assert!(provider.contact_destination().is_some());
 }
 
 #[tokio::test]

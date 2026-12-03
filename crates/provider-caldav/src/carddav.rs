@@ -137,22 +137,29 @@ impl CardDavProvider {
         let classes = advertised_classes(executor.as_ref(), &home_href).await?;
         let listed: Vec<&str> = classes.iter().map(String::as_str).collect();
         observer.step(&ConnectStep::negotiated("CardDAV", &listed));
-        let advertised = classes
+        let named = classes
             .iter()
             .any(|class| class.eq_ignore_ascii_case(ADDRESSBOOK));
         let collection = bind_collection(&home_href, address_book, &executor.href_context())?;
-        // Nothing to list on a server without address books, so nothing is spent listing it.
-        let writable_books: BTreeSet<DavAddressBookId> = if advertised {
-            let cx = executor.href_context();
+        // Nothing to list on a server that names classes without `addressbook`, so nothing is
+        // spent listing it. One that names none has said nothing (Google answers `OPTIONS` with
+        // `400`, GOOGLE-6): its home is listed, and a home that cannot be listed holds none.
+        let books = if named {
+            list_address_books(executor.as_ref(), &home_href).await?
+        } else if classes.is_empty() {
             list_address_books(executor.as_ref(), &home_href)
-                .await?
-                .into_iter()
-                .filter(|book| book.is_writable)
-                .map(|book| DavAddressBookId::incoming(&book.id, &cx))
-                .collect::<Result<_, _>>()?
+                .await
+                .unwrap_or_default()
         } else {
-            BTreeSet::new()
+            Vec::new()
         };
+        let advertised = named || !books.is_empty();
+        let cx = executor.href_context();
+        let writable_books: BTreeSet<DavAddressBookId> = books
+            .into_iter()
+            .filter(|book| book.is_writable)
+            .map(|book| DavAddressBookId::incoming(&book.id, &cx))
+            .collect::<Result<_, _>>()?;
         let writable = writable_books.contains(&collection);
         Ok(Self {
             executor,
@@ -333,7 +340,9 @@ impl ContactsProvider for CardDavProvider {
         card.uid = Some(uid);
         let body = engine_vcard::write(&card, VcardVersion::V4)
             .map_err(|err| CalDavError::protocol(err.to_string()))?;
-        self.executor
+        let refused = |err: CalDavError| err.into_write_error("writing a contact");
+        let response = self
+            .executor
             .send_write(WriteRequest {
                 method: DavMethod::Put,
                 href: href.clone().into(),
@@ -341,10 +350,13 @@ impl ContactsProvider for CardDavProvider {
                 precondition: Precondition::IfNoneMatch,
                 body: body.as_str().to_owned(),
             })
-            .await?
-            .into_write_etag()?;
+            .await
+            .map_err(refused)?;
+        let created = crate::created::created(self.executor.as_ref(), &href, response)
+            .await
+            .map_err(refused)?;
         Ok(ContactWriteReceipt::new(ContactId::from(
-            DavContactId::from(href),
+            DavContactId::from(created.at),
         )))
     }
 

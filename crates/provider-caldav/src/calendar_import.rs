@@ -170,13 +170,10 @@ impl CalDavProvider {
             })
             .await
             .map_err(|err| err.content_free("importing an event"))?;
-        match read_put(
-            response,
-            &self.executor().reader(&Target::Href(href.href())),
-        ) {
-            PutAnswer::Stored(etag) => Ok(ImportedEvent::created(
-                href.into(),
-                etag.map_or_else(RevisionTokens::none, |etag| {
+        match read_put(self.executor(), href.href(), response).await {
+            PutAnswer::Stored(stored) => Ok(ImportedEvent::created(
+                DavEventId::from(stored.at).into(),
+                stored.etag.map_or_else(RevisionTokens::none, |etag| {
                     RevisionTokens::from_etag(ETag::new(etag))
                 }),
             )),
