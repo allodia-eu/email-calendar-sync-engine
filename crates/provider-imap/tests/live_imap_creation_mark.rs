@@ -63,9 +63,11 @@ async fn marks_rise_in_creation_order_whatever_the_received_dates() {
         .as_nanos();
     for server in &SERVERS {
         let Some(importer) = connect_to(server, "INBOX", test).await else {
+            eprintln!("{}: skipped (no address)", server.label);
             continue;
         };
         let label = server.label;
+        eprintln!("{label}: ran");
         let folder: MailboxId = importer
             .edit_mailbox(
                 &account(),

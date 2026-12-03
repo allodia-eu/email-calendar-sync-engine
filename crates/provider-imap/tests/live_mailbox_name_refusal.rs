@@ -46,9 +46,11 @@ async fn a_name_the_server_refuses_is_a_refusal_of_the_name() {
         .as_nanos();
     for (server, says_cannot) in &SERVERS {
         let Some(provider) = connect_to(server, "INBOX", test).await else {
+            eprintln!("{}: skipped (no address)", server.label);
             continue;
         };
         let label = server.label;
+        eprintln!("{label}: ran");
         let too_long = format!("NameRefusal{nanos}{}", "L".repeat(1200));
         // The control: a name of ordinary length is made, and later renamed to the long one.
         let ordinary = format!("NameRefusal{nanos}");
