@@ -56,6 +56,7 @@ mod drafts;
 mod drafts_blobs;
 mod email_band;
 mod email_window;
+mod endpoint;
 mod error;
 mod executor;
 mod fetch;
@@ -96,9 +97,10 @@ use core::fmt;
 
 pub use adapter::JmapProvider;
 pub use config::{Credentials, JmapConfig};
+pub use endpoint::{JmapBinding, JmapEndpoint, JmapEndpointConfig};
 use engine_core::ids::BlobId;
 use engine_http::Exchange;
-use engine_provider::{ConnectObserver, ConnectStep, IgnoreConnectSteps};
+use engine_provider::{ConnectObserver, ConnectStep};
 pub use error::JmapError;
 pub use request::{CallId, Request, ResultRef, capability};
 use reqwest::Url;
@@ -108,7 +110,9 @@ pub use session::{CoreLimits, Session, SessionUrlPolicy};
 pub use session_accounts::JmapAccountId;
 pub use watch::{DEFAULT_EVENT_SOURCE_PING, JmapWatcher};
 
-use crate::{blob::BlobDownload, session_urls::resolve_against, transport::Transport};
+use crate::{
+    blob::BlobDownload, endpoint::Staleness, session_urls::resolve_against, transport::Transport,
+};
 
 /// The maximum number of redirects followed while discovering the session
 /// resource (the well-known endpoint 307-redirects to the session URL).
@@ -146,6 +150,9 @@ const MAX_SESSION_REDIRECTS: usize = 5;
 pub struct JmapClient {
     transport: Transport,
     session: Session,
+    /// Where this client's session came from, so a stale one is dropped from that subject's
+    /// entry alone. `None` for a client built in a test.
+    stale: Option<Staleness>,
 }
 
 impl JmapClient {
@@ -168,50 +175,38 @@ impl JmapClient {
     /// could not be presented (an origin refused, the source failed or did not answer) or the
     /// source failed to replace one the server refused.
     pub async fn connect(config: JmapConfig) -> Result<Self, JmapError> {
-        let base = Url::parse(&config.base_url)
-            .map_err(|e| JmapError::session(format!("bad base_url {:?}: {e}", config.base_url)))?;
-        let observer: &dyn ConnectObserver = config
-            .connect_observer
-            .as_deref()
-            .unwrap_or(&IgnoreConnectSteps);
-        let transport = Transport::new(
-            &base,
-            config.source,
-            &config.tls,
-            &config.retry,
-            &config.user_agent,
-        )?;
-        let (document, served_by) = fetch_session(
-            &transport,
-            &base,
-            &config.session_path,
-            config.session_urls,
-            observer,
-        )
-        .await?;
-        // The session resolves against the URL that served it, not the URL discovery
-        // started from. A chain that changed origin means the advertised `apiUrl`
-        // belongs to the new one, and rebasing it onto the old one aims every method
-        // call at a host that never had the session.
-        let session = Session::parse(
-            &document,
-            &served_by,
-            config.session_urls,
-            config.shared_account.as_ref(),
-        )?;
-        // What this server said it allows, stated once for the whole account. RFC 8620 §2
-        // scopes `maxConcurrentRequests` to the API endpoint and defines no companion for
-        // downloads, but a server may apply one number to both and Stalwart does — so it
-        // bounds a body warm too (`docs/agent-guidance/http-throttling.md`). Known only
-        // here, since the session is where the server states it.
-        config
-            .retry
-            .gate()
-            .narrow_to(session.limits().max_concurrent_requests);
-        // The endpoint every method call will go to — the last thing connect resolves,
-        // and (under `RebaseToConnection`) the one derived from the connection origin.
-        observer.step(&ConnectStep::discovered(session.api_url()));
-        Ok(Self { transport, session })
+        let gate = config.endpoint.retry.gate().clone();
+        let mut binding = JmapEndpoint::new(config.endpoint)?
+            .bind(config.source)
+            .with_gate(gate);
+        if let Some(handle) = config.shared_account {
+            binding = binding.with_shared_account(handle);
+        }
+        binding.connect().await
+    }
+
+    /// The client over a transport and the session read for it, which tells `stale` when an
+    /// answer shows the session out of date.
+    pub(crate) fn assemble(transport: Transport, session: Session, stale: Staleness) -> Self {
+        Self {
+            transport,
+            session,
+            stale: Some(stale),
+        }
+    }
+
+    /// The ceiling on this account's concurrent requests, as its session set it.
+    #[cfg(test)]
+    pub(crate) fn gate_limit(&self) -> Option<usize> {
+        self.transport.gate().limit()
+    }
+
+    /// Drops this subject's cached session: the next connect fetches it again. This client
+    /// keeps the session it has, as it always did.
+    fn mark_stale(&self) {
+        if let Some(stale) = &self.stale {
+            stale.mark();
+        }
     }
 
     /// The resolved session (capabilities, account ids, limits, API URL).
@@ -254,8 +249,20 @@ impl JmapClient {
         let body = request.to_json();
         let value = (self.transport)
             .post_json(self.session.api_url(), &body, exchange)
-            .await?;
-        Response::parse(&value)
+            .await
+            .inspect_err(|error| {
+                if error.is_credential_refusal() {
+                    self.mark_stale();
+                }
+            })?;
+        let response = Response::parse(&value)?;
+        if response
+            .session_state()
+            .is_some_and(|state| Some(state) != self.session.state())
+        {
+            self.mark_stale();
+        }
+        Ok(response)
     }
 
     /// Downloads the blob at `url`, whole: a URL [`blob::download_url`] built from this
@@ -408,7 +415,7 @@ fn refused_redirect(current: &str, location: &str) -> JmapError {
 /// that: it is the server saying where the resource is, resolved against the URL that
 /// issued it per RFC 9110 §10.2.2. Rebasing one onto the connection origin discards the
 /// move and re-requests the URL it came from, which reads as a redirect loop.
-async fn fetch_session(
+pub(crate) async fn fetch_session(
     transport: &Transport,
     base: &Url,
     session_path: &str,
