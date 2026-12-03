@@ -165,6 +165,7 @@ async fn a_created_card_is_keyed_by_the_member_the_server_named() {
 
 /// An import the server answered `204` and then holds nothing of is the card's refusal: not
 /// copied, never retried.
+#[cfg(feature = "import")]
 #[tokio::test]
 async fn an_import_the_server_did_not_store_is_refused() {
     use engine_core::{ids::AccountId, raw::RawVcard};
