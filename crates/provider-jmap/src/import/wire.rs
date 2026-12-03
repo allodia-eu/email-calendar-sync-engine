@@ -235,6 +235,7 @@ pub(crate) fn read(built: &Built, response: &Response, entries: &[Entry<'_>]) ->
 /// A throttle again, for the batch it ends.
 fn copy_throttle(throttle: &ProviderError) -> ProviderError {
     ProviderError::rate_limited(throttle.detail(), throttle.retry_after())
+        .with_cause(throttle.cause().cloned())
 }
 
 /// The answer for a message stored under `id`, keeping what it asked for.
@@ -326,8 +327,11 @@ fn method_failure(err: &JmapError, call: Call) -> ProviderError {
             Call::Upload => ProviderError::rate_limited(
                 "not stored: the target's upload quota is spent (overQuota)",
                 None,
-            ),
-            Call::Import => ProviderError::refused_by_target(TargetRefusal::StorageFull),
+            )
+            .with_cause(err.cause()),
+            Call::Import => {
+                ProviderError::refused_by_target(TargetRefusal::StorageFull).with_cause(err.cause())
+            }
         },
         JmapError::Method {
             call_id,

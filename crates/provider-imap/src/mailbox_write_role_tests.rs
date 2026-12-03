@@ -201,7 +201,12 @@ async fn a_role_another_folder_holds_that_the_server_refuses_is_a_conflict() {
     let bin = MailboxEdit::create_with_role("Bin", None, MailboxRole::Trash);
     let replies = [TREE, "a3 NO [USEATTR] \\Trash already in use\r\n"];
     let (result, sent) = run(CREATES_ROLES, &replies, &bin).await;
-    assert_eq!(result.unwrap_err().class(), FailureClass::Conflict);
+    let err = result.unwrap_err();
+    assert_eq!(err.class(), FailureClass::Conflict);
+    assert_eq!(
+        err.cause().map(ToString::to_string).as_deref(),
+        Some("NO USEATTR")
+    );
     assert!(sent.contains("a3 CREATE \"Bin\" (USE (\\Trash))"), "{sent}");
     assert!(!sent.contains("SUBSCRIBE"), "{sent}");
 }

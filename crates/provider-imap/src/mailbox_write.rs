@@ -307,11 +307,11 @@ where
                 let held = tree.folders.iter().any(|folder| {
                     store.relative(&folder.path).is_some() && folder.has_attribute(attribute)
                 });
-                Err(if held {
+                Err(err.carrying(if held {
                     ProviderError::conflict("another folder already has that role")
                 } else {
                     ProviderError::invalid_state("the server will not give a folder that role")
-                })
+                }))
             }
             _ => Err(refusal(err, parent_holds)),
         },
@@ -365,7 +365,8 @@ where
         return Err(if err.refuses_name() {
             Refused::Cannot(refusal(err, in_place))
         } else if carries_code(&err, "NONEXISTENT") || carries_code(&err, "ALREADYEXISTS") {
-            Refused::Other(ProviderError::conflict(err.to_string()))
+            let detail = err.to_string();
+            Refused::Other(err.carrying(ProviderError::conflict(detail)))
         } else {
             Refused::Other(err.into())
         });
