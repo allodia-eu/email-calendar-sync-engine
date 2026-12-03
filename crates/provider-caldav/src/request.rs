@@ -34,11 +34,13 @@ pub(crate) const DELEGATION_PROPFIND: &str = concat!(
 );
 
 /// `PROPFIND` describing principals (Depth 1 on a principal collection, Depth 0 on one
-/// principal): what a store is called, where its calendars are, and whose address it is.
+/// principal): what a store is called, where its calendars and its address books are, and whose
+/// address it is.
 pub(crate) const PRINCIPAL_DESCRIPTION_PROPFIND: &str = concat!(
     r#"<?xml version="1.0" encoding="utf-8"?>"#,
-    r#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">"#,
-    r#"<d:prop><d:displayname/><c:calendar-home-set/>"#,
+    r#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" "#,
+    r#"xmlns:a="urn:ietf:params:xml:ns:carddav">"#,
+    r#"<d:prop><d:displayname/><c:calendar-home-set/><a:addressbook-home-set/>"#,
     r#"<c:calendar-user-address-set/></d:prop></d:propfind>"#,
 );
 

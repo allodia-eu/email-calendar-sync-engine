@@ -1,5 +1,5 @@
 //! A provider bound to a shared store's principal (`CalDavConfig::with_shared_account`), over
-//! the captured answers of the Stalwart harness for dave's calendar-only share.
+//! the captured answers of the Stalwart harness for dave's share, which holds no mail.
 
 use std::sync::Arc;
 

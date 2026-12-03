@@ -15,7 +15,8 @@ use engine_core::{
 use engine_provider::{
     CalendarSync, CalendarWrites, Capabilities, ConnectObserver, ConnectStep, ConnectionInfo,
     ContactDestination, ContactPhoto, ContactSourceSync, ContactUnavailable, ContactWriteReceipt,
-    ContactsProvider, IgnoreConnectSteps, Provider, ProviderResult, ScopeSync, WriteGuard,
+    ContactsProvider, IgnoreConnectSteps, Provider, ProviderResult, ScopeSync, SharedAccount,
+    SharedAccounts, WriteGuard,
 };
 
 use crate::{
@@ -37,8 +38,9 @@ use crate::{
 const LIST_CURSOR: &str = "carddav-address-book-list";
 
 /// What a CardDAV collection can do: nothing on a server that does not advertise address books,
-/// and otherwise gated on whether this principal may write to it.
-fn capabilities(advertised: bool, writable: bool) -> Capabilities {
+/// and otherwise gated on whether this principal may write to it. Other principals' address books
+/// can be looked for once discovery named the credential's own principal (`crate::shared`).
+fn capabilities(advertised: bool, writable: bool, principal: bool) -> Capabilities {
     if !advertised {
         return Capabilities::none();
     }
@@ -46,6 +48,11 @@ fn capabilities(advertised: bool, writable: bool) -> Capabilities {
         .with_contacts()
         .with_contact_groups()
         .with_contact_photos();
+    let capabilities = if principal {
+        capabilities.with_shared_accounts(SharedAccounts::Enumerable)
+    } else {
+        capabilities
+    };
     if writable {
         capabilities.with_contact_writes(WriteGuard::Enforced)
     } else {
@@ -114,13 +121,17 @@ impl CardDavProvider {
             &config.user_agent,
         )?
         .with_credential_hosts(config.credential_hosts);
-        Self::with_executor(
-            Box::new(client),
-            &config.discovery_path,
-            &config.address_book,
-            observer,
-        )
-        .await
+        let start = config
+            .shared_account
+            .as_ref()
+            .map(engine_core::ids::SharedAccountId::as_str);
+        let book = &config.address_book;
+        match start {
+            Some(store) => Self::bound_to(Box::new(client), store, book, observer).await,
+            None => {
+                Self::with_executor(Box::new(client), &config.discovery_path, book, observer).await
+            }
+        }
     }
 
     pub(crate) async fn with_executor(
@@ -130,10 +141,21 @@ impl CardDavProvider {
         observer: &dyn ConnectObserver,
     ) -> Result<Self, CalDavError> {
         let home = discover_home(executor.as_ref(), discovery_path, observer).await?;
+        Self::over_home(executor, home, address_book, observer).await
+    }
+
+    /// The rest of a connect, once discovery settled on `home`.
+    pub(crate) async fn over_home(
+        executor: Box<dyn DavExecutor>,
+        home: crate::carddav_ops::AddressBookHome,
+        address_book: &str,
+        observer: &dyn ConnectObserver,
+    ) -> Result<Self, CalDavError> {
         observer.step(&ConnectStep::discovered(&home.href));
         let executor: Box<dyn DavExecutor> = Box::new(Keyed::new(executor));
         let home_href = executor.settle_on(&home.href);
         let principal = home.principal;
+        let lists = principal.is_some();
         let classes = advertised_classes(executor.as_ref(), &home_href).await?;
         let listed: Vec<&str> = classes.iter().map(String::as_str).collect();
         observer.step(&ConnectStep::negotiated("CardDAV", &listed));
@@ -170,7 +192,7 @@ impl CardDavProvider {
             executor,
             home_href,
             principal,
-            capabilities: capabilities(advertised, writable),
+            capabilities: capabilities(advertised, writable, lists),
             collection,
             writable_books,
             writable,
@@ -203,7 +225,7 @@ impl CardDavProvider {
         Ok(Self {
             collection,
             writable,
-            capabilities: capabilities(self.advertised, writable),
+            capabilities: capabilities(self.advertised, writable, self.principal.is_some()),
             ..self
         })
     }
@@ -227,6 +249,11 @@ impl Provider for CardDavProvider {
     #[cfg(feature = "import")]
     fn contact_importer(&self) -> Option<&dyn engine_provider::import::ContactImporter> {
         self.advertised.then_some(self)
+    }
+
+    /// The other principals' address-book homes the credential may read (`crate::carddav_shared`).
+    async fn list_shared_accounts(&self) -> ProviderResult<Vec<SharedAccount>> {
+        crate::carddav_shared::list_shared(self.executor.as_ref(), self.principal.as_deref()).await
     }
 
     /// An extended `MKCOL` (`crate::contact_create`), on a server with address books.

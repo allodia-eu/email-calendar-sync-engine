@@ -3,18 +3,18 @@
 //! The seeded account can reach three stores besides its own, and between them they cover
 //! every shape a shared store comes in (`docs/agent-guidance/stalwart-harness.md`):
 //!
-//! | Store | Mail | Calendars |
-//! | --- | --- | --- |
-//! | [`SHARED_GROUP_ACCOUNT`](crate::SHARED_GROUP_ACCOUNT) | every right | every right |
-//! | [`Harness::read_only_share_owner`] (bob) | `lr` on his INBOX | none: his home answers `403` |
-//! | [`CALENDAR_SHARE_OWNER`] (dave) | none | one calendar, read-only |
+//! | Store | Mail | Calendars | Address books |
+//! | --- | --- | --- | --- |
+//! | [`SHARED_GROUP_ACCOUNT`](crate::SHARED_GROUP_ACCOUNT) | every right | every right | every right |
+//! | [`Harness::read_only_share_owner`] (bob) | `lr` on his INBOX | none: his home answers `403` | none |
+//! | [`CALENDAR_SHARE_OWNER`] (dave) | none | one calendar, read-only | one address book, read-only |
 //!
 //! Carol shares nothing, so she is the store the seeded account cannot reach at all.
 
 use crate::{Harness, HarnessError, HttpResponse, http};
 
-/// Address of the account that shares **one calendar and nothing else** with the seeded
-/// account, read-only — the calendar-only half of the fixture, as bob's INBOX is the
+/// Address of the account that shares **one calendar and one address book, and no mail** with
+/// the seeded account, read-only: the half of the fixture without mail, as bob's INBOX is the
 /// mail-only half.
 ///
 /// Not env-overridable, like [`SHARED_GROUP_ACCOUNT`](crate::SHARED_GROUP_ACCOUNT): it exists
@@ -28,6 +28,14 @@ pub const SHARED_CALENDAR_EVENT_UID: &str = "dave-shared-2201@test.local";
 /// iCalendar UID of the one event seeded into the group's own calendar
 /// (`shared/support-rota.ics`), found in none of the seeded account's calendars.
 pub const GROUP_CALENDAR_EVENT_UID: &str = "support-2301@test.local";
+/// Display name of the address book [`CALENDAR_SHARE_OWNER`] shares, read-only. It is the only
+/// one of his the seeded account can see.
+pub const SHARED_ADDRESS_BOOK_NAME: &str = "Dave Shared Contacts";
+/// Email of the one card in [`SHARED_ADDRESS_BOOK_NAME`] (`contacts/shared/dave-contact.vcf`).
+pub const SHARED_CONTACT_EMAIL: &str = "joris@example.org";
+/// Email of the one card seeded into the group's own address book
+/// (`contacts/shared/support-contact.vcf`), found in none of the seeded account's books.
+pub const GROUP_CONTACT_EMAIL: &str = "lena@example.org";
 
 impl Harness {
     /// `POST` a raw JMAP request body to `/jmap/` as `auth`.

@@ -70,7 +70,7 @@ pub(crate) async fn discover_home(
     })
 }
 
-async fn principal_props(
+pub(crate) async fn principal_props(
     executor: &dyn DavExecutor,
     href: &str,
     observer: &dyn ConnectObserver,
@@ -141,7 +141,7 @@ pub(crate) async fn advertised_classes(
     Ok(classes)
 }
 
-fn property(status: &MultiStatus, name: &str) -> Option<String> {
+pub(crate) fn property(status: &MultiStatus, name: &str) -> Option<String> {
     status
         .responses
         .iter()

@@ -1,8 +1,9 @@
-//! Finding the calendar homes of other principals that the credential may read: a CalDAV
-//! store shared with the user (`engine_provider::shared`).
+//! Finding the calendar homes and address-book homes of other principals that the credential may
+//! read: a CalDAV or CardDAV store shared with the user (`engine_provider::shared`).
 //!
-//! CalDAV names no other principal's home in the user's own `calendar-home-set`. Two routes
-//! lead to one, both starting at the user's principal ([`DELEGATION_PROPFIND`]):
+//! Neither protocol names another principal's home in the user's own `calendar-home-set` or
+//! `addressbook-home-set`. Two routes lead to one, both starting at the user's principal
+//! ([`DELEGATION_PROPFIND`]):
 //!
 //! 1. the CalendarServer proxy sets, `calendar-proxy-read-for` and `calendar-proxy-write-for`,
 //!    which name the principals that made the user their calendar proxy (SabreDAV and Nextcloud
@@ -13,14 +14,17 @@
 //! Neither says which homes the credential may read. Stalwart's principal collection lists
 //! every principal the user holds *any* share from (bob, for his INBOX), and bob's home then
 //! answers `403`; SabreDAV's answers bob's home `207` with every property `403` inside. So a
-//! principal is offered only when its home lists at least one calendar the credential is
-//! granted properties on (`provider-caldav/tests/live_sabredav_delegation.rs`,
-//! `stalwart-harness/tests/smoke_shared_stores.rs`).
+//! principal is offered only when its home lists at least one collection of the domain asked
+//! (a calendar holding events, or an address book) that the credential is granted properties on
+//! (`provider-caldav/tests/live_sabredav_delegation.rs`,
+//! `stalwart-harness/tests/smoke_shared_stores.rs`). Each provider asks for the domain it serves:
+//! the CalDAV provider for calendars, the CardDAV provider for address books, so one principal can
+//! be listed by both under one handle.
 //!
 //! The handle is the principal's URL; binding starts discovery there
-//! (`discovery::discover_shared_home`). Every principal and home followed here goes through
-//! the same credential-scope check as discovery ([`follow`]), so the credential never reaches
-//! an origin the user did not approve.
+//! (`discovery::discover_shared_home`, `carddav_ops::discover_shared_home`). Every principal and
+//! home followed here goes through the same credential-scope check as discovery ([`follow`]), so
+//! the credential never reaches an origin the user did not approve.
 
 use std::collections::BTreeMap;
 
@@ -36,12 +40,43 @@ use crate::{
     dav_ids::DavShared,
     discovery::follow,
     error::CalDavError,
-    request::{CALENDAR_LIST_PROPFIND, DELEGATION_PROPFIND, PRINCIPAL_DESCRIPTION_PROPFIND},
+    request::{
+        ADDRESS_BOOK_LIST_PROPFIND, CALENDAR_LIST_PROPFIND, DELEGATION_PROPFIND,
+        PRINCIPAL_DESCRIPTION_PROPFIND,
+    },
     target::Target,
     transport::{DavExecutor, DavMethod},
 };
 
-/// The stores whose calendars the credential may read, found from `user_principal`.
+/// What a listing looks for in each principal's home: calendars, or address books.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Holding {
+    /// A calendar home listing a calendar that holds events.
+    Calendars,
+    /// An address-book home listing an address book.
+    AddressBooks,
+}
+
+impl Holding {
+    /// The principal property naming the home.
+    const fn home_set(self) -> &'static str {
+        match self {
+            Self::Calendars => "calendar-home-set",
+            Self::AddressBooks => "addressbook-home-set",
+        }
+    }
+
+    /// The domain a store found this way offers.
+    const fn domain(self) -> SearchDomain {
+        match self {
+            Self::Calendars => SearchDomain::Calendar,
+            Self::AddressBooks => SearchDomain::Contacts,
+        }
+    }
+}
+
+/// The stores whose calendars or address books (`holding`) the credential may read, found from
+/// `user_principal`.
 ///
 /// # Errors
 ///
@@ -51,6 +86,7 @@ use crate::{
 pub(crate) async fn list(
     exec: &dyn DavExecutor,
     user_principal: &str,
+    holding: Holding,
 ) -> Result<Vec<SharedAccount>, CalDavError> {
     let Some(routes) = propfind(exec, user_principal, "0", DELEGATION_PROPFIND).await? else {
         return Ok(Vec::new());
@@ -116,13 +152,13 @@ pub(crate) async fn list(
             continue;
         };
         let Some(home) = props
-            .get("calendar-home-set")
+            .get(holding.home_set())
             .and_then(|home| follow(exec, &principal, home).ok())
         else {
             continue;
         };
-        if reads_a_calendar(exec, &home).await? {
-            stores.push(project(exec, &principal, &props)?);
+        if reads_a_collection(exec, &home, holding).await? {
+            stores.push(project(exec, &principal, &props, holding)?);
         }
     }
     Ok(stores)
@@ -153,15 +189,24 @@ pub(crate) async fn describe(
     )
 }
 
-/// Whether `home` lists a calendar collection the credential is granted properties on.
-async fn reads_a_calendar(exec: &dyn DavExecutor, home: &str) -> Result<bool, CalDavError> {
-    Ok(propfind(exec, home, "1", CALENDAR_LIST_PROPFIND)
+/// Whether `home` lists a collection of the kind `holding` names that the credential is granted
+/// properties on.
+async fn reads_a_collection(
+    exec: &dyn DavExecutor,
+    home: &str,
+    holding: Holding,
+) -> Result<bool, CalDavError> {
+    let body = match holding {
+        Holding::Calendars => CALENDAR_LIST_PROPFIND,
+        Holding::AddressBooks => ADDRESS_BOOK_LIST_PROPFIND,
+    };
+    Ok(propfind(exec, home, "1", body)
         .await?
         .is_some_and(|listing| {
-            listing
-                .responses
-                .iter()
-                .any(|response| response.props.is_calendar() && response.props.holds_events())
+            listing.responses.iter().any(|response| match holding {
+                Holding::Calendars => response.props.is_calendar() && response.props.holds_events(),
+                Holding::AddressBooks => response.props.is_address_book(),
+            })
         }))
 }
 
@@ -192,6 +237,7 @@ fn project(
     exec: &dyn DavExecutor,
     principal: &str,
     props: &Props,
+    holding: Holding,
 ) -> Result<SharedAccount, CalDavError> {
     // The handle keeps its origin whatever the home's: binding starts discovery there, on a
     // connection that has not settled anywhere yet.
@@ -205,7 +251,7 @@ fn project(
         .map(str::to_owned)
         .or_else(|| address.clone())
         .unwrap_or_else(|| principal.to_owned());
-    let store = SharedAccount::new(handle, name, StoreDomains::of(SearchDomain::Calendar));
+    let store = SharedAccount::new(handle, name, StoreDomains::of(holding.domain()));
     Ok(match address {
         Some(address) => store.with_address(address),
         None => store,

@@ -433,12 +433,14 @@ are split escape-aware so the writer and the parser agree.
   rather than panicking on hostile input; a single malformed resource is **skipped**,
   never failing the whole sync pass.
 
-## Shared stores: other principals' calendar homes
+## Shared stores: other principals' calendar and address-book homes
 
-A colleague's delegated calendar, or a group's, lives in **another principal's home**, which
-the user's `calendar-home-set` never names. It is offered through the neutral
-`SharedAccounts` seam (`providers.md`) as a store with `StoreDomains` calendars
-(`crate::shared`).
+A colleague's delegated calendar or address book, or a group's, lives in **another principal's
+home**, which the user's `calendar-home-set` and `addressbook-home-set` never name. It is
+offered through the neutral `SharedAccounts` seam (`providers.md`): by the CalDAV provider as a
+store with `StoreDomains` calendars, by the CardDAV provider as one with contacts. Both run one
+listing (`crate::shared`), told which home to look in (`shared::Holding`), so a principal
+sharing both is listed by each under the same handle.
 
 - **Two routes, both from the user's principal** (`DELEGATION_PROPFIND`): the CalendarServer
   proxy sets `calendar-proxy-read-for` / `-write-for`, which name the principals that made the
@@ -487,12 +489,18 @@ the user's `calendar-home-set` never names. It is offered through the neutral
   with the user in the user's own home**, each naming its true owner; Nextcloud's in-home share
   (`…_shared_by_bob`) names its owner; SabreDAV names an in-home share's **sharee** as its
   owner and offers nothing else without its sharing plugin, so `bob-readonly` stays ownerless.
-- **CardDAV has the same gap, and it is not closed here.** Address books are found through the
-  principal's `addressbook-home-set` alone. The principal-collection route would carry over to
-  another principal's `addressbook-home-set`; the proxy sets would not, being a calendar
-  extension. Stalwart's JMAP shares already carry contacts (the shared accounts list
-  `urn:ietf:params:jmap:contacts`), but no harness store shares an address book, so nothing
-  here would be tested against a real server yet.
+- **Address books take the same routes** (`crate::carddav_shared`). The principal description
+  also asks `addressbook-home-set`, and a candidate is kept when that home lists an address book
+  the credential is granted properties on (`ADDRESS_BOOK_LIST_PROPFIND`). The proxy sets are a
+  calendar extension: a proxy's address-book home is offered only when it answers like any
+  other candidate's. Binding (`CardDavConfig::with_shared_account`) asks the store's principal
+  for its `addressbook-home-set` and fails the connect when it names none: the ordinary connect
+  falls back to the `current-user-principal`, which is the credential's own home, and would
+  file the store's cards in the user's own book. Live on Stalwart (`live_shared_contacts.rs`):
+  dave's read-only book is read and offers no destination, the group's takes a create and a
+  delete. Stalwart also lists both shared address books in alice's **own** home, as it does
+  calendars, so a host holding the store and the user's own account sees each book twice
+  unless it tells them apart by href.
 - **Provenance of a calendar** (`Calendar::provenance`, `calendar-semantics.md`, "Calendar
   provenance"): `CS:subscribed` in the `resourcetype` is a subscribed feed, `CS:shared` or a
   `DAV:owner` that is not the account's principal is shared, and a collection the account holds

@@ -286,8 +286,8 @@ and the cross-compile build.
 | `alice@test.local` | **the whole shared seed** (mail, calendar, contacts) | every read/sync/write suite; several assert its exact mailbox and calendar counts |
 | `bob@test.local` | nothing | scratch: the SMTP recipient in the submission tests, the **organizer** in the scheduling suite, the **grantor** of the read-only share below, the home of the calendar import suite's scratch calendar (made and removed by each run), and the dated mail the mailbox-window suites plant (`Harness::plant_dated_email_as`) and remove again |
 | `carol@test.local` | nothing | scratch: the **attendee** in the scheduling suite, the import target of `provider-imap`'s and `provider-jmap`'s live import suites, which delete the folders they make, and the account whose out-of-office reply and Sieve scripts `provider-jmap`'s `live_vacation`, `live_rules` and `live_rules_reply`, and `provider-imap`'s ManageSieve suites (`managesieve::live_tests`, `live_provider_tests`, `live_reply_html_tests`, over port 14190), write and then restore (one test function each, so the binaries, which Cargo runs one after another, never touch her scripts at once; the ManageSieve tests share one binary and take a lock, `ONE_AT_A_TIME`); `live_rules_reply` and `live_reply_html_tests` deliver mail to her from Bob, and Bob receives her replies, both removed afterwards by a run marker |
-| `dave@test.local` | one calendar, `Dave Shared`, with one event | the **calendar-only** grantor: shares that calendar with Alice read-only, and no mail |
-| `support@test.local` | `12-shared.eml` in its INBOX, `support-rota.ics` in its calendar | a **group** principal — a mailbox with no credentials of its own, which Alice belongs to |
+| `dave@test.local` | one calendar, `Dave Shared`, with one event; one address book, `Dave Shared Contacts`, with one card | the grantor **without mail**: shares that calendar and that address book with Alice read-only |
+| `support@test.local` | `12-shared.eml` in its INBOX, `support-rota.ics` in its calendar, `support-contact.vcf` in its address book | a **group** principal — a mailbox with no credentials of its own, which Alice belongs to |
 | `13-idle.eml`           | `Idle` (**APPEND**ed)        | The IDLE push test's own message. It is left flagged or not, depending on when the watcher reports, so it must share its flags with nothing. |
 
 `Harness::scratch` exposes the two scratch accounts as a pair. They exist because
@@ -338,12 +338,12 @@ shares with the same owners, so the IMAP contract runs against both (`docker/dov
 The stores Alice can reach besides her own differ in **what** they hold, because a client
 cannot learn that from the session:
 
-| Store | Mail | Calendars |
-| --- | --- | --- |
-| `support@` (group) | every right | its calendar, every right, `support-rota.ics` |
-| bob | `lr` on his INBOX | none — his calendar home answers `403` |
-| dave | none | `Dave Shared`, read-only (JMAP `shareWith` set as dave in `seed.sh`), `dave-shared.ics` |
-| carol | none | none — not in Alice's session at all |
+| Store | Mail | Calendars | Address books |
+| --- | --- | --- | --- |
+| `support@` (group) | every right | its calendar, every right, `support-rota.ics` | its default book, every right, `support-contact.vcf` |
+| bob | `lr` on his INBOX | none — his calendar home answers `403` | none — his address-book home answers `403` |
+| dave | none | `Dave Shared`, read-only (JMAP `shareWith` set as dave in `seed.sh`), `dave-shared.ics` | `Dave Shared Contacts`, read-only (`shareWith` as dave), `dave-contact.vcf` |
+| carol | none | none — not in Alice's session at all | none |
 
 What `smoke_shared_stores.rs` pins, both directions each:
 
@@ -360,7 +360,9 @@ What `smoke_shared_stores.rs` pins, both directions each:
   `principal-collection-set` is `/dav/pal/`, and a Depth-1 `PROPFIND` there lists every
   principal she holds *any* share from (bob for his INBOX included, carol not). Their homes
   answer `403` for bob and carol and `207` for dave and the group. A shared home lists only
-  the collections shared from it, each naming its owner in `DAV:owner`.
+  the collections shared from it, each naming its owner in `DAV:owner`. Address-book homes
+  answer alike, and Alice's own address-book home **also lists** the group's book and dave's
+  shared one, as her calendar home lists the shared calendars.
 
 The SabreDAV fixture carries the same two stores as calendar-proxy delegations, which
 Stalwart does not implement (`docker/sabredav/README.md`).
@@ -591,6 +593,13 @@ level and `work/`, so they are not in either server's copy of Alice's calendars;
 | ------------------------ | --------------------- |
 | `shared/dave-shared.ics` | In dave's `Dave Shared` calendar: a store reached for its calendar alone syncs *its* events. |
 | `shared/support-rota.ics`| In the group's calendar: a writable shared store's events, in none of Alice's calendars. |
+
+Two contact fixtures in `seed/contacts/shared/` go into shared address books the same way:
+
+| Fixture                  | Invariant it protects |
+| ------------------------ | --------------------- |
+| `shared/dave-contact.vcf` | In dave's `Dave Shared Contacts`: a read-only shared book's card (`joris@example.org`), in none of Alice's own books. |
+| `shared/support-contact.vcf` | In the group's default book, written as Alice: a writable shared book's card (`lena@example.org`). |
 
 These map directly onto the requirements in `providers.md` (Stalwart Test Spine)
 and `calendar-semantics.md` (time model, recurrence subset, iTIP/iMIP).

@@ -1160,8 +1160,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
 
 ## Shared accounts: the session's `accounts` map, asked what each holds
 
-Offered through the neutral `SharedAccounts` seam (`providers.md`). A JMAP provider serves mail
-and calendars, so it reports both domains, each only where the store answers for it.
+Offered through the neutral `SharedAccounts` seam (`providers.md`). A JMAP provider serves mail,
+calendars and contacts, so it reports all three domains, each only where the store answers for it.
 
 RFC 8620 §1.6.2's `accounts` map lists **every** account the credential can reach, the user's
 own marked `isPersonal: true`; the rest are stores shared with it (`crate::shared`,
@@ -1171,9 +1171,9 @@ the shares the user has **subscribed** to, so a share appears there once accepte
 - **The map says which stores, not what is in them.** Each account lists its domains in
   `accountCapabilities`, and Stalwart v1.0.2 lists mail *and* calendars on every shared
   account, whatever was shared: bob's INBOX-only share refuses `Calendar/get`, dave's
-  calendar-only share refuses `Mailbox/get`, both `accountNotSupportedByMethod` (STALWART-1,
+  share of a calendar and an address book refuses `Mailbox/get`, both `accountNotSupportedByMethod` (STALWART-1,
   pinned in `smoke_shared_stores.rs`). So `list_shared_accounts()` **asks**: one request
-  carrying a `Mailbox/get` and a `Calendar/get` with `ids: []` per shared account, for each
+  carrying a `Mailbox/get`, a `Calendar/get` and an `AddressBook/get` with `ids: []` per shared account, for each
   domain the server serves and the account claims, split only past `maxCallsInRequest`.
   `accountNotSupportedByMethod`, `accountNotFound` or `forbidden` means the domain is not there
   for this credential; any other method error fails the listing, because a server fault is not
@@ -1183,7 +1183,7 @@ the shares the user has **subscribed** to, so a share appears there once accepte
   each with `domains` naming those that answered. The user's own is left out (a host already
   holds it). The handle is the account id; the account `name` ("usually the primary email
   address") is offered as the address only when it has an address's shape. `Enumerable` is
-  advertised whenever the server serves mail or calendars and an `accounts` map, whatever the
+  advertised whenever the server serves mail, calendars or contacts and an `accounts` map, whatever the
   client is bound to. Resolving an address reads this list (the trait's default), so it costs
   the same request.
 - **Binding is `JmapConfig::with_shared_account(handle)`.** Every domain the bound account

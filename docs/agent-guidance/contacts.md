@@ -177,6 +177,9 @@ mail/calendar/identity scopes.
 ### JMAP Contacts
 
 - Advertise and use `urn:ietf:params:jmap:contacts`.
+- A shared account's address books are reached by binding the account
+  (`JmapConfig::with_shared_account`); the listing asks `AddressBook/get` before reporting
+  contacts (`jmap.md`, "Shared stores"). A book's `myRights` decides whether it takes writes.
 - Sync `AddressBook/get|changes` before `ContactCard/query|get|changes`, paging the cards
   within `maxObjectsInGet` (`jmap.md`).
 - Preserve the server-assigned card `id`, its `uid`, non-empty multi-address-book
@@ -203,6 +206,10 @@ mail/calendar/identity scopes.
 
 - `CardDavProvider` shares DAV HTTP/TLS primitives with CalDAV but has separate
   discovery, normalization, and write code.
+- Another principal's address books (a group's, a colleague's) are a shared store
+  (`providers.md`, `caldav.md` "Shared stores"): listed from the user's principal, bound with
+  `CardDavConfig::with_shared_account`. A bound provider writes where the store's book grants
+  it and offers no destination in a read-only one.
 - Discover address-book homes, ask the home whether it advertises the
   `addressbook` class, and only then list collections: a home without it offers
   no contacts. Prefer RFC 6578 `sync-collection`; a server without it is read through

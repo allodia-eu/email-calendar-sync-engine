@@ -40,6 +40,8 @@ CAL_COLLECTION="$HTTP/dav/cal/$ALICE/default"
 WORK_COLLECTION="$HTTP/dav/cal/$ALICE/work"
 CONTACT_COLLECTION="$HTTP/dav/card/$ALICE/default"
 DAVE_SHARED_COLLECTION="$HTTP/dav/cal/$DAVE/shared"
+SUPPORT_CONTACT_COLLECTION="$HTTP/dav/card/$SUPPORT/default"
+DAVE_SHARED_BOOK="$HTTP/dav/card/$DAVE/shared"
 
 log() { printf '[seed] %s\n' "$1"; }
 
@@ -129,6 +131,43 @@ put_contact() { # file  uid
   sed 's/$/\r/' "$1" | curl -sk --user "$ALICE:$ALICE_PW" \
     -X PUT -H 'Content-Type: text/vcard; charset=utf-8' \
     --data-binary @- "$CONTACT_COLLECTION/$2.vcf"
+}
+
+# PUTs a vCard as `user:password` into `collection`, failing the seed on anything but a store,
+# for the reason `put_calendar_as` gives.
+put_contact_as() { # user:password  file  uid  collection
+  _status=$(sed 's/$/\r/' "$2" | curl -sk -o /dev/null -w '%{http_code}' --user "$1" \
+    -X PUT -H 'Content-Type: text/vcard; charset=utf-8' \
+    --data-binary @- "$4/$3.vcf")
+  case "$_status" in
+    200 | 201 | 204) : ;;
+    *)
+      log "PUT $4/$3.vcf failed: HTTP $_status"
+      exit 1
+      ;;
+  esac
+}
+
+# Creates an address book with a display name (RFC 5689 extended MKCOL). 201 = created; 405 = it
+# already exists (a re-run). Anything else is a real failure.
+make_address_book_as() { # user:password  collection  display name
+  _status=$(curl -s -o /dev/null -w '%{http_code}' --user "$1" \
+    -X MKCOL -H 'Content-Type: application/xml; charset=utf-8' \
+    --data-binary "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:mkcol xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:carddav\"><D:set><D:prop><D:resourcetype><D:collection/><C:addressbook/></D:resourcetype><D:displayname>$3</D:displayname></D:prop></D:set></D:mkcol>" \
+    "$2/")
+  case "$_status" in
+    201 | 405) : ;;
+    *)
+      log "MKCOL $2/ failed: HTTP $_status"
+      exit 1
+      ;;
+  esac
+}
+
+# One JMAP contacts method call as `user:password`, against the user's own session.
+jmap_contacts_as() { # user:password  method-call
+  curl -s --user "$1" -H 'Content-Type: application/json' -X POST "$HTTP/jmap/" \
+    -d "{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:contacts\"],\"methodCalls\":[$2]}"
 }
 
 log "waiting for IMAP to accept a login for $ALICE"
@@ -306,6 +345,37 @@ _resp=$(jmap_as "$DAVE:$DAVE_PW" \
   "[\"Calendar/set\",{\"accountId\":\"$DAVE_ID\",\"update\":{\"$DAVE_SHARED_ID\":{\"shareWith\":{\"$ALICE_ID\":{\"mayReadFreeBusy\":true,\"mayReadItems\":true}}}}},\"c0\"]")
 printf '%s' "$_resp" | grep -q '"updated"' || {
   log "sharing dave's calendar failed: $_resp"
+  exit 1
+}
+
+# ---- The shared-address-book fixture: address books in a store that is not alice's ----
+#
+# The same two shapes as the calendars: the support group's own book, every right (alice is a
+# member), and a book dave shares with alice read-only. Bob shares no address book, so his store
+# holds mail alone.
+log "putting the support group's contact fixture (written as alice, a member)"
+put_contact_as "$ALICE:$ALICE_PW" "$CONTACT_DIR/shared/support-contact.vcf" support-contact-3101 \
+  "$SUPPORT_CONTACT_COLLECTION"
+
+log "creating dave's shared address book and its fixture"
+make_address_book_as "$DAVE:$DAVE_PW" "$DAVE_SHARED_BOOK" "Dave Shared Contacts"
+put_contact_as "$DAVE:$DAVE_PW" "$CONTACT_DIR/shared/dave-contact.vcf" dave-contact-3201 \
+  "$DAVE_SHARED_BOOK"
+
+# Shared as the calendar is: JMAP's `shareWith` (RFC 9610 §2), as the owner, keyed by alice's
+# principal id, which on Stalwart is her account id.
+log "sharing dave's address book with alice, read-only"
+DAVE_BOOK_ID=$(jmap_contacts_as "$DAVE:$DAVE_PW" \
+  "[\"AddressBook/get\",{\"accountId\":\"$DAVE_ID\",\"properties\":[\"name\",\"id\"]},\"c0\"]" \
+  | grep -oE '"name":"Dave Shared Contacts","id":"[^"]+"' | cut -d'"' -f8)
+[ -n "$DAVE_BOOK_ID" ] || {
+  log "could not resolve dave's shared address book id"
+  exit 1
+}
+_resp=$(jmap_contacts_as "$DAVE:$DAVE_PW" \
+  "[\"AddressBook/set\",{\"accountId\":\"$DAVE_ID\",\"update\":{\"$DAVE_BOOK_ID\":{\"shareWith\":{\"$ALICE_ID\":{\"mayRead\":true}}}}},\"c0\"]")
+printf '%s' "$_resp" | grep -q '"updated"' || {
+  log "sharing dave's address book failed: $_resp"
   exit 1
 }
 

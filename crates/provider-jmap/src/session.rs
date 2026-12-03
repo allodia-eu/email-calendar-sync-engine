@@ -257,6 +257,9 @@ impl Session {
         if server_has(capability::CALENDARS) {
             served = served.with(SearchDomain::Calendar);
         }
+        if server_has(capability::CONTACTS) {
+            served = served.with(SearchDomain::Contacts);
+        }
         if !served.is_empty() && accounts.is_some() {
             capabilities = capabilities.with_shared_accounts(SharedAccounts::Enumerable);
         }

@@ -304,7 +304,12 @@ impl Provider for CalDavProvider {
                 "the server named no principal to look for shared calendars from",
             ));
         };
-        Ok(crate::shared::list(self.executor.as_ref(), user).await?)
+        Ok(crate::shared::list(
+            self.executor.as_ref(),
+            user,
+            crate::shared::Holding::Calendars,
+        )
+        .await?)
     }
 
     /// CalDAV imports events with a `PUT` that tells nobody (`crate::calendar_import`), offered

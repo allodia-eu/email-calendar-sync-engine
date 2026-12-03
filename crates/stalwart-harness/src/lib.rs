@@ -34,8 +34,8 @@ pub use http::{HttpResponse, base64_encode};
 pub use imap::{ImapProbe, run_probe};
 pub use management::{RAISED_REQUESTS_PER_MINUTE, SHIPPED_REQUESTS_PER_MINUTE};
 pub use shared_stores::{
-    CALENDAR_SHARE_OWNER, GROUP_CALENDAR_EVENT_UID, SHARED_CALENDAR_EVENT_UID,
-    SHARED_CALENDAR_NAME, dav_propfind,
+    CALENDAR_SHARE_OWNER, GROUP_CALENDAR_EVENT_UID, GROUP_CONTACT_EMAIL, SHARED_ADDRESS_BOOK_NAME,
+    SHARED_CALENDAR_EVENT_UID, SHARED_CALENDAR_NAME, SHARED_CONTACT_EMAIL, dav_propfind,
 };
 
 /// Environment variable whose presence gates all Stalwart-dependent tests.

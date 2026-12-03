@@ -62,15 +62,23 @@ async fn the_listing_asks_each_shared_account_what_it_holds() {
         SharedAccounts::Enumerable
     );
     let listed = provider.list_shared_accounts().await.unwrap();
-    // Every shared account claims mail and calendars (STALWART-1); asked, bob holds mail
-    // alone, dave a calendar alone, and the group both. Alice's own account is not there,
-    // so a host renders this list as "add another account" without filtering it.
+    // Every shared account claims mail, calendars and contacts (STALWART-1); asked, bob holds
+    // mail alone, dave a calendar and an address book, and the group all three. Alice's own
+    // account is not there, so a host renders this list as "add another account" without
+    // filtering it.
     assert_eq!(listed.len(), 3, "{listed:?}");
     assert_eq!(domains(&listed, BOB), [SearchDomain::Mail]);
-    assert_eq!(domains(&listed, DAVE), [SearchDomain::Calendar]);
+    assert_eq!(
+        domains(&listed, DAVE),
+        [SearchDomain::Calendar, SearchDomain::Contacts]
+    );
     assert_eq!(
         domains(&listed, SUPPORT),
-        [SearchDomain::Mail, SearchDomain::Calendar]
+        [
+            SearchDomain::Mail,
+            SearchDomain::Calendar,
+            SearchDomain::Contacts
+        ]
     );
     assert!(!listed.iter().any(|m| m.handle.as_str() == ALICE));
     let support = listed
@@ -101,13 +109,16 @@ async fn the_listing_asks_each_shared_account_what_it_holds() {
             [
                 ("Mailbox/get".to_owned(), (*id).to_owned()),
                 ("Calendar/get".to_owned(), (*id).to_owned()),
+                ("AddressBook/get".to_owned(), (*id).to_owned()),
             ]
         })
         .collect();
     assert_eq!(calls, expected);
     let using = request["using"].to_string();
     assert!(
-        using.contains("jmap:mail") && using.contains("jmap:calendars"),
+        using.contains("jmap:mail")
+            && using.contains("jmap:calendars")
+            && using.contains("jmap:contacts"),
         "{using}"
     );
 }
@@ -177,11 +188,13 @@ async fn a_probe_that_fails_for_another_reason_fails_the_listing() {
 #[tokio::test]
 async fn only_the_domains_an_account_claims_and_the_server_serves_are_asked() {
     let mut doc = session_doc();
-    // A server without calendars: the probe asks for mail alone.
-    doc["capabilities"]
-        .as_object_mut()
-        .unwrap()
-        .remove("urn:ietf:params:jmap:calendars");
+    // A server without calendars or contacts: the probe asks for mail alone.
+    for urn in [
+        "urn:ietf:params:jmap:calendars",
+        "urn:ietf:params:jmap:contacts",
+    ] {
+        doc["capabilities"].as_object_mut().unwrap().remove(urn);
+    }
     // And an account not claiming mail is not asked about it.
     doc["accounts"][DAVE]["accountCapabilities"]
         .as_object_mut()
@@ -200,7 +213,9 @@ async fn only_the_domains_an_account_claims_and_the_server_serves_are_asked() {
     let request = exec.requests.lock().unwrap()[0].clone();
     let methods = request["methodCalls"].to_string();
     assert!(!methods.contains("Calendar/get"), "{methods}");
+    assert!(!methods.contains("AddressBook/get"), "{methods}");
     assert!(!request["using"].to_string().contains("calendars"));
+    assert!(!request["using"].to_string().contains("contacts"));
 }
 
 #[tokio::test]
@@ -367,8 +382,8 @@ fn a_session_without_an_accounts_map_offers_no_discovery() {
 #[tokio::test]
 async fn the_questions_are_split_at_the_servers_call_limit() {
     let mut doc = session_doc();
-    doc["capabilities"]["urn:ietf:params:jmap:core"]["maxCallsInRequest"] = json!(4);
-    // The six questions of the captured probe, answered four and then two.
+    doc["capabilities"]["urn:ietf:params:jmap:core"]["maxCallsInRequest"] = json!(5);
+    // The nine questions of the captured probe, answered five and then four.
     let all = probe()["methodResponses"].as_array().unwrap().clone();
     let renumber = |answers: &[Value]| {
         let answers: Vec<Value> = answers
@@ -381,7 +396,7 @@ async fn the_questions_are_split_at_the_servers_call_limit() {
     let exec = Arc::new(FakeExecutor::bound_to(
         &doc,
         None,
-        vec![renumber(&all[..4]), renumber(&all[4..])],
+        vec![renumber(&all[..5]), renumber(&all[5..])],
     ));
     let provider = JmapProvider::with_executor(Box::new(exec.clone()));
     let listed = provider.list_shared_accounts().await.unwrap();
@@ -389,7 +404,11 @@ async fn the_questions_are_split_at_the_servers_call_limit() {
     assert_eq!(listed.len(), 3, "{listed:?}");
     assert_eq!(
         domains(&listed, SUPPORT),
-        [SearchDomain::Mail, SearchDomain::Calendar]
+        [
+            SearchDomain::Mail,
+            SearchDomain::Calendar,
+            SearchDomain::Contacts
+        ]
     );
 }
 

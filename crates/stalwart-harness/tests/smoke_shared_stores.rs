@@ -8,7 +8,7 @@
 //!
 //! The finding these tests exist for: **a JMAP account's `accountCapabilities` does not say
 //! what it holds.** Every shared account lists mail *and* calendars, yet mail-only bob
-//! refuses `Calendar/get` and calendar-only dave refuses `Mailbox/get`. Over CalDAV, the
+//! refuses `Calendar/get` and dave, who shares no mail, refuses `Mailbox/get`. Over CalDAV, the
 //! principal collection lists bob too, while his calendar home answers `403`.
 //!
 //! Skips without `STALWART_HTTP_ADDR`, like the rest of the smoke suite.
