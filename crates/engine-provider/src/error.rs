@@ -14,6 +14,8 @@ use core::fmt;
 
 use engine_core::{error::FailureClass, time::Duration};
 
+use crate::cause::FailureCause;
+
 /// A boxed underlying error, kept so the original protocol/transport failure is
 /// still reachable through [`std::error::Error::source`].
 type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
@@ -32,6 +34,7 @@ pub struct ProviderError {
     item_unavailable: bool,
     target_refusal: Option<TargetRefusal>,
     credential_failure: Option<CredentialFailureKind>,
+    cause: Option<FailureCause>,
     source: Option<BoxError>,
 }
 
@@ -157,6 +160,7 @@ impl ProviderError {
             item_unavailable: false,
             target_refusal: None,
             credential_failure: None,
+            cause: None,
             source: None,
         }
     }
@@ -371,6 +375,7 @@ impl ProviderError {
             item_unavailable: self.item_unavailable,
             target_refusal: self.target_refusal,
             credential_failure: self.credential_failure,
+            cause: self.cause.clone(),
             source: None,
         }
     }
@@ -391,6 +396,40 @@ impl ProviderError {
             credential_failure: Some(kind),
             ..self
         }
+    }
+
+    /// Attaches what the server answered ([`FailureCause`]), or nothing where the failure came
+    /// with no answer to read. Adapters set it where they build the error, from their one
+    /// reading of the answer.
+    #[must_use]
+    pub fn with_cause(mut self, cause: Option<FailureCause>) -> Self {
+        self.cause = cause;
+        self
+    }
+
+    /// What the server answered, as a status and a machine code and nothing it wrote in prose:
+    /// safe to log, show and send on. `None` where no answer is behind the failure (a
+    /// credential that could not be had, a connection that never opened, a refusal made before
+    /// anything was sent) or the adapter has none to give. Unlike the [detail](Self::detail), it
+    /// is the same on every attempt of the same refusal, so a host may key on it.
+    ///
+    /// Kept by [`reworded`](Self::reworded), so a failure told in the engine's own words still
+    /// says what the server answered.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use engine_provider::{FailureCause, ProviderError};
+    ///
+    /// let cause = FailureCause::http(403).with_code("ErrorAccessDenied");
+    /// let refused = ProviderError::permanent("denied").with_cause(Some(cause.clone()));
+    /// assert_eq!(refused.cause(), Some(&cause));
+    /// assert_eq!(refused.reworded("in our words").cause(), Some(&cause));
+    /// assert_eq!(ProviderError::permanent("denied").cause(), None);
+    /// ```
+    #[must_use]
+    pub fn cause(&self) -> Option<&FailureCause> {
+        self.cause.as_ref()
     }
 
     /// Attaches the underlying protocol/transport error as the
