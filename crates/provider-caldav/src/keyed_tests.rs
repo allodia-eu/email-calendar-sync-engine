@@ -160,8 +160,8 @@ async fn a_member_every_spelling_lacks_is_gone() {
 }
 
 /// A server that refuses an odd spelling with a `400`, or answers a missing member with a
-/// `207` naming it `404`, has not found it: the next spelling is asked, and a member no spelling
-/// finds is gone. Red when a later `400` or a not-found `207` ends the check.
+/// `207` naming it `404` or naming nothing, has not found it: the next spelling is asked, and a
+/// member no spelling finds is gone. Red when a later `400` or a not-found `207` ends the check.
 #[tokio::test]
 async fn a_later_spelling_refused_or_reported_missing_is_not_found() {
     let not_found = ok(
@@ -173,7 +173,8 @@ async fn a_later_spelling_refused_or_reported_missing_is_not_found() {
         status(404, ""),
         status(400, ""),
         not_found,
-        status(404, ""),
+        // A multistatus naming nothing says nothing is there.
+        ok("<D:multistatus xmlns:D=\"DAV:\"></D:multistatus>"),
     ]);
 
     let answer = exec

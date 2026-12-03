@@ -276,8 +276,8 @@ that answers `404` or `410` to target `T`:
    with no way to continue (Stalwart at 2,000), and a retried `DELETE` whose answer was lost must
    not become a permanent error on a big collection.
 2. **Every rung answers `404` or `410`:** gone; the first `404` stands. A `400` to a rung past
-   the first, and a `207` that only names the member not found, count as `404` (success for a delete; the
-   usual answer for a guarded write).
+   the first, and a `207` that names nothing or only names the member not found, count as `404`
+   (success for a delete; the usual answer for a guarded write).
 3. **A rung answers `207`:** the server did not take the spelling. Only a write that **carried a
    guard** is re-sent, once, to the spelling that answered, and only when the ETag it answered is
    **the one the caller's `If-Match` carries** (compared as opaque tags); the re-send carries that

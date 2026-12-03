@@ -154,12 +154,11 @@ impl Keyed {
             }
             // Anything but a `207` is not an answer about the member: an error.
             let found = answer.into_listing(&reader)?;
-            // A `207` that only says the member is not found is a `404` too.
-            if !found.responses.is_empty()
-                && found
-                    .responses
-                    .iter()
-                    .all(|response| matches!(response.status, Some(404 | 410)))
+            // A `207` that names nothing, or only says the member is not found, is a `404` too.
+            if found
+                .responses
+                .iter()
+                .all(|response| matches!(response.status, Some(404 | 410)))
             {
                 continue;
             }
