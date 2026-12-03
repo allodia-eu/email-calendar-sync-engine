@@ -342,10 +342,9 @@ fn name_refusal(err: GoogleError) -> ProviderError {
             status: 400,
             reason: Some(reason),
             ..
-        } if reason == "invalidArgument" => {
-            ProviderError::refused_by_target(engine_provider::TargetRefusal::NameRefused)
-                .with_source(err)
-        }
+        } if reason == "invalidArgument" => err.carrying(ProviderError::refused_by_target(
+            engine_provider::TargetRefusal::NameRefused,
+        )),
         _ => err.into(),
     }
 }

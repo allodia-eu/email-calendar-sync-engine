@@ -23,7 +23,7 @@
 //!   every `404` here.
 
 use engine_core::error::FailureClass;
-use engine_provider::ProviderError;
+use engine_provider::{CauseCode, FailureCause, ProviderError, ServerText};
 use serde_json::Value;
 
 /// A Google (Gmail / Calendar) protocol failure.
@@ -36,16 +36,18 @@ pub enum GoogleError {
     Transport(#[from] engine_http::SendError),
 
     /// The server returned a non-success HTTP status. The machine `reason` (or the
-    /// canonical `status`) is captured when the body carried the standard envelope,
-    /// and the raw body is kept for diagnostics.
-    #[error("Google HTTP {status} (reason {reason:?}): {body}")]
+    /// canonical `status`) is captured when the body carried the standard envelope and it is of
+    /// a code's shape ([`CauseCode`]). The body is kept, but shown nowhere ([`ServerText`]): it
+    /// can echo what the request carried.
+    #[error("Google HTTP {status}{}", reason_suffix(reason.as_deref()))]
     Status {
         /// The HTTP status code.
         status: u16,
-        /// The Google error `reason` (or canonical `status`), when present.
+        /// The Google error `reason` (or canonical `status`), when present and of a code's
+        /// shape.
         reason: Option<String>,
-        /// The raw response body.
-        body: String,
+        /// The response body, possibly echoing what the request carried.
+        body: ServerText,
         /// When the server said to come back, where it said — read off the reply by
         /// [`engine_http::Sent::stated_wait`] and carried here so it survives as far as
         /// [`ProviderError::rate_limited`], which is what the outbox schedules from.
@@ -57,8 +59,9 @@ pub enum GoogleError {
     /// This is Gmail's analogue of Calendar's `410`/Graph's `410`/JMAP's
     /// `cannotCalculateChanges`, kept distinct from a plain `404` (a gone message) which
     /// stays [`Permanent`](FailureClass::Permanent).
-    #[error("Gmail history expired (a full resync is required): {0}")]
-    HistoryExpired(String),
+    /// Carries the `404`'s body, shown nowhere ([`ServerText`]).
+    #[error("Gmail history expired (a full resync is required)")]
+    HistoryExpired(ServerText),
 
     /// A response was not the JSON the protocol requires.
     #[error("malformed Google JSON: {0}")]
@@ -94,9 +97,29 @@ impl GoogleError {
         Self::Status {
             status,
             reason,
-            body,
+            body: ServerText::from(body),
             retry_after: None,
         }
+    }
+
+    /// What the server answered, as a status and a reason and nothing it wrote in prose; `None`
+    /// where no answer is behind the error. The one reading of a Google refusal for a host.
+    #[must_use]
+    pub fn cause(&self) -> Option<FailureCause> {
+        let (status, reason) = match self {
+            Self::Status { status, reason, .. } => (*status, reason.clone()),
+            Self::HistoryExpired(body) => (404, error_reason(body.as_str())),
+            Self::Credential(source) => return source.cause().cloned(),
+            _ => return None,
+        };
+        let cause = FailureCause::http(status);
+        Some(reason.map_or(cause.clone(), |reason| cause.with_code(&reason)))
+    }
+
+    /// `error` with this error as its source and what the server answered as its cause: the one
+    /// way an adapter turns a Google error into the engine's.
+    pub(crate) fn carrying(self, error: ProviderError) -> ProviderError {
+        error.with_cause(self.cause()).with_source(self)
     }
 
     /// Records when the server said this would clear.
@@ -129,8 +152,8 @@ impl GoogleError {
 
     /// Builds a [`GoogleError::HistoryExpired`] (an aged-out Gmail `startHistoryId`).
     #[must_use]
-    pub fn history_expired(detail: impl Into<String>) -> Self {
-        Self::HistoryExpired(detail.into())
+    pub fn history_expired(body: impl Into<String>) -> Self {
+        Self::HistoryExpired(ServerText::from(body.into()))
     }
 
     /// What this error is as the failure of a submission: the class it always has, except
@@ -189,7 +212,7 @@ impl GoogleError {
     fn unless_unknown(self, outcome: &str) -> ProviderError {
         if self.leaves_outcome_unknown() {
             let detail = format!("{self}; {outcome}");
-            ProviderError::needs_confirmation(detail).with_source(self)
+            self.carrying(ProviderError::needs_confirmation(detail))
         } else {
             self.into()
         }
@@ -204,7 +227,7 @@ impl GoogleError {
             // `ErrorInfo` reason marks it as a resync.
             Self::Status {
                 status: 400, body, ..
-            } if is_expired_sync_token(body) => FailureClass::NeedsResync,
+            } if is_expired_sync_token(body.as_str()) => FailureClass::NeedsResync,
             Self::Status { status, reason, .. } => status_class(*status, reason.as_deref()),
             // An aged-out Gmail historyId forces a full resync.
             Self::HistoryExpired(_) => FailureClass::NeedsResync,
@@ -243,6 +266,13 @@ impl From<reqwest::Error> for GoogleError {
     }
 }
 
+/// ` (reason X)` where the error names a reason, else nothing.
+fn reason_suffix(reason: Option<&str>) -> String {
+    reason
+        .map(|reason| format!(" (reason {reason})"))
+        .unwrap_or_default()
+}
+
 /// Extracts the machine `reason` from a Google error envelope: the first
 /// `error.errors[].reason`, else the canonical `error.status`, else `None`.
 fn error_reason(body: &str) -> Option<String> {
@@ -256,7 +286,8 @@ fn error_reason(body: &str) -> Option<String> {
         .and_then(Value::as_str);
     first_reason
         .or_else(|| error.get("status").and_then(Value::as_str))
-        .map(str::to_owned)
+        .and_then(CauseCode::new)
+        .map(|reason| reason.as_str().to_owned())
 }
 
 /// `true` when the envelope carries a `google.rpc.ErrorInfo` whose reason is
@@ -348,9 +379,13 @@ impl From<GoogleError> for ProviderError {
         } else {
             ProviderError::new(class, detail)
         };
-        error.with_source(err)
+        err.carrying(error)
     }
 }
+
+#[cfg(test)]
+#[path = "error_cause_tests.rs"]
+mod cause_tests;
 
 #[cfg(test)]
 mod tests {

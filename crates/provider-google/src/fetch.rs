@@ -261,7 +261,7 @@ pub(crate) async fn delta_page(
         Err(GoogleError::Status {
             status: 404, body, ..
         }) => {
-            return Err(GoogleError::history_expired(body));
+            return Err(GoogleError::history_expired(body.as_str()));
         }
         Err(other) => return Err(other),
     };
