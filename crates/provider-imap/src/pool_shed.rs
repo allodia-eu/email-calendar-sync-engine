@@ -1,28 +1,27 @@
 //! What the endpoint's registry asks of a pool: how recently it was used, whether it may be
 //! shed, and a signal when a connection comes to rest (`crate::registry`).
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 
 use tokio::{sync::Notify, time::Instant};
 
 use super::ImapPool;
 
-/// One caller's demand on a pool, withdrawn when it ends.
-pub(super) struct Demand<'a>(&'a AtomicUsize);
+/// One caller's demand on a pool, withdrawn when it ends: a dial that skipped the pool because
+/// of it is woken then.
+pub(super) struct Demand<'a, S>(&'a ImapPool<S>);
 
-impl<'a> Demand<'a> {
-    pub(super) fn new(count: &'a AtomicUsize) -> Self {
-        count.fetch_add(1, Ordering::SeqCst);
-        Self(count)
+impl<'a, S> Demand<'a, S> {
+    pub(super) fn new(pool: &'a ImapPool<S>) -> Self {
+        pool.demand.fetch_add(1, Ordering::SeqCst);
+        Self(pool)
     }
 }
 
-impl Drop for Demand<'_> {
+impl<S> Drop for Demand<'_, S> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.0.demand.fetch_sub(1, Ordering::SeqCst);
+        self.0.signal_rest();
     }
 }
 

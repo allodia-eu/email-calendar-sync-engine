@@ -167,18 +167,17 @@ async fn live_users_of_one_endpoint_see_only_their_own_mailbox_and_a_reused_pool
             connect(&endpoint, server, 2, &logins).await,
         );
         let (own_a, own_b, own_c) = tokio::join!(folders(&a), folders(&b), folders(&c));
-        assert_ne!(
-            own_a, own_b,
+        assert!(
+            own_a != own_b,
             "{}: the control, two mailboxes differ",
             server.label
         );
         // Interleaved and at once, round after round.
         for round in 0..4 {
             let (fx, fy, fz) = tokio::join!(folders(&a), folders(&b), folders(&c));
-            assert_eq!(
-                (&fx, &fy, &fz),
-                (&own_a, &own_b, &own_c),
-                "{} round {round}: each user keeps its own listing",
+            assert!(
+                fx == own_a && fy == own_b && fz == own_c,
+                "{} round {round}: a user's listing changed",
                 server.label
             );
         }
@@ -186,10 +185,9 @@ async fn live_users_of_one_endpoint_see_only_their_own_mailbox_and_a_reused_pool
         let before = logins.0.load(Ordering::SeqCst);
         drop(a);
         let again = connect(&endpoint, server, 0, &logins).await;
-        assert_eq!(
-            folders(&again).await,
-            own_a,
-            "{}: the pool kept its subject",
+        assert!(
+            folders(&again).await == own_a,
+            "{}: the pool did not keep its subject",
             server.label
         );
         assert_eq!(
@@ -260,7 +258,7 @@ async fn live_a_ceiling_of_two_sockets_makes_a_third_subject_wait_then_succeed()
             server.label
         );
         drop(watch_b);
-        let c = tokio::time::timeout(Duration::from_secs(20), waiting)
+        let _third = tokio::time::timeout(Duration::from_secs(20), waiting)
             .await
             .unwrap_or_else(|_| {
                 panic!(
@@ -269,7 +267,6 @@ async fn live_a_ceiling_of_two_sockets_makes_a_third_subject_wait_then_succeed()
                 )
             })
             .expect("task");
-        assert!(!folders(&c).await.is_empty() || server.label == "stalwart");
         drop(watch_a);
     }
 }

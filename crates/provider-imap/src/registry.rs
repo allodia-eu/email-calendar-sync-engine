@@ -173,7 +173,8 @@ impl<S, K> State<S, K> {
     }
 
     /// Drops what has been idle past the TTL and nothing holds: at most once in a quarter of
-    /// the TTL, looking only at the entries old enough to go.
+    /// the TTL, looking only at the entries old enough to go (a held one is stepped over each
+    /// time).
     fn sweep(&mut self, now: Instant, ttl: Duration) {
         if self.next_sweep.is_some_and(|due| now < due) {
             return;
@@ -299,9 +300,15 @@ impl<S, K: Clone> Registry<S, K> {
     /// only when the process ceiling is reached.
     fn reclaim(&self) -> bool {
         let state = self.state.lock().expect("registry lock");
-        let mut by_use: Vec<_> = state.pools.values().map(|entry| &entry.pool).collect();
-        by_use.sort_by_key(|pool| pool.last_used());
-        by_use.into_iter().any(|pool| pool.shed_parked())
+        // A snapshot: a pool's use time changes while others are compared, and a key that is
+        // not stable is not a total order.
+        let mut by_use: Vec<_> = state
+            .pools
+            .values()
+            .map(|entry| (entry.pool.last_used(), Arc::clone(&entry.pool)))
+            .collect();
+        by_use.sort_by_key(|(used, _)| *used);
+        by_use.into_iter().any(|(_, pool)| pool.shed_parked())
     }
 
     /// The process's sockets, for a dial: it keeps the semaphore alive, so an account that

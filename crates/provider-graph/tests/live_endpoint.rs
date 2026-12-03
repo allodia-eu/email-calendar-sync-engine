@@ -35,12 +35,18 @@ fn var(name: &str) -> Option<String> {
 const GARBAGE: &str = "eyJ0eXAiOiJKV1QifQ.eyJhdWQiOiJleGFtcGxlIn0.c2lnbmF0dXJl";
 
 /// Answers `first` until asked to replace it, and `real` from then on; counts the replacements.
-#[derive(Debug)]
 struct Source {
     subject: CredentialSubject,
     current: Mutex<String>,
     real: String,
     replaced: Mutex<usize>,
+}
+
+/// Holds real tokens, so `Debug` shows none.
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Source").finish_non_exhaustive()
+    }
 }
 
 impl Source {
@@ -131,11 +137,10 @@ async fn live_two_accounts_on_one_endpoint_and_a_refusal_replaces_only_its_own_t
     let second_a = folder_ids(&provider_a).await;
 
     assert!(!first_a.is_empty() && !first_b.is_empty());
-    assert_ne!(first_a, first_b, "two accounts, two mailboxes");
-    assert_eq!(
-        (first_a, first_b),
-        (second_a, second_b),
-        "each keeps its own"
+    assert!(first_a != first_b, "two accounts, two mailboxes");
+    assert!(
+        first_a == second_a && first_b == second_b,
+        "an account's listing changed"
     );
     assert_eq!(
         source_a.replaced(),

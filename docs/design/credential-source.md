@@ -668,11 +668,12 @@ These live in `mail-calendar/crates/mailcal-account`, read-only here:
      take one; a connection a worker holds and a watch's socket are never closed for that.
      Otherwise it waits under the dial deadline, woken whenever a connection comes to rest or a
      socket is freed, and fails `Retryable`. Only IMAP sockets count (ManageSieve and SMTP do not).
-     Pools idle past five minutes, with no account holding them, are forgotten. A bind that finds
-     its subject's pool dials nothing but asks the source for a credential first, and one naming
-     another account than the pool signs in as is refused (`InvalidState`). The key includes the
-     session's security; the dial settings, observer and ManageSieve reach come from the first
-     bind.
+     Pools idle past five minutes, with no account holding them, are forgotten.
+     A bind that finds its subject's pool dials nothing, but asks the source for a credential
+     first: one that cannot be presented fails `Permanent`, and one naming another account than
+     the pool signs in as is refused (`InvalidState`), as is the loser of a race between first
+     binds. The key includes the session's security; the dial settings, observer and ManageSieve
+     reach come from the first bind.
    - Every existing constructor (`connect`, `new`, `from_credential_source`) is a private endpoint
      plus one bind, so there is one code path. Nothing is breaking.
    - Proven offline by fakes that answer by `Authorization`, and live (read-only on Microsoft 365):

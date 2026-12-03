@@ -94,7 +94,10 @@ struct State<V> {
 /// reader still holds is never forgotten** (not on idle, not at the size cap), so a long-lived
 /// client never ends up beside a second value minted for its subject (two request gates would
 /// double the budget they exist to enforce). The cap can therefore be passed while many
-/// subjects are in use. An entry only [`invalidate`](Self::invalidate) removes whatever holds it.
+/// subjects are in use: the size cap does not apply to held entries. Only
+/// [`invalidate`](Self::invalidate) removes an entry whatever holds it. `make` in
+/// [`get_or_insert_with`](Self::get_or_insert_with) runs under the lock and must not touch the
+/// cache.
 pub struct SubjectCache<V> {
     limits: EndpointLimits,
     state: Mutex<State<V>>,
@@ -136,8 +139,8 @@ impl<V> State<V> {
     }
 
     /// Drops what has been idle past the TTL and nobody holds. Runs at most once in a quarter
-    /// of the TTL, and looks only at the entries old enough to go, so a bind costs
-    /// amortised constant time however many subjects are kept.
+    /// of the TTL, and looks only at the entries old enough to go: its cost is the number of
+    /// those (a held one is stepped over each time), not the number of subjects kept.
     fn sweep(&mut self, now: Instant, ttl: Duration) {
         if self.next_sweep.is_some_and(|due| now < due) {
             return;

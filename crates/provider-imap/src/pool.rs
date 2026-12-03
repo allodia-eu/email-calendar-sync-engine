@@ -397,7 +397,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> ImapPool<S> {
         mailbox: Option<&str>,
         always_check: bool,
     ) -> Result<PooledConnection<S>, ImapError> {
-        let _demand = shed::Demand::new(&self.demand);
+        let _demand = shed::Demand::new(self);
         self.touch();
         loop {
             let permit = Arc::clone(&self.permits)

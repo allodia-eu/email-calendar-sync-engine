@@ -62,3 +62,47 @@ async fn a_caller_waiting_on_a_dial_is_demand() {
         "withdrawn when it ends"
     );
 }
+
+#[tokio::test]
+async fn ending_a_demand_wakes_a_dial_that_skipped_the_pool_for_it() {
+    let pool: Arc<ImapPool<MockStream>> = ImapPool::new(dialler(), 5, NEVER_CHECK);
+    let rest = Arc::new(Notify::new());
+    pool.signal_rest_to(&rest);
+    let demand = super::Demand::new(&pool);
+    let woken = tokio::spawn({
+        let rest = Arc::clone(&rest);
+        async move { rest.notified().await }
+    });
+    tokio::task::yield_now().await;
+    assert!(!woken.is_finished());
+    drop(demand);
+    tokio::time::timeout(Duration::from_secs(5), woken)
+        .await
+        .expect("woken when the demand ended")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_watch_being_reserved_is_demand() {
+    let gate = Arc::new(Notify::new());
+    let dial: Dial<MockStream> = {
+        let (inner, gate) = (dialler(), Arc::clone(&gate));
+        Arc::new(move || {
+            let (inner, gate) = (Arc::clone(&inner), Arc::clone(&gate));
+            Box::pin(async move {
+                gate.notified().await;
+                inner().await
+            })
+        })
+    };
+    let pool = ImapPool::new(dial, 5, NEVER_CHECK);
+    let reserving = tokio::spawn({
+        let pool = Arc::clone(&pool);
+        async move { pool.reserve_watch().await.map(drop) }
+    });
+    tokio::task::yield_now().await;
+    assert_eq!(pool.demand.load(Ordering::SeqCst), 1);
+    gate.notify_one();
+    reserving.await.unwrap().expect("reserved");
+    assert_eq!(pool.demand.load(Ordering::SeqCst), 0);
+}

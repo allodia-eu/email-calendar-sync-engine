@@ -111,11 +111,10 @@ async fn live_two_accounts_on_one_endpoint_keep_their_own_sessions_and_credentia
         .session()
         .mail_account_id()
         .expect("carol's mail account");
-    assert_ne!(bobs_account, carols_account, "two sessions, two accounts");
-    assert_eq!(
-        first.session().mail_account_id().expect("account"),
-        bobs_account,
-        "the cached session is bob's"
+    assert!(bobs_account != carols_account, "two sessions, two accounts");
+    assert!(
+        first.session().mail_account_id().expect("account") == bobs_account,
+        "the cached session is not bob's"
     );
 
     // Each reads its own mailboxes through the cached session, with its own credential.

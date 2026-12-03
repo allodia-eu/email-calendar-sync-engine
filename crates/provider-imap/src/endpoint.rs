@@ -32,7 +32,7 @@ use crate::{
     ImapAccount, ImapConfig, ImapError,
     account::capabilities,
     capability::Extension,
-    credentials::{PresentedIdentity, with_credential},
+    credentials::{PresentedIdentity, sign_in, with_credential},
     dial::connect_session,
     filing::resolve_smtp,
     managesieve::{Sieve, service::ManageSieve},
@@ -202,9 +202,12 @@ impl ImapBinding {
                 CredentialProtocol::Imap,
                 &config.origin(),
                 |credential| {
-                    let checked = kept
-                        .presented
-                        .check(credential.authorization_identity().unwrap_or_default());
+                    // As the dial does: a credential IMAP cannot present is that, not another
+                    // account.
+                    let checked = sign_in(&credential).and_then(|_| {
+                        kept.presented
+                            .check(credential.authorization_identity().unwrap_or_default())
+                    });
                     async move { checked }
                 },
             )
@@ -272,10 +275,17 @@ impl ImapEndpoint {
             presented: Arc::clone(&presented),
             sieve: Arc::clone(&sieve),
         };
-        let dial = self.dial(dialled, presented, sieve);
+        let dial = self.dial(dialled, Arc::clone(&presented), sieve);
         let pool = ImapPool::new(dial, self.limits.per_subject(), VALIDATE_AFTER_REST);
         pool.adopt(connection);
-        Ok(self.registry.put(key.clone(), pool, kept))
+        let ours = Arc::clone(&pool);
+        let (pool, kept) = self.registry.put(key.clone(), pool, kept);
+        // Two first binds raced and the other one's pool was kept: this bind's credential must
+        // name the account that pool signs in as, as a bind that found it would be checked.
+        if !Arc::ptr_eq(&pool, &ours) {
+            kept.presented.check_against(&presented)?;
+        }
+        Ok((pool, kept))
     }
 
     /// The pool's dial: the same TCP, TLS and authentication sequence as the first connection,

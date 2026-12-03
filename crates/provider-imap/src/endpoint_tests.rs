@@ -185,6 +185,11 @@ async fn two_subjects_on_one_server_each_sign_in_as_themselves_and_list_their_ow
         "{fb:?}"
     );
     let seen = logins.lock().unwrap().clone();
+    assert!(
+        seen.len() >= 3,
+        "more than one connection each: {}",
+        seen.len()
+    );
     assert!(seen.iter().all(|(user, password)| {
         (user == "a@example.com" && password == "pa")
             || (user == "b@example.com" && password == "pb")
@@ -297,5 +302,62 @@ async fn a_bind_whose_source_answers_for_another_account_is_refused() {
     assert_eq!(
         err.failure_class(),
         engine_core::error::FailureClass::InvalidState
+    );
+}
+
+#[tokio::test]
+async fn racing_first_binds_naming_different_accounts_let_exactly_one_through() {
+    let (acceptor, connector) = tls_pair();
+    let (port, _) = serve(acceptor).await;
+    let endpoint = ImapEndpoint::new(connector, ImapLimits::new());
+    let one_subject = |user: &str| {
+        let source: Arc<dyn CredentialSource> = Arc::new(FixedCredential::new(
+            CredentialSubject::new("one-subject"),
+            Credential::password(user, "pw"),
+        ));
+        ImapConfig::from_credential_source(format!("127.0.0.1:{port}"), "127.0.0.1", source)
+    };
+    let (x, y) = tokio::join!(
+        endpoint.bind(one_subject("a@example.com")).connect(),
+        endpoint.bind(one_subject("b@example.com")).connect(),
+    );
+    assert_eq!(
+        usize::from(x.is_ok()) + usize::from(y.is_ok()),
+        1,
+        "one account, one pool"
+    );
+    let refused = x.err().or(y.err()).expect("one was refused");
+    assert_eq!(
+        refused.failure_class(),
+        engine_core::error::FailureClass::InvalidState
+    );
+}
+
+#[tokio::test]
+async fn a_credential_imap_cannot_present_fails_as_that_on_a_bind_that_finds_a_pool() {
+    let (acceptor, connector) = tls_pair();
+    let (port, _) = serve(acceptor).await;
+    let endpoint = ImapEndpoint::new(connector, ImapLimits::new());
+    endpoint
+        .bind(config(port, "a@example.com", "pa"))
+        .connect()
+        .await
+        .expect("a");
+    // A bearer token without the account's username cannot be presented over IMAP.
+    let source: Arc<dyn CredentialSource> = Arc::new(FixedCredential::new(
+        CredentialSubject::new("a@example.com"),
+        Credential::bearer("token"),
+    ));
+    let config =
+        ImapConfig::from_credential_source(format!("127.0.0.1:{port}"), "127.0.0.1", source);
+    let err = endpoint
+        .bind(config)
+        .connect()
+        .await
+        .map(|_| ())
+        .expect_err("refused");
+    assert_eq!(
+        err.failure_class(),
+        engine_core::error::FailureClass::Permanent
     );
 }

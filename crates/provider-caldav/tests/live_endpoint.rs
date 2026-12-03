@@ -127,8 +127,11 @@ async fn live_two_accounts_on_one_endpoint_discover_their_own_homes() {
         a.principal_url().expect("bob's principal").to_owned(),
         b.principal_url().expect("carol's principal").to_owned(),
     );
-    assert_ne!(bob_principal, carol_principal, "two principals");
-    assert_eq!(again.principal_url(), Some(bob_principal.as_str()));
+    assert!(bob_principal != carol_principal, "two principals");
+    assert!(
+        again.principal_url() == Some(bob_principal.as_str()),
+        "the cached discovery is not bob's"
+    );
     // Each lists calendars with its own credential through the discovered home.
     let account = AccountId::try_from("live-dav-endpoint").unwrap();
     for provider in [&a, &b, &again] {
