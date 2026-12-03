@@ -8,7 +8,9 @@
 //! `tests/live_mailbox_writes.rs` is what replaces them with the real bytes.
 
 use engine_core::{error::FailureClass, ids::MailboxId, mail::MailboxRole};
-use engine_provider::{CreateRoleError, MailboxEdit, MailboxEditReceipt, MailboxWrites, Provider};
+use engine_provider::{
+    CreateRoleError, MailboxEdit, MailboxEditReceipt, MailboxWrites, Provider, TargetRefusal,
+};
 use serde_json::{Value, json};
 
 use super::edit_mailbox;
@@ -364,5 +366,69 @@ async fn a_create_that_asks_for_a_role_is_refused_before_any_request() {
             Some(CreateRoleError::NotSupported)
         );
         assert_eq!(sent(&log), Vec::new());
+    }
+}
+
+/// The answer Graph gave a create or rename of a folder whose name it refused (a name of 262 and
+/// of 1,006 characters, work account, 2026-12-03): `400`, this code. Only the code was captured.
+const NAME_REFUSED: &str = include_str!("../tests/fixtures/error/folder_save_property_error.json");
+
+fn name_refused() -> FakeRoute {
+    Err((400, serde_json::from_str(NAME_REFUSED).unwrap()))
+}
+
+#[tokio::test]
+async fn a_create_graph_refuses_for_its_name_is_a_refusal_of_the_name() {
+    let (client, _) = logged(vec![(
+        "/mailFolders/msgfolderroot/childFolders",
+        name_refused(),
+    )]);
+    let err = edit_mailbox(&client, &MailboxEdit::create("L".repeat(300), None))
+        .await
+        .unwrap_err();
+    assert_eq!(err.target_refusal(), Some(TargetRefusal::NameRefused));
+}
+
+#[tokio::test]
+async fn a_rename_graph_refuses_for_its_name_is_a_refusal_of_the_name() {
+    let (client, _) = logged(update_routes(("/mailFolders/folder-a", name_refused())));
+    let edit = MailboxEdit::Update {
+        target: id("folder-a"),
+        name: "L".repeat(300),
+        parent: None,
+    };
+    let err = edit_mailbox(&client, &edit).await.unwrap_err();
+    assert_eq!(err.target_refusal(), Some(TargetRefusal::NameRefused));
+}
+
+#[tokio::test]
+async fn the_same_code_on_a_request_that_carries_more_than_a_name_is_not_about_the_name() {
+    // The move sends a destination, not a name: the same code there says nothing of one.
+    let (client, _) = logged(update_routes((
+        "/mailFolders/folder-a/move",
+        name_refused(),
+    )));
+    let edit = MailboxEdit::Update {
+        target: id("folder-a"),
+        name: "Old".into(),
+        parent: Some(id("folder-elsewhere")),
+    };
+    let err = edit_mailbox(&client, &edit).await.unwrap_err();
+    assert_eq!(err.target_refusal(), None);
+    assert_eq!(err.class(), FailureClass::Permanent);
+
+    // And a name refused with another status or code keeps its class.
+    for (status, code) in [
+        (400, "ErrorInvalidRequest"),
+        (403, "ErrorFolderSavePropertyError"),
+    ] {
+        let (client, _) = logged(vec![(
+            "/mailFolders/msgfolderroot/childFolders",
+            graph_error(status, code),
+        )]);
+        let err = edit_mailbox(&client, &MailboxEdit::create("x", None))
+            .await
+            .unwrap_err();
+        assert_eq!(err.target_refusal(), None, "{status} {code}");
     }
 }

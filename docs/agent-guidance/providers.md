@@ -362,10 +362,11 @@ it. An adapter that can import implements the trait; there is no capability flag
   | IMAP (`CREATE`, `RENAME`) | `NO [CANNOT]` (RFC 5530; Dovecot, a name too long or malformed); the adapter's own refusals before sending (empty, the delimiter, a top-level `INBOX`) | a bare `NO` (Stalwart answers one to a name too long or too deep, and equally to a permission or a quota, so there a refused name cannot be told from any other refusal), `[LIMIT]`, `[CONTACTADMIN]` |
   | JMAP (`Mailbox/set`) | `invalidProperties` naming exactly `["name"]` (Stalwart, over its length limit) | any other `invalidProperties` (a parent, a role) |
   | Gmail (`labels.create`, `labels.patch`) | `400 invalidArgument` (over 225 characters, or a system label's name); the adapter's own refusals before sending (empty, `/`) | everything else |
-  | Graph | not mapped | every folder write error, by status |
+  | Graph (`POST childFolders`, `PATCH` of the name) | `400 ErrorFolderSavePropertyError` on a request carrying only `displayName` (names of 262 and 1,006 characters) | the same code on any other request, every other folder write error, by status |
 
   The mapped answers are proven live: `live_mailbox_name_refusal.rs` (IMAP: Dovecot maps, Stalwart
-  does not), and `live_mailbox_writes.rs` for JMAP and Gmail. Like the other reasons, a mapped
+  does not), and `live_mailbox_writes.rs` for JMAP and Gmail, and for Graph the owner-run
+  `live_folder_name_refusal.rs` (2026-12-03, `graph.md`). Like the other reasons, a mapped
   error keeps the server's own error as its `source` where the adapter had one, and its detail
   is the engine's words; the `source` chain is still the server's text (an open follow-up).
 - **Every other situation an import meets has one class too**, the same on every adapter:
