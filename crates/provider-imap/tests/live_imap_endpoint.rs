@@ -5,15 +5,17 @@
 //!
 //! The offline suites assert the registry and the dial; only a server says that the socket a
 //! pool reuses is still its user's. Each claim has its control: the users' folder listings
-//! differ (a seeded account against a bare one), so a pool handed to the wrong subject lists
-//! the wrong set; logins are counted through the connect observer, which counts a dial once;
+//! differ (the test makes a folder of its own in the first user's account and removes it on
+//! every path, so a fresh seed differs too), so a pool handed to the wrong subject lists the
+//! wrong set; logins are counted through the connect observer, which counts a dial once;
 //! and the waiting dial is shown pending before the watch ends.
 //!
-//! Stalwart: alice, bob, carol. Dovecot rev2: alice, bob, support (its static passdb knows every
-//! name). Read-only. Skips with no address.
+//! Stalwart: alice, bob, carol. Dovecot rev1 and rev2: alice, bob, support (its static passdb
+//! knows every name). Skips with no address.
 //!
 //! ```sh
-//! STALWART_HTTP_ADDR=127.0.0.1:18080 DOVECOT_REV2_IMAP_ADDR=127.0.0.1:11995 \
+//! STALWART_HTTP_ADDR=127.0.0.1:18080 DOVECOT_REV1_IMAP_ADDR=127.0.0.1:11994 \
+//!   DOVECOT_REV2_IMAP_ADDR=127.0.0.1:11995 \
 //!   cargo test -p provider-imap --test live_imap_endpoint -- --nocapture
 //! ```
 
@@ -22,7 +24,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use engine_core::{
@@ -31,7 +33,7 @@ use engine_core::{
 };
 use engine_provider::{
     ConnectObserver, ConnectStep, Credential, CredentialSource, CredentialSubject, FixedCredential,
-    Provider,
+    MailboxEdit, MailboxWrites, Provider,
 };
 use provider_imap::{DEFAULT_IDLE_KEEPALIVE, ImapConfig, ImapEndpoint, ImapLimits};
 
@@ -47,6 +49,7 @@ impl ConnectObserver for Logins {
     }
 }
 
+#[derive(Clone)]
 struct Server {
     label: &'static str,
     addr: String,
@@ -66,16 +69,21 @@ fn servers() -> Vec<Server> {
             ],
         });
     }
-    if let Ok(addr) = std::env::var("DOVECOT_REV2_IMAP_ADDR").filter_empty() {
-        found.push(Server {
-            label: "dovecot-rev2",
-            addr,
-            users: [
-                ("alice@test.local", "dovecot-alice-pw"),
-                ("bob@test.local", "dovecot-alice-pw"),
-                ("support@test.local", "dovecot-alice-pw"),
-            ],
-        });
+    for (label, var) in [
+        ("dovecot-rev1", "DOVECOT_REV1_IMAP_ADDR"),
+        ("dovecot-rev2", "DOVECOT_REV2_IMAP_ADDR"),
+    ] {
+        if let Ok(addr) = std::env::var(var).filter_empty() {
+            found.push(Server {
+                label,
+                addr,
+                users: [
+                    ("alice@test.local", "dovecot-alice-pw"),
+                    ("bob@test.local", "dovecot-alice-pw"),
+                    ("support@test.local", "dovecot-alice-pw"),
+                ],
+            });
+        }
     }
     found
 }
@@ -132,6 +140,36 @@ async fn connect(
         .unwrap_or_else(|err| panic!("{} user {user}: {:?}", server.label, err.failure_class()))
 }
 
+/// Makes a folder of its own in user 0's account, so that account differs from every other
+/// whatever earlier runs left behind, and returns its id.
+async fn make_marker(endpoint: &ImapEndpoint, server: &Server, logins: &Arc<Logins>) -> MailboxId {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let account = connect(endpoint, server, 0, logins).await;
+    let id = AccountId::try_from("live-imap-endpoint").unwrap();
+    let receipt = account
+        .provider(MailboxId::try_from("INBOX").unwrap())
+        .edit_mailbox(
+            &id,
+            &MailboxEdit::create(format!("EndpointMarker{nanos}"), None),
+        )
+        .await
+        .unwrap_or_else(|err| panic!("marker create failed as {:?}", err.class()));
+    receipt.mailbox.expect("the create names the folder")
+}
+
+async fn remove_marker(endpoint: &ImapEndpoint, server: &Server, marker: MailboxId) {
+    let account = connect(endpoint, server, 0, &Arc::new(Logins::default())).await;
+    let id = AccountId::try_from("live-imap-endpoint").unwrap();
+    account
+        .provider(MailboxId::try_from("INBOX").unwrap())
+        .edit_mailbox(&id, &MailboxEdit::Delete { target: marker })
+        .await
+        .unwrap_or_else(|err| panic!("marker delete failed as {:?}", err.class()));
+}
+
 /// The folder set the account lists, sorted. A failure panics with its class alone.
 async fn folders(account: &Account) -> Vec<String> {
     let provider = account.provider(MailboxId::try_from("INBOX").unwrap());
@@ -159,44 +197,58 @@ async fn live_users_of_one_endpoint_see_only_their_own_mailbox_and_a_reused_pool
         return;
     }
     for server in &all {
-        let logins = Arc::new(Logins::default());
-        let endpoint = endpoint(ImapLimits::new());
-        let (a, b, c) = (
-            connect(&endpoint, server, 0, &logins).await,
-            connect(&endpoint, server, 1, &logins).await,
-            connect(&endpoint, server, 2, &logins).await,
-        );
-        let (own_a, own_b, own_c) = tokio::join!(folders(&a), folders(&b), folders(&c));
-        assert!(
-            own_a != own_b,
-            "{}: the control, two mailboxes differ",
-            server.label
-        );
-        // Interleaved and at once, round after round.
-        for round in 0..4 {
-            let (fx, fy, fz) = tokio::join!(folders(&a), folders(&b), folders(&c));
-            assert!(
-                fx == own_a && fy == own_b && fz == own_c,
-                "{} round {round}: a user's listing changed",
-                server.label
-            );
+        // The marker lives in user 0's account for the whole check and goes on every path:
+        // the check runs as its own task, so a failed assert is a join error, read after
+        // the removal.
+        let outer = endpoint(ImapLimits::new());
+        let marker = make_marker(&outer, server, &Arc::new(Logins::default())).await;
+        let checked = tokio::spawn(users_see_only_their_own(server.clone())).await;
+        remove_marker(&outer, server, marker).await;
+        if let Err(err) = checked {
+            std::panic::resume_unwind(err.into_panic());
         }
-        // Returned and bound again: the subject's pool answers, and no new login happened.
-        let before = logins.0.load(Ordering::SeqCst);
-        drop(a);
-        let again = connect(&endpoint, server, 0, &logins).await;
+    }
+}
+
+async fn users_see_only_their_own(server: Server) {
+    let server = &server;
+    let logins = Arc::new(Logins::default());
+    let endpoint = endpoint(ImapLimits::new());
+    let (a, b, c) = (
+        connect(&endpoint, server, 0, &logins).await,
+        connect(&endpoint, server, 1, &logins).await,
+        connect(&endpoint, server, 2, &logins).await,
+    );
+    let (own_a, own_b, own_c) = tokio::join!(folders(&a), folders(&b), folders(&c));
+    assert!(
+        own_a != own_b,
+        "{}: the control, two mailboxes differ",
+        server.label
+    );
+    // Interleaved and at once, round after round.
+    for round in 0..4 {
+        let (fx, fy, fz) = tokio::join!(folders(&a), folders(&b), folders(&c));
         assert!(
-            folders(&again).await == own_a,
-            "{}: the pool did not keep its subject",
-            server.label
-        );
-        assert_eq!(
-            logins.0.load(Ordering::SeqCst),
-            before,
-            "{}: reuse logs in no more",
+            fx == own_a && fy == own_b && fz == own_c,
+            "{} round {round}: a user's listing changed",
             server.label
         );
     }
+    // Returned and bound again: the subject's pool answers, and no new login happened.
+    let before = logins.0.load(Ordering::SeqCst);
+    drop(a);
+    let again = connect(&endpoint, server, 0, &logins).await;
+    assert!(
+        folders(&again).await == own_a,
+        "{}: the pool did not keep its subject",
+        server.label
+    );
+    assert_eq!(
+        logins.0.load(Ordering::SeqCst),
+        before,
+        "{}: reuse logs in no more",
+        server.label
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
