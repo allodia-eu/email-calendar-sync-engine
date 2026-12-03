@@ -347,7 +347,7 @@ fn internal_date(value: &Value) -> Result<Option<UtcDateTime>, GoogleError> {
     };
     let millis: i64 = raw
         .parse()
-        .map_err(|e| GoogleError::protocol(format!("bad internalDate {raw:?}: {e}")))?;
+        .map_err(|e| GoogleError::protocol(format!("bad internalDate: {e}")))?;
     let odt = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
         .map_err(|e| GoogleError::protocol(format!("internalDate out of range: {e}")))?;
     utc_from_offset(odt).map(Some)
@@ -403,7 +403,7 @@ fn message_id_header(raw: Option<&str>) -> Result<Option<MessageIdHeader>, Googl
     }
     MessageIdHeader::new(trimmed)
         .map(Some)
-        .map_err(|e| GoogleError::protocol(format!("bad Message-Id {raw:?}: {e}")))
+        .map_err(|e| GoogleError::protocol(format!("bad Message-Id: {e}")))
 }
 
 /// Pragmatically parses an RFC 5322 address-list header (`Name <a@x>, b@y`) into

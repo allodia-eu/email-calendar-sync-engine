@@ -73,7 +73,7 @@ pub fn set_my_partstat(
     // §3.2.12), the exact inverse of how the parser lowercases on read.
     let ical_status = status.as_str().to_ascii_uppercase();
     let patched = rewrite_my_partstat(ical.as_str(), attendee, &ical_status)
-        .ok_or_else(|| CalDavError::ical(format!("no ATTENDEE matching {attendee:?} to RSVP")))?;
+        .ok_or_else(|| CalDavError::ical("no ATTENDEE matching this address to RSVP".to_owned()))?;
     Ok(RawIcal::new(patched))
 }
 

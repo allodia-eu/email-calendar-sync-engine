@@ -297,7 +297,7 @@ fn message_id_header(value: &Value) -> Result<Option<MessageIdHeader>, GraphErro
     }
     MessageIdHeader::new(trimmed)
         .map(Some)
-        .map_err(|e| GraphError::protocol(format!("bad internetMessageId {raw:?}: {e}")))
+        .map_err(|e| GraphError::protocol(format!("bad internetMessageId: {e}")))
 }
 
 #[cfg(test)]

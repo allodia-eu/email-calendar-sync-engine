@@ -67,7 +67,7 @@ pub(crate) fn resolve_reference(at: &str, reference: &str) -> Result<String, Cal
     }
     base.join(reference)
         .map(String::from)
-        .map_err(|e| CalDavError::protocol(format!("bad href {reference:?}: {e}")))
+        .map_err(|e| CalDavError::protocol(format!("bad href: {e}")))
 }
 
 /// `sha256-` and the hex SHA-256 of `bytes`: a resource name every schema takes, the same for the

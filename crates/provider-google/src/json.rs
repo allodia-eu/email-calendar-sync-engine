@@ -11,7 +11,7 @@ pub(crate) fn req_str<'a>(value: &'a Value, key: &str) -> Result<&'a str, Google
     value
         .get(key)
         .and_then(Value::as_str)
-        .ok_or_else(|| GoogleError::protocol(format!("missing string field {key:?}")))
+        .ok_or_else(|| GoogleError::protocol(format!("missing string field {key}")))
 }
 
 /// An optional string field (absent for JSON `null` or a missing key).
@@ -34,7 +34,7 @@ pub(crate) fn datetime(value: &Value, key: &str) -> Result<Option<UtcDateTime>, 
     let cleaned = strip_fractional(raw);
     UtcDateTime::parse_rfc3339(&cleaned)
         .map(Some)
-        .map_err(|e| GoogleError::protocol(format!("bad {key} datetime {raw:?}: {e}")))
+        .map_err(|e| GoogleError::protocol(format!("bad {key} datetime: {e}")))
 }
 
 /// Removes a `.NNN` fractional-seconds run (between the seconds and the zone designator).

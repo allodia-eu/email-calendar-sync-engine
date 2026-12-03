@@ -178,13 +178,12 @@ pub(crate) fn state_from_json(value: &Value) -> Result<MailStateChange, JmapErro
         .map(|key| wrap_id(MailboxId::try_from(key), "mailbox id"))
         .collect::<Result<Vec<_>, _>>()?;
     let mailboxes = Memberships::new(mailbox_ids)
-        .map_err(|_| JmapError::protocol(format!("email {id_str:?} has empty mailboxIds")))?;
+        .map_err(|_| JmapError::protocol("an email has empty mailboxIds".to_owned()))?;
 
     let mut keywords = BTreeSet::new();
     for keyword in true_keys(value, "keywords") {
         keywords.insert(
-            Keyword::new(keyword)
-                .map_err(|e| JmapError::protocol(format!("bad keyword {keyword:?}: {e}")))?,
+            Keyword::new(keyword).map_err(|e| JmapError::protocol(format!("bad keyword: {e}")))?,
         );
     }
 
@@ -210,7 +209,7 @@ pub(crate) fn message_from_json(value: &Value) -> Result<Message, JmapError> {
         .map(|key| wrap_id(MailboxId::try_from(key), "mailbox id"))
         .collect::<Result<Vec<_>, _>>()?;
     let mailboxes = Memberships::new(mailbox_ids)
-        .map_err(|_| JmapError::protocol(format!("email {id_str:?} has empty mailboxIds")))?;
+        .map_err(|_| JmapError::protocol("an email has empty mailboxIds".to_owned()))?;
 
     let id = wrap_id(MessageId::try_from(id_str), "message id")?;
     let mut message = Message::new(id, mailboxes);
@@ -227,8 +226,8 @@ pub(crate) fn message_from_json(value: &Value) -> Result<Message, JmapError> {
         None => None,
     };
     for keyword in true_keys(value, "keywords") {
-        let parsed = Keyword::new(keyword)
-            .map_err(|e| JmapError::protocol(format!("bad keyword {keyword:?}: {e}")))?;
+        let parsed =
+            Keyword::new(keyword).map_err(|e| JmapError::protocol(format!("bad keyword: {e}")))?;
         message.keywords.insert(parsed);
     }
     message.size = value.get("size").and_then(Value::as_u64);
@@ -284,7 +283,7 @@ fn message_ids(value: &Value, key: &str) -> Result<Vec<MessageIdHeader>, JmapErr
         .filter_map(Value::as_str)
         .map(|raw| {
             MessageIdHeader::new(raw)
-                .map_err(|e| JmapError::protocol(format!("bad Message-ID {raw:?}: {e}")))
+                .map_err(|e| JmapError::protocol(format!("bad Message-ID: {e}")))
         })
         .collect()
 }

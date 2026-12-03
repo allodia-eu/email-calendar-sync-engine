@@ -71,7 +71,7 @@ pub(crate) fn calendar_from_json(value: &Value) -> Result<Calendar, GoogleError>
     calendar.time_zone = match opt_str(value, "timeZone") {
         Some(zone) => Some(
             TimeZoneId::iana(zone)
-                .map_err(|e| GoogleError::protocol(format!("bad calendar zone {zone:?}: {e}")))?,
+                .map_err(|e| GoogleError::protocol(format!("bad calendar zone: {e}")))?,
         ),
         None => None,
     };
@@ -243,17 +243,17 @@ pub(crate) fn parse_endpoint(
         .get(key)
         .ok_or_else(|| GoogleError::protocol(format!("event has no {key}")))?;
     if let Some(date) = opt_str(obj, "date") {
-        let parsed: CalendarDate = parse_date(date)
-            .ok_or_else(|| GoogleError::protocol(format!("bad all-day {key} {date:?}")))?;
+        let parsed: CalendarDate =
+            parse_date(date).ok_or_else(|| GoogleError::protocol(format!("bad all-day {key}")))?;
         return Ok(CalendarDateTime::Date(parsed));
     }
     let raw = req_str(obj, "dateTime")?;
     let local: LocalDateTime = strip_offset(raw)
         .parse()
-        .map_err(|e| GoogleError::protocol(format!("bad {key} dateTime {raw:?}: {e}")))?;
+        .map_err(|e| GoogleError::protocol(format!("bad {key} dateTime: {e}")))?;
     let zone_name = opt_str(obj, "timeZone").or(default_zone).unwrap_or("UTC");
     let zone = TimeZoneId::iana(zone_name)
-        .map_err(|e| GoogleError::protocol(format!("bad IANA zone {zone_name:?}: {e}")))?;
+        .map_err(|e| GoogleError::protocol(format!("bad IANA zone: {e}")))?;
     Ok(CalendarDateTime::Zoned { local, zone })
 }
 

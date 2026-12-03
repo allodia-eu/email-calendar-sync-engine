@@ -351,7 +351,9 @@ where
 
     async fn required(&self, folder: GmailFolder) -> ProviderResult<MailboxId> {
         self.name(folder).await?.ok_or_else(|| {
-            ProviderError::invalid_state(format!("the account shows no {folder:?} folder to IMAP"))
+            ProviderError::invalid_state(
+                "the account shows no folder of that role to IMAP".to_owned(),
+            )
         })
     }
 

@@ -101,7 +101,7 @@ pub(crate) fn patch_object(patch: &ContactPatch) -> Result<Map<String, Value>, J
     }
     for (field, value) in &patch.fields {
         let name = field_name(*field)
-            .ok_or_else(|| JmapError::protocol(format!("unsupported contact field {field:?}")))?;
+            .ok_or_else(|| JmapError::protocol("unsupported contact field".to_owned()))?;
         object.insert(
             name.into(),
             match value {

@@ -55,7 +55,7 @@ pub use zone::TimeZoneId;
 #[non_exhaustive]
 pub enum TimeError {
     /// The input did not match the expected canonical form.
-    #[error("malformed {expected}: {found:?}")]
+    #[error("malformed {expected} ({} bytes)", found.len())]
     Malformed {
         /// A short description of the expected form.
         expected: &'static str,

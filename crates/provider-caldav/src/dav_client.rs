@@ -148,7 +148,7 @@ impl DavClient {
     fn target(&self, href: &str) -> Result<reqwest::Url, CalDavError> {
         self.base()
             .join(href)
-            .map_err(|e| CalDavError::protocol(format!("bad href {href:?}: {e}")))
+            .map_err(|e| CalDavError::protocol(format!("bad href: {e}")))
     }
 
     /// A request for `method` to `url`, without the credential: [`AuthenticatedClient::send`]

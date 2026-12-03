@@ -133,8 +133,8 @@ pub fn redirect_off_tls(current: &str, location: &str) -> Option<crate::Credenti
 /// What a host says of a `Location` [`redirect_target`] refused, so every adapter says it the
 /// same way.
 #[must_use]
-pub fn redirect_refused(location: &str) -> String {
-    format!("redirect to {location:?} not followed: it does not resolve, or it leaves HTTPS")
+pub fn redirect_refused(_location: &str) -> String {
+    "a redirect was not followed: it does not resolve, or it leaves HTTPS".to_owned()
 }
 
 #[cfg(test)]

@@ -101,12 +101,9 @@ fn occurrence_date(occurrence_id: &str) -> Result<CalendarDate, GraphError> {
     let date = occurrence_id
         .rsplit_once('.')
         .map(|(_, date)| date)
-        .ok_or_else(|| {
-            GraphError::protocol(format!("occurrence id {occurrence_id:?} has no date"))
-        })?;
-    date.parse().map_err(|e| {
-        GraphError::protocol(format!("bad date in occurrence id {occurrence_id:?}: {e}"))
-    })
+        .ok_or_else(|| GraphError::protocol("occurrence id has no date".to_owned()))?;
+    date.parse()
+        .map_err(|e| GraphError::protocol(format!("bad date in occurrence id: {e}")))
 }
 
 /// The patch an overridden occurrence carries: where it is, how long it runs, what it is
