@@ -17,3 +17,6 @@ crates/engine-sieve/tests/fixtures/stalwart/*.sieve -text
 
 # ManageSieve responses as the two harness servers sent them: literal lengths count the CRLFs.
 crates/provider-imap/tests/fixtures/managesieve/*.txt -text
+crates/provider-caldav/tests/fixtures/spelling/fastmail-cal-sync-initial.xml -text
+crates/provider-caldav/tests/fixtures/spelling/fastmail-card-sync-initial.xml -text
+crates/provider-caldav/tests/fixtures/spelling/icloud-cal-multiget-listed.xml -text
