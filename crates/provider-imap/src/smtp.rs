@@ -35,15 +35,12 @@ use crate::{
     smtp_stream::SmtpStream,
 };
 
-/// One recipient's disposition from its `RCPT TO` reply (before `DATA`).
+/// One recipient's disposition from its `RCPT TO` reply (before `DATA`). Neither the address nor
+/// the reply text is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Recipient {
-    /// The recipient address.
-    pub address: String,
     /// Whether the server accepted it (a 2xx reply).
     pub accepted: bool,
-    /// The server's reply text.
-    pub response: String,
 }
 
 /// The final disposition of a submission after `DATA`.
@@ -277,9 +274,7 @@ where
             first_refusal = Some(ServerReply::smtp(code, &text));
         }
         recipients.push(Recipient {
-            address: address.clone(),
             accepted: is_success(code),
-            response: text,
         });
     }
     if !recipients.iter().any(|r| r.accepted) {

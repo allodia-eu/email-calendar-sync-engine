@@ -128,3 +128,48 @@ fn no_text_a_host_can_read_holds_what_the_server_wrote() {
         );
     }
 }
+
+#[test]
+fn a_problem_type_is_one_of_the_closed_set_or_other_and_never_the_servers_uri() {
+    for hostile in [
+        "urn:x:alice%40example.com",
+        "https://x.test/e?user=alice%40example.com",
+        "urn:ietf:params:jmap:error:alice",
+    ] {
+        let body = format!(r#"{{"type":"{hostile}"}}"#);
+        let error = JmapError::status(400, body);
+        assert_eq!(said(error).as_deref(), Some("HTTP 400 other"));
+        let error = ProviderError::from(JmapError::status(400, format!(r#"{{"type":"{hostile}"}}"#)));
+        let shown = texts(&error);
+        assert!(!shown.contains("alice") && !shown.contains("x.test"), "{shown}");
+    }
+    for known in ["unknownCapability", "notJSON", "notRequest", "limit"] {
+        let body = format!(r#"{{"type":"urn:ietf:params:jmap:error:{known}"}}"#);
+        assert_eq!(
+            said(JmapError::status(400, body)),
+            Some(format!("HTTP 400 {known}"))
+        );
+    }
+}
+
+#[test]
+fn about_blank_names_no_type_and_only_the_top_level_type_counts() {
+    assert_eq!(
+        said(JmapError::status(401, r#"{"type":"about:blank","status":401}"#)).as_deref(),
+        Some("HTTP 401")
+    );
+    // A string value "type" earlier in the body does not hide the real type, and a nested
+    // `type` does not win over the top-level one.
+    let body = r#"{"detail":"\"type\":\"urn:ietf:params:jmap:error:notJSON\"","extra":{"type":"urn:ietf:params:jmap:error:notRequest"},"type":"urn:ietf:params:jmap:error:limit"}"#;
+    assert_eq!(said(JmapError::status(400, body)).as_deref(), Some("HTTP 400 limit"));
+    let nested = r#"{"extra":{"type":"urn:ietf:params:jmap:error:notRequest"}}"#;
+    assert_eq!(said(JmapError::status(400, nested)).as_deref(), Some("HTTP 400"));
+}
+
+#[test]
+fn a_type_that_is_no_token_reads_as_other_not_unknown() {
+    let method = JmapError::method(call(), "has spaces");
+    assert_eq!(said(method).as_deref(), Some("HTTP 200 other"));
+    let set = JmapError::refused("c0", &json!({"type": "a b"}));
+    assert_eq!(said(set).as_deref(), Some("HTTP 200 other"));
+}

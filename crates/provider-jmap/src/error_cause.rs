@@ -5,9 +5,9 @@
 //! the request carried, so none is kept in anything a host reads. The `type` of a method or set
 //! error, a problem document's `type` and its `limit`, and the properties a `SetError` names, are
 //! protocol tokens; each is kept only where it has the shape of a code ([`CauseCode`]), else it
-//! reads as `unknown` or `other`. Its own file for the 500-line limit, beside `error.rs`.
+//! reads as `other`. Its own file for the 500-line limit, beside `error.rs`.
 
-use engine_provider::{CauseCode, FailureCause, ProviderError};
+use engine_provider::{CauseCode, FailureCause, ProviderError, ServerText};
 use serde_json::Value;
 
 use crate::{error::JmapError, request::CallId};
@@ -15,13 +15,34 @@ use crate::{error::JmapError, request::CallId};
 /// The prefix of the problem types RFC 8620 §3.6.1 defines.
 const PROBLEM_PREFIX: &str = "urn:ietf:params:jmap:error:";
 
-/// `text` where it is a code's shape, else `unknown`: the form of an error type shown or kept.
-pub(crate) fn token_or_unknown(text: &str) -> &str {
+/// `text` where it is a code's shape, else `other`: the form of an error type shown or kept.
+pub(crate) fn token_or_other(text: &str) -> &str {
     if CauseCode::new(text).is_some() {
         text
     } else {
-        "unknown"
+        CauseCode::OTHER
     }
+}
+
+/// The problem types RFC 8620 §3.6.1 defines, after [`PROBLEM_PREFIX`]. A closed set: a server
+/// cannot choose the word shown for its refusal.
+const PROBLEM_TYPES: [&str; 4] = ["unknownCapability", "notJSON", "notRequest", "limit"];
+
+/// The code a problem-details body (RFC 7807) names in its top-level `type`: one of
+/// [`PROBLEM_TYPES`], or `other` for any other type. `None` where the body is no JSON object, has
+/// no `type`, or says `about:blank` (no type).
+///
+/// The one reading of it, for the cause and for `Display` alike.
+pub(crate) fn problem_code(body: &ServerText) -> Option<&'static str> {
+    let problem: Value = serde_json::from_str(body.as_str()).ok()?;
+    let kind = problem.get("type")?.as_str()?;
+    if kind == "about:blank" {
+        return None;
+    }
+    let known = kind
+        .strip_prefix(PROBLEM_PREFIX)
+        .and_then(|name| PROBLEM_TYPES.iter().find(|known| **known == name));
+    Some(known.copied().unwrap_or(CauseCode::OTHER))
 }
 
 /// The property a `SetError` names, as shown and kept: the property itself where it is a code's
@@ -42,7 +63,7 @@ impl JmapError {
     pub(crate) fn method(call_id: CallId, error_type: &str) -> Self {
         Self::Method {
             call_id,
-            error_type: token_or_unknown(error_type).to_owned(),
+            error_type: token_or_other(error_type).to_owned(),
         }
     }
 
@@ -56,10 +77,10 @@ impl JmapError {
         match self {
             Self::Status { status, body, .. } => {
                 let cause = FailureCause::http(*status);
-                let Some(kind) = body.problem_type() else {
+                let Some(kind) = problem_code(body) else {
                     return Some(cause);
                 };
-                let cause = cause.with_code(kind.strip_prefix(PROBLEM_PREFIX).unwrap_or(kind));
+                let cause = cause.with_code(kind);
                 Some(match limit_named(body.as_str()) {
                     Some(limit) => cause.with_qualifier(&limit),
                     None => cause,
@@ -114,12 +135,12 @@ pub(crate) fn set_refusal<'a>(result: &'a Value, map: &str, target: &str) -> Opt
     result.get(map).and_then(|refused| refused.get(target))
 }
 
-/// A `SetError`'s `type`, or `unknown` when it carries none.
+/// A `SetError`'s `type`, or `other` when it carries none.
 pub(crate) fn set_error_type(set_error: &Value) -> &str {
     set_error
         .get("type")
         .and_then(Value::as_str)
-        .unwrap_or("unknown")
+        .unwrap_or(CauseCode::OTHER)
 }
 
 /// The ` (properties: a, b)` suffix a [`JmapError::Set`] message carries when it names any.

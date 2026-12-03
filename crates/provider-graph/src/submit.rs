@@ -85,11 +85,10 @@ fn check_from_matches_principal(client: &GraphClient, draft: &Draft) -> Provider
     if mailbox.eq_ignore_ascii_case(&draft.from.email) {
         return Ok(());
     }
-    Err(engine_provider::ProviderError::permanent(format!(
-        "this client sends from {mailbox:?}, not from the draft's {:?}; bind a client to \
-         the mailbox the message is from",
-        draft.from.email
-    )))
+    Err(engine_provider::ProviderError::permanent(
+        "this client sends from the mailbox it is bound to, and the draft is from another; \
+         bind a client to the mailbox the message is from",
+    ))
 }
 
 /// The placeholder key for the sent copy — `sent:<Message-ID>` — mirroring IMAP's
@@ -137,7 +136,10 @@ mod tests {
             .with_principal(MailboxPrincipal::user("shared@example.test").unwrap());
         let err = send_unrecorded(&bound, &draft()).await.unwrap_err();
         assert_eq!(err.class(), FailureClass::Permanent);
-        assert!(err.detail().contains("shared@example.test"), "{err}");
+        assert!(
+            !err.detail().contains("example.test") && !err.detail().contains("outlook.com"),
+            "no address in the error: {err}"
+        );
 
         // Sending *as* the bound mailbox is what it is for, in any case.
         let mut as_shared = draft();

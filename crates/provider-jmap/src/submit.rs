@@ -201,10 +201,7 @@ fn identity_for(result: &Value, from: &EmailAddress) -> Result<String, JmapError
         })
         .map(|(id, _)| (*id).to_owned())
         .ok_or_else(|| {
-            JmapError::Refused(format!(
-                "no identity on this account may send as {:?}",
-                from.email
-            ))
+            JmapError::Refused("no identity on this account may send as this address".to_owned())
         })
 }
 

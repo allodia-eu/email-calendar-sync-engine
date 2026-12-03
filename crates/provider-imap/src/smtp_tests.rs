@@ -108,7 +108,6 @@ async fn send_records_per_recipient_acceptance_and_rejection() {
     assert_eq!(result.disposition, Disposition::Delivered);
     assert!(result.recipients[0].accepted);
     assert!(!result.recipients[1].accepted);
-    assert!(result.recipients[1].response.contains("no such mailbox"));
 }
 
 #[tokio::test]

@@ -296,7 +296,7 @@ fn a_status_error_shows_its_code_and_never_the_server_s_text() {
     let refused = JmapError::status(400, body);
 
     let shown = refused.to_string();
-    assert_eq!(shown, "JMAP HTTP 400 (urn:ietf:params:jmap:error:limit)");
+    assert_eq!(shown, "JMAP HTTP 400 (limit)");
     for leak in [
         shown.clone(),
         format!("{refused:?}"),
@@ -320,9 +320,11 @@ fn a_status_error_shows_its_code_and_never_the_server_s_text() {
 fn a_body_that_is_not_problem_details_shows_the_status_alone() {
     for body in [
         "<html>Account alice@example.com locked</html>",
-        r#"{"type":"not a uri, just prose"}"#,
         "",
     ] {
         assert_eq!(JmapError::status(503, body).to_string(), "JMAP HTTP 503");
     }
+    // A type that is none of the problem types RFC 8620 defines reads as `other`.
+    let prose = JmapError::status(503, r#"{"type":"not a uri, just prose"}"#);
+    assert_eq!(prose.to_string(), "JMAP HTTP 503 (other)");
 }

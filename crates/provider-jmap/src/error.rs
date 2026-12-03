@@ -8,10 +8,10 @@
 //! and the provider classification in `providers.md`.
 
 use engine_core::error::FailureClass;
-use engine_provider::ProviderError;
+use engine_provider::{ProviderError, ServerText};
 use serde_json::Value;
 
-use crate::{request::CallId, server_text::ServerText};
+use crate::request::CallId;
 
 /// A JMAP protocol or transport failure.
 #[derive(Debug, thiserror::Error)]
@@ -50,7 +50,7 @@ pub enum JmapError {
     /// RFC 8620 §3.6.2) instead of its result.
     #[error(
         "JMAP method error '{}' for call '{call_id}'",
-        crate::error_cause::token_or_unknown(error_type)
+        crate::error_cause::token_or_other(error_type)
     )]
     Method {
         /// The call the server answered with the error.
@@ -129,7 +129,7 @@ pub enum JmapError {
 
 /// ` (<type>)` where `body` names a problem type, else nothing.
 fn problem_suffix(body: &ServerText) -> String {
-    body.problem_type()
+    crate::error_cause::problem_code(body)
         .map(|kind| format!(" ({kind})"))
         .unwrap_or_default()
 }
@@ -191,7 +191,7 @@ impl JmapError {
     pub(crate) fn set(object_id: impl Into<String>, error_type: impl Into<String>) -> Self {
         Self::Set {
             object_id: object_id.into(),
-            error_type: crate::error_cause::token_or_unknown(&error_type.into()).to_owned(),
+            error_type: crate::error_cause::token_or_other(&error_type.into()).to_owned(),
             properties: Vec::new(),
         }
     }
@@ -201,7 +201,7 @@ impl JmapError {
     pub(crate) fn refused(object_id: impl Into<String>, set_error: &Value) -> Self {
         Self::Set {
             object_id: object_id.into(),
-            error_type: crate::error_cause::token_or_unknown(set_error_type(set_error)).to_owned(),
+            error_type: crate::error_cause::token_or_other(set_error_type(set_error)).to_owned(),
             properties: set_error
                 .get("properties")
                 .and_then(Value::as_array)
