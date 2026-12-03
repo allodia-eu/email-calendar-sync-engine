@@ -43,7 +43,8 @@ pub(crate) fn refuses_sync_collection(err: &CalDavError, first: bool) -> bool {
         CalDavError::Status { status, body, .. } => {
             matches!(status, 405 | 501)
                 || (first && *status == 400)
-                || (matches!(status, 403 | 409) && has_precondition(body, "supported-report"))
+                || (matches!(status, 403 | 409)
+                    && has_precondition(body.as_str(), "supported-report"))
         }
         _ => false,
     }
