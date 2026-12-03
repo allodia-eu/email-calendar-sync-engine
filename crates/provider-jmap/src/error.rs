@@ -77,7 +77,7 @@ pub enum JmapError {
     /// A create refused because the account already holds an object of the `uid` it carries,
     /// which is what a create retried after a lost answer meets (RFC 9610 §3 allows one card
     /// of a `uid` per account; Stalwart refuses a second event too). Only set once a lookup by
-    /// `uid` has found the copy ([`crate::uid_lookup`]). The same answer CardDAV and CalDAV
+    /// `uid` has found the copy. The same answer CardDAV and CalDAV
     /// give as a conflict.
     #[error("JMAP create refused for object '{0}': the account already holds that uid")]
     UidHeld(String),
