@@ -27,6 +27,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> ImapPool<S> {
     pub(crate) async fn reserve_watch(
         self: &Arc<Self>,
     ) -> ProviderResult<(Connection<S>, WatchLease)> {
+        let _demand = super::shed::Demand::new(self);
         {
             let mut watches = self.watches.lock().expect("pool watch counter poisoned");
             let ceiling = self.ceiling();

@@ -9,6 +9,7 @@ use engine_provider::{IgnoreConnectSteps, StoreDomains};
 
 use super::*;
 use crate::{
+    CardDavProvider,
     request::{ADDRESS_BOOK_LIST_PROPFIND, DELEGATION_PROPFIND, PRINCIPAL_DESCRIPTION_PROPFIND},
     test_support::{Replay, ok, status},
 };

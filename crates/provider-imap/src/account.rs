@@ -13,14 +13,16 @@
 //! under one budget.
 
 use std::{
-    sync::{Arc, OnceLock, Weak},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
 use engine_core::ids::{MailboxId, SharedAccountId};
+#[cfg(test)]
+use engine_provider::TlsVersion;
 use engine_provider::{
     Capabilities, ConnectionInfo, CredentialSubject, ProviderResult, ReportControls,
-    ReportEvidence, ReportVerdicts, SharedAccounts, TlsVersion,
+    ReportEvidence, ReportVerdicts, SharedAccounts,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -28,16 +30,17 @@ use tokio::{
 };
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
+#[cfg(test)]
+use crate::pool::{DEFAULT_MAX_CONNECTIONS, Dial, VALIDATE_AFTER_REST};
 use crate::{
     capability::Extension,
     config::ImapConfig,
-    credentials::PresentedIdentity,
-    dial::connect_session,
+    endpoint::{ImapEndpoint, ImapLimits},
     error::ImapError,
-    filing::{SmtpSender, resolve_smtp},
+    filing::SmtpSender,
     gmail::GmailMail,
     managesieve::Sieve,
-    pool::{DEFAULT_MAX_CONNECTIONS, Dial, ImapPool, VALIDATE_AFTER_REST, other::Budget},
+    pool::ImapPool,
     provider::ImapProvider,
     store::Namespaces,
     transport::Connection,
@@ -101,78 +104,25 @@ impl ImapAccount<TlsStream<TcpStream>> {
     /// too, and reports through the config's connect observer, so a host sees each socket the
     /// account opens.
     ///
+    /// This is [`ImapEndpoint`](crate::ImapEndpoint) with no ceiling of its own and one bind: a
+    /// host serving many users builds the endpoint once and binds each user to it.
+    ///
     /// # Errors
     ///
     /// [`ImapError`] on a TCP/TLS/authentication failure or a bad server name.
     pub async fn connect(config: &ImapConfig, connector: TlsConnector) -> Result<Self, ImapError> {
-        let smtp = config
-            .smtp
-            .as_ref()
-            .map(|settings| resolve_smtp(settings, &connector, config));
-        // One identity for every connection the account opens, the first included.
-        let presented = Arc::new(PresentedIdentity::default());
-        let (connection, tls_version) = connect_session(config, &presented, &connector).await?;
-        let sieve_slot = Arc::new(OnceLock::new());
-        let dial = dial_tls(
-            config.clone(),
-            presented,
-            connector.clone(),
-            Arc::clone(&sieve_slot),
-        );
-        let subject = config.credentials.subject().clone();
-        let mut account = Self::build(connection, dial, smtp, config.since, tls_version, subject);
-        let budget = Arc::clone(&account.pool) as Arc<dyn Budget>;
-        // ManageSieve is probed in the background, so the connect never waits for it
-        // (`crate::managesieve::reach`).
-        if let Some(sieve) = crate::managesieve::reach(config, &connector, budget) {
-            let _ = sieve_slot.set(Arc::downgrade(&sieve));
-            account.sieve = Some(sieve);
-        }
-        Ok(account)
+        ImapEndpoint::new(connector, ImapLimits::unbounded())
+            .bind(config.clone())
+            .connect()
+            .await
     }
 }
-
-/// The pool's dial for a live account: the same TCP, TLS and authentication sequence as the
-/// first connection, from the same config. Each dial asks the config's
-/// [`CredentialSource`](crate::CredentialSource) afresh, so a connection opened an hour after
-/// [`ImapAccount::connect`] presents a token that is valid then, and every one signs in as the
-/// account the first connection signed in as (`presented`). Where the account's ManageSieve
-/// service wants another probe (after a failure that may pass, or [`ImapAccount::invalidate`]),
-/// the dial starts one in the background and does not wait for it
-/// (`ManageSieve::reprobe`).
-fn dial_tls(
-    config: ImapConfig,
-    presented: Arc<PresentedIdentity>,
-    connector: TlsConnector,
-    sieve: SieveSlot,
-) -> Dial<TlsStream<TcpStream>> {
-    let config = Arc::new(config);
-    Arc::new(move || {
-        let config = Arc::clone(&config);
-        let presented = Arc::clone(&presented);
-        let connector = connector.clone();
-        let sieve = Arc::clone(&sieve);
-        Box::pin(async move {
-            if let Some(sieve) = sieve.get().and_then(Weak::upgrade) {
-                sieve.reprobe();
-            }
-            connect_session(&config, &presented, &connector)
-                .await
-                .map(|(connection, _tls_version)| connection)
-        })
-    })
-}
-
-/// The account's ManageSieve service, set once the account's first connection is up, for the
-/// dials after it to probe again where it wants that. Weak: the service spends from the pool
-/// whose dial holds this, and must end with the account's providers, its probe with it.
-type SieveSlot =
-    Arc<OnceLock<Weak<crate::managesieve::service::ManageSieve<TlsStream<TcpStream>>>>>;
 
 impl<S> ImapAccount<S> {
     /// Builds an account around its first `connection`, advertising submission iff SMTP is
     /// configured and recording the `tls_version` the dial negotiated (`None` when the stream
     /// is not TLS — the offline mock).
+    #[cfg(test)]
     fn build(
         connection: Connection<S>,
         dial: Dial<S>,
@@ -185,20 +135,48 @@ impl<S> ImapAccount<S> {
         let gmail = connection.negotiated.has(Extension::XGmExt1);
         let pool = ImapPool::new(dial, DEFAULT_MAX_CONNECTIONS, VALIDATE_AFTER_REST);
         pool.adopt(connection);
-        Self {
+        Self::over_pool(
             pool,
-            smtp: smtp.map(Arc::new),
+            smtp.map(Arc::new),
             since,
-            connection_info: ConnectionInfo {
+            ConnectionInfo {
                 tls_version,
                 ..ConnectionInfo::new(capabilities)
             },
+            gmail,
+            Arc::new(OnceLock::new()),
+            subject,
+        )
+    }
+
+    /// An account drawing from `pool`, which another connect may already have opened: what the
+    /// server's first session said is `connection_info`, `gmail` and `namespaces`.
+    pub(crate) fn over_pool(
+        pool: Arc<ImapPool<S>>,
+        smtp: Option<Arc<SmtpSender>>,
+        since: Option<time::Date>,
+        connection_info: ConnectionInfo,
+        gmail: bool,
+        namespaces: Arc<OnceLock<Namespaces>>,
+        subject: CredentialSubject,
+    ) -> Self {
+        Self {
+            pool,
+            smtp,
+            since,
+            connection_info,
             shared_account: None,
-            namespaces: Arc::new(OnceLock::new()),
+            namespaces,
             gmail,
             sieve: None,
             subject,
         }
+    }
+
+    /// This account with its ManageSieve service.
+    pub(crate) fn with_sieve_service(mut self, sieve: Option<Arc<dyn Sieve>>) -> Self {
+        self.sieve = sieve;
+        self
     }
 
     /// An account over an already-open, logged-in mock connection, whose pool cannot dial a
@@ -330,7 +308,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> ImapAccount<S> {
 
 /// What every provider of an account advertises: the mail surface every IMAP session has,
 /// submission when SMTP is configured, and push when the server offers `IDLE`.
-fn capabilities<S>(connection: &Connection<S>, smtp: bool) -> Capabilities {
+pub(crate) fn capabilities<S>(connection: &Connection<S>, smtp: bool) -> Capabilities {
     // Mail writes (`UID STORE`/`MOVE`/`EXPUNGE`) and body fetch (`UID FETCH BODY.PEEK[]`) need
     // no extra config — every IMAP session can issue them — so those capabilities are
     // unconditional, unlike submission which depends on a configured SMTP transport.

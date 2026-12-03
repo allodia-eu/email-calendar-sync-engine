@@ -95,7 +95,40 @@ impl TalkMeetings {
         retry: &RetryConfig,
         user_agent: &engine_http::UserAgent,
     ) -> ProviderResult<Self> {
-        let url = reqwest::Url::parse(server)
+        let url = Self::server_url(server)?;
+        let gate = retry.gate().clone();
+        let http = engine_http::HttpEndpoint::new(
+            tls,
+            user_agent,
+            url.clone(),
+            retry.clone().labelled("talk"),
+            engine_provider::EndpointLimits::new().with_max_subjects(1),
+        )
+        .map_err(unanswered)?
+        .bind_gated(source, gate);
+        Self::on(http, url.as_str())
+    }
+
+    /// Meetings on `server`, sent on `http`, the bound client of the account configured at that
+    /// server.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidState` for a server that is not an `http` or `https` address, or not the origin
+    /// `http` was configured at.
+    pub(crate) fn on(http: AuthenticatedClient, server: &str) -> ProviderResult<Self> {
+        let url = Self::server_url(server)?;
+        if url.origin() != http.configured().origin() {
+            return Err(ProviderError::invalid_state(
+                "a Talk server is the origin the account is configured at",
+            ));
+        }
+        let server = url.as_str().trim_end_matches('/').to_owned();
+        Ok(Self { http, server })
+    }
+
+    fn server_url(server: &str) -> ProviderResult<reqwest::Url> {
+        reqwest::Url::parse(server)
             .ok()
             .filter(|url| {
                 matches!(url.scheme(), "http" | "https")
@@ -108,12 +141,7 @@ impl TalkMeetings {
                 ProviderError::invalid_state(
                     "a Talk server is an http or https address without a user name, query or fragment",
                 )
-            })?;
-        let server = url.as_str().trim_end_matches('/').to_owned();
-        let http =
-            AuthenticatedClient::new(tls, user_agent, url, source, retry.clone().labelled("talk"))
-                .map_err(unanswered)?;
-        Ok(Self { http, server })
+            })
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {

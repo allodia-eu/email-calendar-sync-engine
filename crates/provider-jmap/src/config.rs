@@ -10,7 +10,7 @@ use engine_core::ids::SharedAccountId;
 use engine_provider::{ConnectObserver, Credential, CredentialSource, FixedCredential};
 use engine_tls::TlsClientConfig;
 
-use crate::SessionUrlPolicy;
+use crate::{JmapEndpointConfig, SessionUrlPolicy};
 
 /// Credentials for authenticating to a JMAP server.
 ///
@@ -75,17 +75,12 @@ impl fmt::Debug for Credentials {
     }
 }
 
-/// How to connect a [`JmapClient`](crate::JmapClient).
+/// How to connect a [`JmapClient`](crate::JmapClient): the server ([`JmapEndpointConfig`]) and
+/// the account that signs in to it.
 #[derive(Clone)]
 pub struct JmapConfig {
-    pub(crate) base_url: String,
+    pub(crate) endpoint: JmapEndpointConfig,
     pub(crate) source: Arc<dyn CredentialSource>,
-    pub(crate) session_path: String,
-    pub(crate) session_urls: SessionUrlPolicy,
-    pub(crate) tls: TlsClientConfig,
-    pub(crate) retry: engine_http::RetryConfig,
-    pub(crate) user_agent: engine_http::UserAgent,
-    pub(crate) connect_observer: Option<Arc<dyn ConnectObserver>>,
     pub(crate) shared_account: Option<SharedAccountId>,
 }
 
@@ -153,14 +148,8 @@ impl JmapConfig {
         user_agent: engine_http::UserAgent,
     ) -> Self {
         Self {
-            base_url: base_url.into(),
+            endpoint: JmapEndpointConfig::new(base_url, user_agent),
             source,
-            session_path: "/.well-known/jmap".to_owned(),
-            session_urls: SessionUrlPolicy::RebaseToConnection,
-            tls: TlsClientConfig::default(),
-            retry: engine_http::RetryConfig::default(),
-            user_agent,
-            connect_observer: None,
             shared_account: None,
         }
     }
@@ -188,14 +177,14 @@ impl JmapConfig {
     /// Overrides the session-discovery path (default `/.well-known/jmap`).
     #[must_use]
     pub fn with_session_path(mut self, path: impl Into<String>) -> Self {
-        self.session_path = path.into();
+        self.endpoint = self.endpoint.with_session_path(path);
         self
     }
 
     /// Overrides how advertised session URLs are resolved.
     #[must_use]
     pub fn with_session_urls(mut self, policy: SessionUrlPolicy) -> Self {
-        self.session_urls = policy;
+        self.endpoint = self.endpoint.with_session_urls(policy);
         self
     }
 
@@ -204,7 +193,7 @@ impl JmapConfig {
     /// (`docs/agent-guidance/tls.md`).
     #[must_use]
     pub fn with_tls(mut self, tls: TlsClientConfig) -> Self {
-        self.tls = tls;
+        self.endpoint = self.endpoint.with_tls(tls);
         self
     }
 
@@ -213,7 +202,7 @@ impl JmapConfig {
     /// (`docs/agent-guidance/http-throttling.md`).
     #[must_use]
     pub fn with_retry(mut self, retry: engine_http::RetryConfig) -> Self {
-        self.retry = retry;
+        self.endpoint = self.endpoint.with_retry(retry);
         self
     }
 
@@ -231,7 +220,7 @@ impl JmapConfig {
     /// shared across the account's providers.
     #[must_use]
     pub fn with_connect_observer(mut self, observer: Arc<dyn ConnectObserver>) -> Self {
-        self.connect_observer = Some(observer);
+        self.endpoint = self.endpoint.with_connect_observer(observer);
         self
     }
 }
@@ -239,10 +228,7 @@ impl JmapConfig {
 impl fmt::Debug for JmapConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("JmapConfig")
-            .field("base_url", &self.base_url)
-            .field("session_path", &self.session_path)
-            .field("session_urls", &self.session_urls)
-            .field("user_agent", &self.user_agent)
+            .field("endpoint", &self.endpoint)
             .field("shared_account", &self.shared_account)
             .finish_non_exhaustive()
     }

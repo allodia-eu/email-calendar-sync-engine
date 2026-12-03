@@ -199,6 +199,18 @@ impl PresentedIdentity {
         }
     }
 
+    /// Whether `other`, the identity another dial signed in as, is the one this pool signs in as.
+    ///
+    /// # Errors
+    ///
+    /// [`ImapError::Credential`], classed `InvalidState`, for another account.
+    pub(crate) fn check_against(&self, other: &Self) -> ImapResult<()> {
+        other
+            .0
+            .get()
+            .map_or(Ok(()), |identity| self.check(identity))
+    }
+
     /// Remembers `identity` once a dial has signed in with it; the first one to sign in stays.
     ///
     /// # Errors

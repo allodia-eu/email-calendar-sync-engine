@@ -14,14 +14,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use engine_core::dav_href::HrefContext;
-use engine_http::{AuthenticatedClient, Exchange, ObservedConnection, RetryConfig, send_retrying};
+use engine_http::{AuthenticatedClient, Exchange, ObservedConnection, send_retrying};
 use engine_provider::{CredentialFailure, HttpVersion, TlsVersion};
 use reqwest::Method;
 
 #[allow(deprecated)]
 use crate::credential_hosts::CredentialHosts;
 use crate::{
-    credential_scope::CredentialScope,
+    credential_scope::{CredentialScope, ScopeSnapshot},
+    dav_endpoint::Staleness,
     delete_guard::refused_before_delete,
     error::CalDavError,
     href::single_encoded,
@@ -69,11 +70,10 @@ pub(crate) struct DavClient {
     /// this client follows *itself* may be a different origin from the calendar home
     /// that serves every real request, so the latest observation — not the first — is
     /// the one that describes the working connection.
-    connection: ObservedConnection,
-    /// How a `429`, or Stalwart's `400` concurrency refusal, is waited out. Note that `PROPFIND`
-    /// and `REPORT` are extension methods rather than ones `http` knows are idempotent, so a
-    /// `503` on them is not retried even though their own RFCs say it would be safe.
-    retry: RetryConfig,
+    connection: Arc<ObservedConnection>,
+    /// Where this connection's discovery was kept, so a refused credential drops it from that
+    /// subject's entry alone. `None` for a client built in a test.
+    stale: Option<Staleness>,
 }
 
 impl core::fmt::Debug for DavClient {
@@ -190,6 +190,11 @@ impl DavClient {
         let response = self
             .exchange_at(method, &url, &dress, body.as_ref())
             .await?;
+        // Only the account's own server judging its credential says what was kept is stale: a
+        // `401` from an origin remote content named (a photo URL) says nothing of it.
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED && self.scope.trusts(&url) {
+            self.mark_stale();
+        }
         if !respell
             || response.status() != reqwest::StatusCode::BAD_REQUEST
             || is_throttle(&response)
@@ -241,7 +246,7 @@ impl DavClient {
                 )
                 .await;
         }
-        let response = send_retrying(build()?, &self.retry, Exchange::Ordinary).await?;
+        let response = send_retrying(build()?, self.http.retry(), Exchange::Ordinary).await?;
         if response.status() != reqwest::StatusCode::UNAUTHORIZED || !self.scope.trusts(url) {
             return Ok(response);
         }
@@ -337,6 +342,10 @@ impl DavExecutor for DavClient {
         self.admission(&next)?;
         self.scope.trust(&next);
         Ok(())
+    }
+
+    fn scope_snapshot(&self) -> Option<ScopeSnapshot> {
+        Some(self.scope.snapshot())
     }
 
     fn href_context(&self) -> HrefContext {

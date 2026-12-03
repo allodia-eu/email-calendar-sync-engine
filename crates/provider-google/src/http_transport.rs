@@ -26,7 +26,7 @@ use engine_tls::TlsClientConfig;
 use reqwest::RequestBuilder;
 use serde_json::Value;
 
-use crate::{error::GoogleError, transport::GoogleTransport};
+use crate::{GoogleEndpoint, error::GoogleError, transport::GoogleTransport};
 
 /// The production reqwest transport: bearer auth.
 pub(crate) struct HttpTransport {
@@ -63,12 +63,20 @@ impl HttpTransport {
         retry: &RetryConfig,
         user_agent: &engine_http::UserAgent,
     ) -> Result<Self, GoogleError> {
-        let retry = retry
-            .clone()
-            .labelled("gmail")
-            // Gmail's per-minute quota refusal is a `403`, which the shared status rule
-            // reads as "not allowed" rather than "not yet". See `throttle.rs`.
-            .classifying(std::sync::Arc::new(crate::throttle::GoogleThrottles));
+        let gate = retry.gate().clone();
+        let endpoint = GoogleEndpoint::new(
+            base,
+            tls,
+            retry,
+            user_agent,
+            engine_provider::EndpointLimits::new().with_max_subjects(1),
+        )?;
+        Ok(endpoint.transport(source, Some(gate)))
+    }
+
+    /// A transport sending on `http`, the bound client of the account, with content URLs
+    /// fetched on `anonymous`.
+    pub(crate) fn from_parts(http: AuthenticatedClient, anonymous: reqwest::Client) -> Self {
         // The adapter's own fan-out width, applied account-wide — **not** Gmail's ceiling,
         // and the distinction matters.
         //
@@ -84,18 +92,21 @@ impl HttpTransport {
         // narrows: an account's mail, calendar and contacts providers would otherwise each run
         // their own `MAX_CONCURRENT_GETS`-wide fan-out against one user's quota, and three
         // times the width drains it three times as fast.
-        retry.gate().narrow_to(crate::fetch::MAX_CONCURRENT_GETS);
+        http.gate().narrow_to(crate::fetch::MAX_CONCURRENT_GETS);
         // The limit an ordinary pass actually meets is the rate, so the rate is bounded too.
-        crate::quota::pace(retry.gate());
-        // Not echoed: a host may have put a credential in it.
-        let configured = reqwest::Url::parse(base)
-            .map_err(|_| GoogleError::protocol("the Google base is not an absolute URL"))?;
-        Ok(Self {
-            http: AuthenticatedClient::new(tls, user_agent, configured, source, retry.clone())?,
-            anonymous: engine_http::client(tls, user_agent).build()?,
+        crate::quota::pace(http.gate());
+        Self {
+            retry: http.retry().clone(),
+            http,
+            anonymous,
             connection: ObservedConnection::default(),
-            retry,
-        })
+        }
+    }
+
+    /// The account's request gate.
+    #[cfg(test)]
+    pub(crate) fn gate(&self) -> &engine_http::RequestGate {
+        self.http.gate()
     }
 
     /// Sends `request` with the account's token, through the account's client, and records the

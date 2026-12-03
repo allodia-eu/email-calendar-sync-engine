@@ -42,8 +42,11 @@ fn config_builder_overrides_defaults() {
     )
     .with_session_path("/jmap/session")
     .with_session_urls(SessionUrlPolicy::TrustAdvertised);
-    assert_eq!(config.session_path, "/jmap/session");
-    assert_eq!(config.session_urls, SessionUrlPolicy::TrustAdvertised);
+    assert_eq!(config.endpoint.session_path, "/jmap/session");
+    assert_eq!(
+        config.endpoint.session_urls,
+        SessionUrlPolicy::TrustAdvertised
+    );
 }
 
 /// Hostile-input guard (the `fuzz/` cargo-fuzz target's in-gate counterpart):

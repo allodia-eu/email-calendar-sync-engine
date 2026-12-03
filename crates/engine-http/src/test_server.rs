@@ -325,11 +325,25 @@ pub fn scripted(replies: Vec<String>) -> (String, Arc<std::sync::Mutex<Vec<Strin
                 .expect("record")
                 .push(String::from_utf8_lossy_owned(request));
             if let Some(reply) = replies.get(index).filter(|reply| !reply.is_empty()) {
-                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.write_all(closing(reply).as_bytes());
             }
         }
     });
     (format!("http://{addr}"), seen)
+}
+
+/// `reply` saying `Connection: close`, as a server that closes after one reply must: a client
+/// that keeps the connection for its next request otherwise meets the close as a transport
+/// failure, some runs and not others.
+fn closing(reply: &str) -> String {
+    let head_end = reply.find("\r\n\r\n").unwrap_or(reply.len());
+    let says_so = reply[..head_end]
+        .lines()
+        .any(|line| line.to_ascii_lowercase().starts_with("connection:"));
+    match reply.split_once("\r\n") {
+        Some((status, rest)) if !says_so => format!("{status}\r\nConnection: close\r\n{rest}"),
+        _ => reply.to_owned(),
+    }
 }
 
 /// The `Authorization` a recorded request carried, or `None` for one that went without.

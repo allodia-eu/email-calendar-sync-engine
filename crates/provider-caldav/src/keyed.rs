@@ -268,6 +268,10 @@ impl DavExecutor for Keyed {
         self.inner.trust_origin(url)
     }
 
+    fn scope_snapshot(&self) -> Option<crate::credential_scope::ScopeSnapshot> {
+        self.inner.scope_snapshot()
+    }
+
     fn sends_credential_to(&self, href: &str) -> bool {
         self.inner.sends_credential_to(href)
     }

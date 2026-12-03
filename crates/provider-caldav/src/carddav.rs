@@ -13,26 +13,25 @@ use engine_core::{
     sync::{SyncScope, SyncState, SyncUpdate},
 };
 use engine_provider::{
-    CalendarSync, CalendarWrites, Capabilities, ConnectObserver, ConnectStep, ConnectionInfo,
-    ContactDestination, ContactPhoto, ContactSourceSync, ContactUnavailable, ContactWriteReceipt,
-    ContactsProvider, IgnoreConnectSteps, Provider, ProviderResult, ScopeSync, SharedAccount,
-    SharedAccounts, WriteGuard,
+    CalendarSync, CalendarWrites, Capabilities, ConnectionInfo, ContactDestination, ContactPhoto,
+    ContactSourceSync, ContactUnavailable, ContactWriteReceipt, ContactsProvider, Provider,
+    ProviderResult, ScopeSync, SharedAccount, SharedAccounts, WriteGuard,
 };
 
 use crate::{
     carddav_config::CardDavConfig,
     carddav_ops::{
-        ADDRESSBOOK, advertised_classes, bind_collection, decode_data_uri, discover_home,
-        list_address_books, new_card, normalize_response, require_writable, supported_fields,
+        bind_collection, decode_data_uri, list_address_books, new_card, normalize_response,
+        require_writable, supported_fields,
     },
+    dav_endpoint::{DavEndpoint, DavEndpointConfig},
     dav_ids::{DavAddressBookId, DavContactId},
     epoch::{Continuation, in_epoch},
     error::CalDavError,
-    keyed::Keyed,
     multiget::Multigets,
     request::addressbook_multiget_report,
     target::Target,
-    transport::{DavClient, DavExecutor, DavMethod, Precondition, WriteRequest},
+    transport::{DavExecutor, DavMethod, Precondition, WriteRequest},
 };
 
 const LIST_CURSOR: &str = "carddav-address-book-list";
@@ -109,96 +108,21 @@ impl CardDavProvider {
     ///
     /// Returns [`CalDavError`] for transport, discovery, or malformed collection data.
     pub async fn connect(config: CardDavConfig) -> Result<Self, CalDavError> {
-        let observer: &dyn ConnectObserver = config
-            .connect_observer
-            .as_deref()
-            .unwrap_or(&IgnoreConnectSteps);
-        let client = DavClient::from_source(
-            &config.base_url,
-            config.source,
-            &config.tls,
-            &config.retry,
-            &config.user_agent,
-        )?
-        .with_credential_hosts(config.credential_hosts);
-        let start = config
-            .shared_account
-            .as_ref()
-            .map(engine_core::ids::SharedAccountId::as_str);
-        let book = &config.address_book;
-        match start {
-            Some(store) => Self::bound_to(Box::new(client), store, book, observer).await,
-            None => {
-                Self::with_executor(Box::new(client), &config.discovery_path, book, observer).await
-            }
-        }
-    }
-
-    pub(crate) async fn with_executor(
-        executor: Box<dyn DavExecutor>,
-        discovery_path: &str,
-        address_book: &str,
-        observer: &dyn ConnectObserver,
-    ) -> Result<Self, CalDavError> {
-        let home = discover_home(executor.as_ref(), discovery_path, observer).await?;
-        Self::over_home(executor, home, address_book, observer).await
-    }
-
-    /// The rest of a connect, once discovery settled on `home`.
-    pub(crate) async fn over_home(
-        executor: Box<dyn DavExecutor>,
-        home: crate::carddav_ops::AddressBookHome,
-        address_book: &str,
-        observer: &dyn ConnectObserver,
-    ) -> Result<Self, CalDavError> {
-        observer.step(&ConnectStep::discovered(&home.href));
-        let executor: Box<dyn DavExecutor> = Box::new(Keyed::new(executor));
-        let home_href = executor.settle_on(&home.href);
-        let principal = home.principal;
-        let lists = principal.is_some();
-        let classes = advertised_classes(executor.as_ref(), &home_href).await?;
-        let listed: Vec<&str> = classes.iter().map(String::as_str).collect();
-        observer.step(&ConnectStep::negotiated("CardDAV", &listed));
-        let named = classes
-            .iter()
-            .any(|class| class.eq_ignore_ascii_case(ADDRESSBOOK));
-        let collection = bind_collection(&home_href, address_book, &executor.href_context())?;
-        // Nothing to list on a server that names classes without `addressbook`, so nothing is
-        // spent listing it. One that names none has said nothing (Google answers `OPTIONS` with
-        // `400`, GOOGLE-6): its home is listed, and a home that refuses the listing holds none.
-        // Any other failure (a throttle, a server error, a refused credential) is the connect's.
-        let books = if named {
-            list_address_books(executor.as_ref(), &home_href).await?
-        } else if classes.is_empty() {
-            match list_address_books(executor.as_ref(), &home_href).await {
-                Err(CalDavError::Status {
-                    status: 400 | 403 | 404 | 405 | 501,
-                    ..
-                }) => Vec::new(),
-                listed => listed?,
-            }
-        } else {
-            Vec::new()
-        };
-        let advertised = named || !books.is_empty();
-        let cx = executor.href_context();
-        let writable_books: BTreeSet<DavAddressBookId> = books
-            .into_iter()
-            .filter(|book| book.is_writable)
-            .map(|book| DavAddressBookId::incoming(&book.id, &cx))
-            .collect::<Result<_, _>>()?;
-        let writable = writable_books.contains(&collection);
-        Ok(Self {
-            executor,
-            home_href,
-            principal,
-            capabilities: capabilities(advertised, writable, lists),
-            collection,
-            writable_books,
-            writable,
-            advertised,
-            multigets: Multigets::default(),
-        })
+        let gate = config.retry.gate().clone();
+        let mut endpoint = DavEndpointConfig::new(&config.base_url, config.user_agent.clone())
+            .with_tls(config.tls.clone())
+            .with_retry(config.retry.clone());
+        endpoint.connect_observer = config.connect_observer.clone();
+        endpoint.credential_hosts = config.credential_hosts.clone();
+        DavEndpoint::new(endpoint)?
+            .bind(config.source.clone())
+            .with_gate(gate)
+            .connect_contacts(
+                &config.discovery_path,
+                &config.address_book,
+                config.shared_account.as_ref(),
+            )
+            .await
     }
 
     /// The principal URL the server named during discovery, absolute, when it named one: what a
@@ -234,6 +158,9 @@ impl CardDavProvider {
         self.collection.href()
     }
 }
+
+#[path = "carddav_connect.rs"]
+mod connect;
 
 #[async_trait]
 impl Provider for CardDavProvider {

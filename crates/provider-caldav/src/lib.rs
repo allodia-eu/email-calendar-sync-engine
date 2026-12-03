@@ -60,6 +60,9 @@ mod credential_scope;
 mod ctag_sync;
 mod dav;
 mod dav_client;
+mod dav_endpoint;
+#[cfg(test)]
+mod dav_endpoint_tests;
 mod dav_ids;
 #[cfg(feature = "import")]
 mod dav_import;
@@ -139,6 +142,7 @@ pub use carddav::CardDavProvider;
 pub use carddav_config::CardDavConfig;
 #[allow(deprecated)]
 pub use credential_hosts::CredentialHosts;
+pub use dav_endpoint::{DavBinding, DavEndpoint, DavEndpointConfig};
 /// The product a host names in every request's `User-Agent`, required by both configs.
 pub use engine_http::UserAgent;
 pub use error::CalDavError;

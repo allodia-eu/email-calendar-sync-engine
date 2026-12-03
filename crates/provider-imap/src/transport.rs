@@ -42,6 +42,10 @@ pub(crate) struct Connection<S> {
     pub(crate) pending_tag: Option<String>,
     /// The mailbox this session has open, if any ([`crate::transport_select`]).
     pub(crate) selected: Option<crate::transport_select::Selection>,
+    /// The process-wide socket this connection stands for, held until it is dropped
+    /// ([`crate::endpoint`]): a connection parked, borrowed or watching counts against the
+    /// endpoint's ceiling for as long as it lives.
+    pub(crate) socket: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
 impl<S> core::fmt::Debug for Connection<S> {
@@ -50,6 +54,14 @@ impl<S> core::fmt::Debug for Connection<S> {
             .field("tag", &self.tag)
             .field("negotiated", &self.negotiated)
             .finish_non_exhaustive()
+    }
+}
+
+impl<S> Connection<S> {
+    /// This connection, standing for `socket` of the endpoint's ceiling until it is dropped.
+    pub(crate) fn holding(mut self, socket: tokio::sync::OwnedSemaphorePermit) -> Self {
+        self.socket = Some(socket);
+        self
     }
 }
 
@@ -68,6 +80,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             negotiated: Negotiated::default(),
             pending_tag: None,
             selected: None,
+            socket: None,
         };
         connection.read_greeting().await?;
         Ok(connection)

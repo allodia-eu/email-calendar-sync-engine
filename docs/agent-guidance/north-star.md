@@ -57,7 +57,9 @@ changes.
    stored, so find it before retrying; never (`item_unavailable`); or try again. Each adapter
    states its point of no return: the step after which a failure means "may be stored".
 7. **Credentials are asked for, not held.** One neutral `CredentialSource` is asked on each dial
-   or request.
+   or request. A direct host binds a source to a per-backend endpoint (`JmapEndpoint`,
+   `DavEndpoint`, `GraphEndpoint`, `GoogleEndpoint`, `ImapEndpoint`) that shares clients and
+   per-subject caches across users.
 8. **Windows are neutral and widen without a re-read.** A window is one type per domain (mail,
    calendar) for every provider and host. Widening one fetches only what the wider window adds.
 9. **The three-host test.** Every engine pull request says how it serves a sync host, a transfer

@@ -13,16 +13,19 @@
 
 use std::sync::Arc;
 
-use engine_http::{
-    AuthenticatedClient, Exchange, ObservedConnection, RetryConfig, Sent, Unauthorized,
-};
-use engine_provider::{Credential, CredentialFailure, CredentialSource, HttpVersion, TlsVersion};
-use engine_tls::TlsClientConfig;
-use reqwest::{RequestBuilder, Url};
+use engine_http::{AuthenticatedClient, Exchange, Sent, Unauthorized};
+use engine_provider::{Credential, CredentialFailure, HttpVersion, TlsVersion};
+use reqwest::RequestBuilder;
 use serde_json::Value;
+#[cfg(test)]
+use {
+    engine_http::RetryConfig, engine_provider::CredentialSource, engine_tls::TlsClientConfig,
+    reqwest::Url,
+};
 
 use crate::{
     auth::{AuthScheme, Challenge, NegotiatedScheme, read_challenge},
+    endpoint::SubjectState,
     error::JmapError,
 };
 
@@ -34,25 +37,27 @@ pub(crate) struct Transport {
     /// a `200`, which the method layer classifies; the client's throttling covers only the
     /// HTTP one, which is the shape a blob download meets.
     http: AuthenticatedClient,
-    /// The scheme credentials are presented under once a server has said which. JMAP
-    /// specifies no authentication mechanism of its own (RFC 8620 §8.2) — the server declares
-    /// one in its `401` challenge — so a credential starts at its natural scheme and moves if
-    /// a server says otherwise. See [`crate::auth`].
-    scheme: NegotiatedScheme,
-    /// The HTTP and TLS versions most recently observed — the post-connect facts
-    /// `ConnectionInfo` reports. Every request funnels through
-    /// [`Transport::send`], and [`JmapClient::connect`](crate::JmapClient::connect)
-    /// fetches the session, so this is populated by the time a client exists. It then
-    /// keeps tracking: the well-known redirect this transport follows *itself* may be a
-    /// different origin from the `apiUrl` that serves method calls, so the latest
-    /// observation — not the first — is the one that describes the working connection.
-    connection: ObservedConnection,
+    /// What the endpoint keeps for this account's subject: the scheme credentials are presented
+    /// under once a server has said which (JMAP specifies no authentication mechanism of its
+    /// own, RFC 8620 §8.2; the server declares one in its `401` challenge, so a credential
+    /// starts at its natural scheme and moves if a server says otherwise, see [`crate::auth`]),
+    /// and the HTTP and TLS versions most recently observed, the post-connect facts
+    /// `ConnectionInfo` reports. Every request funnels through [`Transport::send`], and a first
+    /// connect fetches the session, so they are populated by the time a client exists. The
+    /// well-known redirect this transport follows *itself* may be a different origin from the
+    /// `apiUrl` that serves method calls, so the latest observation, not the first, describes
+    /// the working connection.
+    state: Arc<SubjectState>,
 }
 
 impl Transport {
-    /// Builds a transport for the account configured at `configured`, trusting per `tls`
-    /// (`docs/agent-guidance/tls.md`), presenting what `source` answers. Its client follows no
-    /// redirect: session discovery follows the well-known one itself, as a request of its own.
+    /// A transport sending on `http`, keeping its observations in `state`.
+    pub(crate) fn from_parts(http: AuthenticatedClient, state: Arc<SubjectState>) -> Self {
+        Self { http, state }
+    }
+
+    /// A transport on a private endpoint of its own, for a test.
+    #[cfg(test)]
     pub(crate) fn new(
         configured: &Url,
         source: Arc<dyn CredentialSource>,
@@ -63,26 +68,28 @@ impl Transport {
         let retry = retry
             .clone()
             .labelled("jmap")
-            // A concurrency refusal arrives as a `400`, which the shared status rule
-            // reads as a request defect rather than as "not yet". See `JmapThrottles`.
             .classifying(Arc::new(crate::error::JmapThrottles));
-        Ok(Self {
-            http: AuthenticatedClient::new(tls, user_agent, configured.clone(), source, retry)?,
-            scheme: NegotiatedScheme::default(),
-            connection: ObservedConnection::default(),
-        })
+        Ok(Self::from_parts(
+            AuthenticatedClient::new(tls, user_agent, configured.clone(), source, retry)?,
+            Arc::default(),
+        ))
+    }
+
+    /// The account's request gate.
+    pub(crate) fn gate(&self) -> &engine_http::RequestGate {
+        self.http.gate()
     }
 
     /// The HTTP version negotiated on this transport's connection, or `None` before
     /// its first response.
     pub(crate) fn http_version(&self) -> Option<HttpVersion> {
-        self.connection.http_version()
+        self.state.connection.http_version()
     }
 
     /// The TLS version negotiated on this transport's connection, or `None` before its
     /// first response over TLS.
     pub(crate) fn tls_version(&self) -> Option<TlsVersion> {
-        self.connection.tls_version()
+        self.state.connection.tls_version()
     }
 
     /// Frames `credential` on `builder` under the scheme it is presented under now, and
@@ -98,9 +105,9 @@ impl Transport {
         framing: &Framing,
     ) -> Result<RequestBuilder, JmapError> {
         if let Some(next) = framing.proposed.take() {
-            self.scheme.set(next);
+            self.state.scheme.set(next);
         }
-        let scheme = self.scheme.scheme_for(credential);
+        let scheme = self.state.scheme.scheme_for(credential);
         if let Some(scheme) = scheme {
             framing.used.set(scheme);
         }
@@ -169,7 +176,7 @@ impl Transport {
                 |reply, credential| Self::judge(reply, credential, &framing),
             )
             .await?;
-        self.connection.record(&response);
+        self.state.connection.record(&response);
         Ok(response)
     }
 

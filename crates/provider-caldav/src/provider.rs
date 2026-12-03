@@ -22,19 +22,20 @@ use engine_core::{
 };
 use engine_provider::{
     CalendarListing, CalendarSync, CalendarUserAddresses, Capabilities, ConnectObserver,
-    ConnectStep, ConnectionInfo, IgnoreConnectSteps, OverrideSurvival, Provider, ProviderResult,
-    RsvpControls, ScopeSync, SharedAccount, SharedAccounts, WriteGuard,
+    ConnectStep, ConnectionInfo, OverrideSurvival, Provider, ProviderResult, RsvpControls,
+    ScopeSync, SharedAccount, SharedAccounts, WriteGuard,
 };
 
 use crate::{
     caldav_config::CalDavConfig,
+    dav_endpoint::{DavEndpoint, DavEndpointConfig, Discovered, Settled},
     dav_ids::{DavCalendarId, DavCollection, DavEventId},
     discovery,
     error::CalDavError,
     keyed::Keyed,
     multiget::Multigets,
     shared::same_principal,
-    transport::{DavClient, DavExecutor},
+    transport::DavExecutor,
 };
 
 /// What a CalDAV RSVP can and cannot control.
@@ -103,6 +104,15 @@ impl core::fmt::Debug for CalDavProvider {
     }
 }
 
+/// Where a connect begins discovery.
+#[derive(Clone, Copy)]
+pub(crate) enum Start<'a> {
+    /// At this path or URL: the server's, or a principal a host stored.
+    Discover(&'a str),
+    /// At the principal of a shared store.
+    Shared(&'a str),
+}
+
 impl CalDavProvider {
     /// Connects to a CalDAV server, discovering the calendar home whose calendars it serves.
     ///
@@ -115,54 +125,91 @@ impl CalDavProvider {
     /// Discovery reports its progress to [`CalDavConfig::with_connect_observer`]'s
     /// observer, if one is configured.
     pub async fn connect(config: CalDavConfig) -> Result<Self, CalDavError> {
-        let observer: &dyn ConnectObserver = config
-            .connect_observer
-            .as_deref()
-            .unwrap_or(&IgnoreConnectSteps);
-        let client = DavClient::from_source(
-            &config.base_url,
-            config.source,
-            &config.tls,
-            &config.retry,
-            &config.user_agent,
-        )?
-        .with_credential_hosts(config.credential_hosts);
-        match &config.shared_account {
-            Some(store) => {
-                Self::with_executor_bound(Box::new(client), store.as_str(), observer).await
-            }
-            None => Self::with_executor(Box::new(client), &config.discovery_path, observer).await,
-        }
+        let gate = config.retry.gate().clone();
+        let mut endpoint = DavEndpointConfig::new(&config.base_url, config.user_agent.clone())
+            .with_tls(config.tls.clone())
+            .with_retry(config.retry.clone());
+        endpoint.connect_observer = config.connect_observer.clone();
+        endpoint.credential_hosts = config.credential_hosts.clone();
+        DavEndpoint::new(endpoint)?
+            .bind(config.source.clone())
+            .with_gate(gate)
+            .connect_calendars(&config.discovery_path, config.shared_account.as_ref())
+            .await
     }
 
     /// Builds a provider bound to the shared store whose principal is `principal`
     /// ([`CalDavConfig::with_shared_account`]).
+    #[cfg(test)]
     pub(crate) async fn with_executor_bound(
         executor: Box<dyn DavExecutor>,
         principal: &str,
         observer: &dyn ConnectObserver,
     ) -> Result<Self, CalDavError> {
-        let home = discovery::discover_shared_home(executor.as_ref(), principal, observer).await?;
-        Self::over_home(executor, home, observer).await
+        Ok(
+            Self::establish(executor, Start::Shared(principal), None, observer)
+                .await?
+                .0,
+        )
     }
 
     /// Builds a provider over an arbitrary executor (the live client, or a fake in
     /// tests), running discovery through it and reporting each step to `observer`.
+    #[cfg(test)]
     pub(crate) async fn with_executor(
         executor: Box<dyn DavExecutor>,
         discovery_path: &str,
         observer: &dyn ConnectObserver,
     ) -> Result<Self, CalDavError> {
-        let home = discovery::discover_home(executor.as_ref(), discovery_path, observer).await?;
-        Self::over_home(executor, home, observer).await
+        Ok(
+            Self::establish(executor, Start::Discover(discovery_path), None, observer)
+                .await?
+                .0,
+        )
     }
 
-    /// The rest of a connect, once discovery settled on `home`.
+    /// Connects over `executor`: discovery from `start`, unless `known` holds what this
+    /// subject's earlier connection settled on. Returns the provider and what was settled.
+    pub(crate) async fn establish(
+        executor: Box<dyn DavExecutor>,
+        start: Start<'_>,
+        known: Option<&Discovered>,
+        observer: &dyn ConnectObserver,
+    ) -> Result<(Self, Settled), CalDavError> {
+        let kept = known.and_then(|known| known.calendar_home.clone());
+        let home = match (kept, start) {
+            (Some(home), _) => home,
+            (None, Start::Discover(path)) => {
+                discovery::discover_home(executor.as_ref(), path, observer).await?
+            }
+            (None, Start::Shared(principal)) => {
+                discovery::discover_shared_home(executor.as_ref(), principal, observer).await?
+            }
+        };
+        let (provider, scheduling) = Self::over_home(
+            executor,
+            home.clone(),
+            known.and_then(|known| known.scheduling),
+            observer,
+        )
+        .await?;
+        let settled = Settled {
+            calendar_home: Some(home),
+            contact_home: None,
+            scheduling: Some(scheduling),
+            classes: None,
+        };
+        Ok((provider, settled))
+    }
+
+    /// The rest of a connect, once discovery settled on `home`. `scheduling` is whether the
+    /// server schedules for itself when an earlier connection already asked it.
     async fn over_home(
         executor: Box<dyn DavExecutor>,
         home: discovery::CalendarHome,
+        scheduling: Option<bool>,
         observer: &dyn ConnectObserver,
-    ) -> Result<Self, CalDavError> {
+    ) -> Result<(Self, bool), CalDavError> {
         observer.step(&ConnectStep::discovered(&home.href));
         // From here every request names an id, and a keyed write that a server answers as
         // missing is checked before it is believed (`crate::keyed`).
@@ -174,7 +221,10 @@ impl CalDavProvider {
         // CalDAV — RFC 4791 is calendar access and RFC 6638 a separate layer on top — so it
         // is asked rather than inferred from the fact that a PARTSTAT can be written
         // (`discovery.rs`).
-        let scheduling = discovery::discover_scheduling(executor.as_ref(), &home_href).await?;
+        let scheduling = match scheduling {
+            Some(known) => known,
+            None => discovery::discover_scheduling(executor.as_ref(), &home_href).await?,
+        };
         // CalDAV *enforces* the lost-update guard: a stale `If-Match` is a `412` on
         // every server we have driven (proven live against both harness servers). It is
         // the transport that can actually promise it — contrast JMAP, which cannot.
@@ -192,7 +242,7 @@ impl CalDavProvider {
         } else {
             capabilities
         };
-        Ok(Self {
+        let provider = Self {
             executor,
             capabilities: if scheduling {
                 capabilities.with_calendar_scheduling()
@@ -209,7 +259,8 @@ impl CalDavProvider {
             // `SCHEDULE-AGENT=CLIENT`; a principal with no scheduling inbox or outbox on a server
             // that advertises nothing has nothing to send with. Anything else is unknown.
             silent_import: scheduling || home.scheduling_collections == Some(false),
-        })
+        };
+        Ok((provider, scheduling))
     }
 
     /// The transport, for the verbs implemented beside this file (`calendar_create`,

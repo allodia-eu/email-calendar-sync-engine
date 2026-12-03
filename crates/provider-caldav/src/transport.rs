@@ -167,7 +167,9 @@ pub(crate) struct WriteRequest {
 
 // The reply type and its two readings live next door, and so does the live client; both are
 // re-exported here because every caller reaches them through the transport.
-pub(crate) use crate::{dav_client::DavClient, response::HttpResponse};
+#[cfg(test)]
+pub(crate) use crate::dav_client::DavClient;
+pub(crate) use crate::response::HttpResponse;
 
 /// Executes one CalDAV request. Implemented by the live [`DavClient`] and, in
 /// tests, by a fake replaying canned response documents.
@@ -201,6 +203,12 @@ pub(crate) trait DavExecutor: Send + Sync {
     /// no origin, returns `href` unchanged.
     fn absolute(&self, href: &str) -> String {
         href.to_owned()
+    }
+
+    /// What the connection's credential scope holds, for the endpoint to keep with the discovery
+    /// it followed. The default, for a fake, holds nothing.
+    fn scope_snapshot(&self) -> Option<crate::credential_scope::ScopeSnapshot> {
+        None
     }
 
     /// Lets `url`'s origin receive the credential once it asks for it: the account's own
