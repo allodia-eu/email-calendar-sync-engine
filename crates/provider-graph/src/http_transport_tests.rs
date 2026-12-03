@@ -91,13 +91,12 @@ async fn the_throttle_a_real_mailbox_sends_is_a_wait_and_not_a_loss() {
         FailureClass::RateLimited,
         "a concurrency refusal read as anything else is mail this pass drops",
     );
-    // And the reason survives into the error, so a diagnostic log can say which ceiling
-    // was hit rather than only that something was refused.
-    let rendered = err.to_string();
-    assert!(
-        rendered.contains("MailboxConcurrency"),
-        "the refusal lost what Graph said about it: {rendered}",
-    );
+    // The refusal says what Graph answered, by status and code, and none of its prose: the
+    // message names a ceiling, but a server's message can echo content, so it is shown nowhere.
+    let cause = engine_provider::ProviderError::from(err)
+        .cause()
+        .map(ToString::to_string);
+    assert_eq!(cause.as_deref(), Some("HTTP 429 ApplicationThrottled"));
 }
 
 /// A contact payload can carry a photo URI naming any host. The anonymous byte

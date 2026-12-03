@@ -222,7 +222,7 @@ fn not_covered() -> ProviderError {
 /// is `Authentication` as in `crate::shared`; anything else keeps its own class.
 fn refused(error: GraphError) -> ProviderError {
     match error {
-        GraphError::Status { status: 403, .. } => not_covered().with_source(error),
+        GraphError::Status { status: 403, .. } => error.carrying(not_covered()),
         error => error.into(),
     }
 }
