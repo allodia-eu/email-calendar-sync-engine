@@ -226,4 +226,69 @@ mod tests {
             assert!(!all.contains(leak), "{leak} in {all}");
         }
     }
+
+    fn everything(err: &SendError) -> String {
+        let mut all = format!("{err} {err:?}");
+        let mut next = std::error::Error::source(err);
+        while let Some(source) = next {
+            let _ = write!(all, " {source} {source:?}");
+            next = source.source();
+        }
+        all
+    }
+
+    fn client() -> reqwest::Client {
+        crate::client(
+            &engine_tls::TlsClientConfig::bundled(),
+            &crate::test_server::user_agent(),
+        )
+        .build()
+        .expect("client")
+    }
+
+    /// A name that does not resolve fails in the resolver, a different path from a refused
+    /// connection, and its error names the host.
+    #[tokio::test]
+    async fn a_name_that_does_not_resolve_is_not_named_either() {
+        let err = client()
+            .get("http://secret-host-bob.invalid/users/bob@example.com/SECRET-UID.ics")
+            .send()
+            .await
+            .expect_err("a name under .invalid never resolves");
+        let all = everything(&SendError::http(err, Reached::Possibly));
+        for leak in ["secret-host", "SECRET", "bob@example.com"] {
+            assert!(!all.contains(leak), "{leak} in {all}");
+        }
+    }
+
+    /// A redirect the server chose carries its `Location` into the client's error.
+    #[tokio::test]
+    async fn a_redirect_the_server_chose_is_not_named() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buffer = [0_u8; 1024];
+                let _ = socket.read(&mut buffer).await;
+                let reply = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/SECRET-LOC/bob@example.com\r\n\
+                     Content-Length: 0\r\n\r\n"
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        let err = client()
+            .get(format!("http://127.0.0.1:{port}/start"))
+            .send()
+            .await
+            .expect_err("a redirect loop ends");
+        let all = everything(&SendError::http(err, Reached::Possibly));
+        for leak in ["SECRET-LOC", "bob@example.com", "/start"] {
+            assert!(!all.contains(leak), "{leak} in {all}");
+        }
+    }
 }

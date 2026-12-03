@@ -280,32 +280,46 @@ fn reason_suffix(reason: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// Extracts the machine `reason` from a Google error envelope: the first
-/// `error.errors[].reason`, else the canonical `error.status`, else `None`.
-fn error_reason(body: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(body).ok()?;
-    let error = value.get("error")?;
+/// The machine reasons a Google error envelope names, in order of preference, each of a code's
+/// shape: the first `error.errors[].reason`, the `google.rpc.ErrorInfo` reason in
+/// `error.details[]` (People), then the canonical `error.status`. A reason that is prose is
+/// passed over for the next. The one reader of an envelope's reason.
+fn error_reasons(body: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return Vec::new();
+    };
+    let Some(error) = value.get("error") else {
+        return Vec::new();
+    };
     let first_reason = error
         .get("errors")
         .and_then(Value::as_array)
         .and_then(|a| a.first())
         .and_then(|e| e.get("reason"))
         .and_then(Value::as_str);
-    first_reason
-        .or_else(|| error.get("status").and_then(Value::as_str))
-        .and_then(CauseCode::new)
+    let info_reason = error_info(&value)
+        .and_then(|info| info.get("reason"))
+        .and_then(Value::as_str);
+    let status = error.get("status").and_then(Value::as_str);
+    [first_reason, info_reason, status]
+        .into_iter()
+        .flatten()
+        .filter_map(CauseCode::new)
         .map(|reason| reason.as_str().to_owned())
+        .collect()
+}
+
+/// The machine reason a Google error envelope names: the first of [`error_reasons`].
+fn error_reason(body: &str) -> Option<String> {
+    error_reasons(body).into_iter().next()
 }
 
 /// `true` when the envelope carries a `google.rpc.ErrorInfo` whose reason is
 /// `EXPIRED_SYNC_TOKEN`: how People says a `syncToken` is more than seven days old.
 fn is_expired_sync_token(body: &str) -> bool {
-    serde_json::from_str::<Value>(body).is_ok_and(|envelope| {
-        error_info(&envelope)
-            .and_then(|info| info.get("reason"))
-            .and_then(Value::as_str)
-            == Some("EXPIRED_SYNC_TOKEN")
-    })
+    error_reasons(body)
+        .iter()
+        .any(|reason| reason == "EXPIRED_SYNC_TOKEN")
 }
 
 /// The `google.rpc.ErrorInfo` among an envelope's `error.details[]`, a list of typed
