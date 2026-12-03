@@ -206,6 +206,23 @@ impl<S> ImapPool<S> {
         self.ceiling.load(Ordering::SeqCst)
     }
 
+    /// Closes the connections resting here, unless a worker has one out: the endpoint's way of
+    /// freeing sockets for another subject when its ceiling is reached
+    /// ([`crate::endpoint`]). A watch's connection is not resting, so it is never closed.
+    /// Whether any was closed.
+    pub(crate) fn shed_parked(&self) -> bool {
+        if self.workers.load(Ordering::SeqCst) != 0 {
+            return false;
+        }
+        let mut parked = self
+            .parked
+            .lock()
+            .expect("pool parked-connection mutex poisoned");
+        let any = !parked.is_empty();
+        parked.clear();
+        any
+    }
+
     /// Parks a connection that was dialled outside the pool, so the next caller reuses it — the
     /// one an account's connect opened to prove the credentials and read the capabilities.
     pub(crate) fn adopt(&self, connection: Connection<S>) {

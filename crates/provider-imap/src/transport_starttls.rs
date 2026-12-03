@@ -29,6 +29,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             negotiated: Negotiated::default(),
             pending_tag: None,
             selected: None,
+            socket: None,
         }
     }
 
