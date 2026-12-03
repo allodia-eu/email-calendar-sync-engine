@@ -30,12 +30,17 @@ use crate::{
 
 /// The domains a store is asked about: which the server must serve and the account claim,
 /// and the `get` that answers for each.
-const ASKED: [(SearchDomain, &str, &str); 2] = [
+const ASKED: [(SearchDomain, &str, &str); 3] = [
     (SearchDomain::Mail, capability::MAIL, "Mailbox/get"),
     (
         SearchDomain::Calendar,
         capability::CALENDARS,
         "Calendar/get",
+    ),
+    (
+        SearchDomain::Contacts,
+        capability::CONTACTS,
+        "AddressBook/get",
     ),
 ];
 

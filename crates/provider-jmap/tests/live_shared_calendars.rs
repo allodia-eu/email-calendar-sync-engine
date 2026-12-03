@@ -125,10 +125,17 @@ async fn live_each_shared_store_is_listed_with_what_it_holds() {
     };
     let bob = harness.read_only_share_owner().address.clone();
     assert_eq!(domains_of(&bob), [SearchDomain::Mail]);
-    assert_eq!(domains_of(CALENDAR_SHARE_OWNER), [SearchDomain::Calendar]);
+    assert_eq!(
+        domains_of(CALENDAR_SHARE_OWNER),
+        [SearchDomain::Calendar, SearchDomain::Contacts]
+    );
     assert_eq!(
         domains_of(SHARED_GROUP_ACCOUNT),
-        [SearchDomain::Mail, SearchDomain::Calendar]
+        [
+            SearchDomain::Mail,
+            SearchDomain::Calendar,
+            SearchDomain::Contacts
+        ]
     );
     // Carol shares nothing, and alice's own account is not a share.
     for absent in [
