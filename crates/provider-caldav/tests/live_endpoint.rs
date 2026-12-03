@@ -141,3 +141,86 @@ async fn live_two_accounts_on_one_endpoint_discover_their_own_homes() {
             .expect("the calendars of the account that signed in");
     }
 }
+
+/// #474's shared address books go through the endpoint's per-subject state: one subject's
+/// shared store is discovered once, kept apart from her own home, and kept for her alone.
+#[tokio::test]
+async fn live_a_shared_address_book_is_discovered_once_per_subject_through_the_endpoint() {
+    use engine_provider::Provider;
+
+    let Some(harness) = Harness::from_env() else {
+        eprintln!("skipping live_endpoint: STALWART_HTTP_ADDR unset");
+        return;
+    };
+    harness
+        .wait_until_ready(std::time::Duration::from_secs(30))
+        .expect("harness ready");
+    let (proxy, requests) = counting_proxy(harness.http_addr.clone());
+    let endpoint = DavEndpoint::new(DavEndpointConfig::new(
+        proxy,
+        engine_http::test_server::user_agent(),
+    ))
+    .expect("an endpoint");
+    let alice = source(
+        "live-dav-endpoint-alice",
+        &harness.account,
+        &harness.password,
+    );
+    let carol = &harness.scratch[1];
+    let carols = source("live-dav-endpoint-carol", &carol.address, &carol.password);
+    let discovery = "/.well-known/carddav";
+
+    let cost = |from: usize| requests.load(Ordering::SeqCst) - from;
+    let start = requests.load(Ordering::SeqCst);
+    let own = endpoint
+        .bind(Arc::clone(&alice))
+        .connect_contacts(discovery, "default", None)
+        .await
+        .expect("alice's own book");
+    let own_first = cost(start);
+    let stores = own.list_shared_accounts().await.expect("listing");
+    let store = stores
+        .first()
+        .expect("the harness shares a store with alice");
+    let start = requests.load(Ordering::SeqCst);
+    let shared = endpoint
+        .bind(Arc::clone(&alice))
+        .connect_contacts(discovery, "default", Some(&store.handle))
+        .await
+        .expect("the shared store");
+    let shared_first = cost(start);
+    assert!(
+        shared.principal_url() == own.principal_url(),
+        "the credential's own principal is still the one that lists"
+    );
+    // A kept discovery still asks the home what it holds, but nothing is discovered again.
+    let start = requests.load(Ordering::SeqCst);
+    endpoint
+        .bind(Arc::clone(&alice))
+        .connect_contacts(discovery, "default", Some(&store.handle))
+        .await
+        .expect("the shared store again");
+    let shared_again = cost(start);
+    let start = requests.load(Ordering::SeqCst);
+    endpoint
+        .bind(alice)
+        .connect_contacts(discovery, "default", None)
+        .await
+        .expect("her own again");
+    let own_again = cost(start);
+    assert!(
+        shared_first > shared_again && own_first > own_again,
+        "both discoveries were kept, apart: {own_first}/{own_again} and {shared_first}/{shared_again}"
+    );
+    let before = requests.load(Ordering::SeqCst);
+    // Carol's own discovery is her own, and the store is not hers to open through alice's.
+    endpoint
+        .bind(carols)
+        .connect_contacts(discovery, "default", None)
+        .await
+        .expect("carol's own book");
+    assert!(
+        requests.load(Ordering::SeqCst) > before,
+        "carol discovered for herself"
+    );
+}
