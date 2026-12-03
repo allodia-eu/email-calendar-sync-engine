@@ -61,7 +61,7 @@ impl HttpEndpoint {
         let gate = self
             .gates
             .get_or_insert_with(source.subject(), RequestGate::new);
-        self.bind_gated(source, gate)
+        self.bound(source, RequestGate::clone(&gate), Some(gate))
     }
 
     /// [`bind`](Self::bind) on a gate the host chose, for an account whose gate the host
@@ -72,11 +72,21 @@ impl HttpEndpoint {
         source: Arc<dyn CredentialSource>,
         gate: RequestGate,
     ) -> AuthenticatedClient {
+        self.bound(source, gate, None)
+    }
+
+    fn bound(
+        &self,
+        source: Arc<dyn CredentialSource>,
+        gate: RequestGate,
+        lease: Option<Arc<RequestGate>>,
+    ) -> AuthenticatedClient {
         AuthenticatedClient::from_parts(
             self.client.clone(),
             self.configured.clone(),
             source,
             self.retry.clone().gated(gate),
+            lease,
         )
     }
 

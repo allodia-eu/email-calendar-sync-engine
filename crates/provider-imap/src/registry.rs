@@ -6,10 +6,11 @@
 //! a bind of its own subject. Each pool has the per-subject ceiling it always had
 //! ([`crate::pool`]); the registry adds a process-wide one.
 //!
-//! **The process ceiling counts sockets.** Every connection a pool dials holds a permit of one
-//! semaphore until it is dropped, so a connection resting, borrowed or watching counts alike. A
-//! dial that finds no permit first asks the registry to close the resting connections of the
-//! least recently bound pool that has no worker out ([`ImapPool::shed_parked`]); a watch's
+//! **The process ceiling counts IMAP sockets** (ManageSieve and SMTP connections are not counted).
+//! Every connection a pool dials holds a permit of one semaphore until it is dropped, so a
+//! connection resting, borrowed or watching counts alike. A dial that finds no permit first asks
+//! the registry to close the resting connections of the pool used longest ago that has no worker
+//! out and no caller about to take one ([`ImapPool::shed_parked`]); a watch's
 //! connection is not resting, so a watch is never closed this way. When nothing can be freed the
 //! dial waits for a socket under the dial deadline and fails `Retryable` when it passes: never
 //! unbounded.
@@ -20,17 +21,17 @@
 
 use core::time::Duration;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
 };
 
 use engine_provider::{CredentialSubject, Deadlines};
 use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore},
     time::Instant,
 };
 
-use crate::{error::ImapError, pool::ImapPool};
+use crate::{config::ImapSecurity, error::ImapError, pool::ImapPool};
 
 /// What an endpoint keeps, and for how long.
 ///
@@ -107,17 +108,24 @@ impl ImapLimits {
     }
 }
 
-/// Whose pool: the server the connection dials and the subject that signs in.
+/// Whose pool: the server, how the session is secured, and the subject that signs in. A
+/// subject names one login on one server; the dial config, observer and ManageSieve reach of
+/// the pool come from the first bind that made it.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PoolKey {
-    server: String,
+    server: (String, String, ImapSecurity),
     subject: CredentialSubject,
 }
 
 impl PoolKey {
-    pub(crate) fn new(addr: &str, server_name: &str, subject: &CredentialSubject) -> Self {
+    pub(crate) fn new(
+        addr: &str,
+        server_name: &str,
+        security: ImapSecurity,
+        subject: &CredentialSubject,
+    ) -> Self {
         Self {
-            server: format!("{addr}|{server_name}"),
+            server: (addr.to_owned(), server_name.to_owned(), security),
             subject: subject.clone(),
         }
     }
@@ -127,13 +135,74 @@ struct Entry<S, K> {
     pool: Arc<ImapPool<S>>,
     kept: K,
     bound: Instant,
+    /// Position in the bind order: the key into [`State::order`].
+    seq: u64,
+}
+
+struct State<S, K> {
+    pools: HashMap<PoolKey, Entry<S, K>>,
+    /// Keys from the least to the most recently bound, so what to forget is found without a
+    /// scan.
+    order: BTreeMap<u64, PoolKey>,
+    next_seq: u64,
+    next_sweep: Option<Instant>,
+}
+
+impl<S, K> State<S, K> {
+    fn touch(&mut self, key: &PoolKey, now: Instant) {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        if let Some(entry) = self.pools.get_mut(key) {
+            self.order.remove(&entry.seq);
+            entry.seq = seq;
+            entry.bound = now;
+            self.order.insert(seq, key.clone());
+        }
+    }
+
+    fn held(&self, key: &PoolKey) -> bool {
+        self.pools
+            .get(key)
+            .is_some_and(|entry| Arc::strong_count(&entry.pool) > 1)
+    }
+
+    fn remove(&mut self, key: &PoolKey) {
+        if let Some(entry) = self.pools.remove(key) {
+            self.order.remove(&entry.seq);
+        }
+    }
+
+    /// Drops what has been idle past the TTL and nothing holds: at most once in a quarter of
+    /// the TTL, looking only at the entries old enough to go.
+    fn sweep(&mut self, now: Instant, ttl: Duration) {
+        if self.next_sweep.is_some_and(|due| now < due) {
+            return;
+        }
+        self.next_sweep = Some(now + ttl / 4);
+        let expired: Vec<PoolKey> = self
+            .order
+            .values()
+            .take_while(|key| {
+                self.pools
+                    .get(*key)
+                    .is_some_and(|entry| now.saturating_duration_since(entry.bound) >= ttl)
+            })
+            .filter(|key| !self.held(key))
+            .cloned()
+            .collect();
+        for key in expired {
+            self.remove(&key);
+        }
+    }
 }
 
 /// The pools of one endpoint, with what its first session of each said (`K`).
 pub(crate) struct Registry<S, K> {
     limits: ImapLimits,
     sockets: Arc<Semaphore>,
-    pools: Mutex<HashMap<PoolKey, Entry<S, K>>>,
+    /// Signalled when a connection comes to rest in any pool, for a dial waiting on a socket.
+    rested: Arc<Notify>,
+    state: Mutex<State<S, K>>,
 }
 
 impl<S, K: Clone> Registry<S, K> {
@@ -141,17 +210,27 @@ impl<S, K: Clone> Registry<S, K> {
         Arc::new(Self {
             limits,
             sockets: Arc::new(Semaphore::new(limits.process_max)),
-            pools: Mutex::new(HashMap::new()),
+            rested: Arc::new(Notify::new()),
+            state: Mutex::new(State {
+                pools: HashMap::new(),
+                order: BTreeMap::new(),
+                next_seq: 0,
+                next_sweep: None,
+            }),
         })
     }
 
     /// The pool bound for `key`, if there is one: it counts as bound now.
     pub(crate) fn get(&self, key: &PoolKey) -> Option<(Arc<ImapPool<S>>, K)> {
-        let mut pools = self.pools.lock().expect("registry lock");
-        self.sweep(&mut pools);
-        let entry = pools.get_mut(key)?;
-        entry.bound = Instant::now();
-        Some((Arc::clone(&entry.pool), entry.kept.clone()))
+        let now = Instant::now();
+        let mut state = self.state.lock().expect("registry lock");
+        state.sweep(now, self.limits.idle_ttl);
+        let found = state
+            .pools
+            .get(key)
+            .map(|entry| (Arc::clone(&entry.pool), entry.kept.clone()))?;
+        state.touch(key, now);
+        Some(found)
     }
 
     /// Keeps `pool` for `key`, unless a pool is already kept for it (two first binds racing),
@@ -162,28 +241,34 @@ impl<S, K: Clone> Registry<S, K> {
         pool: Arc<ImapPool<S>>,
         kept: K,
     ) -> (Arc<ImapPool<S>>, K) {
-        let mut pools = self.pools.lock().expect("registry lock");
-        if let Some(entry) = pools.get_mut(&key) {
-            entry.bound = Instant::now();
-            return (Arc::clone(&entry.pool), entry.kept.clone());
+        let now = Instant::now();
+        let mut state = self.state.lock().expect("registry lock");
+        if let Some(found) = state
+            .pools
+            .get(&key)
+            .map(|entry| (Arc::clone(&entry.pool), entry.kept.clone()))
+        {
+            state.touch(&key, now);
+            return found;
         }
-        self.sweep(&mut pools);
-        if pools.len() >= self.limits.max_subjects {
-            let oldest = pools
-                .iter()
-                .filter(|(_, entry)| Arc::strong_count(&entry.pool) == 1)
-                .min_by_key(|(_, entry)| entry.bound)
-                .map(|(key, _)| key.clone());
+        state.sweep(now, self.limits.idle_ttl);
+        if state.pools.len() >= self.limits.max_subjects {
+            let oldest = state.order.values().find(|key| !state.held(key)).cloned();
             if let Some(oldest) = oldest {
-                pools.remove(&oldest);
+                state.remove(&oldest);
             }
         }
-        pools.insert(
+        pool.signal_rest_to(&self.rested);
+        let seq = state.next_seq;
+        state.next_seq += 1;
+        state.order.insert(seq, key.clone());
+        state.pools.insert(
             key,
             Entry {
                 pool: Arc::clone(&pool),
                 kept: kept.clone(),
-                bound: Instant::now(),
+                bound: now,
+                seq,
             },
         );
         (pool, kept)
@@ -191,34 +276,32 @@ impl<S, K: Clone> Registry<S, K> {
 
     /// Forgets `subject`'s pools (sign-out). Accounts holding one keep it and finish normally.
     pub(crate) fn forget(&self, subject: &CredentialSubject) {
-        self.pools
-            .lock()
-            .expect("registry lock")
-            .retain(|key, _| &key.subject != subject);
+        let mut state = self.state.lock().expect("registry lock");
+        let keys: Vec<PoolKey> = state
+            .pools
+            .keys()
+            .filter(|key| &key.subject == subject)
+            .cloned()
+            .collect();
+        for key in keys {
+            state.remove(&key);
+        }
     }
 
     /// How many pools are kept.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.pools.lock().expect("registry lock").len()
+        self.state.lock().expect("registry lock").pools.len()
     }
 
-    /// Drops what has been idle past the TTL and is held by nobody else.
-    fn sweep(&self, pools: &mut HashMap<PoolKey, Entry<S, K>>) {
-        let now = Instant::now();
-        pools.retain(|_, entry| {
-            Arc::strong_count(&entry.pool) > 1
-                || now.saturating_duration_since(entry.bound) < self.limits.idle_ttl
-        });
-    }
-
-    /// Closes the resting connections of the least recently bound pool that has some and no
-    /// worker out. Whether any was closed.
+    /// Closes the resting connections of the pool used longest ago that has some, no worker
+    /// out and no caller about to take one. Whether any was closed. Scans the pools: it runs
+    /// only when the process ceiling is reached.
     fn reclaim(&self) -> bool {
-        let pools = self.pools.lock().expect("registry lock");
-        let mut by_age: Vec<_> = pools.values().collect();
-        by_age.sort_by_key(|entry| entry.bound);
-        by_age.into_iter().any(|entry| entry.pool.shed_parked())
+        let state = self.state.lock().expect("registry lock");
+        let mut by_use: Vec<_> = state.pools.values().map(|entry| &entry.pool).collect();
+        by_use.sort_by_key(|pool| pool.last_used());
+        by_use.into_iter().any(|pool| pool.shed_parked())
     }
 
     /// The process's sockets, for a dial: it keeps the semaphore alive, so an account that
@@ -232,6 +315,7 @@ impl<S, K: Clone> Registry<S, K> {
         let registry: Arc<dyn Reclaim> = Arc::clone(self) as Arc<dyn Reclaim>;
         Sockets {
             semaphore: Arc::clone(&self.sockets),
+            rested: Arc::clone(&self.rested),
             registry: Arc::downgrade(&registry),
         }
     }
@@ -266,6 +350,7 @@ impl<S: Send + Sync, K: Clone + Send + Sync> Reclaim for Registry<S, K> {
 #[derive(Clone)]
 pub(crate) struct Sockets {
     semaphore: Arc<Semaphore>,
+    rested: Arc<Notify>,
     registry: std::sync::Weak<dyn Reclaim>,
 }
 
@@ -279,18 +364,24 @@ impl Sockets {
     pub(crate) async fn acquire(&self) -> Result<OwnedSemaphorePermit, ImapError> {
         let waiting = async {
             loop {
+                // Armed before looking, so a connection that comes to rest meanwhile is seen.
+                let mut rested = std::pin::pin!(self.rested.notified());
+                rested.as_mut().enable();
                 if let Ok(socket) = Arc::clone(&self.semaphore).try_acquire_owned() {
                     return socket;
                 }
-                if !self
+                if self
                     .registry
                     .upgrade()
                     .is_some_and(|registry| registry.reclaim())
                 {
-                    return Arc::clone(&self.semaphore)
-                        .acquire_owned()
-                        .await
-                        .expect("the socket semaphore is never closed");
+                    continue;
+                }
+                tokio::select! {
+                    socket = Arc::clone(&self.semaphore).acquire_owned() => {
+                        return socket.expect("the socket semaphore is never closed");
+                    }
+                    () = &mut rested => {}
                 }
             }
         };

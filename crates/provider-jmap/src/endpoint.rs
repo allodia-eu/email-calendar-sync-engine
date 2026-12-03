@@ -158,7 +158,7 @@ struct Shared {
     session_urls: SessionUrlPolicy,
     http: HttpEndpoint,
     observer: Option<Arc<dyn ConnectObserver>>,
-    subjects: SubjectCache<Arc<SubjectState>>,
+    subjects: SubjectCache<SubjectState>,
 }
 
 /// One JMAP server, shared by every user of it in this process. Cheap to clone.
@@ -267,7 +267,7 @@ impl JmapBinding {
         let subject = self.source.subject().clone();
         let state = shared
             .subjects
-            .get_or_insert_with(&subject, || Arc::new(SubjectState::default()));
+            .get_or_insert_with(&subject, SubjectState::default);
         let http = match self.gate {
             Some(gate) => shared.http.bind_gated(Arc::clone(&self.source), gate),
             None => shared.http.bind(Arc::clone(&self.source)),
@@ -340,13 +340,10 @@ impl Staleness {
     /// Drops this subject's entry, unless a newer one has replaced the one this client was
     /// built from. Other subjects are never touched.
     pub(crate) fn mark(&self) {
-        let subjects = &self.endpoint.0.subjects;
-        if subjects
-            .get(&self.subject)
-            .is_some_and(|current| Arc::ptr_eq(&current, &self.state))
-        {
-            subjects.invalidate(&self.subject);
-        }
+        self.endpoint
+            .0
+            .subjects
+            .invalidate_if_current(&self.subject, &self.state);
     }
 }
 

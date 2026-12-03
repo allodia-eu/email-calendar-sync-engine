@@ -88,6 +88,9 @@ pub struct AuthenticatedClient {
     configured: Url,
     source: Arc<dyn CredentialSource>,
     retry: RetryConfig,
+    /// Keeps the subject's entry in its endpoint's cache for as long as this client lives, so
+    /// the endpoint never mints a second gate beside one in use.
+    _lease: Option<Arc<crate::RequestGate>>,
 }
 
 /// Names the configured origin, which is the host's own configuration; never the credential.
@@ -136,12 +139,14 @@ impl AuthenticatedClient {
         configured: Url,
         source: Arc<dyn CredentialSource>,
         retry: RetryConfig,
+        lease: Option<Arc<crate::RequestGate>>,
     ) -> Self {
         Self {
             client,
             configured,
             source,
             retry,
+            _lease: lease,
         }
     }
 

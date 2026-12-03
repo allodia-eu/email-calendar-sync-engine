@@ -161,6 +161,15 @@ pub(crate) struct ImapPool<S> {
     /// See [`VALIDATE_AFTER_REST`]; a parameter so the tests can make every reuse a checked one.
     validate_after: Duration,
     generation: AtomicU64,
+    /// Callers inside [`acquire_worker`](Self::acquire_worker), dialling or waiting: a pool with
+    /// demand is not shed, or its shelf would be emptied under the caller about to take from it.
+    demand: AtomicUsize,
+    /// When a connection was last taken from or given back to this pool, so the endpoint sheds
+    /// the pool used longest ago.
+    last_used: Mutex<tokio::time::Instant>,
+    /// Signalled when a connection comes to rest here, for a dial of the endpoint waiting on a
+    /// socket (`crate::registry`).
+    rest: std::sync::OnceLock<Arc<Notify>>,
 }
 
 impl<S> core::fmt::Debug for ImapPool<S> {
@@ -198,29 +207,15 @@ impl<S> ImapPool<S> {
             returned: Notify::new(),
             validate_after,
             generation: AtomicU64::new(0),
+            demand: AtomicUsize::new(0),
+            last_used: Mutex::new(tokio::time::Instant::now()),
+            rest: std::sync::OnceLock::new(),
         })
     }
 
     /// The ceiling in force now.
     pub(crate) fn ceiling(&self) -> usize {
         self.ceiling.load(Ordering::SeqCst)
-    }
-
-    /// Closes the connections resting here, unless a worker has one out: the endpoint's way of
-    /// freeing sockets for another subject when its ceiling is reached
-    /// ([`crate::endpoint`]). A watch's connection is not resting, so it is never closed.
-    /// Whether any was closed.
-    pub(crate) fn shed_parked(&self) -> bool {
-        if self.workers.load(Ordering::SeqCst) != 0 {
-            return false;
-        }
-        let mut parked = self
-            .parked
-            .lock()
-            .expect("pool parked-connection mutex poisoned");
-        let any = !parked.is_empty();
-        parked.clear();
-        any
     }
 
     /// Parks a connection that was dialled outside the pool, so the next caller reuses it — the
@@ -321,7 +316,9 @@ impl<S> ImapPool<S> {
             self.park(connection, generation);
         }
         self.workers.fetch_sub(1, Ordering::SeqCst);
+        self.touch();
         self.returned.notify_waiters();
+        self.signal_rest();
     }
 
     /// Returns a watch's slot to the workers.
@@ -400,6 +397,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> ImapPool<S> {
         mailbox: Option<&str>,
         always_check: bool,
     ) -> Result<PooledConnection<S>, ImapError> {
+        let _demand = shed::Demand::new(&self.demand);
+        self.touch();
         loop {
             let permit = Arc::clone(&self.permits)
                 .acquire_owned()
@@ -480,6 +479,9 @@ mod spare;
 
 #[path = "pool_watch.rs"]
 mod watch;
+
+#[path = "pool_shed.rs"]
+mod shed;
 
 #[path = "pool_other.rs"]
 pub(crate) mod other;

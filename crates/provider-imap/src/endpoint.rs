@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use async_trait::async_trait;
 use engine_provider::{
-    ConnectionInfo, Credential, CredentialRequest, CredentialSource, CredentialSubject, Origin,
-    ProviderError,
+    ConnectionInfo, Credential, CredentialProtocol, CredentialRequest, CredentialSource,
+    CredentialSubject, Origin, ProviderError,
 };
 use tokio::net::TcpStream;
 use tokio_rustls::{TlsConnector, client::TlsStream};
@@ -32,7 +32,7 @@ use crate::{
     ImapAccount, ImapConfig, ImapError,
     account::capabilities,
     capability::Extension,
-    credentials::PresentedIdentity,
+    credentials::{PresentedIdentity, with_credential},
     dial::connect_session,
     filing::resolve_smtp,
     managesieve::{Sieve, service::ManageSieve},
@@ -56,6 +56,7 @@ struct Kept {
     gmail: bool,
     namespaces: Arc<OnceLock<Namespaces>>,
     latest: Arc<LatestSource>,
+    presented: Arc<PresentedIdentity>,
     sieve: SieveSlot,
 }
 
@@ -140,6 +141,11 @@ impl ImapEndpoint {
         }
     }
 
+    #[cfg(test)]
+    fn pools(&self) -> usize {
+        self.registry.len()
+    }
+
     /// Forgets the pools of `subject` (sign-out). Accounts holding one finish normally.
     pub fn forget(&self, subject: &CredentialSubject) {
         self.registry.forget(subject);
@@ -165,6 +171,14 @@ impl ImapBinding {
     /// first connection that proves the credential and reads the server's capabilities, kept in
     /// a new pool. Every connection of the pool signs in as the account its first one did.
     ///
+    /// **A subject names one login on one server.** A bind of a subject that has a pool takes
+    /// the pool as it is: the dial settings, connect observer and ManageSieve reach are the
+    /// ones the first bind gave, and only the source (asked on every later dial) and the SMTP
+    /// transport (this account's own) come from this bind. Its source is asked for a
+    /// credential first, and one that names another account than the pool signs in as fails
+    /// with `InvalidState` before anything is handed over. A server or security setting that
+    /// differs makes another pool.
+    ///
     /// # Errors
     ///
     /// [`ImapError`] on a TCP/TLS/authentication failure or a bad server name; `Retryable`
@@ -173,14 +187,29 @@ impl ImapBinding {
         let Self { endpoint, config } = self;
         let registry = &endpoint.registry;
         let subject = config.credentials.subject().clone();
-        let key = PoolKey::new(&config.addr, &config.server_name, &subject);
+        let key = PoolKey::new(&config.addr, &config.server_name, config.security, &subject);
         let smtp = config
             .smtp
             .as_ref()
             .map(|settings| Arc::new(resolve_smtp(settings, &endpoint.connector, &config)));
         let with_smtp = usize::from(smtp.is_some());
         let (pool, kept) = if let Some((pool, kept)) = registry.get(&key) {
-            kept.latest.set(Arc::clone(&config.credentials));
+            // The pool's sockets are signed in as one account: a source that now answers for
+            // another gets no account over them, and is not the one later dials ask.
+            let source = Arc::clone(&config.credentials);
+            with_credential(
+                source.as_ref(),
+                CredentialProtocol::Imap,
+                &config.origin(),
+                |credential| {
+                    let checked = kept
+                        .presented
+                        .check(credential.authorization_identity().unwrap_or_default());
+                    async move { checked }
+                },
+            )
+            .await?;
+            kept.latest.set(source);
             (pool, kept)
         } else {
             endpoint.first_session(&key, &config).await?
@@ -240,6 +269,7 @@ impl ImapEndpoint {
             gmail: connection.negotiated.has(Extension::XGmExt1),
             namespaces: Arc::new(OnceLock::new()),
             latest,
+            presented: Arc::clone(&presented),
             sieve: Arc::clone(&sieve),
         };
         let dial = self.dial(dialled, presented, sieve);

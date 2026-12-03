@@ -42,6 +42,8 @@ struct Fake {
     sessions: Arc<AtomicUsize>,
     seen: Arc<Mutex<Vec<(String, String)>>>,
     api: Arc<Mutex<Api>>,
+    /// Whether the session document leaves out its `state`.
+    stateless: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Fake {
@@ -51,8 +53,13 @@ impl Fake {
         let sessions = Arc::new(AtomicUsize::new(0));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let api = Arc::new(Mutex::new(Api::State("s1")));
-        let (count, record, behaviour) =
-            (Arc::clone(&sessions), Arc::clone(&seen), Arc::clone(&api));
+        let stateless = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (count, record, behaviour, omit) = (
+            Arc::clone(&sessions),
+            Arc::clone(&seen),
+            Arc::clone(&api),
+            Arc::clone(&stateless),
+        );
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { break };
@@ -68,10 +75,7 @@ impl Fake {
                 let reply = if path == "/.well-known/jmap" {
                     count.fetch_add(1, Ordering::SeqCst);
                     let limit = if user == "a" { 1 } else { 8 };
-                    http(
-                        "200 OK",
-                        &[],
-                        &json!({
+                    let mut document = json!({
                             "capabilities": {
                                 "urn:ietf:params:jmap:core": { "maxConcurrentRequests": limit },
                                 "urn:ietf:params:jmap:mail": {}
@@ -79,9 +83,11 @@ impl Fake {
                             "primaryAccounts": { "urn:ietf:params:jmap:mail": format!("acct-{user}") },
                             "apiUrl": format!("/api-{user}"),
                             "state": "s1"
-                        })
-                        .to_string(),
-                    )
+                    });
+                    if omit.load(Ordering::SeqCst) {
+                        document.as_object_mut().unwrap().remove("state");
+                    }
+                    http("200 OK", &[], &document.to_string())
                 } else {
                     match *behaviour.lock().unwrap() {
                         Api::State(state) => http(
@@ -102,6 +108,7 @@ impl Fake {
             sessions,
             seen,
             api,
+            stateless,
         }
     }
 
@@ -235,4 +242,45 @@ async fn a_forgotten_subject_is_fetched_again() {
     endpoint.forget(&CredentialSubject::new("a"));
     connect(&endpoint, "a").await;
     assert_eq!(fake.sessions(), 2);
+}
+
+#[tokio::test]
+async fn a_session_that_names_no_state_is_not_dropped_by_every_response() {
+    let fake = Fake::serve();
+    fake.stateless.store(true, Ordering::SeqCst);
+    let endpoint = fake.endpoint(EndpointLimits::new());
+    let a = connect(&endpoint, "a").await;
+    call(&a).await.unwrap();
+    connect(&endpoint, "a").await;
+    assert_eq!(
+        fake.sessions(),
+        1,
+        "a response's state is no change to an unknown one"
+    );
+}
+
+#[tokio::test]
+async fn a_session_a_client_holds_is_not_evicted_by_the_cap() {
+    let fake = Fake::serve();
+    let endpoint = fake.endpoint(EndpointLimits::new().with_max_subjects(1));
+    let a = connect(&endpoint, "a").await;
+    connect(&endpoint, "b").await;
+    connect(&endpoint, "a").await;
+    assert_eq!(fake.sessions(), 2, "A, in use, kept its entry");
+    drop(a);
+}
+
+#[tokio::test]
+async fn a_stale_client_does_not_drop_the_entry_that_replaced_its_own() {
+    let fake = Fake::serve();
+    let endpoint = fake.endpoint(EndpointLimits::new());
+    let old = connect(&endpoint, "a").await;
+    endpoint.forget(&CredentialSubject::new("a"));
+    let _new = connect(&endpoint, "a").await;
+    assert_eq!(fake.sessions(), 2);
+    *fake.api.lock().unwrap() = Api::Refused;
+    assert!(call(&old).await.is_err());
+    *fake.api.lock().unwrap() = Api::State("s1");
+    connect(&endpoint, "a").await;
+    assert_eq!(fake.sessions(), 2, "the newer entry was kept");
 }

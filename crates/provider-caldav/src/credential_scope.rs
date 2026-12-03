@@ -26,9 +26,11 @@
 //!
 //! A scope belongs to one connection, and a connection to one
 //! [`CredentialSource`](engine_provider::CredentialSource) for its whole life, so a scope only
-//! ever serves one subject: no origin one account's server answered is ever sent another
-//! account's credential. Nothing here is keyed by subject explicitly; the shared endpoints of
-//! `docs/design/credential-source.md` ("Direct host") will key it so.
+//! ever serves one subject. A [`DavEndpoint`](crate::DavEndpoint) keeps each subject's
+//! [`snapshot`](CredentialScope::snapshot) under that subject and
+//! [`restore`](CredentialScope::restore)s it into the subject's next connection, re-admitting
+//! every origin through the new connection's own rules; no origin one account's server answered
+//! is ever sent another account's credential.
 
 use std::{collections::HashSet, sync::RwLock};
 

@@ -10,6 +10,7 @@ use engine_provider::CredentialSubject;
 
 use super::{ImapLimits, PoolKey, Registry};
 use crate::{
+    config::ImapSecurity,
     error::ImapError,
     mock::{MockStream, script},
     pool::{Dial, ImapPool},
@@ -26,6 +27,7 @@ fn key(user: &str) -> PoolKey {
     PoolKey::new(
         "imap.example.com:993",
         "imap.example.com",
+        ImapSecurity::ImplicitTls,
         &CredentialSubject::new(user),
     )
 }
@@ -207,4 +209,68 @@ async fn forgetting_a_subject_drops_its_pools_only() {
     registry.forget(&CredentialSubject::new("a"));
     assert!(registry.get(&key("a")).is_none());
     assert!(registry.get(&key("b")).is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dial_waiting_on_workers_gets_a_socket_when_one_returns_its_connection_to_the_shelf() {
+    let registry = registry(ImapLimits::new().with_process_max(1));
+    let (pool_a, _) = pool(&registry);
+    pool_a.adopt(opened(&registry).await);
+    let (pool_a, _) = registry.put(key("a"), pool_a, 1);
+    let worker = pool_a.acquire().await.expect("A's worker");
+    let waiting = tokio::spawn({
+        let registry = Arc::clone(&registry);
+        async move { registry.socket().await.map(drop) }
+    });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!waiting.is_finished(), "the only socket is in use");
+    // The worker's connection rests; no permit is released, but it can now be shed.
+    drop(worker);
+    waiting
+        .await
+        .expect("task")
+        .expect("the waiter reclaimed the resting socket before its deadline");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_pool_used_longest_ago_is_shed_first_whatever_its_bind_order() {
+    const POOLS: usize = 8;
+    let registry = registry(ImapLimits::new().with_process_max(POOLS));
+    let mut pools = Vec::new();
+    for index in 0..POOLS {
+        let (pool, dials) = pool(&registry);
+        pool.adopt(opened(&registry).await);
+        let (pool, _) = registry.put(key(&format!("user-{index}")), pool, 1);
+        pools.push((pool, dials));
+        tokio::time::advance(Duration::from_secs(1)).await;
+    }
+    // Pool 0 was bound first and is used last of all but pool 3, which is never used again.
+    for index in (0..POOLS).filter(|index| *index != 3) {
+        drop(pools[index].0.acquire().await.expect("a worker"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+    }
+    drop(registry.socket().await.expect("one is shed"));
+    for (pool, _) in &pools {
+        drop(pool.acquire().await.expect("a worker"));
+    }
+    let dialled: Vec<usize> = pools
+        .iter()
+        .map(|(_, dials)| dials.load(Ordering::SeqCst))
+        .collect();
+    assert_eq!(dialled.iter().sum::<usize>(), 1, "{dialled:?}");
+    assert_eq!(dialled[3], 1, "the pool used longest ago lost its socket");
+}
+
+#[tokio::test]
+async fn the_same_subject_on_another_security_is_another_pool() {
+    let registry = registry(ImapLimits::new());
+    let (a, _) = pool(&registry);
+    let (b, _) = pool(&registry);
+    let subject = CredentialSubject::new("a");
+    let implicit = PoolKey::new("h:1", "h", ImapSecurity::ImplicitTls, &subject);
+    let starttls = PoolKey::new("h:1", "h", ImapSecurity::StartTls, &subject);
+    registry.put(implicit, Arc::clone(&a), 1);
+    let (kept, _) = registry.put(starttls, Arc::clone(&b), 2);
+    assert!(Arc::ptr_eq(&kept, &b));
+    assert_eq!(registry.len(), 2);
 }

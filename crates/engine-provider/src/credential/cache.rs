@@ -7,7 +7,10 @@
 //! recently used goes. An evicted subject only costs the next request a rebuild.
 
 use core::{fmt, time::Duration};
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, Mutex},
+};
 
 use tokio::time::Instant;
 
@@ -70,16 +73,31 @@ impl EndpointLimits {
 }
 
 struct Entry<V> {
-    value: V,
+    value: Arc<V>,
     used: Instant,
+    /// Position in the use order: the key into [`State::order`].
+    seq: u64,
+}
+
+struct State<V> {
+    entries: HashMap<CredentialSubject, Entry<V>>,
+    /// Subjects from the least to the most recently used, so the one to forget is found
+    /// without a scan.
+    order: BTreeMap<u64, CredentialSubject>,
+    next_seq: u64,
+    next_sweep: Option<Instant>,
 }
 
 /// What an endpoint keeps for each subject, bounded by [`EndpointLimits`].
 ///
-/// Values are cheap clones (an `Arc` or a small record): a read hands out a copy.
+/// A value is shared by `Arc`: a reader holds one and keeps working with it. **An entry some
+/// reader still holds is never forgotten** (not on idle, not at the size cap), so a long-lived
+/// client never ends up beside a second value minted for its subject (two request gates would
+/// double the budget they exist to enforce). The cap can therefore be passed while many
+/// subjects are in use. An entry only [`invalidate`](Self::invalidate) removes whatever holds it.
 pub struct SubjectCache<V> {
     limits: EndpointLimits,
-    entries: Mutex<HashMap<CredentialSubject, Entry<V>>>,
+    state: Mutex<State<V>>,
 }
 
 impl<V> fmt::Debug for SubjectCache<V> {
@@ -88,20 +106,95 @@ impl<V> fmt::Debug for SubjectCache<V> {
         f.debug_struct("SubjectCache")
             .field(
                 "len",
-                &self.entries.lock().expect("subject cache lock").len(),
+                &self.state.lock().expect("subject cache lock").entries.len(),
             )
             .field("limits", &self.limits)
             .finish()
     }
 }
 
-impl<V: Clone> SubjectCache<V> {
+impl<V> State<V> {
+    fn touch(&mut self, subject: &CredentialSubject, now: Instant) {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        if let Some(entry) = self.entries.get_mut(subject) {
+            self.order.remove(&entry.seq);
+            entry.seq = seq;
+            entry.used = now;
+            self.order.insert(seq, subject.clone());
+        }
+    }
+
+    fn remove(&mut self, subject: &CredentialSubject) -> bool {
+        match self.entries.remove(subject) {
+            Some(entry) => {
+                self.order.remove(&entry.seq);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Drops what has been idle past the TTL and nobody holds. Runs at most once in a quarter
+    /// of the TTL, and looks only at the entries old enough to go, so a bind costs
+    /// amortised constant time however many subjects are kept.
+    fn sweep(&mut self, now: Instant, ttl: Duration) {
+        if self.next_sweep.is_some_and(|due| now < due) {
+            return;
+        }
+        self.next_sweep = Some(now + ttl / 4);
+        let expired: Vec<_> = self
+            .order
+            .values()
+            .take_while(|subject| {
+                self.entries
+                    .get(*subject)
+                    .is_some_and(|entry| now.saturating_duration_since(entry.used) >= ttl)
+            })
+            .filter(|subject| {
+                self.entries
+                    .get(*subject)
+                    .is_some_and(|entry| Arc::strong_count(&entry.value) == 1)
+            })
+            .cloned()
+            .collect();
+        for subject in expired {
+            self.remove(&subject);
+        }
+    }
+
+    /// Makes room for one more: forgets the least recently used entry nobody holds.
+    fn make_room(&mut self, max: usize) {
+        if self.entries.len() < max {
+            return;
+        }
+        let evictable = self
+            .order
+            .values()
+            .find(|subject| {
+                self.entries
+                    .get(*subject)
+                    .is_some_and(|entry| Arc::strong_count(&entry.value) == 1)
+            })
+            .cloned();
+        if let Some(subject) = evictable {
+            self.remove(&subject);
+        }
+    }
+}
+
+impl<V> SubjectCache<V> {
     /// An empty cache bounded by `limits`.
     #[must_use]
     pub fn new(limits: EndpointLimits) -> Self {
         Self {
             limits,
-            entries: Mutex::new(HashMap::new()),
+            state: Mutex::new(State {
+                entries: HashMap::new(),
+                order: BTreeMap::new(),
+                next_seq: 0,
+                next_sweep: None,
+            }),
         }
     }
 
@@ -111,61 +204,99 @@ impl<V: Clone> SubjectCache<V> {
         self.limits
     }
 
-    /// The entry for `subject`, if it is there and not idle past the TTL; reading renews it.
-    pub fn get(&self, subject: &CredentialSubject) -> Option<V> {
+    /// The entry for `subject`, if it is there; reading renews it. An entry idle past the TTL
+    /// that nobody holds is gone.
+    pub fn get(&self, subject: &CredentialSubject) -> Option<Arc<V>> {
         let now = Instant::now();
-        let mut entries = self.entries.lock().expect("subject cache lock");
-        let entry = entries.get_mut(subject)?;
-        if now.saturating_duration_since(entry.used) >= self.limits.idle_ttl {
-            entries.remove(subject);
+        let mut state = self.state.lock().expect("subject cache lock");
+        state.sweep(now, self.limits.idle_ttl);
+        let entry = state.entries.get(subject)?;
+        if now.saturating_duration_since(entry.used) >= self.limits.idle_ttl
+            && Arc::strong_count(&entry.value) == 1
+        {
+            state.remove(subject);
             return None;
         }
-        entry.used = now;
-        Some(entry.value.clone())
+        let value = Arc::clone(&entry.value);
+        state.touch(subject, now);
+        Some(value)
     }
 
-    /// Stores `value` for `subject`, first dropping what has gone idle, then the least recently
-    /// used if the cache is full.
-    pub fn insert(&self, subject: &CredentialSubject, value: V) {
+    /// Stores `value` for `subject`, replacing any entry, first dropping what has gone idle and
+    /// then the least recently used entry nobody holds if the cache is full.
+    pub fn insert(&self, subject: &CredentialSubject, value: Arc<V>) {
         let now = Instant::now();
-        let mut entries = self.entries.lock().expect("subject cache lock");
-        entries.retain(|_, e| now.saturating_duration_since(e.used) < self.limits.idle_ttl);
-        if !entries.contains_key(subject) && entries.len() >= self.limits.max_subjects {
-            let oldest = entries
-                .iter()
-                .min_by_key(|(_, e)| e.used)
-                .map(|(s, _)| s.clone());
-            if let Some(oldest) = oldest {
-                entries.remove(&oldest);
-            }
-        }
-        entries.insert(subject.clone(), Entry { value, used: now });
+        let mut state = self.state.lock().expect("subject cache lock");
+        state.sweep(now, self.limits.idle_ttl);
+        state.remove(subject);
+        state.make_room(self.limits.max_subjects);
+        Self::put(&mut state, subject, value, now);
     }
 
-    /// The entry for `subject`, built by `make` when there is none. `make` runs without the
-    /// lock held, so two callers racing on a new subject may both build; the second insert wins.
-    pub fn get_or_insert_with(&self, subject: &CredentialSubject, make: impl FnOnce() -> V) -> V {
-        if let Some(found) = self.get(subject) {
-            return found;
+    fn put(state: &mut State<V>, subject: &CredentialSubject, value: Arc<V>, now: Instant) {
+        let seq = state.next_seq;
+        state.next_seq += 1;
+        state.order.insert(seq, subject.clone());
+        state.entries.insert(
+            subject.clone(),
+            Entry {
+                value,
+                used: now,
+                seq,
+            },
+        );
+    }
+
+    /// The entry for `subject`, built by `make` when there is none. `make` runs under the
+    /// cache's lock, so racing callers on a new subject share one value; it must be quick and
+    /// must not use the cache.
+    pub fn get_or_insert_with(
+        &self,
+        subject: &CredentialSubject,
+        make: impl FnOnce() -> V,
+    ) -> Arc<V> {
+        let now = Instant::now();
+        let mut state = self.state.lock().expect("subject cache lock");
+        state.sweep(now, self.limits.idle_ttl);
+        if let Some(entry) = state.entries.get(subject) {
+            let held = Arc::strong_count(&entry.value) > 1;
+            if held || now.saturating_duration_since(entry.used) < self.limits.idle_ttl {
+                let value = Arc::clone(&entry.value);
+                state.touch(subject, now);
+                return value;
+            }
+            state.remove(subject);
         }
-        let value = make();
-        self.insert(subject, value.clone());
+        state.make_room(self.limits.max_subjects);
+        let value = Arc::new(make());
+        Self::put(&mut state, subject, Arc::clone(&value), now);
         value
     }
 
-    /// Forgets `subject` (a refused credential, a changed session). Returns whether it was there.
+    /// Forgets `subject` (a refused credential, a changed session), whoever holds its value.
+    /// Returns whether it was there.
     pub fn invalidate(&self, subject: &CredentialSubject) -> bool {
-        self.entries
+        self.state
             .lock()
             .expect("subject cache lock")
             .remove(subject)
-            .is_some()
+    }
+
+    /// Forgets `subject`'s entry only if it is still `value`: a client whose copy went stale
+    /// must not drop the newer one that replaced it. Returns whether it was dropped.
+    pub fn invalidate_if_current(&self, subject: &CredentialSubject, value: &Arc<V>) -> bool {
+        let mut state = self.state.lock().expect("subject cache lock");
+        let current = state
+            .entries
+            .get(subject)
+            .is_some_and(|entry| Arc::ptr_eq(&entry.value, value));
+        current && state.remove(subject)
     }
 
     /// How many subjects are remembered, idle ones not yet dropped included.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.lock().expect("subject cache lock").len()
+        self.state.lock().expect("subject cache lock").entries.len()
     }
 
     /// Whether nothing is remembered.

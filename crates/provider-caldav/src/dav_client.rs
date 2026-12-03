@@ -190,7 +190,9 @@ impl DavClient {
         let response = self
             .exchange_at(method, &url, &dress, body.as_ref())
             .await?;
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        // Only the account's own server judging its credential says what was kept is stale: a
+        // `401` from an origin remote content named (a photo URL) says nothing of it.
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED && self.scope.trusts(&url) {
             self.mark_stale();
         }
         if !respell

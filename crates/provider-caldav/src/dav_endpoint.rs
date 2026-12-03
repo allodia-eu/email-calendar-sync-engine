@@ -144,7 +144,7 @@ struct Shared {
     observer: Option<Arc<dyn ConnectObserver>>,
     #[allow(deprecated)]
     credential_hosts: Option<Arc<dyn CredentialHosts>>,
-    subjects: SubjectCache<Arc<SubjectDav>>,
+    subjects: SubjectCache<SubjectDav>,
 }
 
 /// One DAV server, shared by every user of it in this process. Cheap to clone.
@@ -246,8 +246,9 @@ impl DavBinding {
             path: discovery_path.to_owned(),
             shared: shared_account.map(|handle| handle.as_str().to_owned()),
         };
-        let known = self.recall(&key);
-        let client = self.client();
+        let state = self.state();
+        let known = Self::recall(&state, &key);
+        let client = self.client_for(&state);
         if let Some(known) = &known {
             client.restore_scope(&known.scope);
         }
@@ -264,7 +265,7 @@ impl DavBinding {
             observer,
         )
         .await?;
-        self.remember(key, settled, provider.executor.scope_snapshot());
+        Self::remember(&state, key, settled, provider.executor.scope_snapshot());
         Ok(provider)
     }
 
@@ -285,8 +286,9 @@ impl DavBinding {
             path: discovery_path.to_owned(),
             shared: shared_account.map(|handle| handle.as_str().to_owned()),
         };
-        let known = self.recall(&key);
-        let client = self.client();
+        let state = self.state();
+        let known = Self::recall(&state, &key);
+        let client = self.client_for(&state);
         if let Some(known) = &known {
             client.restore_scope(&known.scope);
         }
@@ -304,7 +306,7 @@ impl DavBinding {
             observer,
         )
         .await?;
-        self.remember(key, settled, provider.executor.scope_snapshot());
+        Self::remember(&state, key, settled, provider.executor.scope_snapshot());
         Ok(provider)
     }
 
@@ -319,8 +321,7 @@ impl DavBinding {
     }
 
     /// The kept discovery for `key`, if this subject has one.
-    fn recall(&self, key: &DiscoveryKey) -> Option<Arc<Discovered>> {
-        let state = self.state();
+    fn recall(state: &SubjectDav, key: &DiscoveryKey) -> Option<Arc<Discovered>> {
         state
             .discovered
             .lock()
@@ -330,7 +331,12 @@ impl DavBinding {
     }
 
     /// Keeps what a connection settled on.
-    fn remember(&self, key: DiscoveryKey, settled: Settled, scope: Option<ScopeSnapshot>) {
+    fn remember(
+        state: &SubjectDav,
+        key: DiscoveryKey,
+        settled: Settled,
+        scope: Option<ScopeSnapshot>,
+    ) {
         let discovered = Arc::new(Discovered {
             calendar_home: settled.calendar_home,
             contact_home: settled.contact_home,
@@ -338,7 +344,7 @@ impl DavBinding {
             classes: settled.classes,
             scope: scope.unwrap_or_default(),
         });
-        self.state()
+        state
             .discovered
             .lock()
             .expect("discovery lock")
@@ -349,7 +355,7 @@ impl DavBinding {
         self.endpoint
             .0
             .subjects
-            .get_or_insert_with(self.source.subject(), Arc::default)
+            .get_or_insert_with(self.source.subject(), SubjectDav::default)
     }
 
     fn http(&self) -> engine_http::AuthenticatedClient {
@@ -362,12 +368,17 @@ impl DavBinding {
 
     /// The transport for this user.
     pub(crate) fn client(&self) -> DavClient {
+        self.client_for(&self.state())
+    }
+
+    /// The transport for this user over `state`, the one entry a whole connect works from: a
+    /// connect that goes stale midway keeps writing to its own copy, never to a newer entry.
+    fn client_for(&self, state: &Arc<SubjectDav>) -> DavClient {
         let shared = &self.endpoint.0;
-        let state = self.state();
         let staleness = Staleness {
             endpoint: self.endpoint.clone(),
             subject: self.source.subject().clone(),
-            state: Arc::clone(&state),
+            state: Arc::clone(state),
         };
         DavClient::from_parts(
             self.http(),
@@ -398,12 +409,9 @@ impl Staleness {
     /// Drops this subject's kept discovery, unless a newer entry has replaced the one this
     /// client was built from. Other subjects are never touched.
     pub(crate) fn mark(&self) {
-        let subjects = &self.endpoint.0.subjects;
-        if subjects
-            .get(&self.subject)
-            .is_some_and(|current| Arc::ptr_eq(&current, &self.state))
-        {
-            subjects.invalidate(&self.subject);
-        }
+        self.endpoint
+            .0
+            .subjects
+            .invalidate_if_current(&self.subject, &self.state);
     }
 }

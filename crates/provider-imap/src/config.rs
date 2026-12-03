@@ -23,7 +23,7 @@ use crate::managesieve::dial::SieveEndpoint;
 /// transport too, as the rest of this crate's SMTP surface does
 /// ([`ImapConfig::with_smtp_starttls`]): the two secured shapes are identical on both
 /// protocols, and a second enum for them would only make them look different.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 // A host constructs these two and passes them to a probe; it has no reason to match
 // exhaustively on one, and this crate has every reason to be able to add a third
 // transport (a server needing something neither shape covers) without that being a

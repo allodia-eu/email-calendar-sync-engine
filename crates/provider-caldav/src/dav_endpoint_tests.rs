@@ -225,3 +225,36 @@ async fn talk_is_served_on_the_endpoints_own_origin_only() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn a_refusal_from_an_origin_remote_content_named_does_not_drop_the_discovery() {
+    use crate::{target::Target, transport::DavExecutor};
+
+    let fake = Fake::serve();
+    let endpoint = fake.endpoint(EndpointLimits::new());
+    let foreign = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/photo.jpg", foreign.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in foreign.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let _ = read_request_blocking(&mut stream);
+            let _ = stream.write_all(
+                response(
+                    "401 Unauthorized",
+                    "WWW-Authenticate: Bearer realm=\"x\"\r\n",
+                    "",
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    connect(&endpoint, "a").await.expect("a connects");
+    let client = endpoint.bind(source("a")).client();
+    assert!(client.get_bytes(Target::Issued(&url)).await.is_err());
+    connect(&endpoint, "a").await.expect("a again");
+    assert_eq!(
+        fake.discoveries(),
+        1,
+        "the foreign 401 judged nothing the account kept"
+    );
+}

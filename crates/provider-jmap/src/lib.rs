@@ -256,9 +256,9 @@ impl JmapClient {
                 }
             })?;
         let response = Response::parse(&value)?;
-        if response
-            .session_state()
-            .is_some_and(|state| Some(state) != self.session.state())
+        // A session that named no state cannot be said to have changed.
+        if let (Some(seen), Some(held)) = (response.session_state(), self.session.state())
+            && seen != held
         {
             self.mark_stale();
         }
