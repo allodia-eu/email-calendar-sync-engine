@@ -143,7 +143,8 @@ impl JmapError {
 
     /// Whether the server refused the request for its size (`400`, `limit: maxSizeRequest`).
     /// Nothing in it ran, and a smaller request may be taken: servers hold requests to less than
-    /// the `maxSizeRequest` their session states (`spec-deviations.md`).
+    /// the `maxSizeRequest` their session states (Stalwart v1.0.2 did, STALWART-13 in
+    /// `spec-deviations.md`), or a limit may change after the session was read.
     ///
     /// The response's content type is not checked, only the body: the problem `type` and the
     /// `limit` it names, as for the concurrency refusal. That is safe: a body that reads so is

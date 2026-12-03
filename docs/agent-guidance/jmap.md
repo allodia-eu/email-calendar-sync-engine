@@ -171,8 +171,9 @@ account with neither could send no message, so it imports nothing.
   that the largest blob's base64 still fits its 10 MB request. The offline suite sweeps message
   sizes and checks every request it sends is within the limit and leaves no room for another
   message beyond the budget's fixed slack.
-- **A server may hold requests to less than it states** (STALWART-13: about its
-  `maxUploadSize`). A refused request (`400`, `limit: maxSizeRequest`) ran nothing, so it is
+- **A server may hold requests to less than it states** (Stalwart v1.0.2 did, at about its
+  `maxUploadSize`: STALWART-13, resolved on v1.2.1; a limit may also change after the session
+  is read). A refused request (`400`, `limit: maxSizeRequest`) ran nothing, so it is
   sent again smaller, not failed: the rest of the batch is packed to half its cost, and a single
   message refused inline lowers the ceiling to just under its own cost. Messages queued over the
   ceiling then go to the `uploadUrl` up front, so a large mailbox costs a few refused requests,

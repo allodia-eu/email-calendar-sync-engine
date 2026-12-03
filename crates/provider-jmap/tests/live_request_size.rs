@@ -1,8 +1,11 @@
-//! Gated live test: a Stalwart that holds a request to its `maxUploadSize`, though the session
-//! states a `maxSizeRequest` of 10,000,000 (`spec-deviations.md`), and an import that meets it.
+//! Gated live test: a server that refuses a request over a size the client's session does not
+//! state, and an import that meets it.
 //!
-//! `maxUploadSize` is lowered for this run (it is server-wide) and put back to what Stalwart
-//! ships whether the run passes or not. Hold the harness lock meanwhile.
+//! The provider connects while `x:Jmap.maxRequestSize` (Stalwart's `maxSizeRequest`) is as
+//! shipped, 10,000,000; the setting is then lowered, which is what a server does that holds
+//! requests to less than its session says, or whose limit changed since the session was read.
+//! The setting is server-wide and put back to what Stalwart ships whether the run passes or
+//! not. Hold the harness lock meanwhile.
 //!
 //! ```sh
 //! STALWART_HTTP_ADDR=127.0.0.1:18080 \
@@ -28,8 +31,8 @@ use provider_jmap::{Credentials, JmapConfig, JmapProvider};
 use serde_json::{Value, json};
 use stalwart_harness::Harness;
 
-/// What Stalwart ships (`x:Jmap.maxUploadSize`, which the harness leaves as it is).
-const SHIPPED: u64 = 50_000_000;
+/// What Stalwart ships (`x:Jmap.maxRequestSize`, which the harness leaves as it is).
+const SHIPPED: u64 = 10_000_000;
 const LOWERED: u64 = 100_000;
 
 fn account() -> AccountId {
@@ -66,7 +69,7 @@ fn post_blob(harness: &Harness, account_id: &str, bytes: usize) -> (u16, Value) 
 }
 
 #[tokio::test]
-async fn live_a_request_over_the_servers_own_size_is_split_not_failed() {
+async fn live_a_request_over_a_limit_lowered_after_the_session_is_split_not_failed() {
     let Some(harness) = Harness::from_env() else {
         eprintln!("skipping live_request_size: STALWART_HTTP_ADDR unset");
         return;
@@ -74,27 +77,6 @@ async fn live_a_request_over_the_servers_own_size_is_split_not_failed() {
     harness
         .wait_until_ready(std::time::Duration::from_secs(30))
         .expect("harness ready");
-    // The control: at the shipped size, the request the lowered server refuses is taken.
-    let session = harness.jmap_session().unwrap();
-    let account_id = session["primaryAccounts"]["urn:ietf:params:jmap:mail"]
-        .as_str()
-        .unwrap();
-    let (control, _) = post_blob(&harness, account_id, 90_000);
-    eprintln!("90,000 bytes (120,000 on the wire) at maxUploadSize {SHIPPED}: {control}");
-    assert_eq!(control, 200);
-    harness
-        .update_settings("Jmap", &json!({ "maxUploadSize": LOWERED }))
-        .expect("lower maxUploadSize");
-    let run = AssertUnwindSafe(lowered(&harness)).catch_unwind().await;
-    harness
-        .update_settings("Jmap", &json!({ "maxUploadSize": SHIPPED }))
-        .expect("restore maxUploadSize");
-    if let Err(failed) = run {
-        resume_unwind(failed);
-    }
-}
-
-async fn lowered(harness: &Harness) {
     let (user, password) = harness.scratch[1].auth();
     let provider = JmapProvider::connect(JmapConfig::new(
         format!("http://{}", harness.http_addr),
@@ -103,13 +85,36 @@ async fn lowered(harness: &Harness) {
     ))
     .await
     .expect("connect");
+    // The control: at the shipped size, the request the lowered server refuses is taken.
+    let session = harness.jmap_session().unwrap();
+    let account_id = session["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+        .as_str()
+        .unwrap();
+    let (control, _) = post_blob(&harness, account_id, 90_000);
+    eprintln!("90,000 bytes (120,000 on the wire) at maxRequestSize {SHIPPED}: {control}");
+    assert_eq!(control, 200);
+    harness
+        .update_settings("Jmap", &json!({ "maxRequestSize": LOWERED }))
+        .expect("lower maxRequestSize");
+    let run = AssertUnwindSafe(lowered(&harness, &provider))
+        .catch_unwind()
+        .await;
+    harness
+        .update_settings("Jmap", &json!({ "maxRequestSize": SHIPPED }))
+        .expect("restore maxRequestSize");
+    if let Err(failed) = run {
+        resume_unwind(failed);
+    }
+}
 
-    // The evidence: the session still states 10,000,000, a request a little over the lowered
-    // size is refused whole as `maxSizeRequest`, and one a little under is taken.
+async fn lowered(harness: &Harness, provider: &JmapProvider) {
+    // The evidence: a new session now states the lowered size (the provider's, read before,
+    // still says 10,000,000), a request a little over it is refused whole as `maxSizeRequest`,
+    // and one a little under is taken.
     let session = harness.jmap_session().unwrap();
     let core = &session["capabilities"]["urn:ietf:params:jmap:core"];
-    eprintln!("session maxSizeRequest {}", core["maxSizeRequest"]);
-    assert_eq!(core["maxSizeRequest"], 10_000_000);
+    eprintln!("a new session's maxSizeRequest {}", core["maxSizeRequest"]);
+    assert_eq!(core["maxSizeRequest"], LOWERED);
     let account_id = session["primaryAccounts"]["urn:ietf:params:jmap:mail"]
         .as_str()
         .unwrap();

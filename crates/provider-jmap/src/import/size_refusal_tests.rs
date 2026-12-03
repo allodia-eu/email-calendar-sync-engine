@@ -1,5 +1,5 @@
-//! A server that holds requests to less than its session's `maxSizeRequest` (Stalwart refuses
-//! above about its `maxUploadSize`, `spec-deviations.md`): the batch is split until its
+//! A server that holds requests to less than its session's `maxSizeRequest` (Stalwart v1.0.2 did,
+//! at about its `maxUploadSize`, STALWART-13 in `spec-deviations.md`): the batch is split until its
 //! requests are taken, and nothing fails `Permanent` for it.
 
 use std::sync::Arc;
