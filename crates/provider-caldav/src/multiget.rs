@@ -47,9 +47,10 @@ impl Default for Multigets {
 /// The collection's own entry is not a member and is left as it is. A member the multiget answers
 /// with a `404` was removed after the sync listed it, and becomes a removal. Any other member the
 /// multiget does not return with a body is left as it came, which is what the caller already
-/// makes of a body it cannot read. Each member is asked for once, in its canonical spelling,
-/// whichever spelling the report listed it under, and an answer lands on the member whatever
-/// spelling the server answers in (Stalwart answers once per spelling asked).
+/// makes of a body it cannot read. Each member is asked for once, in the spelling the report listed
+/// it under when that is a valid URI and in its canonical spelling otherwise
+/// ([`wire_spelling`]), and an answer lands on the member whatever spelling the server answers in
+/// (Stalwart answers once per spelling asked).
 ///
 /// # Errors
 ///
@@ -63,7 +64,7 @@ pub(crate) async fn fill_bodies(
     multiget: fn(&[String]) -> String,
 ) -> Result<(), CalDavError> {
     let mut asked = HashSet::new();
-    // Each member is asked for in the spelling the report listed it under, once.
+    // Each member is asked for once.
     let missing: Vec<String> = report
         .responses
         .iter()
@@ -75,7 +76,9 @@ pub(crate) async fn fill_bodies(
         .filter_map(|response| {
             let member = response.member()?;
             let listed = response.listed.first()?;
-            asked.insert(member.clone()).then(|| listed.raw.clone())
+            asked
+                .insert(member.clone())
+                .then(|| wire_spelling(&listed.raw, member))
         })
         .collect();
     if missing.is_empty() {
@@ -115,6 +118,31 @@ pub(crate) async fn fill_bodies(
         }
     }
     Ok(())
+}
+
+/// The href a multiget names a member by: `listed`, the spelling the server listed it under, when
+/// that is a valid URI reference, since a server may match a multiget's hrefs by string; and
+/// `member`, its canonical spelling, when it is not. Yahoo's CardDAV and iCloud's list names raw
+/// (a space, a non-ASCII byte, a stray `%`), and Yahoo answers a multiget naming a stray `%`
+/// with `500` (YAHOO-16).
+fn wire_spelling(listed: &str, member: &DavHref) -> String {
+    if is_uri_reference(listed) {
+        listed.to_owned()
+    } else {
+        member.as_str().to_owned()
+    }
+}
+
+/// Whether every byte of `text` may stand in a URI reference (RFC 3986 §2): `unreserved`,
+/// `reserved`, and `%` followed by two hex digits.
+fn is_uri_reference(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().all(|(at, &byte)| match byte {
+        b'%' => bytes
+            .get(at + 1..at + 3)
+            .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)),
+        _ => byte.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=".contains(&byte),
+    })
 }
 
 /// One multiget. A named function rather than an `async` closure: a closure over the executor

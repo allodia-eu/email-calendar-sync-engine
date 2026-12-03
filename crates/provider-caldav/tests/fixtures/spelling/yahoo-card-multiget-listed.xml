@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?><D:multistatus xmlns:CS="http://calendarserver.org/ns/" xmlns:C="urn:ietf:params:xml:ns:carddav" xmlns:D="DAV:"><D:response><D:href>/dav/alice@example.com/Contacts/mgcafé.vcf</D:href><D:propstat><D:prop><D:getetag>"27409974-63910"</D:getetag><address-data xmlns="urn:ietf:params:xml:ns:carddav">BEGIN:VCARD&#13;
+VERSION:3.0&#13;
+FN:Multiget 2&#13;
+N:Multiget 2;;;;&#13;
+REV:2026-12-03T07:45:10Z&#13;
+UID:mgcafé&#13;
+END:VCARD&#13;
+</address-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/alice@example.com/Contacts/mg space.vcf</D:href><D:propstat><D:prop><D:getetag>"27409974-63910"</D:getetag><address-data xmlns="urn:ietf:params:xml:ns:carddav">BEGIN:VCARD&#13;
+VERSION:3.0&#13;
+FN:Multiget 0&#13;
+N:Multiget 0;;;;&#13;
+REV:2026-12-03T07:45:10Z&#13;
+UID:mg space&#13;
+END:VCARD&#13;
+</address-data></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>

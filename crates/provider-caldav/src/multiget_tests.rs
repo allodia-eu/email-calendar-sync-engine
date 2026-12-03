@@ -363,3 +363,35 @@ async fn a_body_fetched_for_a_member_also_reported_removed_lands_on_the_listed_e
     assert_eq!(changed[0].title, "Standup");
     assert_eq!(removed.as_slice(), []);
 }
+
+/// A sync answer listing names raw, as Yahoo's CardDAV and iCloud's do: a stray `%`, a space and a
+/// non-ASCII byte, none a valid URI, beside a valid one with literal sub-delims.
+const RAW_SYNC: &str = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/dav/cal/alice/default/pct%.ics</D:href><D:propstat><D:prop><D:getetag>\"e1\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/alice/default/sp ace.ics</D:href><D:propstat><D:prop><D:getetag>\"e2\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/alice/default/caf\u{e9}.ics</D:href><D:propstat><D:prop><D:getetag>\"e3\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:response><D:href>/dav/cal/alice/default/plus+eq=.ics</D:href><D:propstat><D:prop><D:getetag>\"e4\"</D:getetag></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response><D:sync-token>token-1</D:sync-token></D:multistatus>";
+
+/// Yahoo's CardDAV answers a multiget naming `pct%` with `500`, and its `pct%25` with the card
+/// (`tests/fixtures/spelling/yahoo-card-multiget-*`). A listed spelling that is a valid URI is
+/// sent as listed; any other is sent canonical, since no server can read it as a URI anyway.
+#[tokio::test]
+async fn a_member_listed_under_an_invalid_uri_is_asked_for_canonically() {
+    let exec = Replay::new(vec![
+        ok(RAW_SYNC),
+        ok(r#"<D:multistatus xmlns:D="DAV:"></D:multistatus>"#),
+    ]);
+    let calendar = DavCalendarId::from(dav(CALENDAR));
+    sync_events(&exec, &Multigets::default(), &calendar, None)
+        .await
+        .unwrap();
+    let reads = exec.reads();
+    let body = &reads[1].3;
+    for href in [
+        "/dav/cal/alice/default/pct%25.ics",
+        "/dav/cal/alice/default/sp%20ace.ics",
+        "/dav/cal/alice/default/caf%C3%A9.ics",
+        "/dav/cal/alice/default/plus+eq=.ics",
+    ] {
+        assert!(
+            body.contains(&format!("<d:href>{href}</d:href>")),
+            "{href} in {body}"
+        );
+    }
+}
