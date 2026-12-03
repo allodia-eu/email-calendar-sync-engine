@@ -95,6 +95,12 @@ fn check_reported(response: Option<&Value>) -> ProviderResult<()> {
     if status.eq_ignore_ascii_case("success") {
         return Ok(());
     }
+    // The status is a word (`Failed`); anything else is the server's prose and is not repeated.
+    let status = if engine_provider::CauseCode::new(status).is_some() {
+        status
+    } else {
+        "unreadable"
+    };
     Err(ProviderError::invalid_state(format!(
         "Microsoft accepted the request but reported the message was not filed: {status}"
     )))

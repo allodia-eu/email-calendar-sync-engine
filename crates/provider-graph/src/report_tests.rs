@@ -57,6 +57,14 @@ fn a_200_that_does_not_say_success_is_not_a_success() {
 }
 
 #[test]
+fn a_status_that_is_prose_is_not_repeated() {
+    let body =
+        json!({ "properties": [{ "key": "Status", "value": "not filed for bob@example.com" }] });
+    let err = check_reported(Some(&body)).expect_err("a non-Success status must fail");
+    assert!(!err.detail().contains("bob"), "{}", err.detail());
+}
+
+#[test]
 fn an_absent_status_is_accepted_rather_than_invented_into_a_failure() {
     // The property bag is undocumented; a 2xx with nothing to read is the server
     // accepting the call, and refusing it here would fabricate errors.
