@@ -1,6 +1,9 @@
 //! Why a failure happened where the class cannot say: [`CredentialFailureKind`] and
 //! [`TargetRefusal`]. Split from `error.rs` for the 500-line limit.
 
+#[cfg(doc)]
+use crate::ProviderError;
+
 /// Where a failure to have a credential lies ([`ProviderError::credential_failure`]): what a
 /// host must change, which the [class](ProviderError::class) cannot say. One kind per situation,
 /// the same on every adapter and every protocol.

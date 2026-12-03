@@ -73,7 +73,8 @@ const RESPONSE_CODES: &[&str] = &[
     "WEBALERT",
 ];
 
-/// What a refusal's reply said, without its text. See the [module](self).
+/// What a refusal's reply said, without its text: the status, the registered response code, and
+/// for SMTP the reply code and enhanced status code. A code outside the registry reads as `other`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerReply {
     /// The engine's own words for the refusal, where it has some to add.
