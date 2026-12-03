@@ -385,9 +385,9 @@ backend per process, and the per-user provider becomes a cheap handle. The endpo
 
 ```rust
 // Once per process per backend: HTTP client, TLS config, retry policy, per-subject caches.
-let jmap = JmapEndpoint::new(base_url, &tls, &retry, &user_agent)?;
-// Per user request: no I/O when the subject's session is cached.
-let provider = jmap.bind(Arc::new(SessionSource::from(&oidc_session)));
+let jmap = JmapEndpoint::new(JmapEndpointConfig::new(base_url, user_agent))?;
+// Per user request: no request when the subject's session is cached.
+let client = jmap.bind(Arc::new(SessionSource::from(&oidc_session))).connect().await?;
 ```
 
 - **HTTP connections are shared; authenticated state is not.** One `reqwest` client per endpoint
@@ -395,10 +395,14 @@ let provider = jmap.bind(Arc::new(SessionSource::from(&oidc_session)));
   A test should pin the absence of a cookie store. Keyed by `CredentialSubject`: the JMAP session
   (`apiUrl`, `primaryAccounts`, capabilities), the CalDAV trusted and answered origin sets and the
   discovered home, JMAP's latched scheme, and the `RequestGate`. Never keyed by origin alone: two
-  users of one JMAP server have different sessions.
+  users of one JMAP server have different sessions. **The gate is per subject, not per endpoint**:
+  a server's `maxConcurrentRequests` and its throttling are per account. A cache entry some client
+  still holds is never forgotten, so a long-lived client never ends up beside a second gate.
 - **IMAP sockets are authenticated**, so the endpoint holds a pool registry keyed by `(origin,
-  subject)`. Each pool has the existing per-subject ceiling, and the registry adds a process-wide
-  ceiling. A pool remembers the username its first dial signed in with (for the
+  subject)` (and the security of the session). Each pool has the existing per-subject ceiling, and the
+  registry adds a process-wide one over IMAP sockets only (ManageSieve and SMTP are not counted).
+  A subject names one login on one server: the dial settings, observer and ManageSieve reach come
+  from the first bind, and a later bind whose credential names another account is refused. A pool remembers the username its first dial signed in with (for the
   authorization-identity variant, the mailbox acted as, not the administrator), and a later
   credential naming another fails the dial (`InvalidState`). That cheaply catches a host bug that
   gives one user's subject another user's credential. This check landed in step 2, on today's
@@ -434,7 +438,7 @@ how a provider is built, not how a capability is reached.
 | `engine-provider` | New `credential.rs` (types, trait, `FixedCredential`, replacement helper); adds the `zeroize` dependency (already in the tree through rustls; MIT/Apache-2.0) | Additive |
 | `engine-http` | `AuthenticatedClient` (`send_authenticated` in the plan), which also enforces the plaintext rule ("Host binding") | Additive API. **Behaviour change:** a credential is no longer sent to an `http://` origin other than loopback |
 | `provider-imap` | `ImapConfig` holds `Arc<dyn engine_provider::CredentialSource>`; `with_renewal` becomes the shared helper; `dial`/`filing`/`smtp_auth` match on `Credential` | **Breaking**: (1) implementers of `provider_imap::CredentialSource` (`credentials`→`credential(request)`, `renew`→`replace(refused, request)`, new `subject`), and callers of `source.credentials()`/`renew()` too; (2) matches on `Credentials::OAuth2` (now `Credential::Bearer`); (3) `Credentials::username()` returns `Option<&str>`; (4) `Password.password` is a `Secret`, which breaks struct literals and reads of the field as a `String`; (5) a bare `Credentials` is no longer a source (`Arc::new(credentials)`); (6) `Debug` of `ImapConfig` and the credential no longer prints the username; (7) the shims are `#[deprecated]`, so a caller building with `-D warnings` fails until it moves to the new names. Callers otherwise keep compiling: a deprecated `Credentials` alias with its `password`/`oauth2` constructors, and `ImapConfig::new` taking a fixed credential. Not breaking (`ImapError` is `#[non_exhaustive]`): the new `ImapError::AuthUnsupported`, which some failures that were `Auth` now are, with the same class |
-| `provider-jmap` | `Transport` asks per request through an `AuthenticatedClient`; re-framing reads `Credential`; `JmapConfig::from_credential_source`; later `JmapEndpoint` | `JmapConfig::new(base, provider_jmap::Credentials, ua)` kept and converted into a `FixedCredential` with a unique subject. **Behaviour change:** a `401` can now cause one replayed request when the source replaces |
+| `provider-jmap` | `Transport` asks per request through an `AuthenticatedClient`; re-framing reads `Credential`; `JmapConfig::from_credential_source`; `JmapEndpoint` (step 6), which `JmapClient::connect` now goes through | `JmapConfig::new(base, provider_jmap::Credentials, ua)` kept and converted into a `FixedCredential` with a unique subject. **Behaviour change:** a `401` can now cause one replayed request when the source replaces |
 | `provider-caldav` / CardDAV / Talk | `DavClient` and `TalkMeetings` send on an `AuthenticatedClient`; `CredentialScope` reads the credential's scheme; `permits` merged with `CredentialHosts`; `from_credential_source` on `CalDavConfig`, `CardDavConfig` and `TalkMeetings` | **Breaking:** the `pub credentials` field of `CalDavConfig` and `CardDavConfig` is gone (the source is private, as JMAP's is), so code reading or assigning it breaks; neither struct could be built as a literal before (private fields). `new` and `TalkMeetings::new` keep taking `provider_caldav::Credentials`, as a fixed credential under a unique subject. `CredentialHosts` and `with_credential_hosts` are deprecated, not removed, so a caller building with `-D warnings` fails until it moves to `permits`. **Behaviour changes:** no credential over plaintext except loopback-from-loopback (a plaintext server elsewhere fails the connect as `Permanent` before anything is sent); one replacement and replay on a `401` the source can answer; the configs' `Debug` no longer prints the username |
 | `provider-graph` | `HttpTransport` sends on an `AuthenticatedClient`; `GraphClient::connect_with_source` and `with_base_and_source`; `with_principal` public; `GraphClient` a cheap clone sharing one transport (`Arc`), so `GraphProvider` shares the client | Additive: `connect(token, …)`, `for_mailbox` and `with_base` kept, wrapping a fixed bearer under a unique subject; `GraphProvider::new(GraphClient, …)` keeps its signature. `GraphError::Credential` is new (`#[non_exhaustive]`). **Behaviour changes:** one replacement and replay on a `401` with a `Bearer` challenge; no redirect followed on an authenticated request (a `3xx` is returned as it came); no token over plaintext except loopback-from-loopback (`with_base` to an `http://` base off loopback now fails each request as `Permanent`); `with_base` refuses a base that is not an absolute URL at construction |
 | `provider-google` | Same as Graph (`GoogleClient::connect_with_source`, `with_base_and_source`, cheap clone); `GmailProvider::with_imap` checks that the IMAP reader signs in as the client's subject (`GmailMail::credential_subject`, new in `provider-imap`) | **Breaking:** `with_imap` returns `ProviderResult<Self>`, and refuses (`InvalidState`) a reader that signs in as another credential subject, which includes every pairing of `GoogleClient::connect(token)` with `ImapConfig::new(credential)`: each is a fixed credential under a subject of its own. `connect(token, …)` and `with_base` are kept. `GoogleError::Credential` is new. **Behaviour changes:** as Graph's |
@@ -577,8 +581,9 @@ These live in `mail-calendar/crates/mailcal-account`, read-only here:
    `CredentialHosts` both let it through, and it asks that of its start before anything is sent,
    so a configured server the credential may not reach is never dialled; the old "no plaintext
    after TLS" rule is the plaintext rule's special case. The scope belongs to one connection and
-   the connection to one source for its life, so it serves one subject; the endpoints of step 6
-   will key it by subject explicitly. Nextcloud Talk (`TalkMeetings`) sends on the same
+   the connection to one source for its life, so it serves one subject; the endpoint of step 6
+   keeps one snapshot of it per subject and restores it, re-admitting every origin, into the
+   subject's next connection. Nextcloud Talk (`TalkMeetings`) sends on the same
    client, so no HTTP path in the crate holds a credential. `CalDavConfig`, `CardDavConfig` and
    `TalkMeetings` gain `from_credential_source`; their `new` wraps `provider_caldav::Credentials`
    in `FixedCredential::unique`. An administrator acting as another account is refused before
@@ -639,7 +644,10 @@ These live in `mail-calendar/crates/mailcal-account`, read-only here:
 6. **Endpoints and `bind` for the direct host.** Landed as built:
    - `engine_provider::SubjectCache<V>` is a bounded LRU with an idle TTL, keyed by
      `CredentialSubject`; `EndpointLimits` holds its defaults (10,000 subjects, 15 minutes), which a
-     host overrides. Its `Debug` prints counts only.
+     host overrides. Its `Debug` prints counts only. Values are `Arc`s, built under the cache's lock
+     (racing first binds share one), and **an entry something still holds is never forgotten**, on
+     idle or at the cap, so a long-lived client never has a second gate or session beside it. The
+     use order is indexed and expiry swept lazily, so a bind does not scan every subject.
    - `engine_http::HttpEndpoint` builds the HTTP client once (no redirect, no cookie store) and
      `bind(source)` gives an `AuthenticatedClient`. **The request gate is per subject, not per
      endpoint** (a departure from the note's first sketch): a server's `maxConcurrentRequests` and
@@ -656,14 +664,23 @@ These live in `mail-calendar/crates/mailcal-account`, read-only here:
      source, and every connection of a pool signs in as the account its first one named. A
      process-wide ceiling on sockets (default 256) is held by each `Connection` for as long as it
      lives, **a watch (IDLE) included**. A dial that finds no free socket first closes the resting
-     connections of the least recently used pool with no worker out; a connection a worker holds
-     and a watch's socket are never closed for that. Otherwise it waits under the dial deadline
-     and fails `Retryable`. Pools idle past five minutes, with no account holding them, are
-     forgotten.
+     connections of the pool used longest ago, skipping any with a worker out or a caller about to
+     take one; a connection a worker holds and a watch's socket are never closed for that.
+     Otherwise it waits under the dial deadline, woken whenever a connection comes to rest or a
+     socket is freed, and fails `Retryable`. Only IMAP sockets count (ManageSieve and SMTP do not).
+     Pools idle past five minutes, with no account holding them, are forgotten. A bind that finds
+     its subject's pool dials nothing but asks the source for a credential first, and one naming
+     another account than the pool signs in as is refused (`InvalidState`). The key includes the
+     session's security; the dial settings, observer and ManageSieve reach come from the first
+     bind.
    - Every existing constructor (`connect`, `new`, `from_credential_source`) is a private endpoint
      plus one bind, so there is one code path. Nothing is breaking.
-   - Proven offline by fakes that answer by `Authorization`, and live on Stalwart with two accounts
-     (JMAP sessions, DAV discovery). Google is offline only.
+   - Proven offline by fakes that answer by `Authorization`, and live (read-only on Microsoft 365):
+     JMAP sessions and DAV discovery on Stalwart with two accounts; IMAP with three users on
+     Stalwart and on Dovecot (interleaved and concurrent use, a pool reused after its account was
+     dropped, a ceiling of two sockets with a third subject waiting for a watch to end); Graph with
+     a personal and a work token on one endpoint, one starting on a garbage token that is replaced
+     while the other's requests are never refused. Google is offline only.
 
 Then, in the order of `north-star.md` ("Direction"): the query seam, `engine-direct` over the
 endpoints, and the capability-trait split, which can assume one credential seam.
@@ -691,6 +708,17 @@ Offline (each new check is proven by reverting the fix and watching it fail):
   its own subject. The IMAP registry never hands subject A's socket to B (`MockStream` `LOGIN`
   transcripts). A username change inside one pool is refused. Keying the cache by origin alone
   must turn these tests red. The eviction defaults evict, and a host override replaces them.
+  As run: `engine-http` (`endpoint_tests.rs`: one pooled keep-alive connection serving two users,
+  racing first binds, a held gate surviving the TTL), `provider-jmap` and `provider-caldav`
+  (`endpoint_tests.rs`, `dav_endpoint_tests.rs`: a fake that answers by `Authorization`, counts
+  the session and discovery requests, and drops only the refused subject's entry), `provider-imap`
+  (`registry_tests.rs`, `endpoint_tests.rs`: an in-process TLS server that records each
+  connection's login), Graph and Google (`endpoint_tests.rs`). Each of these was seen red with its
+  keying or guard removed: the JMAP and DAV caches keyed by one subject, the gate shared by the
+  endpoint, the IMAP key ignoring the subject or the security, shedding ordered by bind, a rest
+  signal never sent, demand ignored, the identity check on a hit removed, the latest source never
+  set, a held cache entry evicted, a `401` from an untrusted origin marking stale, and a
+  host's eviction override ignored.
 
 Live (`AGENTS.md`: any new request shape is run against a real server):
 

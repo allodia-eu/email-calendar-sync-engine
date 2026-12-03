@@ -49,7 +49,9 @@ async fn mailboxes(client: &JmapClient, account: &str) -> Result<usize, JmapErro
     let mut request = Request::new([capability::CORE, capability::MAIL]);
     let call = request.invoke("Mailbox/get", json!({ "accountId": account, "ids": null }));
     let response = client.execute(&request).await?;
-    Ok(response.result(&call)?["list"].as_array().map_or(0, Vec::len))
+    Ok(response.result(&call)?["list"]
+        .as_array()
+        .map_or(0, Vec::len))
 }
 
 #[tokio::test]
@@ -79,7 +81,11 @@ async fn live_two_accounts_on_one_endpoint_keep_their_own_sessions_and_credentia
         .connect()
         .await
         .expect("bob connects");
-    assert_eq!(fetches.0.load(Ordering::SeqCst), 1, "bob's session was fetched");
+    assert_eq!(
+        fetches.0.load(Ordering::SeqCst),
+        1,
+        "bob's session was fetched"
+    );
     let carols = endpoint
         .bind(Arc::clone(&carol_source))
         .connect()
@@ -97,8 +103,14 @@ async fn live_two_accounts_on_one_endpoint_keep_their_own_sessions_and_credentia
         "bob's second connect asked the server for nothing"
     );
 
-    let bobs_account = again.session().mail_account_id().expect("bob's mail account");
-    let carols_account = carols.session().mail_account_id().expect("carol's mail account");
+    let bobs_account = again
+        .session()
+        .mail_account_id()
+        .expect("bob's mail account");
+    let carols_account = carols
+        .session()
+        .mail_account_id()
+        .expect("carol's mail account");
     assert_ne!(bobs_account, carols_account, "two sessions, two accounts");
     assert_eq!(
         first.session().mail_account_id().expect("account"),
@@ -107,8 +119,18 @@ async fn live_two_accounts_on_one_endpoint_keep_their_own_sessions_and_credentia
     );
 
     // Each reads its own mailboxes through the cached session, with its own credential.
-    assert!(mailboxes(&again, bobs_account.as_str()).await.expect("bob's own") > 0);
-    assert!(mailboxes(&carols, carols_account.as_str()).await.expect("carol's own") > 0);
+    assert!(
+        mailboxes(&again, bobs_account.as_str())
+            .await
+            .expect("bob's own")
+            > 0
+    );
+    assert!(
+        mailboxes(&carols, carols_account.as_str())
+            .await
+            .expect("carol's own")
+            > 0
+    );
     // The control: the credential decides, not the account id. Carol cannot read bob's.
     let crossed = mailboxes(&carols, bobs_account.as_str()).await;
     assert!(
