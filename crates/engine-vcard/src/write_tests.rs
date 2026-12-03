@@ -314,3 +314,19 @@ fn an_upper_case_data_scheme_is_an_inline_photo() {
     let text = written(&card, VcardVersion::V3);
     assert!(text.contains("LOGO;ENCODING=b;TYPE=PNG:iVBORw=="), "{text}");
 }
+
+/// A vCard 4.0 `UID` is a URI unless it says otherwise (RFC 6350 §6.7.6), and a URI's `,` and `;`
+/// are not escaped; a 3.0 `UID` is text (RFC 2426 §3.6.7), and they are. Fastmail reads a 4.0 `UID`
+/// without unescaping it, so a `UID` written `a\,b` is a different card there (FASTMAIL-1).
+#[test]
+fn a_uid_is_written_as_a_uri_in_4_and_as_text_in_3() {
+    let mut card = writable_card();
+    card.uid = Some(engine_core::ids::Uid::new("q!$&'*,;\\x").unwrap());
+    let four = written(&card, VcardVersion::V4);
+    assert!(four.contains("\r\nUID:q!$&'*,;\\\\x\r\n"), "{four}");
+    let three = written(&card, VcardVersion::V3);
+    assert!(three.contains(r"UID:q!$&'*\,\;\\x"), "{three}");
+    for text in [four, three] {
+        assert_eq!(read(&text).uid, card.uid, "{text}");
+    }
+}

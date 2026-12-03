@@ -280,3 +280,28 @@ fn a_name_edit_names_a_card_without_one_as_write_does() {
         assert!(raw.contains("\r\nFN:Firm\r\n"), "{version}: {raw}");
     }
 }
+
+/// A 4.0 card served with its `UID` escaped as text (`UID:q!$&'*\,\;` as Stalwart serves it,
+/// `UID;VALUE=TEXT:q!$&'*\,\;` as Fastmail does) is sent back with the `UID` written as the writer
+/// writes it, the form every server reads as the same card (FASTMAIL-1); a 3.0 card keeps its text
+/// escapes.
+#[test]
+fn a_patched_card_writes_its_uid_as_the_writer_does() {
+    let mut change = ContactPatch::default();
+    change.fields.insert(
+        ContactField::Name,
+        FieldPatch::Set(serde_json::to_value(writable_card().name.unwrap()).unwrap()),
+    );
+    for served in [
+        r"UID:q!$&'*\,\;",
+        r"UID;VALUE=TEXT:q!$&'*\,\;",
+        r"item1.UID:q!$&'*\,\;",
+    ] {
+        let four = format!("BEGIN:VCARD\r\nVERSION:4.0\r\n{served}\r\nFN:Old\r\nEND:VCARD\r\n");
+        let sent = patched(&four, &change);
+        assert!(sent.contains("\r\nUID:q!$&'*,;\r\n"), "{served}: {sent}");
+    }
+    let three =
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:q!$&'*\\,\\;\r\nFN:Old\r\nN:Old;;;;\r\nEND:VCARD\r\n";
+    assert!(patched(three, &change).contains("\r\nUID:q!$&'*\\,\\;\r\n"));
+}

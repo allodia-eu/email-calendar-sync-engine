@@ -90,6 +90,21 @@ pub(crate) fn escape(value: &str) -> String {
     out
 }
 
+/// Escapes a URI value, as a vCard 4.0 `UID` is by default (RFC 6350 §6.7.6): only `\\` and a
+/// line break, which no line could carry otherwise. A URI's `,` and `;` stay as they are.
+pub(crate) fn escape_uri(value: &str) -> String {
+    let normalized = value.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::with_capacity(normalized.len());
+    for ch in normalized.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{escape, split_escaped_list, unescape};

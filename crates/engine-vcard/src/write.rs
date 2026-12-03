@@ -11,7 +11,7 @@ use engine_core::{
 
 use crate::{
     VcardError, date,
-    escape::escape,
+    escape::{escape, escape_uri},
     extension,
     line::fold,
     names::{FIELDS, spelled},
@@ -39,7 +39,7 @@ pub fn write(card: &ContactCard, version: VcardVersion) -> Result<RawVcard, Vcar
     let mut lines = vec![
         "BEGIN:VCARD".to_owned(),
         format!("VERSION:{version}"),
-        format!("UID:{}", escape(uid.as_str())),
+        format!("UID:{}", uid_value(uid.as_str(), version)),
     ];
     for field in FIELDS {
         lines.extend(field_lines(card, field, version));
@@ -66,6 +66,17 @@ pub fn write(card: &ContactCard, version: VcardVersion) -> Result<RawVcard, Vcar
     lines.extend(extension::lines(card));
     lines.push("END:VCARD".to_owned());
     Ok(RawVcard::new(join(&lines)))
+}
+
+/// A `UID`'s value as written: a URI in 4.0 (RFC 6350 §6.7.6), whose `,` and `;` stay as they
+/// are, and text in 3.0 (RFC 2426 §3.6.7), escaped as text. Fastmail reads a 4.0 `UID` without
+/// unescaping it, so `a\,b` would be another card there (FASTMAIL-1).
+pub(crate) fn uid_value(uid: &str, version: VcardVersion) -> String {
+    if version >= VcardVersion::V4 {
+        escape_uri(uid)
+    } else {
+        escape(uid)
+    }
 }
 
 /// The lines, folded, each ended with CRLF.
