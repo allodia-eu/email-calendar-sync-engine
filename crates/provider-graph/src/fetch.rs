@@ -25,6 +25,7 @@ use serde_json::Value;
 use crate::{
     error::GraphError,
     json::{req_str, wrap_id},
+    mail_cursor,
     mailbox_write::is_not_found,
     normalize::{
         MESSAGE_EXPAND, RECORD_ROLES, WELL_KNOWN_ROLES, apply_roles, folder_from_json,
@@ -214,9 +215,16 @@ pub(crate) async fn messages_page(
     } else {
         SyncKind::Delta
     };
+    // `stream_email` hands on only a cursor taken at its own detail.
+    let link = cursor
+        .map(|cursor| {
+            mail_cursor::link(cursor, reading.detail)
+                .ok_or_else(|| GraphError::protocol("a cursor taken at another detail"))
+        })
+        .transpose()?;
     let doc = client
         .get_with_prefer(
-            &page_url(client, folder, cursor, page, floor, reading.detail),
+            &page_url(client, folder, link, page, floor, reading.detail),
             Some(&page_size_prefer(fetch_batch)),
         )
         .await?;
@@ -271,7 +279,7 @@ pub(crate) async fn messages_page(
 
     let next_page = odata_link(&doc, "@odata.nextLink").map(PageToken::new);
     let next_cursor = match odata_link(&doc, "@odata.deltaLink") {
-        Some(delta) => SyncState::new(delta),
+        Some(delta) => mail_cursor::taken(&delta, reading.detail),
         None => cursor
             .cloned()
             .unwrap_or_else(|| SyncState::new(PENDING_CURSOR)),
@@ -310,21 +318,21 @@ fn page_size_prefer(fetch_batch: usize) -> String {
     format!("odata.maxpagesize={size}")
 }
 
-/// The URL for the next page: a continuation `@odata.nextLink`, else the delta
-/// `cursor` (an `@odata.deltaLink`), else the folder's first `messages/delta` call —
+/// The URL for the next page: a continuation `@odata.nextLink`, else the cursor's
+/// `@odata.deltaLink`, else the folder's first `messages/delta` call —
 /// which, when `floor` is set, carries a `receivedDateTime` window.
 fn page_url(
     client: &GraphClient,
     folder: &MailboxId,
-    cursor: Option<&SyncState>,
+    delta_link: Option<&str>,
     page: Option<&PageToken>,
     floor: Option<CalendarDate>,
     detail: MessageDetail,
 ) -> String {
     if let Some(page) = page {
         page.as_str().to_owned()
-    } else if let Some(cursor) = cursor {
-        cursor.as_str().to_owned()
+    } else if let Some(link) = delta_link {
+        link.to_owned()
     } else {
         let select = message_select(detail);
         let mut path = format!(

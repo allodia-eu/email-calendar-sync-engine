@@ -61,6 +61,7 @@ mod fetch;
 mod http_transport;
 mod identity;
 mod json;
+mod mail_cursor;
 mod mailbox_write;
 mod mutate;
 mod normalize;

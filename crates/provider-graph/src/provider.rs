@@ -28,7 +28,7 @@ use engine_provider::{
     SharedAccount, SharedAccounts, SubmissionReceipt, SyncKind, split_page,
 };
 
-use crate::{categories::Categories, fetch, transport::GraphClient};
+use crate::{categories::Categories, fetch, mail_cursor, transport::GraphClient};
 
 /// The folder list is re-discovered as a snapshot each pass (`GET /me/mailFolders`),
 /// so it carries no provider cursor of its own — like IMAP's folder list.
@@ -269,8 +269,11 @@ impl Provider for GraphProvider {
             let mut page_token: Option<PageToken> = None;
             let mut mode: Option<PassMode> = None;
             let mut total: Option<usize> = None;
-            // Shadowed, so an aged-out deltaLink can be dropped and the pass restarted below.
-            let mut cursor = cursor;
+            // Shadowed, so an aged-out deltaLink can be dropped and the pass restarted below. A
+            // cursor taken at another detail is dropped here: its link would go on reading the
+            // fields it was opened with (`mail_cursor`).
+            let mut cursor =
+                cursor.filter(|cursor| mail_cursor::link(cursor, self.detail).is_some());
             let final_cursor = loop {
                 let page = match fetch::messages_page(
                     &self.client,

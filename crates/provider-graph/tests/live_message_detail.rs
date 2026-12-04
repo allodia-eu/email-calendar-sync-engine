@@ -1,7 +1,8 @@
 //! Gated live check that a [`MessageDetail::Identity`] listing reads what it promises, and
 //! nothing a person wrote: the first pages of the inbox, listed at both details, agree on every
 //! promised field, and the identity listing carries no subject, addresses or preview. Prints the
-//! seconds each page took (no content).
+//! seconds each page took (no content). A cursor an identity listing ended at is followed at
+//! identity, and starts a full listing over as a snapshot.
 //!
 //! Skips unless `GRAPH_ACCESS_TOKEN` is set; see `live_provider.rs` for how to mint one. With
 //! `GRAPH_MAILBOX` set it reads that mailbox (`/users/{address}`, as an application token
@@ -11,8 +12,12 @@ mod common;
 
 use std::{collections::BTreeMap, time::Instant};
 
-use engine_core::{ids::MailboxId, mail::Message, sync::MailboxWindows};
-use engine_provider::{MessageDetail, Provider};
+use engine_core::{
+    ids::MailboxId,
+    mail::Message,
+    sync::{MailboxWindows, SyncState},
+};
+use engine_provider::{MessageDetail, PassMode, Provider};
 use futures_util::StreamExt;
 use provider_graph::{GraphClient, GraphProvider, MailboxPrincipal};
 
@@ -116,4 +121,40 @@ async fn live_an_identity_listing_reads_what_it_promises_and_no_more() {
         full.len()
     );
     assert!(compared > 0, "the two listings shared no message");
+}
+
+/// Lists the inbox from `cursor` to its end: the pass's mode, whether any message carried a
+/// subject, and the cursor it ended at.
+async fn to_the_end(of: &GraphProvider, cursor: Option<&SyncState>) -> (PassMode, bool, SyncState) {
+    let account = common::account();
+    let mut stream = of.stream_email(&account, cursor, MailboxWindows::default(), 0, 0);
+    let (mut mode, mut subjects, mut last) = (None, false, None);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.expect("a page");
+        mode.get_or_insert(chunk.mode);
+        subjects |= chunk.changed.iter().any(|m| m.envelope.subject.is_some());
+        last = chunk.advance_to.or(last);
+    }
+    (mode.expect("a chunk"), subjects, last.expect("a cursor"))
+}
+
+#[tokio::test]
+async fn live_a_cursor_is_followed_only_at_its_own_detail() {
+    let Some(token) = common::token() else {
+        eprintln!(
+            "skipping live_a_cursor_is_followed_only_at_its_own_detail: GRAPH_ACCESS_TOKEN unset"
+        );
+        return;
+    };
+    let (_, subjects, cursor) = to_the_end(&inbox(&token, MessageDetail::Identity), None).await;
+    assert!(!subjects, "an identity listing read a subject");
+
+    // At its own detail the cursor is followed: Graph accepts the link without its mark.
+    let (mode, ..) = to_the_end(&inbox(&token, MessageDetail::Identity), Some(&cursor)).await;
+    assert_eq!(mode, PassMode::Additive, "a delta");
+
+    // At full detail it would go on reading identity only, so the listing starts over.
+    let (mode, subjects, _) = to_the_end(&inbox(&token, MessageDetail::Full), Some(&cursor)).await;
+    assert_eq!(mode, PassMode::Reconcile, "a snapshot");
+    assert!(subjects, "a full listing read no subject");
 }

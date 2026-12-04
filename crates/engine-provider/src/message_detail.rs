@@ -3,9 +3,10 @@
 /// How much of each [`Message`](engine_core::mail::Message) a mail adapter's listing
 /// ([`Provider::stream_email`](crate::Provider::stream_email) and the passes built on it) reads.
 ///
-/// A host sets it when it builds the adapter, and keeps it for as long as it keeps the cursors
-/// that adapter hands out: Microsoft Graph's delta link remembers the fields it was opened with,
-/// so a cursor taken at one detail goes on returning that detail.
+/// A host sets it when it builds the adapter. A listing reads every message at its adapter's
+/// detail, whichever detail took the cursor it starts from: where a cursor would go on reading
+/// its own detail (Microsoft Graph's delta link keeps the fields it was opened with), a cursor
+/// taken at another detail starts the listing over as a snapshot.
 ///
 /// An adapter may return more than asked for; a host reads only what the detail promises.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
