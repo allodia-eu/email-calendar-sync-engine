@@ -9,7 +9,7 @@
 use engine_core::{ids::MailboxId, mail::Importance, sync::SyncState};
 use serde_json::{Value, json};
 
-use super::{SyncKind, messages_page};
+use super::{Reading, SyncKind, messages_page};
 use crate::{
     normalize_state::names_only_state,
     test_support::{fake_client, json as fixture},
@@ -69,9 +69,17 @@ async fn a_lightweight_importance_change_reaches_the_message() {
         ),
     ]);
     let drafts = MailboxId::try_from("folder-drafts").unwrap();
-    let page = messages_page(&client, &drafts, Some(&cursor), None, None, &[], 0)
-        .await
-        .unwrap();
+    let page = messages_page(
+        &client,
+        &drafts,
+        Some(&cursor),
+        None,
+        None,
+        Reading::default(),
+        0,
+    )
+    .await
+    .unwrap();
     assert_eq!(page.kind, SyncKind::Delta);
     assert!(
         page.patched.is_empty(),

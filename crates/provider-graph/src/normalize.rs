@@ -21,7 +21,7 @@ use engine_core::{
     mail::{EmailAddress, Importance, Mailbox, MailboxRole, Message, ThreadRef},
     membership::Memberships,
 };
-use engine_provider::KeywordName;
+use engine_provider::{KeywordName, MessageDetail};
 use serde_json::Value;
 
 use crate::{
@@ -30,9 +30,6 @@ use crate::{
     normalize_state::{keywords_from_json, revisions},
 };
 
-/// The message properties the provider requests via `$select` — exactly the fields
-/// [`message_from_json`] reads. Tier-1 metadata: the body/MIME are fetched on
-/// demand, not here.
 /// The `$expand` that carries attachment sizes alongside the metadata, so a size estimate costs
 /// no extra request. Accepted on the **delta** endpoint, which is what makes it usable at all.
 pub(crate) const MESSAGE_EXPAND: &str = "attachments($select=size)";
@@ -86,7 +83,8 @@ fn estimated_size(value: &Value) -> Option<u64> {
     (total > 0).then(|| total.saturating_mul(4) / 3 + BODY_ALLOWANCE)
 }
 
-/// The message properties every sync reads.
+/// The message properties a [`MessageDetail::Full`] listing reads: the fields
+/// [`message_from_json`] reads. The body and MIME are fetched on demand, not here.
 ///
 /// **Keep the recipients in it.** Graph resolves `sender` to an SMTP address only when the
 /// recipients are selected alongside it: live, a message sent on behalf of a shared mailbox read
@@ -115,6 +113,32 @@ pub(crate) const MESSAGE_SELECT: &[&str] = &[
     "changeKey",
     "importance",
 ];
+
+/// The message properties a [`MessageDetail::Identity`] listing reads: identity and state, and
+/// none of the recipients. Exchange reads each message's recipient list for a page that selects
+/// one; live, that made a 512-message page about six times slower (`graph.md`). `sender` is left
+/// out with them, since without the recipients Graph names a delegate sender by X.500.
+const MESSAGE_IDENTITY_SELECT: &[&str] = &[
+    "id",
+    "internetMessageId",
+    "parentFolderId",
+    "receivedDateTime",
+    "isRead",
+    "isDraft",
+    "flag",
+    "categories",
+    "lastModifiedDateTime",
+    "changeKey",
+];
+
+/// The `$select` a listing at `detail` sends.
+pub(crate) fn message_select(detail: MessageDetail) -> String {
+    match detail {
+        MessageDetail::Identity => MESSAGE_IDENTITY_SELECT,
+        _ => MESSAGE_SELECT,
+    }
+    .join(",")
+}
 
 /// The well-known mail-folder aliases that map to a normalized [`MailboxRole`].
 ///

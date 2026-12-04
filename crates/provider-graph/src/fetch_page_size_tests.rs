@@ -9,7 +9,7 @@ use engine_core::{
 use engine_provider::Provider;
 use futures_util::StreamExt;
 
-use super::{MAX_DELTA_PAGE, messages_page};
+use super::{MAX_DELTA_PAGE, Reading, messages_page};
 use crate::{
     GraphProvider,
     test_support::{FakeRoute, PreferLog, fake_client_recording, json},
@@ -67,13 +67,21 @@ fn two_pages() -> Vec<(&'static str, FakeRoute)> {
 #[tokio::test]
 async fn every_page_of_a_snapshot_asks_for_the_batch() {
     let (client, prefers) = fake_client_recording(two_pages());
-    let first = messages_page(&client, &inbox(), None, None, None, &[], 200)
+    let first = messages_page(&client, &inbox(), None, None, None, Reading::default(), 200)
         .await
         .unwrap();
     let token = first.next_page.expect("a continuation");
-    messages_page(&client, &inbox(), None, Some(&token), None, &[], 200)
-        .await
-        .unwrap();
+    messages_page(
+        &client,
+        &inbox(),
+        None,
+        Some(&token),
+        None,
+        Reading::default(),
+        200,
+    )
+    .await
+    .unwrap();
     assert_eq!(asked(&prefers), [size(200), size(200)]);
 }
 
@@ -81,9 +89,17 @@ async fn every_page_of_a_snapshot_asks_for_the_batch() {
 async fn a_delta_from_a_stored_cursor_asks_for_the_batch() {
     let cursor = SyncState::new("https://graph.test/me/mailFolders/folder-inbox/delta-token-1");
     let (client, prefers) = fake_client_recording(vec![("delta-token-1", Ok(json(SNAPSHOT)))]);
-    messages_page(&client, &inbox(), Some(&cursor), None, None, &[], 50)
-        .await
-        .unwrap();
+    messages_page(
+        &client,
+        &inbox(),
+        Some(&cursor),
+        None,
+        None,
+        Reading::default(),
+        50,
+    )
+    .await
+    .unwrap();
     assert_eq!(asked(&prefers), [size(50)]);
 }
 
@@ -91,9 +107,17 @@ async fn a_delta_from_a_stored_cursor_asks_for_the_batch() {
 async fn no_batch_asks_for_the_most_a_page_holds_and_a_larger_one_is_capped() {
     for (batch, expected) in [(0, MAX_DELTA_PAGE), (MAX_DELTA_PAGE * 10, MAX_DELTA_PAGE)] {
         let (client, prefers) = fake_client_recording(vec![("messages/delta", Ok(json(SNAPSHOT)))]);
-        messages_page(&client, &inbox(), None, None, None, &[], batch)
-            .await
-            .unwrap();
+        messages_page(
+            &client,
+            &inbox(),
+            None,
+            None,
+            None,
+            Reading::default(),
+            batch,
+        )
+        .await
+        .unwrap();
         assert_eq!(asked(&prefers), [size(expected)], "fetch_batch {batch}");
     }
 }
