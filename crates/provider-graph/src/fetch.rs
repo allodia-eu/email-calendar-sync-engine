@@ -27,7 +27,7 @@ use crate::{
     json::{req_str, wrap_id},
     mailbox_write::is_not_found,
     normalize::{
-        MESSAGE_EXPAND, MESSAGE_SELECT, RECORD_ROLES, WELL_KNOWN_ROLES, apply_roles,
+        FOLDER_EXPAND, MESSAGE_EXPAND, MESSAGE_SELECT, RECORD_ROLES, WELL_KNOWN_ROLES, apply_roles,
         folder_from_json, message_from_json, well_known_folder_id,
     },
     normalize_state::{MESSAGE_STATE_SELECT, names_only_state, state_from_json},
@@ -84,7 +84,8 @@ pub(crate) async fn folders(client: &GraphClient) -> Result<Vec<Mailbox>, GraphE
 /// empty page here is ordinary.
 async fn folder_tree(client: &GraphClient, root: &MailboxId) -> Result<Vec<Mailbox>, GraphError> {
     let mut mailboxes = Vec::new();
-    let mut queue = VecDeque::from([client.url("/mailFolders?$top=100")]);
+    let mut queue =
+        VecDeque::from([client.url(&format!("/mailFolders?$top=100&$expand={FOLDER_EXPAND}"))]);
     while let Some(mut url) = queue.pop_front() {
         loop {
             let doc = client.get(&url).await?;
@@ -92,7 +93,7 @@ async fn folder_tree(client: &GraphClient, root: &MailboxId) -> Result<Vec<Mailb
                 let mailbox = folder_from_json(folder, Some(root))?;
                 if folder.get("childFolderCount").and_then(Value::as_u64) != Some(0) {
                     queue.push_back(client.url(&format!(
-                        "/mailFolders/{}/childFolders?$top=100",
+                        "/mailFolders/{}/childFolders?$top=100&$expand={FOLDER_EXPAND}",
                         mailbox.id.as_str()
                     )));
                 }
