@@ -2,11 +2,23 @@
 //! `Provider::widen_email` share, kept beside the trait implementation rather than in it.
 
 use engine_core::sync::{SyncState, SyncWindow};
-use engine_provider::{EmailStream, ProviderResult};
+use engine_provider::{EmailStream, MessageDetail, ProviderResult};
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{pool::PooledConnection, provider::ImapProvider};
+
+impl<S> ImapProvider<S> {
+    /// Sets how much of each message a listing reads (builder-style). With
+    /// [`MessageDetail::Identity`] the `FETCH` asks for the flags, arrival time, size and
+    /// `Message-ID` header only: no `ENVELOPE`, no `BODYSTRUCTURE`. Applies to every pass and
+    /// delta of this provider; keep it for as long as the cursors it hands out.
+    #[must_use]
+    pub fn with_message_detail(mut self, detail: MessageDetail) -> Self {
+        self.detail = detail;
+        self
+    }
+}
 
 impl<S> ImapProvider<S>
 where
@@ -59,6 +71,7 @@ where
                     window,
                     fetch_batch,
                     chunk_size,
+                    self.detail,
                 );
                 futures_util::pin_mut!(pass);
                 while let Some(item) = pass.next().await {

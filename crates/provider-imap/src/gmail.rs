@@ -20,7 +20,7 @@ use engine_core::{
     mail::{MailboxRole, Message},
     raw::RawMime,
 };
-use engine_provider::{CredentialSubject, ProviderError, ProviderResult};
+use engine_provider::{CredentialSubject, MessageDetail, ProviderError, ProviderResult};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::OnceCell,
@@ -123,6 +123,7 @@ pub struct GmailMail<S> {
     pool: Arc<ImapPool<S>>,
     folders: Arc<OnceCell<Folders>>,
     subject: CredentialSubject,
+    detail: MessageDetail,
 }
 
 impl<S> core::fmt::Debug for GmailMail<S> {
@@ -132,6 +133,7 @@ impl<S> core::fmt::Debug for GmailMail<S> {
             .field("folders", &self.folders.get())
             // Says named or minted, never the name.
             .field("subject", &self.subject)
+            .field("detail", &self.detail)
             .finish()
     }
 }
@@ -142,6 +144,7 @@ impl<S> Clone for GmailMail<S> {
             pool: Arc::clone(&self.pool),
             folders: Arc::clone(&self.folders),
             subject: self.subject.clone(),
+            detail: self.detail,
         }
     }
 }
@@ -152,7 +155,17 @@ impl<S> GmailMail<S> {
             pool,
             folders: Arc::new(OnceCell::new()),
             subject,
+            detail: MessageDetail::Full,
         }
+    }
+
+    /// Sets how much of each message [`messages`](Self::messages) reads; see
+    /// [`ImapProvider::with_message_detail`](crate::ImapProvider::with_message_detail). The
+    /// Gmail items (`X-GM-MSGID`, thread and labels) are asked for either way.
+    #[must_use]
+    pub fn with_message_detail(mut self, detail: MessageDetail) -> Self {
+        self.detail = detail;
+        self
     }
 
     /// Who the account signs in as: the [`subject`](engine_provider::CredentialSource::subject)
@@ -217,7 +230,7 @@ where
     ) -> ProviderResult<Vec<GmailMessage>> {
         let name = self.required(folder).await?;
         self.on(folder, validity, async |connection| {
-            Ok(read::messages(connection, &name, validity, uids).await?)
+            Ok(read::messages(connection, &name, validity, uids, self.detail).await?)
         })
         .await
     }

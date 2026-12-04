@@ -18,14 +18,14 @@
 use std::cmp::Reverse;
 
 use engine_core::{ids::MailboxId, mail::Message, sync::SyncState};
-use engine_provider::{PageToken, SyncKind, SyncPage};
+use engine_provider::{MessageDetail, PageToken, SyncKind, SyncPage};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     cursor::{self, MailboxCursor},
     error::ImapResult,
     mail::message_from_fetch,
-    metadata_fetch::FETCH_ITEMS,
+    metadata_fetch::fetch_items,
     parse::{FetchRow, SelectData},
     transport::Connection,
 };
@@ -54,6 +54,7 @@ pub(crate) async fn sync_page<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
+    let detail = MessageDetail::Full;
     // A QRESYNC session opens the mailbox CONDSTORE-aware so the SELECT carries
     // `[HIGHESTMODSEQ n]` — the baseline the cursor records for the next delta.
     let qresync = conn.qresync_enabled();
@@ -63,7 +64,10 @@ where
         conn.select(mailbox.as_str()).await?
     };
     let uid_next = effective_uid_next(conn, &select).await?;
-    sync_page_selected(conn, mailbox, &select, uid_next, cursor, page, limit, since).await
+    sync_page_selected(
+        conn, mailbox, &select, uid_next, cursor, page, limit, since, detail,
+    )
+    .await
 }
 
 /// The page logic **after** the `SELECT`, taking already-read [`SelectData`] and the
@@ -79,6 +83,7 @@ pub(crate) async fn sync_page_selected<S>(
     page: Option<&PageToken>,
     limit: usize,
     since: Option<&str>,
+    detail: MessageDetail,
 ) -> ImapResult<SyncPage<Message>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -133,6 +138,7 @@ where
             modseq,
             low_bound,
             uid_next,
+            detail,
         )
         .await;
     }
@@ -151,6 +157,7 @@ where
             uid_next,
             since,
             limit,
+            detail,
         )
         .await;
     }
@@ -162,8 +169,17 @@ where
     // A sync-depth window bounds a snapshot to recent mail (a delta is already
     // new-arrivals-only, so the window never applies to it).
     if let (SyncKind::Snapshot, Some(date)) = (kind, since) {
-        return windowed_snapshot(conn, mailbox, uid_validity, next_cursor, page, limit, date)
-            .await;
+        return windowed_snapshot(
+            conn,
+            mailbox,
+            uid_validity,
+            next_cursor,
+            page,
+            limit,
+            date,
+            detail,
+        )
+        .await;
     }
 
     // The highest UID this page covers: the continuation boundary, else the newest.
@@ -194,7 +210,7 @@ where
     let reached_floor = loop {
         let window_low = low_bound.max(window_high.saturating_sub(chunk.saturating_sub(1)));
         let mut fetched = conn
-            .uid_fetch(&format!("{window_low}:{window_high}"), FETCH_ITEMS)
+            .uid_fetch(&format!("{window_low}:{window_high}"), fetch_items(detail))
             .await?;
         rows.append(&mut fetched);
         if window_low == low_bound {
@@ -212,7 +228,7 @@ where
     rows.sort_unstable_by_key(|row| row.uid);
     let overshoot = rows.len() > target;
     let start = rows.len().saturating_sub(target);
-    conn.settle_attachments(&mut rows[start..]).await?;
+    conn.settle_attachments(&mut rows[start..], detail).await?;
     let kept = &rows[start..];
 
     // `FETCH` returns ascending UID; reverse so the page renders newest-first.
@@ -256,6 +272,7 @@ where
 /// download bounded when moved/imported mail scrambles the UID-vs-date order (the cause
 /// of a 3-month window otherwise pulling tens of thousands of old messages). No matches
 /// is an empty snapshot that still tombstones stale rows below the window.
+#[allow(clippy::too_many_arguments)] // the listing inputs are all distinct
 async fn windowed_snapshot<S>(
     conn: &mut Connection<S>,
     mailbox: &MailboxId,
@@ -264,6 +281,7 @@ async fn windowed_snapshot<S>(
     page: Option<&PageToken>,
     limit: usize,
     date: &str,
+    detail: MessageDetail,
 ) -> ImapResult<SyncPage<Message>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -281,6 +299,7 @@ where
         &in_window,
         page,
         limit,
+        detail,
     )
     .await
 }
@@ -291,6 +310,7 @@ where
 /// mail — never the whole UID range above the oldest in-window message — and `fetched`
 /// can never overshoot the in-window `total`. `page` is the exclusive high boundary (the
 /// lowest UID the prior page kept); `None` starts from the newest.
+#[allow(clippy::too_many_arguments)] // the listing inputs are all distinct
 async fn windowed_snapshot_page<S>(
     conn: &mut Connection<S>,
     mailbox: &MailboxId,
@@ -299,6 +319,7 @@ async fn windowed_snapshot_page<S>(
     in_window: &[u32],
     page: Option<&PageToken>,
     limit: usize,
+    detail: MessageDetail,
 ) -> ImapResult<SyncPage<Message>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -327,7 +348,7 @@ where
     // download — is bounded to the window, not a range spanning the whole mailbox.
     let mut set = chunk.to_vec();
     set.sort_unstable();
-    let mut rows = conn.uid_fetch_metadata(&uid_set_spec(&set)).await?;
+    let mut rows = conn.uid_fetch_metadata(&uid_set_spec(&set), detail).await?;
     rows.sort_unstable_by_key(|row| Reverse(row.uid)); // newest first for display
     let messages: Vec<Message> = rows
         .iter()

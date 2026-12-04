@@ -105,6 +105,15 @@ pub(crate) struct FetchRow {
     pub gmail: crate::parse_gmail::GmailItems,
 }
 
+impl FetchRow {
+    /// Whether this is a solicited metadata row, a message, and not an unsolicited flag-only
+    /// update the server interleaved (RFC 7162 §3.2). Every metadata item list asks for
+    /// `INTERNALDATE`, and `ENVELOPE` where it asks for that; a flag update carries neither.
+    pub(crate) fn is_message(&self) -> bool {
+        self.envelope.is_some() || self.internal_date.is_some()
+    }
+}
+
 /// One `LIST` row: a mailbox's attributes, hierarchy delimiter, and name
 /// (RFC 9051 §7.3.1).
 #[derive(Debug, Clone, PartialEq, Eq)]

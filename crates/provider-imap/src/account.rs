@@ -21,7 +21,7 @@ use engine_core::ids::{MailboxId, SharedAccountId};
 #[cfg(test)]
 use engine_provider::TlsVersion;
 use engine_provider::{
-    Capabilities, ConnectionInfo, CredentialSubject, ProviderResult, ReportControls,
+    Capabilities, ConnectionInfo, CredentialSubject, MessageDetail, ProviderResult, ReportControls,
     ReportEvidence, ReportVerdicts, SharedAccounts,
 };
 use tokio::{
@@ -60,6 +60,9 @@ pub struct ImapAccount<S> {
     smtp: Option<Arc<SmtpSender>>,
     /// The sync-depth floor from `ImapConfig::with_since`, handed to every provider.
     since: Option<time::Date>,
+    /// How much of each message every listing reads
+    /// ([`with_message_detail`](Self::with_message_detail)).
+    detail: MessageDetail,
     /// The capabilities and TLS version the first connection negotiated. Every connection in
     /// the pool dials the same server as the same user, so this describes all of them.
     connection_info: ConnectionInfo,
@@ -164,6 +167,7 @@ impl<S> ImapAccount<S> {
             pool,
             smtp,
             since,
+            detail: MessageDetail::Full,
             connection_info,
             shared_account: None,
             namespaces,
@@ -223,6 +227,7 @@ impl<S> ImapAccount<S> {
             pool: Arc::clone(&self.pool),
             smtp: self.smtp.clone(),
             since: self.since,
+            detail: self.detail,
             connection_info: self.connection_info,
             shared_account: Some(handle),
             namespaces: Arc::clone(&self.namespaces),
@@ -237,8 +242,18 @@ impl<S> ImapAccount<S> {
     /// offer over IMAP. Dials nothing.
     #[must_use]
     pub fn gmail(&self) -> Option<GmailMail<S>> {
-        (self.gmail && self.shared_account.is_none())
-            .then(|| GmailMail::new(Arc::clone(&self.pool), self.subject.clone()))
+        (self.gmail && self.shared_account.is_none()).then(|| {
+            GmailMail::new(Arc::clone(&self.pool), self.subject.clone())
+                .with_message_detail(self.detail)
+        })
+    }
+
+    /// Sets how much of each message the listings of this account's providers (and its
+    /// [`gmail`](Self::gmail) store) read; see [`ImapProvider::with_message_detail`].
+    #[must_use]
+    pub fn with_message_detail(mut self, detail: MessageDetail) -> Self {
+        self.detail = detail;
+        self
     }
 
     /// A provider bound to `mailbox` for its email scope, drawing its connections from this
@@ -254,6 +269,7 @@ impl<S> ImapAccount<S> {
             self.shared_account.clone(),
             Arc::clone(&self.namespaces),
         )
+        .with_message_detail(self.detail)
         // A shared mail store's rules are its owner's, not this login's.
         .with_sieve(self.sieve.clone().filter(|_| self.shared_account.is_none()))
     }

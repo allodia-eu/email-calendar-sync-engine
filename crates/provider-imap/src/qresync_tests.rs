@@ -56,6 +56,7 @@ async fn a_flag_change_to_synced_mail_costs_flags_alone() {
         225,
         69,
         69,
+        engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -120,6 +121,7 @@ async fn an_arrival_still_comes_back_whole() {
         9,
         10,
         12,
+        engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -164,6 +166,7 @@ async fn an_idle_mailbox_does_not_refetch_its_newest_message() {
         9,
         10,
         10,
+        engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -197,6 +200,7 @@ async fn a_mailbox_with_nothing_synced_yet_asks_only_for_arrivals() {
         1,
         1,
         2,
+        engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -230,6 +234,7 @@ async fn an_unsolicited_flag_row_becomes_a_state_change() {
         9,
         10,
         12,
+        engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -274,6 +279,7 @@ async fn an_arrival_that_was_also_expunged_does_not_re_upsert_the_newest_stored_
         9,
         10,
         12,
+        engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -302,6 +308,7 @@ async fn a_qresync_delta_with_no_changes_is_empty() {
         9,
         5,
         5,
+        engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -326,6 +333,7 @@ async fn a_qresync_delta_surfaces_a_fetch_error() {
         9,
         5,
         5,
+        engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap_err();
@@ -350,6 +358,7 @@ async fn a_vanished_range_expands_to_every_removed_key() {
         7,
         10,
         10,
+        engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap();

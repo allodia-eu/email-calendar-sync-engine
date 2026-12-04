@@ -92,6 +92,12 @@ pub(crate) fn message_from_fetch(
     }
     if let Some(fields) = row.header_fields.as_deref() {
         message.envelope.importance = header_section::importance(fields);
+        // A listing without `ENVELOPE` ([`MessageDetail::Identity`]) takes the id from here.
+        if message.envelope.message_id.is_empty()
+            && let Some(id) = header_field(fields, "Message-ID")
+        {
+            message.envelope.message_id = extract_message_ids(&id);
+        }
     }
     message
 }

@@ -42,7 +42,7 @@ use engine_core::{
     ids::MailboxId,
     sync::{SyncState, Widening},
 };
-use engine_provider::{EmailChunk, EmailStream, ProviderResult};
+use engine_provider::{EmailChunk, EmailStream, MessageDetail, ProviderResult};
 use futures_util::{Stream, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -81,6 +81,7 @@ pub(crate) fn widen_email<'a, S>(
     widening: &'a Widening,
     fetch_batch: usize,
     chunk_size: usize,
+    detail: MessageDetail,
 ) -> impl Stream<Item = ProviderResult<EmailChunk>> + Send + 'a
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
@@ -99,7 +100,7 @@ where
             // band could continue from, so the folder is fetched afresh under the wider window.
             let window = widening.to().window_for(mailbox);
             let fresh = crate::stream::stream_email(
-                conn, pool, mailbox, None, window, fetch_batch, chunk_size,
+                conn, pool, mailbox, None, window, fetch_batch, chunk_size, detail,
             );
             for await chunk in fresh {
                 yield chunk?;
@@ -153,6 +154,7 @@ where
             completion,
             total,
             chunk_size,
+            detail,
         );
         for await chunk in scan {
             yield chunk?;
@@ -192,6 +194,7 @@ where
                     widening,
                     fetch_batch,
                     chunk_size,
+                    self.detail,
                 );
                 futures_util::pin_mut!(band);
                 while let Some(item) = band.next().await {

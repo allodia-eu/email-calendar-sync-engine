@@ -136,9 +136,15 @@ async fn metadata_carries_the_gmail_ids_and_the_labels_decoded() {
         headers
     );
     let (mut connection, recorded) = logged_in(&[&row]).await;
-    let got = messages(&mut connection, &all_mail(), 11, &[5002])
-        .await
-        .unwrap();
+    let got = messages(
+        &mut connection,
+        &all_mail(),
+        11,
+        &[5002],
+        engine_provider::MessageDetail::Full,
+    )
+    .await
+    .unwrap();
     let sent = written(&recorded);
     assert!(
         sent.contains("X-GM-MSGID X-GM-THRID X-GM-LABELS)"),

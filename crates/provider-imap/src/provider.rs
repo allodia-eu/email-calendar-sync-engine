@@ -24,9 +24,9 @@ use engine_core::{
 };
 use engine_provider::{
     CalendarSync, CalendarWrites, ConnectionInfo, Draft, DraftReceipt, EmailStream, MailEdit,
-    MailEditReceipt, MailboxEdit, MailboxEditReceipt, MailboxWrites, MessageReport, Provider,
-    ProviderError, ProviderResult, ReportReceipt, ScopeSync, SharedAccount, SharedAccounts,
-    SourceStream, SubmissionReceipt,
+    MailEditReceipt, MailboxEdit, MailboxEditReceipt, MailboxWrites, MessageDetail, MessageReport,
+    Provider, ProviderError, ProviderResult, ReportReceipt, ScopeSync, SharedAccount,
+    SharedAccounts, SourceStream, SubmissionReceipt,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -55,6 +55,9 @@ pub struct ImapProvider<S> {
     /// The sync-depth window floor: when set, a snapshot fetches only mail delivered
     /// on or after this date (`ImapConfig::with_since`). `None` syncs the whole mailbox.
     since: Option<time::Date>,
+    /// How much of each message a listing reads
+    /// ([`with_message_detail`](Self::with_message_detail)).
+    pub(crate) detail: MessageDetail,
     /// The post-connect facts: the capabilities negotiated post-auth, and the TLS
     /// version of the **IMAP** session. SMTP submission re-dials per send
     /// (`SmtpSender::ImplicitTls`), so its handshake is not a fact of this provider.
@@ -100,6 +103,7 @@ impl<S> ImapProvider<S> {
             mailbox,
             smtp,
             since,
+            detail: MessageDetail::Full,
             connection_info,
             shared_account,
             namespaces,

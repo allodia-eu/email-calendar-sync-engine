@@ -90,7 +90,8 @@ fn the_servers_own_answer_reads_as_each_message_was_sent() {
 fn the_metadata_fetch_asks_for_every_header_the_rule_reads() {
     for name in Importance::HEADERS {
         assert!(
-            crate::metadata_fetch::FETCH_ITEMS.contains(&name.to_ascii_uppercase()),
+            crate::metadata_fetch::fetch_items(engine_provider::MessageDetail::Full)
+                .contains(&name.to_ascii_uppercase()),
             "{name}"
         );
     }
