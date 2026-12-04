@@ -182,7 +182,9 @@ each over its own `GraphClient` on the same token. The mail layers:
   attachment sizes only (`normalize::MESSAGE_IDENTITY_SELECT`): live, the first 1,101
   messages of an inbox in 1.4 s instead of 17.1 s, every promised field equal
   (`tests/live_message_detail.rs`). The changed-id re-read follows the same detail. A delta
-  link remembers its `$select`, so a stored cursor keeps the detail it was opened with.
+  link keeps the `$select` it was opened with and does not show it, so the cursor records its
+  detail (`mail_cursor`: a full-detail cursor is the link itself, an identity one carries a
+  mark), and a listing handed a cursor of another detail starts over as a snapshot.
 - **Incremental delta: full objects, except lightweight changes.** Microsoft's
   [delta-query-messages](https://learn.microsoft.com/graph/delta-query-messages)
   guidance says a changed entry is a *full* object — and it is for substantive

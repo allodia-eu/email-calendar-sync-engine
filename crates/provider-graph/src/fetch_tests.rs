@@ -59,18 +59,17 @@ fn initial_delta_url_windows_by_received_datetime_only_when_since_is_set() {
 
     // A continuation cursor is followed verbatim — the deltaLink already carries the
     // window, so the filter is never re-appended (which Graph would reject).
-    let cursor = SyncState::new(
-        "https://graph.microsoft.com/v1.0/me/mailFolders('inbox')/messages/delta?$deltatoken=x",
-    );
+    let link =
+        "https://graph.microsoft.com/v1.0/me/mailFolders('inbox')/messages/delta?$deltatoken=x";
     let followed = page_url(
         &client,
         &inbox(),
-        Some(&cursor),
+        Some(link),
         None,
         Some(since),
         MessageDetail::Full,
     );
-    assert_eq!(followed, cursor.as_str());
+    assert_eq!(followed, link);
     assert!(!followed.contains("$filter"));
 }
 
