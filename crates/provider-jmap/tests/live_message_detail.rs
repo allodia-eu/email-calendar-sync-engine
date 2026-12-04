@@ -129,7 +129,7 @@ fn fill<'a>(harness: &'a Harness, name: &str, count: usize) -> Mailbox<'a> {
             result["notCreated"].is_null()
                 || result["notCreated"]
                     .as_object()
-                    .is_some_and(|m| m.is_empty()),
+                    .is_some_and(serde_json::Map::is_empty),
             "{}",
             result["notCreated"]
         );
