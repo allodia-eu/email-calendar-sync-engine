@@ -31,7 +31,7 @@ use crate::{
     fetch::{MemberFetch, UpdatedAsState},
     fetch_scope,
     mail::{
-        EMAIL_PROPERTIES, EMAIL_STATE_PROPERTIES, mailbox_from_json, message_from_json,
+        EMAIL_STATE_PROPERTIES, email_properties, mailbox_from_json, message_from_json,
         state_from_json,
     },
     request::capability,
@@ -108,7 +108,7 @@ impl Provider for JmapProvider {
                 account: &account,
                 using: &[capability::CORE, capability::MAIL],
                 type_name: "Email",
-                properties: Some(EMAIL_PROPERTIES),
+                properties: Some(email_properties(self.message_detail)),
             };
             // The JMAP round trip is atomic, so each page is fetched whole and
             // re-chunked for incremental commit; intermediate chunks hold the cursor
@@ -377,6 +377,10 @@ mod report_provider_tests;
 #[cfg(test)]
 #[path = "shared_tests.rs"]
 mod shared_tests;
+
+#[cfg(test)]
+#[path = "message_detail_tests.rs"]
+mod message_detail_tests;
 
 #[cfg(test)]
 #[path = "identity_tests.rs"]

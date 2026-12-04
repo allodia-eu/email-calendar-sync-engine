@@ -38,7 +38,7 @@ use crate::{
     JmapProvider,
     email_window::band_filter,
     fetch::MemberFetch,
-    mail::{EMAIL_PROPERTIES, message_from_json},
+    mail::{email_properties, message_from_json},
     request::capability,
     sync_ops::clamp_limit,
     walk::{Order, Walk},
@@ -111,7 +111,7 @@ impl JmapProvider {
                 account: &account,
                 using: &[capability::CORE, capability::MAIL],
                 type_name: "Email",
-                properties: Some(EMAIL_PROPERTIES),
+                properties: Some(email_properties(self.message_detail)),
             };
             let limit = clamp_limit(
                 fetch_batch,

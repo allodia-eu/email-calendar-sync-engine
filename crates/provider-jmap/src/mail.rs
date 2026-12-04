@@ -23,6 +23,7 @@ use engine_core::{
     },
     membership::Memberships,
 };
+use engine_provider::MessageDetail;
 use serde_json::Value;
 
 use crate::{
@@ -76,6 +77,26 @@ pub(crate) const EMAIL_PROPERTIES: &[&str] = &[
     IMPORTANCE_PROPERTIES[1],
     IMPORTANCE_PROPERTIES[2],
 ];
+
+/// The `Email` properties a [`MessageDetail::Identity`] listing fetches: what
+/// [`MessageDetail`] promises, and nothing a person wrote.
+const IDENTITY_PROPERTIES: &[&str] = &[
+    "id",
+    "blobId",
+    "mailboxIds",
+    "keywords",
+    "size",
+    "receivedAt",
+    "messageId",
+];
+
+/// The `Email/get` properties for a listing at `detail`; the one place that decides them.
+pub(crate) fn email_properties(detail: MessageDetail) -> &'static [&'static str] {
+    match detail {
+        MessageDetail::Identity => IDENTITY_PROPERTIES,
+        _ => EMAIL_PROPERTIES,
+    }
+}
 
 /// Normalizes one JMAP `Mailbox` object into a [`Mailbox`].
 ///

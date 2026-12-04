@@ -7,7 +7,7 @@
 //! `crate::provider_calendar`, …) build on these helpers and not on that trait.
 
 use engine_core::ids::AddressBookId;
-use engine_provider::Capabilities;
+use engine_provider::{Capabilities, MessageDetail};
 
 use crate::{
     JmapClient, JmapConfig,
@@ -29,6 +29,8 @@ pub struct JmapProvider {
     /// JMAP has no well-known default book, so a fabricated id would advertise a
     /// destination the server will reject.
     pub(crate) contact_address_book: Option<AddressBookId>,
+    /// How much of each email a listing reads ([`JmapProvider::with_message_detail`]).
+    pub(crate) message_detail: MessageDetail,
 }
 
 impl core::fmt::Debug for JmapProvider {
@@ -36,6 +38,7 @@ impl core::fmt::Debug for JmapProvider {
         f.debug_struct("JmapProvider")
             .field("capabilities", &self.capabilities)
             .field("contact_address_book", &self.contact_address_book)
+            .field("message_detail", &self.message_detail)
             .finish_non_exhaustive()
     }
 }
@@ -65,6 +68,7 @@ impl JmapProvider {
             executor,
             capabilities,
             contact_address_book: None,
+            message_detail: MessageDetail::Full,
         }
     }
 
@@ -75,6 +79,15 @@ impl JmapProvider {
     #[must_use]
     pub fn with_contact_address_book(mut self, address_book: AddressBookId) -> Self {
         self.contact_address_book = Some(address_book);
+        self
+    }
+
+    /// Sets how much of each email a listing asks the server for (default
+    /// [`MessageDetail::Full`]). Under [`MessageDetail::Identity`] `Email/get` names only the
+    /// properties that identify a message and its state, which costs the server less.
+    #[must_use]
+    pub fn with_message_detail(mut self, detail: MessageDetail) -> Self {
+        self.message_detail = detail;
         self
     }
 
