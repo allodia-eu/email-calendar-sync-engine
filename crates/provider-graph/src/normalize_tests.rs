@@ -167,6 +167,31 @@ fn folder_carries_the_unread_count_the_default_projection_returns() {
     .unwrap();
     assert_eq!(uncounted.unread_count, None);
     assert_eq!(uncounted.total_count, None);
+    assert_eq!(uncounted.size, None);
+}
+
+#[test]
+fn folder_carries_the_size_the_expanded_extended_property_returns() {
+    let root = MailboxId::try_from(ROOT).unwrap();
+    let sized = folder_from_json(
+        &serde_json::json!({
+            "id": "f", "displayName": "Inbox",
+            "singleValueExtendedProperties": [{ "id": "Long 0xe08", "value": "5368709120" }]
+        }),
+        Some(&root),
+    )
+    .unwrap();
+    assert_eq!(sized.size, Some(5_368_709_120));
+
+    // A folder Graph returned no property for is unmeasured, not empty.
+    let unmeasured = folder_from_json(
+        &serde_json::json!({
+            "id": "f", "displayName": "Inbox", "singleValueExtendedProperties": []
+        }),
+        Some(&root),
+    )
+    .unwrap();
+    assert_eq!(unmeasured.size, None);
 }
 
 #[test]

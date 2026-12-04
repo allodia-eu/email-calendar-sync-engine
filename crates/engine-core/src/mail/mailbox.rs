@@ -58,6 +58,15 @@ pub struct Mailbox {
     /// failed. Counts **messages**, not conversations.
     #[serde(default)]
     pub total_count: Option<u32>,
+    /// How many octets the messages in this collection take, as **the server measures them**.
+    /// `None` means the provider did not report one, which a host must not read as zero.
+    ///
+    /// The server's own measure, not a sum of RFC 822 sizes: Graph's
+    /// `PR_MESSAGE_SIZE_EXTENDED` counts the MAPI store, so it is close to but not the MIME a
+    /// copy would hold. Only Graph reports it today; JMAP and Gmail have no such property,
+    /// and IMAP's `STATUS (SIZE)` (RFC 8438) is not asked for.
+    #[serde(default)]
+    pub size: Option<u64>,
     /// What the caller may do in this collection.
     ///
     /// `#[serde(default)]`, so a mailbox stored before rights existed still loads — as
@@ -101,6 +110,7 @@ impl Mailbox {
             subscribed: true,
             unread_count: None,
             total_count: None,
+            size: None,
             access: MailboxAccess::owner(),
             accepts_children: true,
             selectable: true,
@@ -144,9 +154,10 @@ mod tests {
     }
 
     #[test]
-    fn total_count_roundtrips_and_a_payload_without_it_still_loads() {
+    fn total_count_and_size_roundtrip_and_a_payload_without_them_still_loads() {
         let mut counted = Mailbox::new(id("inbox"), "Inbox");
         counted.total_count = Some(1200);
+        counted.size = Some(5_000_000_000);
         let json = serde_json::to_string(&counted).unwrap();
         assert_eq!(serde_json::from_str::<Mailbox>(&json).unwrap(), counted);
 
@@ -166,6 +177,7 @@ mod tests {
         let loaded: Mailbox = serde_json::from_str(&stored_earlier).unwrap();
         assert_eq!(loaded.unread_count, Some(3));
         assert!(loaded.total_count.is_none());
+        assert!(loaded.size.is_none());
     }
 
     #[test]

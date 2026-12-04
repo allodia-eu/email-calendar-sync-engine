@@ -202,7 +202,28 @@ pub(crate) fn folder_from_json(
         .get("unreadItemCount")
         .and_then(Value::as_u64)
         .map(|count| u32::try_from(count).unwrap_or(u32::MAX));
+    mailbox.size = folder_size(value);
     Ok(mailbox)
+}
+
+/// The `$expand` that carries a folder's size on the folder list, so it costs no extra request:
+/// `PR_MESSAGE_SIZE_EXTENDED`, the only size Graph keeps per folder. The id is percent-encoded
+/// for a valid query.
+pub(crate) const FOLDER_EXPAND: &str =
+    "singleValueExtendedProperties($filter=id%20eq%20'Long%200x0E08')";
+
+/// The size [`FOLDER_EXPAND`] asked for. Graph answers a `Long` as a decimal string and may
+/// spell the id differently than asked (`Long 0xe08`), so the filter's one answer is read
+/// whatever its id.
+fn folder_size(value: &Value) -> Option<u64> {
+    value
+        .get("singleValueExtendedProperties")?
+        .as_array()?
+        .first()?
+        .get("value")?
+        .as_str()?
+        .parse()
+        .ok()
 }
 
 /// Reads the folder id from a single well-known-folder response (e.g. `GET
