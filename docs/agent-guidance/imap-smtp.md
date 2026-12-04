@@ -351,7 +351,8 @@ is authoritative for the `provider-caldav` calendar client.
   changes no longer needs `Engine::clear_mail_cursors` against a QRESYNC server — a plain
   delta sync reconciles them.
 - **Listing detail.** `ImapProvider::with_message_detail` (or `ImapAccount::with_message_detail`,
-  which its providers and `gmail()` inherit) takes `MessageDetail`. `Full` is the item list
+  which its providers inherit) takes `MessageDetail`; a Gmail store is asked per read
+  (`GmailMail::messages_at`, which `GmailProvider` calls at its own detail). `Full` is the item list
   below. `Identity` asks `UID FETCH (UID FLAGS INTERNALDATE RFC822.SIZE
   BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])` and never `BODYSTRUCTURE`, so no `ENVELOPE`, no
   second command and no `has_attachment`; `message_from_fetch` fills `envelope.message_id` from

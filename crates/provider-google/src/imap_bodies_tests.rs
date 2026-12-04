@@ -12,7 +12,7 @@ use engine_core::{
     membership::Memberships,
     raw::RawMime,
 };
-use engine_provider::{Provider, ProviderError, ProviderResult};
+use engine_provider::{MessageDetail, Provider, ProviderError, ProviderResult};
 use futures_util::StreamExt;
 use provider_imap::{
     GmailFolder, GmailFolderState, GmailMessage, GmailQuery, GmailSources, GmailState,
@@ -41,6 +41,7 @@ impl ImapMail for Bodies {
         _: GmailFolder,
         _: u32,
         _: &[u32],
+        _: MessageDetail,
     ) -> ProviderResult<Vec<GmailMessage>> {
         Ok(Vec::new())
     }

@@ -242,14 +242,13 @@ impl<S> ImapAccount<S> {
     /// offer over IMAP. Dials nothing.
     #[must_use]
     pub fn gmail(&self) -> Option<GmailMail<S>> {
-        (self.gmail && self.shared_account.is_none()).then(|| {
-            GmailMail::new(Arc::clone(&self.pool), self.subject.clone())
-                .with_message_detail(self.detail)
-        })
+        (self.gmail && self.shared_account.is_none())
+            .then(|| GmailMail::new(Arc::clone(&self.pool), self.subject.clone()))
     }
 
-    /// Sets how much of each message the listings of this account's providers (and its
-    /// [`gmail`](Self::gmail) store) read; see [`ImapProvider::with_message_detail`].
+    /// Sets how much of each message the listings of this account's providers read; see
+    /// [`ImapProvider::with_message_detail`]. A [`gmail`](Self::gmail) store is asked per read
+    /// ([`GmailMail::messages_at`]).
     #[must_use]
     pub fn with_message_detail(mut self, detail: MessageDetail) -> Self {
         self.detail = detail;

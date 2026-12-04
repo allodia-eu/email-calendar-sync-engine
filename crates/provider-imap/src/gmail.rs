@@ -123,7 +123,6 @@ pub struct GmailMail<S> {
     pool: Arc<ImapPool<S>>,
     folders: Arc<OnceCell<Folders>>,
     subject: CredentialSubject,
-    detail: MessageDetail,
 }
 
 impl<S> core::fmt::Debug for GmailMail<S> {
@@ -133,7 +132,6 @@ impl<S> core::fmt::Debug for GmailMail<S> {
             .field("folders", &self.folders.get())
             // Says named or minted, never the name.
             .field("subject", &self.subject)
-            .field("detail", &self.detail)
             .finish()
     }
 }
@@ -144,7 +142,6 @@ impl<S> Clone for GmailMail<S> {
             pool: Arc::clone(&self.pool),
             folders: Arc::clone(&self.folders),
             subject: self.subject.clone(),
-            detail: self.detail,
         }
     }
 }
@@ -155,17 +152,7 @@ impl<S> GmailMail<S> {
             pool,
             folders: Arc::new(OnceCell::new()),
             subject,
-            detail: MessageDetail::Full,
         }
-    }
-
-    /// Sets how much of each message [`messages`](Self::messages) reads; see
-    /// [`ImapProvider::with_message_detail`](crate::ImapProvider::with_message_detail). The
-    /// Gmail items (`X-GM-MSGID`, thread and labels) are asked for either way.
-    #[must_use]
-    pub fn with_message_detail(mut self, detail: MessageDetail) -> Self {
-        self.detail = detail;
-        self
     }
 
     /// Who the account signs in as: the [`subject`](engine_provider::CredentialSource::subject)
@@ -228,9 +215,27 @@ where
         validity: u32,
         uids: &[u32],
     ) -> ProviderResult<Vec<GmailMessage>> {
+        self.messages_at(folder, validity, uids, MessageDetail::Full)
+            .await
+    }
+
+    /// As [`messages`](Self::messages), reading `detail` of each; see
+    /// [`ImapProvider::with_message_detail`](crate::ImapProvider::with_message_detail). The
+    /// Gmail items (`X-GM-MSGID`, thread and labels) are asked for either way.
+    ///
+    /// # Errors
+    ///
+    /// As [`search`](Self::search).
+    pub async fn messages_at(
+        &self,
+        folder: GmailFolder,
+        validity: u32,
+        uids: &[u32],
+        detail: MessageDetail,
+    ) -> ProviderResult<Vec<GmailMessage>> {
         let name = self.required(folder).await?;
         self.on(folder, validity, async |connection| {
-            Ok(read::messages(connection, &name, validity, uids, self.detail).await?)
+            Ok(read::messages(connection, &name, validity, uids, detail).await?)
         })
         .await
     }

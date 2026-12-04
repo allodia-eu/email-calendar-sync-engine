@@ -196,7 +196,7 @@ part way; `reconcile;h=…` is a backfill finished and not yet reconciled.
   `BODYSTRUCTURE` instead. `GmailProvider::with_message_detail(Identity)` narrows each get to
   `metadataHeaders=Message-Id` and a `fields` mask without `snippet` (`format=minimal` has no
   headers, so `metadata` stays); `normalize::metadata_headers` is the one place that decides the
-  headers. The IMAP half ignores it. Those per-id gets are
+  headers. Over IMAP the pass reads at the same detail (`GmailMail::messages_at`). Those per-id gets are
   the pass's whole cost — `messages.list` returns bare `{id, threadId}` and Gmail offers no
   companion batch-get — so a page fetches them **concurrently**, `MAX_CONCURRENT_GETS` in
   flight. **20 is not Gmail's concurrency ceiling.** Gmail has one — salvos of W simultaneous

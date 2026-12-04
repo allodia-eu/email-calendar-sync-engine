@@ -184,9 +184,8 @@ impl GmailProvider {
         self
     }
 
-    /// Sets how much of each message a listing over the Gmail API reads (default
-    /// [`MessageDetail::Full`]); under `Identity` each `messages.get` asks for the `Message-Id`
-    /// header alone. A listing over IMAP ([`GmailProvider::with_imap`]) ignores it.
+    /// Sets how much of each message a listing reads, over the API or IMAP alike (default
+    /// [`MessageDetail::Full`]); under `Identity`, of the headers only `Message-Id`.
     #[must_use]
     pub fn with_message_detail(mut self, detail: MessageDetail) -> Self {
         self.detail = detail;
@@ -308,6 +307,7 @@ impl Provider for GmailProvider {
                 cursor,
                 &window,
                 chunk_size,
+                self.detail,
             ),
             None => crate::pass::stream(
                 &self.client,

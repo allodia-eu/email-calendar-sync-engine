@@ -14,7 +14,7 @@ use engine_core::{
     sync::{MailboxWindows, SyncState, SyncWindow},
     time::CalendarDate,
 };
-use engine_provider::{EmailChunk, PassMode, Provider, ProviderResult};
+use engine_provider::{EmailChunk, MessageDetail, PassMode, Provider, ProviderResult};
 use futures_util::StreamExt;
 use provider_imap::{GmailFolder, GmailFolderState, GmailMessage, GmailQuery, GmailState};
 use serde_json::json;
@@ -45,6 +45,7 @@ struct FakeGmail(
     Arc<Mutex<BTreeMap<GmailFolder, Folder>>>,
     Arc<Mutex<u64>>,
     Searches,
+    Arc<Mutex<Vec<MessageDetail>>>,
 );
 
 impl FakeGmail {
@@ -65,6 +66,7 @@ impl FakeGmail {
         Self(
             Arc::new(Mutex::new(folders)),
             Arc::new(Mutex::new(100)),
+            Arc::default(),
             Arc::default(),
         )
     }
@@ -169,7 +171,9 @@ impl ImapMail for FakeGmail {
         folder: GmailFolder,
         _validity: u32,
         uids: &[u32],
+        detail: MessageDetail,
     ) -> ProviderResult<Vec<GmailMessage>> {
+        self.3.lock().unwrap().push(detail);
         Ok(self.with(folder, |f| {
             uids.iter()
                 .filter_map(|uid| f.messages.get(uid).map(|held| (uid, held)))
@@ -293,6 +297,17 @@ async fn a_first_sync_reads_all_three_folders_as_one_reconcile() {
         .map(ProviderKey::as_str)
         .collect();
     assert_eq!(present.len(), 3);
+}
+
+#[tokio::test]
+async fn the_imap_half_reads_at_the_providers_detail() {
+    for detail in [MessageDetail::Full, MessageDetail::Identity] {
+        let gmail = FakeGmail::new();
+        gmail.deliver(GmailFolder::All, held(0xa1, vec!["\\Inbox"]));
+        pass(&provider(&gmail).with_message_detail(detail), None).await;
+        let read = gmail.3.lock().unwrap().clone();
+        assert_eq!(read, [detail], "one read, at the provider's detail");
+    }
 }
 
 #[tokio::test]
