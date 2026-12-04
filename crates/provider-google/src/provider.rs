@@ -20,16 +20,22 @@ use engine_core::{
 use engine_provider::{
     CalendarSync, CalendarWrites, Capabilities, ConnectionInfo, CredentialSubject, Draft,
     DraftReceipt, EmailStream, IdentityControls, KeywordName, MailEdit, MailEditReceipt,
-    MailboxEdit, MailboxEditReceipt, MailboxWrites, Provider, ProviderError, ProviderResult,
-    ReportControls, ReportEvidence, ReportVerdicts, ScopeSync, SenderIdentity, SenderIdentityId,
-    SourceStream, SubmissionReceipt,
+    MailboxEdit, MailboxEditReceipt, MailboxWrites, MessageDetail, Provider, ProviderError,
+    ProviderResult, ReportControls, ReportEvidence, ReportVerdicts, ScopeSync, SenderIdentity,
+    SenderIdentityId, SourceStream, SubmissionReceipt,
 };
 use futures_util::StreamExt;
 use provider_imap::GmailMail;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    fetch, imap_mail::ImapMail, mutate, named_labels::Labels, submit, transport::GoogleClient,
+    fetch,
+    imap_mail::ImapMail,
+    imap_sources::{IMAP_CONCURRENT_READS, IMAP_SOURCES_PER_REQUEST, gmail_id, gone},
+    mutate,
+    named_labels::Labels,
+    submit,
+    transport::GoogleClient,
 };
 
 /// The label list is re-discovered as a snapshot each pass (`GET /users/me/labels`), so
@@ -54,6 +60,8 @@ pub struct GmailProvider {
     /// The account's mail read over IMAP, when the host connected it
     /// ([`GmailProvider::with_imap`]).
     imap: Option<Arc<dyn ImapMail>>,
+    /// How much of each message a listing reads ([`GmailProvider::with_message_detail`]).
+    detail: MessageDetail,
 }
 
 impl core::fmt::Debug for GmailProvider {
@@ -116,6 +124,7 @@ impl GmailProvider {
             since: None,
             labels: Labels::default(),
             imap: None,
+            detail: MessageDetail::Full,
         }
     }
 
@@ -172,6 +181,15 @@ impl GmailProvider {
 
     pub(crate) fn with_imap_mail(mut self, imap: Arc<dyn ImapMail>) -> Self {
         self.imap = Some(imap);
+        self
+    }
+
+    /// Sets how much of each message a listing over the Gmail API reads (default
+    /// [`MessageDetail::Full`]); under `Identity` each `messages.get` asks for the `Message-Id`
+    /// header alone. A listing over IMAP ([`GmailProvider::with_imap`]) ignores it.
+    #[must_use]
+    pub fn with_message_detail(mut self, detail: MessageDetail) -> Self {
+        self.detail = detail;
         self
     }
 
@@ -291,7 +309,14 @@ impl Provider for GmailProvider {
                 &window,
                 chunk_size,
             ),
-            None => crate::pass::stream(&self.client, &self.labels, cursor, &window, chunk_size),
+            None => crate::pass::stream(
+                &self.client,
+                &self.labels,
+                cursor,
+                &window,
+                chunk_size,
+                self.detail,
+            ),
         }
     }
 
@@ -465,30 +490,6 @@ impl MailboxWrites for GmailProvider {
 }
 
 impl CalendarWrites for GmailProvider {}
-
-/// Body reads in flight at once over IMAP.
-const IMAP_CONCURRENT_READS: usize = 4;
-
-/// Bodies one IMAP read carries (`provider_imap::GmailMail::sources` searches 50 ids a command).
-const IMAP_SOURCES_PER_REQUEST: usize = 50;
-
-/// The Gmail id a message key names: the key is that id in hex.
-fn gmail_id(key: &ProviderKey) -> ProviderResult<u64> {
-    u64::from_str_radix(key.as_str(), 16).map_err(|_| {
-        engine_provider::ProviderError::invalid_state(format!(
-            "not a Gmail message id: {}",
-            key.as_str()
-        ))
-    })
-}
-
-/// A message no folder holds any more.
-fn gone(key: &ProviderKey) -> engine_provider::ProviderError {
-    engine_provider::ProviderError::conflict(format!(
-        "message {} is no longer on the server: re-sync before reading it",
-        key.as_str()
-    ))
-}
 
 #[cfg(test)]
 #[path = "provider_tests.rs"]

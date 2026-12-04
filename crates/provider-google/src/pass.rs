@@ -20,7 +20,7 @@ use engine_core::{
     ids::ProviderKey,
     sync::{MailboxWindows, SyncState},
 };
-use engine_provider::{EmailChunk, EmailStream, PageToken, PassMode, split_page};
+use engine_provider::{EmailChunk, EmailStream, MessageDetail, PageToken, PassMode, split_page};
 use serde_json::Value;
 
 use crate::{
@@ -43,11 +43,12 @@ pub(crate) fn stream<'a>(
     cursor: Option<&SyncState>,
     window: &MailboxWindows,
     chunk_size: usize,
+    detail: MessageDetail,
 ) -> EmailStream<'a> {
     let listed = listings(window);
     match cursor.and_then(GmailCursor::read) {
         Some(GmailCursor::Reconcile { history }) => reconcile(client, history, listed),
-        start => additive(client, labels, start, listed, chunk_size),
+        start => additive(client, labels, start, listed, chunk_size, detail),
     }
 }
 
@@ -75,6 +76,7 @@ fn additive<'a>(
     start: Option<GmailCursor>,
     listed: Vec<Listing>,
     chunk_size: usize,
+    detail: MessageDetail,
 ) -> EmailStream<'a> {
     Box::pin(async_stream::try_stream! {
         let named = labels.resolved(client).await?;
@@ -99,8 +101,14 @@ fn additive<'a>(
                 if skip_delta {
                     break;
                 }
-                let page = match fetch::delta_page(client, &history, history_page.as_ref(), &named)
-                    .await
+                let page = match fetch::delta_page(
+                    client,
+                    &history,
+                    history_page.as_ref(),
+                    &named,
+                    detail,
+                )
+                .await
                 {
                     Ok(page) => page,
                     // Gmail has aged the historyId out of its window, so what changed since
@@ -157,7 +165,7 @@ fn additive<'a>(
                 messages,
                 next_page: next,
                 stopped,
-            } = match fetch::listed_page(client, page.as_ref(), listing, &named).await {
+            } = match fetch::listed_page(client, page.as_ref(), listing, &named, detail).await {
                 Ok(listed) => listed,
                 // A token Gmail can no longer read; one it merely does not recognise answers
                 // the first page by itself (`invalid_page_token.json`).
