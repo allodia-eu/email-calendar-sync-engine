@@ -68,6 +68,7 @@ mod mail_rules;
 mod mailbox_edit;
 mod mailbox_write;
 mod meeting;
+mod message_detail;
 mod page;
 mod provider;
 #[cfg(feature = "http")]
@@ -128,6 +129,7 @@ pub use mailbox_write::MailboxWrites;
 pub use meeting::{
     JitsiMeetings, JitsiServerError, MeetingKey, MeetingKeyError, MeetingRequest, MeetingService,
 };
+pub use message_detail::MessageDetail;
 pub use page::{PageToken, SyncKind, SyncPage};
 pub use provider::Provider;
 #[cfg(feature = "http")]
