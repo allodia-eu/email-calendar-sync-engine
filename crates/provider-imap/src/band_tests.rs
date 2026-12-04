@@ -97,10 +97,19 @@ async fn band(
     }
     let mailbox = MailboxId::try_from("INBOX").unwrap();
     let state = cursor.encode();
-    let chunks: Vec<EmailChunk> = widen_email(&mut conn, None, &mailbox, &state, widening, 2, 0)
-        .map(Result::unwrap)
-        .collect()
-        .await;
+    let chunks: Vec<EmailChunk> = widen_email(
+        &mut conn,
+        None,
+        &mailbox,
+        &state,
+        widening,
+        2,
+        0,
+        engine_provider::MessageDetail::Full,
+    )
+    .map(Result::unwrap)
+    .collect()
+    .await;
     (chunks, written(&recorded))
 }
 
@@ -323,6 +332,7 @@ async fn delta(server: &[&str], cursor: &str, capabilities: &[&str]) -> Vec<Emai
         SyncWindow::full(),
         50,
         0,
+        engine_provider::MessageDetail::Full,
     )
     .map(Result::unwrap)
     .collect()
@@ -444,11 +454,19 @@ async fn a_fresh_pass_searches_a_day_early_and_keeps_only_what_the_window_admits
     conn.login("alice", "pw").await.unwrap();
     let mailbox = MailboxId::try_from("INBOX").unwrap();
     let window = SyncWindow::since(CalendarDate::new(2026, 2, 19).unwrap());
-    let chunks: Vec<EmailChunk> =
-        crate::stream::stream_email(&mut conn, None, &mailbox, None, window, 50, 0)
-            .map(Result::unwrap)
-            .collect()
-            .await;
+    let chunks: Vec<EmailChunk> = crate::stream::stream_email(
+        &mut conn,
+        None,
+        &mailbox,
+        None,
+        window,
+        50,
+        0,
+        engine_provider::MessageDetail::Full,
+    )
+    .map(Result::unwrap)
+    .collect()
+    .await;
     assert!(written(&recorded).contains("a3 UID SEARCH SINCE 18-Feb-2026\r\n"));
     let last = chunks.last().unwrap();
     assert!(last.is_reconcile_final());

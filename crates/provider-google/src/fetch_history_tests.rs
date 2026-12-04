@@ -32,6 +32,7 @@ async fn a_mark_read_is_answered_by_the_history_page_itself() {
         &SyncState::new("1681"),
         None,
         &NamedLabels::default(),
+        MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -63,6 +64,7 @@ async fn an_archive_is_a_state_change_that_carries_the_new_filing() {
         &SyncState::new("1681"),
         None,
         &NamedLabels::default(),
+        MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -93,6 +95,7 @@ async fn a_message_left_with_no_folder_label_is_filed_in_all_mail() {
         &SyncState::new("1681"),
         None,
         &NamedLabels::default(),
+        MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -129,6 +132,7 @@ async fn an_absent_resulting_label_set_refetches_rather_than_guessing() {
         &SyncState::new("1681"),
         None,
         &NamedLabels::default(),
+        MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -173,6 +177,7 @@ async fn a_new_message_that_also_changed_labels_is_still_fetched_whole() {
         &SyncState::new("1681"),
         None,
         &NamedLabels::default(),
+        MessageDetail::Full,
     )
     .await
     .unwrap();
@@ -188,9 +193,15 @@ async fn delta_page_maps_a_404_to_history_expired() {
         "/history?startHistoryId",
         Err((404, json(HISTORY_GONE))),
     )]);
-    let err = delta_page(&client, &SyncState::new("1"), None, &NamedLabels::default())
-        .await
-        .unwrap_err();
+    let err = delta_page(
+        &client,
+        &SyncState::new("1"),
+        None,
+        &NamedLabels::default(),
+        MessageDetail::Full,
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(err, GoogleError::HistoryExpired(_)));
     assert_eq!(
         err.failure_class(),

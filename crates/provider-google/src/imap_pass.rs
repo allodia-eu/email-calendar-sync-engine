@@ -22,7 +22,9 @@ use engine_core::{
     sync::{MailboxWindows, SyncState},
     time::CalendarDate,
 };
-use engine_provider::{EmailChunk, EmailStream, PassMode, ProviderResult, split_page};
+use engine_provider::{
+    EmailChunk, EmailStream, MessageDetail, PassMode, ProviderResult, split_page,
+};
 use futures_util::{StreamExt, future::try_join_all, stream};
 use provider_imap::{GmailFolder, GmailFolderState, GmailQuery};
 
@@ -51,6 +53,7 @@ pub(crate) fn stream<'a>(
     cursor: Option<&SyncState>,
     window: &MailboxWindows,
     chunk_size: usize,
+    detail: MessageDetail,
 ) -> EmailStream<'a> {
     let previous = cursor.and_then(ImapCursor::read);
     let listed = listings(window);
@@ -63,7 +66,7 @@ pub(crate) fn stream<'a>(
             now[index(folder)] = state;
         }
         let next = ImapCursor(now.map(|state| state.map(FolderMark::from)));
-        let reading = Reading { imap, ids: &ids, named: &named, listed: &listed };
+        let reading = Reading { imap, ids: &ids, named: &named, listed: &listed, detail };
 
         match previous.filter(|previous| same_folders(previous, &next)) {
             None => {
@@ -158,6 +161,7 @@ struct Reading<'a> {
     ids: &'a LabelIds,
     named: &'a NamedLabels,
     listed: &'a [Listing],
+    detail: MessageDetail,
 }
 
 impl Reading<'_> {
@@ -196,7 +200,10 @@ impl Reading<'_> {
         if uids.is_empty() {
             return Ok(Vec::new());
         }
-        let read = self.imap.messages(folder, validity, uids).await?;
+        let read = self
+            .imap
+            .messages(folder, validity, uids, self.detail)
+            .await?;
         let mut messages = Vec::with_capacity(read.len());
         for message in read {
             messages.push(message_of(message, folder, self.ids, self.named)?);

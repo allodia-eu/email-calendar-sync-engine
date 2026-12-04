@@ -20,7 +20,7 @@ use engine_core::{
     mail::{MailboxRole, Message},
     raw::RawMime,
 };
-use engine_provider::{CredentialSubject, ProviderError, ProviderResult};
+use engine_provider::{CredentialSubject, MessageDetail, ProviderError, ProviderResult};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::OnceCell,
@@ -215,9 +215,27 @@ where
         validity: u32,
         uids: &[u32],
     ) -> ProviderResult<Vec<GmailMessage>> {
+        self.messages_at(folder, validity, uids, MessageDetail::Full)
+            .await
+    }
+
+    /// As [`messages`](Self::messages), reading `detail` of each; see
+    /// [`ImapProvider::with_message_detail`](crate::ImapProvider::with_message_detail). The
+    /// Gmail items (`X-GM-MSGID`, thread and labels) are asked for either way.
+    ///
+    /// # Errors
+    ///
+    /// As [`search`](Self::search).
+    pub async fn messages_at(
+        &self,
+        folder: GmailFolder,
+        validity: u32,
+        uids: &[u32],
+        detail: MessageDetail,
+    ) -> ProviderResult<Vec<GmailMessage>> {
         let name = self.required(folder).await?;
         self.on(folder, validity, async |connection| {
-            Ok(read::messages(connection, &name, validity, uids).await?)
+            Ok(read::messages(connection, &name, validity, uids, detail).await?)
         })
         .await
     }

@@ -59,8 +59,8 @@ fn the_header_section_settles_a_text_body_and_leaves_a_multipart_open() {
     assert_eq!(rows[1].has_attachment, None);
     // No `Content-Type` at all is `text/plain`.
     assert_eq!(rows[2].has_attachment, Some(false));
-    assert!(!needs_structure(&rows[0]));
-    assert!(needs_structure(&rows[1]));
+    assert!(!needs_structure(&rows[0], MessageDetail::Full));
+    assert!(needs_structure(&rows[1], MessageDetail::Full));
 }
 
 #[tokio::test]
@@ -82,7 +82,10 @@ async fn bodystructure_is_asked_for_only_the_rows_the_headers_left_open() {
     );
     let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, &metadata, &structure]).await;
 
-    let rows = conn.uid_fetch_metadata("1:4").await.unwrap();
+    let rows = conn
+        .uid_fetch_metadata("1:4", MessageDetail::Full)
+        .await
+        .unwrap();
 
     let flags: Vec<_> = rows
         .iter()
@@ -99,7 +102,10 @@ async fn bodystructure_is_asked_for_only_the_rows_the_headers_left_open() {
     );
     let sent = written(&recorded);
     assert!(
-        sent.contains(&format!("a2 UID FETCH 1:4 ({FETCH_ITEMS})")),
+        sent.contains(&format!(
+            "a2 UID FETCH 1:4 ({})",
+            fetch_items(MessageDetail::Full)
+        )),
         "{sent}"
     );
     assert!(
@@ -113,7 +119,10 @@ async fn rows_the_headers_all_settle_cost_one_command() {
     let metadata = response("a2", &[metadata_row(1, TEXT), metadata_row(2, "\r\n")]);
     let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, &metadata]).await;
 
-    let rows = conn.uid_fetch_metadata("1:2").await.unwrap();
+    let rows = conn
+        .uid_fetch_metadata("1:2", MessageDetail::Full)
+        .await
+        .unwrap();
 
     assert!(rows.iter().all(|row| row.has_attachment == Some(false)));
     assert!(!written(&recorded).contains("BODYSTRUCTURE"));
@@ -138,7 +147,10 @@ async fn no_structure_command_names_more_messages_than_the_server_allows() {
     let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, &metadata, &first, &second]).await;
     conn.negotiated = Negotiated::from_capabilities(&["MESSAGELIMIT=2".to_owned()]);
 
-    let rows = conn.uid_fetch_metadata("1:4").await.unwrap();
+    let rows = conn
+        .uid_fetch_metadata("1:4", MessageDetail::Full)
+        .await
+        .unwrap();
 
     let flags: Vec<_> = rows.iter().map(|row| row.has_attachment).collect();
     assert_eq!(flags, [Some(true), Some(false), Some(false), Some(true)]);
@@ -183,6 +195,7 @@ async fn the_streamed_backfill_sends_rows_before_settling_and_corrects_only_what
         SyncWindow::full(),
         0,
         1,
+        MessageDetail::Full,
     ));
     let mut sent_rows = Vec::new();
     let mut present = Vec::new();
@@ -236,6 +249,7 @@ async fn a_correction_replaces_a_copy_that_has_not_gone_out() {
         SyncWindow::full(),
         0,
         0,
+        engine_provider::MessageDetail::Full,
     ));
     let mut chunks = Vec::new();
     while let Some(chunk) = stream.next().await {

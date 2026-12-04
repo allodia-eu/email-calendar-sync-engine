@@ -171,6 +171,18 @@ each over its own `GraphClient` on the same token. The mail layers:
   waits longer (500: about 4 s), so a host weighing first rows against throughput chooses
   through `fetch_batch`; the response carries no `Preference-Applied` for the size, so the
   only evidence it was honoured is the page itself.
+- **Listing detail: the recipients are the cost.** A 512-message delta page that selects any
+  recipient field (`toRecipients`, `ccRecipients`, `bccRecipients`) takes Exchange 2.5–3 s
+  longer, apparently because it reads each message's recipient list; `from`, `sender`,
+  `subject`, `bodyPreview` and the attachment-size `$expand` cost 0.1–0.5 s each at most.
+  Measured on a 23,000-message Exchange Online folder, alternating rounds, every shape
+  served 512 a page: the full select 2.8–7.3 s a page, identity and state with the expand
+  0.41–0.85 s. A host that copies or compares mail sets
+  `with_message_detail(MessageDetail::Identity)`, which selects identity, state and the
+  attachment sizes only (`normalize::MESSAGE_IDENTITY_SELECT`): live, the first 1,101
+  messages of an inbox in 1.4 s instead of 17.1 s, every promised field equal
+  (`tests/live_message_detail.rs`). The changed-id re-read follows the same detail. A delta
+  link remembers its `$select`, so a stored cursor keeps the detail it was opened with.
 - **Incremental delta: full objects, except lightweight changes.** Microsoft's
   [delta-query-messages](https://learn.microsoft.com/graph/delta-query-messages)
   guidance says a changed entry is a *full* object — and it is for substantive

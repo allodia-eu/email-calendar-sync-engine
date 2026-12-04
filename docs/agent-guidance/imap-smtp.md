@@ -338,7 +338,7 @@ is authoritative for the `provider-caldav` calendar client.
   `uid >= n`, because `UIDNEXT` can have moved while nothing at or above it *survives* (mail
   arrived since the baseline and was expunged again). Without the floor that case re-maps the
   newest already-synced message as an arrival and rewrites a payload the pass had no reason to
-  touch. A row with no `ENVELOPE` is an unsolicited flag-only `FETCH` the server may interleave
+  touch. A row that is not a message (no `ENVELOPE`, no `INTERNALDATE`) is an unsolicited flag-only `FETCH` the server may interleave
   once CONDSTORE is on (RFC 7162 §3.2) and becomes a state change rather than an empty-envelope
   object.
 
@@ -350,6 +350,15 @@ is authoritative for the `provider-caldav` calendar client.
   `HIGHESTMODSEQ`. So a host "refresh" that must reflect server-side flag/move/delete
   changes no longer needs `Engine::clear_mail_cursors` against a QRESYNC server — a plain
   delta sync reconciles them.
+- **Listing detail.** `ImapProvider::with_message_detail` (or `ImapAccount::with_message_detail`,
+  which its providers inherit) takes `MessageDetail`; a Gmail store is asked per read
+  (`GmailMail::messages_at`, which `GmailProvider` calls at its own detail). `Full` is the item list
+  below. `Identity` asks `UID FETCH (UID FLAGS INTERNALDATE RFC822.SIZE
+  BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])` and never `BODYSTRUCTURE`, so no `ENVELOPE`, no
+  second command and no `has_attachment`; `message_from_fetch` fills `envelope.message_id` from
+  the header section. `metadata_fetch::fetch_items` is the one place the list is chosen, for the
+  backfill, page, QRESYNC, resync, widening and Gmail reads. A solicited row is one that carries
+  `INTERNALDATE` or `ENVELOPE` (`FetchRow::is_message`); a flag-only row has neither.
 - **Normalization.** `UID FETCH (UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE
   BODY.PEEK[HEADER.FIELDS (REFERENCES IMPORTANCE X-MSMAIL-PRIORITY X-PRIORITY CONTENT-TYPE
   CONTENT-DISPOSITION)])` (safe metadata — none sets `\Seen`). The `References` header is not an

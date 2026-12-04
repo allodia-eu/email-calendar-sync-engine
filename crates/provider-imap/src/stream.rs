@@ -35,7 +35,9 @@ use engine_core::{
     sync::{SyncState, SyncWindow},
     time::CalendarDate,
 };
-use engine_provider::{EmailChunk, PassMode, ProviderError, ProviderResult, SyncKind, split_page};
+use engine_provider::{
+    EmailChunk, MessageDetail, PassMode, ProviderError, ProviderResult, SyncKind, split_page,
+};
 use futures_util::Stream;
 use time::Month;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -43,7 +45,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::{
     cursor::MailboxCursor,
     mail::message_from_fetch,
-    metadata_fetch::{FETCH_ITEMS, needs_structure, settle_across, spare_helpers},
+    metadata_fetch::{fetch_items, needs_structure, settle_across, spare_helpers},
     parse::FetchRow,
     pool::ImapPool,
     sync::{effective_uid_next, sync_page_selected, uid_set_spec},
@@ -52,6 +54,7 @@ use crate::{
 };
 
 /// Streams the bound mailbox's email for one pass. See the module docs.
+#[allow(clippy::too_many_arguments)] // the listing inputs are all distinct
 pub(crate) fn stream_email<'a, S>(
     conn: &'a mut Connection<S>,
     pool: Option<&'a Arc<ImapPool<S>>>,
@@ -60,6 +63,7 @@ pub(crate) fn stream_email<'a, S>(
     window: SyncWindow,
     fetch_batch: usize,
     chunk_size: usize,
+    detail: MessageDetail,
 ) -> impl Stream<Item = ProviderResult<EmailChunk>> + Send + 'a
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
@@ -127,6 +131,7 @@ where
                 completion,
                 total,
                 chunk_size,
+                detail,
             );
             for await chunk in scan {
                 yield within(chunk?, window);
@@ -162,6 +167,7 @@ where
                 page_token.as_ref(),
                 fetch_batch,
                 since.as_deref(),
+                detail,
             )
             .await?;
             total = total.or(page.total);
@@ -222,6 +228,7 @@ pub(crate) fn backfill_scan<'c, S>(
     completion: Completion,
     total: Option<usize>,
     chunk_size: usize,
+    detail: MessageDetail,
 ) -> impl Stream<Item = ProviderResult<EmailChunk>> + 'c
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
@@ -233,7 +240,7 @@ where
         // reconcile (left empty on a resume, which does not tombstone).
         let mut present: Vec<ProviderKey> = Vec::new();
         for (index, (spec, group_low)) in groups.into_iter().enumerate() {
-            conn.uid_fetch_stream_start(&spec, FETCH_ITEMS).await?;
+            conn.uid_fetch_stream_start(&spec, fetch_items(detail)).await?;
             let mut buf: Vec<Message> = Vec::new();
             // A row goes out as its headers arrive, so the list fills before the structure fetch
             // below has run: on Yahoo most mail is multipart and that fetch takes seconds a
@@ -248,7 +255,7 @@ where
             loop {
                 let (row, first_seen) = match conn.next_fetch_row().await? {
                     Some(row) => {
-                        if needs_structure(&row) {
+                        if needs_structure(&row, detail) {
                             open.push(row.clone());
                         }
                         (row, true)

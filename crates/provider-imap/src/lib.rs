@@ -144,6 +144,8 @@ mod utf7;
 mod watch;
 
 #[cfg(test)]
+mod detail_tests;
+#[cfg(test)]
 mod integration;
 #[cfg(test)]
 mod mock;

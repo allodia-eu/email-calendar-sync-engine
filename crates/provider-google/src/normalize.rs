@@ -36,6 +36,7 @@ use engine_core::{
     time::UtcDateTime,
     version::RevisionTokens,
 };
+use engine_provider::MessageDetail;
 use serde_json::Value;
 
 use crate::{
@@ -95,6 +96,18 @@ pub(crate) const METADATA_HEADERS: &[&str] = &[
     "X-MSMail-Priority",
     "X-Priority",
 ];
+
+/// The header a [`MessageDetail::Identity`] fetch requests: the one the engine identifies a
+/// message by.
+const IDENTITY_HEADERS: &[&str] = &["Message-Id"];
+
+/// The `metadataHeaders` a listing fetch at `detail` requests; the one place that decides them.
+pub(crate) fn metadata_headers(detail: MessageDetail) -> &'static [&'static str] {
+    match detail {
+        MessageDetail::Identity => IDENTITY_HEADERS,
+        _ => METADATA_HEADERS,
+    }
+}
 
 /// The normalized [`MailboxRole`] for a Gmail system label id, or `None` for a user's label
 /// (a roleless mailbox).

@@ -2,7 +2,7 @@
 //!
 //! `BODYSTRUCTURE` answers one question here, whether a message carries a download, and some
 //! servers build it by reading the whole message: Yahoo spends about 25 ms a message on it,
-//! even on a single-part one, against under 3 ms for everything else in [`FETCH_ITEMS`]
+//! even on a single-part one, against under 3 ms for everything else in [`fetch_items`]
 //! together. A message whose top-level headers say it is one text body
 //! ([`engine_mime::is_single_text_body`]) cannot carry one, so the first command asks for
 //! those headers, and the second ([`STRUCTURE_ITEMS`]) asks for `BODYSTRUCTURE` only for the
@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use engine_provider::MessageDetail;
 use futures_util::future::{join, join_all};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -31,7 +32,7 @@ const MAX_HELPERS: usize = 3;
 /// round trip than it saves.
 const MIN_SHARE: usize = 20;
 
-/// The metadata `FETCH` items, all peek-safe (none sets `\Seen`).
+/// The full metadata `FETCH` items, all peek-safe (none sets `\Seen`).
 ///
 /// The header section carries `References`, which `ENVELOPE` omits (RFC 9051 §7.5.2) and
 /// local threading needs, the three that state the message's importance (`Importance::HEADERS`:
@@ -39,11 +40,26 @@ const MIN_SHARE: usize = 20;
 /// whether `BODYSTRUCTURE` is needed.
 /// The peek form is required so the read does not set `\Seen`; the server echoes it back
 /// without `.PEEK`.
-pub(crate) const FETCH_ITEMS: &str = concat!(
+const FULL_ITEMS: &str = concat!(
     "UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE ",
     "BODY.PEEK[HEADER.FIELDS (REFERENCES IMPORTANCE X-MSMAIL-PRIORITY X-PRIORITY ",
     "CONTENT-TYPE CONTENT-DISPOSITION)]"
 );
+
+/// The items for [`MessageDetail::Identity`]: what identifies a message and its state, with the
+/// `Message-ID` taken from the header section because `ENVELOPE` would bring the subject and
+/// every address along. No `BODYSTRUCTURE` follows, so no row is open.
+const IDENTITY_ITEMS: &str =
+    "UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]";
+
+/// The metadata `FETCH` items a listing at `detail` asks for: the one place the item list is
+/// decided, for every pass (snapshot, backfill, delta, resync, Gmail).
+pub(crate) const fn fetch_items(detail: MessageDetail) -> &'static str {
+    match detail {
+        MessageDetail::Identity => IDENTITY_ITEMS,
+        _ => FULL_ITEMS,
+    }
+}
 
 /// The second command's items, for the rows [`FETCH_ITEMS`] left open.
 pub(crate) const STRUCTURE_ITEMS: &str = "UID BODYSTRUCTURE";
@@ -53,20 +69,28 @@ pub(crate) const STRUCTURE_ITEMS: &str = "UID BODYSTRUCTURE";
 pub(crate) const STRUCTURE_BATCH: usize = 500;
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
-    /// `UID FETCH <set>` of [`FETCH_ITEMS`], with every row's attachment flag settled.
-    pub(crate) async fn uid_fetch_metadata(&mut self, set: &str) -> ImapResult<Vec<FetchRow>> {
-        let mut rows = self.uid_fetch(set, FETCH_ITEMS).await?;
-        self.settle_attachments(&mut rows).await?;
+    /// `UID FETCH <set>` of [`fetch_items`], with every row's attachment flag settled.
+    pub(crate) async fn uid_fetch_metadata(
+        &mut self,
+        set: &str,
+        detail: MessageDetail,
+    ) -> ImapResult<Vec<FetchRow>> {
+        let mut rows = self.uid_fetch(set, fetch_items(detail)).await?;
+        self.settle_attachments(&mut rows, detail).await?;
         Ok(rows)
     }
 
     /// Settles the attachment flag of each row that [`needs_structure`], with a
     /// `UID FETCH` of [`STRUCTURE_ITEMS`] per [`structure_sets`] group of those rows. A row
     /// the server returns no structure for (expunged meanwhile) keeps `None`.
-    pub(crate) async fn settle_attachments(&mut self, rows: &mut [FetchRow]) -> ImapResult<()> {
+    pub(crate) async fn settle_attachments(
+        &mut self,
+        rows: &mut [FetchRow],
+        detail: MessageDetail,
+    ) -> ImapResult<()> {
         let open: Vec<u32> = rows
             .iter()
-            .filter(|row| needs_structure(row))
+            .filter(|row| needs_structure(row, detail))
             .map(|row| row.uid)
             .collect();
         for set in structure_sets(open, self.negotiated.within_message_limit(STRUCTURE_BATCH)) {
@@ -76,7 +100,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 };
                 if let Some(row) = rows
                     .iter_mut()
-                    .find(|row| row.uid == answer.uid && needs_structure(row))
+                    .find(|row| row.uid == answer.uid && needs_structure(row, detail))
                 {
                     row.has_attachment = Some(found);
                 }
@@ -87,9 +111,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
 }
 
 /// Whether `row` is a solicited metadata row whose headers left the attachment flag open.
-/// A row without an envelope is an unsolicited flag update, not a message.
-pub(crate) fn needs_structure(row: &FetchRow) -> bool {
-    row.has_attachment.is_none() && row.envelope.is_some()
+/// A row that is not a message is an unsolicited flag update. [`MessageDetail::Identity`]
+/// promises no attachment flag, so it leaves none open.
+pub(crate) fn needs_structure(row: &FetchRow, detail: MessageDetail) -> bool {
+    detail != MessageDetail::Identity && row.has_attachment.is_none() && row.is_message()
 }
 
 /// The UID sets naming `uids`, at most `per_set` UIDs each, so neither the server's message

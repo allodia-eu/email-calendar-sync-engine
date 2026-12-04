@@ -39,7 +39,7 @@ use engine_core::{
     mail::{MailStateChange, Message},
     sync::SyncState,
 };
-use engine_provider::{SyncKind, SyncPage};
+use engine_provider::{MessageDetail, SyncKind, SyncPage};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
@@ -62,6 +62,7 @@ const STATE_ITEMS: &str = "UID FLAGS";
 /// `synced_below` is the **prior** cursor's `UIDNEXT` — every UID under it was already
 /// synced — and `uid_next` the one this `SELECT` reported. `next_cursor` already carries
 /// the new `HIGHESTMODSEQ` baseline; `uid_validity` keys the objects.
+#[allow(clippy::too_many_arguments)] // the listing inputs are all distinct
 pub(crate) async fn delta_page<S>(
     conn: &mut Connection<S>,
     mailbox: &MailboxId,
@@ -70,6 +71,7 @@ pub(crate) async fn delta_page<S>(
     since_modseq: u64,
     synced_below: u32,
     uid_next: u32,
+    detail: MessageDetail,
 ) -> ImapResult<SyncPage<Message>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -93,7 +95,7 @@ where
     // (RFC 9051 §6.4.8) — unguarded, an idle mailbox would re-fetch its newest message
     // as an arrival on every sync.
     let mut arrivals = if uid_next > synced_below {
-        conn.uid_fetch_metadata(&format!("{synced_below}:*"))
+        conn.uid_fetch_metadata(&format!("{synced_below}:*"), detail)
             .await?
     } else {
         Vec::new()
@@ -105,8 +107,8 @@ where
     let mut changed = Vec::new();
     let mut patched: Vec<MailStateChange> = Vec::new();
     for row in &arrivals {
-        // We asked for `ENVELOPE`, so a solicited row carries one. A row without it is
-        // an *unsolicited* flag-only `* n FETCH (UID x FLAGS (..))` the server may
+        // A solicited row carries `INTERNALDATE`, and `ENVELOPE` where asked. A row without
+        // is an *unsolicited* flag-only `* n FETCH (UID x FLAGS (..))` the server may
         // interleave once CONDSTORE is on, for a message another client changed
         // mid-fetch (RFC 7162 §3.2). Mapping it as a message would build an
         // empty-envelope object that overwrites good metadata — but it is a perfectly
@@ -118,7 +120,7 @@ where
         // expunged), and `synced_below:*` then answers with the newest **already-synced**
         // message. Its content cannot have moved — IMAP has no in-place edit — so taking
         // it as an arrival would rewrite a payload this pass had no reason to touch.
-        if row.envelope.is_some() && row.uid >= synced_below {
+        if row.is_message() && row.uid >= synced_below {
             changed.push(message_from_fetch(row, mailbox, uid_validity));
         } else {
             patched.push(state_change(row, mailbox, uid_validity));

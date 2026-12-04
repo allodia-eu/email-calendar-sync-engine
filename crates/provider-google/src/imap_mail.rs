@@ -2,7 +2,7 @@
 //! can be tested against an in-memory mailbox.
 
 use async_trait::async_trait;
-use engine_provider::ProviderResult;
+use engine_provider::{MessageDetail, ProviderResult};
 use provider_imap::{
     GmailFolder, GmailFolderState, GmailMail, GmailMessage, GmailQuery, GmailSources, GmailState,
 };
@@ -27,6 +27,7 @@ pub(crate) trait ImapMail: Send + Sync {
         folder: GmailFolder,
         validity: u32,
         uids: &[u32],
+        detail: MessageDetail,
     ) -> ProviderResult<Vec<GmailMessage>>;
     /// [`GmailMail::changed`].
     async fn changed(
@@ -70,8 +71,9 @@ where
         folder: GmailFolder,
         validity: u32,
         uids: &[u32],
+        detail: MessageDetail,
     ) -> ProviderResult<Vec<GmailMessage>> {
-        GmailMail::messages(self, folder, validity, uids).await
+        GmailMail::messages_at(self, folder, validity, uids, detail).await
     }
 
     async fn changed(

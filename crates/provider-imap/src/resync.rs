@@ -29,7 +29,7 @@ use engine_core::{
     mail::{MailStateChange, Message},
     sync::SyncState,
 };
-use engine_provider::{SyncKind, SyncPage};
+use engine_provider::{MessageDetail, SyncKind, SyncPage};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
@@ -76,6 +76,7 @@ pub(crate) async fn resync_page<S>(
     uid_next: u32,
     since: Option<&str>,
     limit: usize,
+    detail: MessageDetail,
 ) -> ImapResult<SyncPage<Message>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -117,11 +118,10 @@ where
 
     let mut arrivals: Vec<FetchRow> = Vec::new();
     for set in &arriving {
-        arrivals.extend(conn.uid_fetch_metadata(set).await?);
+        arrivals.extend(conn.uid_fetch_metadata(set, detail).await?);
     }
-    // We asked for `ENVELOPE`, so a solicited row has one; anything else is an unsolicited
-    // flag-only row, not a message.
-    arrivals.retain(|row| row.envelope.is_some() && row.uid >= synced_below);
+    // Anything but a solicited metadata row is an unsolicited flag-only row, not a message.
+    arrivals.retain(|row| row.is_message() && row.uid >= synced_below);
     arrivals.sort_unstable_by_key(|row| Reverse(row.uid));
     let changed: Vec<Message> = arrivals
         .iter()

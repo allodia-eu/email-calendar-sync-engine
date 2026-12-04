@@ -28,18 +28,17 @@ use engine_core::{
     sync::SyncState,
     time::CalendarDate,
 };
-use engine_provider::{KeywordName, PageToken, SyncKind, SyncPage};
-use futures_util::{StreamExt, stream};
+use engine_provider::{KeywordName, MessageDetail, PageToken, SyncKind, SyncPage};
 use serde_json::Value;
 
 use crate::{
     base64url,
     error::GoogleError,
     json::{opt_str, req_str},
+    message_fetch::{Fetched, get_messages},
     named_labels::NamedLabels,
     normalize::{
-        METADATA_HEADERS, all_mail_mailbox, keywords_from_labels, label_from_json, memberships_of,
-        message_from_json, nest_labels,
+        all_mail_mailbox, keywords_from_labels, label_from_json, memberships_of, nest_labels,
     },
     transport::{GoogleClient, encode_query_value},
     window_listing::Listing,
@@ -150,59 +149,6 @@ pub(crate) async fn message_labels(
         .collect())
 }
 
-/// Fetches one message full (`format=metadata`, the envelope headers this adapter reads)
-/// and normalizes it.
-async fn get_message(client: &GoogleClient, id: &str) -> Result<Message, GoogleError> {
-    use std::fmt::Write as _;
-    let mut path = format!("{USERS_ME}/messages/{id}?format=metadata");
-    for header in METADATA_HEADERS {
-        let _ = write!(path, "&metadataHeaders={header}");
-    }
-    let doc = client.get(&client.url(&path)).await?;
-    message_from_json(&doc)
-}
-
-/// What a page's fan-out fetched, and what stopped it early if anything did.
-pub(crate) struct Fetched {
-    /// Every message listed ahead of the failure, in list order.
-    pub(crate) messages: Vec<Message>,
-    /// The failure that ended the fan-out, typically Gmail's per-minute quota refusal.
-    pub(crate) stopped: Option<GoogleError>,
-}
-
-/// Fetches every id full, up to [`MAX_CONCURRENT_GETS`] at a time, in the order `ids` gave.
-///
-/// A `404` is a message deleted in the race between the enumeration and its fetch: it drops
-/// out of the result rather than failing the page, and a later delta reports the removal.
-/// Ordered rather than completion-ordered so a page's rows land in the order the server
-/// listed them however the individual fetches interleave.
-///
-/// Any other failure ends the fan-out and keeps what came before it, so the messages a page
-/// fetched ahead of a refusal reach the store now rather than only once the page is fetched
-/// again. They are paid for again then: Gmail's position in a listing is a page, not a message.
-async fn get_messages(client: &GoogleClient, ids: Vec<String>) -> Fetched {
-    let mut gets = stream::iter(ids)
-        .map(|id| async move { get_message(client, &id).await })
-        .buffered(MAX_CONCURRENT_GETS);
-    let mut messages = Vec::new();
-    while let Some(result) = gets.next().await {
-        match result {
-            Ok(message) => messages.push(message),
-            Err(GoogleError::Status { status: 404, .. }) => {}
-            Err(err) => {
-                return Fetched {
-                    messages,
-                    stopped: Some(err),
-                };
-            }
-        }
-    }
-    Fetched {
-        messages,
-        stopped: None,
-    }
-}
-
 /// One listed page of the window, its messages fetched full.
 pub(crate) struct ListedPage {
     /// The page's messages in list order, short of any the fan-out did not reach.
@@ -223,6 +169,7 @@ pub(crate) async fn listed_page(
     page: Option<&PageToken>,
     listing: &Listing,
     named: &NamedLabels,
+    detail: MessageDetail,
 ) -> Result<ListedPage, GoogleError> {
     let doc = client.get(&list_url(client, page, listing, 100)).await?;
 
@@ -235,7 +182,7 @@ pub(crate) async fn listed_page(
     let Fetched {
         mut messages,
         stopped,
-    } = get_messages(client, ids).await;
+    } = get_messages(client, ids, detail).await;
     for message in &mut messages {
         named.apply(message);
     }
@@ -255,6 +202,7 @@ pub(crate) async fn delta_page(
     cursor: &SyncState,
     page: Option<&PageToken>,
     named: &NamedLabels,
+    detail: MessageDetail,
 ) -> Result<SyncPage<Message>, GoogleError> {
     let doc = match client.get(&history_url(client, cursor, page)).await {
         Ok(doc) => doc,
@@ -274,7 +222,7 @@ pub(crate) async fn delta_page(
     let Fetched {
         messages: mut changed,
         stopped,
-    } = get_messages(client, history.refetch).await;
+    } = get_messages(client, history.refetch, detail).await;
     if let Some(err) = stopped {
         return Err(err);
     }

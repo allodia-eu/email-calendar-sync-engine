@@ -52,10 +52,12 @@ mod imap_cursor;
 mod imap_labels;
 mod imap_mail;
 mod imap_pass;
+mod imap_sources;
 mod json;
 mod label_counts;
 mod labels_write;
 mod meet_meetings;
+mod message_fetch;
 mod mutate;
 mod named_labels;
 mod normalize;
@@ -81,6 +83,8 @@ mod contact_fixture_tests;
 mod contact_shape_tests;
 #[cfg(test)]
 mod contact_tests;
+#[cfg(test)]
+mod message_detail_tests;
 #[cfg(test)]
 mod rules_fake;
 #[cfg(test)]

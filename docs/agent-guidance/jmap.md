@@ -592,6 +592,11 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   (clamped to `maxObjectsInGet`; `0` = the server's max), `chunk_size` is how many
   messages `split_page` emits per commit. The pass is held in memory, so no page token
   is encoded or parsed.
+- **Listing detail.** `JmapProvider::with_message_detail(MessageDetail)` picks the `properties`
+  of every listing `Email/get` (snapshot, delta follow-up and band walk), through the one function
+  `mail::email_properties`. `Identity` names `id`, `blobId`, `mailboxIds`, `keywords`, `size`,
+  `receivedAt` and `messageId`; `Full` (default) the whole `EMAIL_PROPERTIES`. Stalwart v1.2.1,
+  5,000 messages: about 0.9 s a listing at `Full`, 0.4 s at `Identity`.
 - **Sync-depth window (JMAP now windows).** `stream_email` takes a `SyncWindow { since }`
   **per sync** and threads it into the snapshot `Email/query` as an `after` filter on
   `receivedAt` (RFC 8621 §4.4.1), so a large mailbox syncs only recent mail — JMAP is no
