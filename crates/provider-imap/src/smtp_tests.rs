@@ -108,7 +108,6 @@ async fn send_records_per_recipient_acceptance_and_rejection() {
     assert_eq!(result.disposition, Disposition::Delivered);
     assert!(result.recipients[0].accepted);
     assert!(!result.recipients[1].accepted);
-    assert!(result.recipients[1].response.contains("no such mailbox"));
 }
 
 #[tokio::test]
@@ -142,7 +141,7 @@ async fn a_lost_post_data_acknowledgement_is_ambiguous() {
 }
 
 #[tokio::test]
-async fn a_refused_message_is_rejected_with_its_whole_reply() {
+async fn a_refused_message_is_rejected_with_its_code() {
     let server = script(&[
         "220 mail\r\n",
         "250 OK\r\n",
@@ -166,9 +165,13 @@ async fn a_refused_message_is_rejected_with_its_whole_reply() {
     .await
     .unwrap();
 
+    // The reply's code, and its enhanced status code; its text is the server's own.
+    let Disposition::RejectedPermanent(reply) = result.disposition else {
+        panic!("a 554 is a permanent refusal");
+    };
     assert_eq!(
-        result.disposition,
-        Disposition::RejectedPermanent("5.7.1 message refused 5.7.1 see policy".to_owned())
+        reply.cause().map(ToString::to_string).as_deref(),
+        Some("SMTP 554 5.7.1")
     );
 }
 
@@ -250,10 +253,14 @@ async fn all_recipients_rejected_skips_data_and_is_permanent() {
     .await
     .unwrap();
 
-    assert!(matches!(
-        result.disposition,
-        Disposition::RejectedPermanent(_)
-    ));
+    let Disposition::RejectedPermanent(reply) = &result.disposition else {
+        panic!("a permanent rejection: {:?}", result.disposition);
+    };
+    // The reply of the recipient the server refused, by code and enhanced code, not its words.
+    assert_eq!(
+        reply.cause().map(ToString::to_string).as_deref(),
+        Some("SMTP 550 5.1.2")
+    );
     assert!(!result.recipients[0].accepted);
     // No DATA is sent when nobody accepted.
     assert!(!written(&recorded).contains("DATA\r\n"));

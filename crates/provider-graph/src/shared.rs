@@ -120,7 +120,7 @@ async fn resolve_with(
         && probed_id(&probed)? == own
     {
         return Err(ProviderError::permanent(format!(
-            "{address:?} is this credential's own {}, not one shared with it",
+            "the address is this credential's own {}, not one shared with it",
             probe.what
         )));
     }
@@ -164,17 +164,21 @@ fn classify(err: GraphError, address: &str, probe: &Probe) -> ProviderError {
     match status {
         // Deliberately not "does not exist": one of these is a mailbox that is there and
         // simply not shared, and Graph will not say which.
-        404 => ProviderError::permanent(format!(
-            "no {} at {address:?} that this credential can open ({code:?})",
-            probe.what
-        ))
-        .with_source(err),
-        403 => ProviderError::authentication(format!(
-            "this credential's grant does not cover the {} at {address:?} ({code:?}); \
-             it needs consent to the shared scopes",
-            probe.what
-        ))
-        .with_source(err),
+        404 => {
+            let error = ProviderError::permanent(format!(
+                "no {} at that address that this credential can open ({code:?})",
+                probe.what
+            ));
+            err.carrying(error)
+        }
+        403 => {
+            let error = ProviderError::authentication(format!(
+                "this credential's grant does not cover the {} at {address:?} ({code:?}); \
+                 it needs consent to the shared scopes",
+                probe.what
+            ));
+            err.carrying(error)
+        }
         _ => err.into(),
     }
 }

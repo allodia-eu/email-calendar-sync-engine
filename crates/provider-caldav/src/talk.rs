@@ -322,7 +322,7 @@ fn conference(link: &str, password: Option<&str>) -> ProviderResult<Conference> 
 
 /// Talk's refusal of a request, classified as a CalDAV status is.
 fn refused(status: u16, body: String, wait: Option<core::time::Duration>) -> ProviderError {
-    let detail = format!("Talk HTTP {status}: {body}");
+    let detail = format!("Talk HTTP {status}");
     CalDavError::status(status, body)
         .with_retry_after(wait)
         .into_provider_error(detail)

@@ -160,7 +160,8 @@ async fn a_refusal_or_an_answer_without_a_conversation_is_an_error() {
     ]);
     let err = talk(&server).create_meeting(&request()).await.unwrap_err();
     assert_eq!(err.class(), FailureClass::Permanent);
-    assert!(err.detail().starts_with("Talk HTTP 400: "), "{err}");
+    assert!(err.detail().starts_with("Talk HTTP 400"), "{err}");
+    assert!(!err.detail().contains("password"), "no server text: {err}");
 
     let (server, _) = mock_server_capturing(vec![
         http("200 OK", CAPABILITIES),

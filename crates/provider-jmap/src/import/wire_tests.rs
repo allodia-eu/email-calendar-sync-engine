@@ -407,4 +407,28 @@ fn a_refusal_by_the_target_s_state_is_named() {
         whole[0].as_ref().unwrap_err().target_refusal(),
         Some(TargetRefusal::StorageFull)
     );
+    assert_eq!(
+        whole[0]
+            .as_ref()
+            .unwrap_err()
+            .cause()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("HTTP 200 overQuota")
+    );
+}
+
+#[test]
+fn a_throttle_copied_to_end_a_batch_keeps_what_the_server_answered() {
+    let throttle =
+        ProviderError::rate_limited("slow down", Some(core::time::Duration::from_secs(7).into()))
+            .with_cause(Some(
+                engine_provider::FailureCause::http(429).with_code("limit"),
+            ));
+    let copy = copy_throttle(&throttle);
+    assert_eq!(copy.retry_after(), throttle.retry_after());
+    assert_eq!(
+        copy.cause().map(ToString::to_string).as_deref(),
+        Some("HTTP 429 limit")
+    );
 }

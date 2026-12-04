@@ -70,6 +70,7 @@ mod delete_guard;
 mod discovery;
 mod epoch;
 mod error;
+mod error_cause;
 mod href;
 pub mod imip;
 mod keyed;

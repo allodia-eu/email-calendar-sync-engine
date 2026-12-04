@@ -146,12 +146,8 @@ fn answered(invocation: &Invocation) -> Result<(), JmapError> {
         .arguments
         .get("type")
         .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_owned();
-    Err(JmapError::Method {
-        call_id: invocation.call_id.clone(),
-        error_type,
-    })
+        .unwrap_or("unknown");
+    Err(JmapError::method(invocation.call_id.clone(), error_type))
 }
 
 /// Parses one `[name, args, callId]` triple from a response.

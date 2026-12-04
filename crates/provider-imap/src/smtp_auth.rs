@@ -17,7 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     credentials::{SubmitAs, submit_as},
-    error::{ImapError, ImapResult},
+    error::{ImapError, ImapResult, ServerReply},
     sasl::{self, Mechanism},
     secret_line::{Part, secret_line},
     smtp_stream::SmtpStream,
@@ -65,7 +65,7 @@ where
             smtp.write_raw(line.as_bytes()).await?;
             let (code, text) = smtp.read_reply().await?;
             if code != 235 {
-                return Err(refusal(code, &text));
+                return Err(refusal(code, &text, None));
             }
             Ok(())
         }
@@ -112,17 +112,12 @@ where
         return Ok(());
     }
     if code != 334 {
-        return Err(refusal(code, &text));
+        return Err(refusal(code, &text, None));
     }
-    let challenge = sasl::describe_challenge(&text);
+    let challenge = sasl::challenge_status(&text);
     smtp.write_line(mechanism.cancel_response()).await?;
     let (code, text) = smtp.read_reply().await?;
-    let described = if challenge.is_empty() {
-        text
-    } else {
-        format!("{text} ({challenge})")
-    };
-    Err(refusal(code, &described))
+    Err(refusal(code, &text, challenge.as_deref()))
 }
 
 /// Classifies a refused `AUTH`, whichever mechanism was refused. A 4xx is "try again later"
@@ -134,12 +129,12 @@ where
 /// an [`ImapError::Auth`], for which the source is asked for a replacement. Any other failure
 /// (`504` mechanism unsupported, `534` too weak, `538` encryption required, `530`, `432`) is the
 /// same class but [`ImapError::AuthUnsupported`]: a fresh credential would meet the same answer.
-fn refusal(code: u16, text: &str) -> ImapError {
-    let detail = format!("SMTP AUTH rejected: {code} {text}");
+pub(crate) fn refusal(code: u16, text: &str, challenge: Option<&str>) -> ImapError {
+    let reply = ServerReply::smtp(code, text).with_qualifier(challenge);
     match code {
-        535 => ImapError::auth(detail),
-        400..500 if code != 432 => ImapError::rate_limited(detail),
-        _ => ImapError::auth_unsupported(detail),
+        535 => ImapError::Auth(reply),
+        400..500 if code != 432 => ImapError::RateLimited(reply),
+        _ => ImapError::AuthUnsupported(reply),
     }
 }
 

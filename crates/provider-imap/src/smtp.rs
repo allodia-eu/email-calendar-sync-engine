@@ -30,20 +30,17 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     deadline::BOUNDS,
-    error::{ImapError, ImapResult},
+    error::{ImapError, ImapResult, ServerReply},
     smtp_auth::{self, SmtpAuth},
     smtp_stream::SmtpStream,
 };
 
-/// One recipient's disposition from its `RCPT TO` reply (before `DATA`).
+/// One recipient's disposition from its `RCPT TO` reply (before `DATA`). Neither the address nor
+/// the reply text is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Recipient {
-    /// The recipient address.
-    pub address: String,
     /// Whether the server accepted it (a 2xx reply).
     pub accepted: bool,
-    /// The server's reply text.
-    pub response: String,
 }
 
 /// The final disposition of a submission after `DATA`.
@@ -52,9 +49,9 @@ pub(crate) enum Disposition {
     /// The message was accepted (post-`DATA` 2xx).
     Delivered,
     /// Permanently rejected (a 5xx); do not retry.
-    RejectedPermanent(String),
+    RejectedPermanent(ServerReply),
     /// Transiently declined (a 4xx); retry later. The message was *not* queued.
-    RejectedTransient(String),
+    RejectedTransient(ServerReply),
     /// The post-`DATA` acknowledgement was lost: it may or may not have delivered,
     /// so it must be confirmed, never blind-retried.
     Ambiguous(String),
@@ -199,11 +196,9 @@ where
         ));
     }
     smtp.write_line("STARTTLS").await?;
-    let (code, text) = smtp.read_reply().await?;
+    let (code, _) = smtp.read_reply().await?;
     if code != 220 {
-        return Err(ImapError::protocol(format!(
-            "STARTTLS refused: {code} {text}"
-        )));
+        return Err(ImapError::protocol(format!("STARTTLS refused: {code}")));
     }
     smtp.into_inner_stream()
 }
@@ -266,25 +261,31 @@ where
     if !is_success(code) {
         return Ok(SmtpResult {
             recipients: Vec::new(),
-            disposition: classify(code, text),
+            disposition: classify(code, &text),
         });
     }
 
     let mut recipients = Vec::with_capacity(to.len());
+    let mut first_refusal = None;
     for address in to {
         smtp.write_line(&format!("RCPT TO:<{address}>")).await?;
         let (code, text) = smtp.read_reply().await?;
+        if !is_success(code) && first_refusal.is_none() {
+            first_refusal = Some(ServerReply::smtp(code, &text));
+        }
         recipients.push(Recipient {
-            address: address.clone(),
             accepted: is_success(code),
-            response: text,
         });
     }
     if !recipients.iter().any(|r| r.accepted) {
         let _ = smtp.write_line("QUIT").await;
         return Ok(SmtpResult {
             recipients,
-            disposition: Disposition::RejectedPermanent("all recipients rejected".to_owned()),
+            disposition: Disposition::RejectedPermanent(
+                first_refusal
+                    .unwrap_or_else(|| ServerReply::from("no recipient"))
+                    .worded("all recipients rejected"),
+            ),
         });
     }
 
@@ -293,7 +294,7 @@ where
     if code != 354 {
         return Ok(SmtpResult {
             recipients,
-            disposition: classify(code, text),
+            disposition: classify(code, &text),
         });
     }
     smtp.write_body(message).await?;
@@ -326,7 +327,7 @@ where
     // plain transport error here). A reply that came is the server's answer either way.
     let disposition = match smtp.read_reply_lines_within(BOUNDS.submission()).await {
         Ok((code, _)) if is_success(code) => Disposition::Delivered,
-        Ok((code, lines)) => classify(code, lines.join(" ")),
+        Ok((code, lines)) => classify(code, &lines.join(" ")),
         Err(_) => Disposition::Ambiguous("post-DATA acknowledgement unreadable".to_owned()),
     };
     let _ = smtp.write_line("QUIT").await;
@@ -388,11 +389,12 @@ fn is_success(code: u16) -> bool {
 
 /// Classifies a non-success reply: 4xx is transient (retryable; not queued), any
 /// other non-2xx is permanent.
-fn classify(code: u16, text: String) -> Disposition {
+pub(crate) fn classify(code: u16, text: &str) -> Disposition {
+    let reply = ServerReply::smtp(code, text);
     if (400..500).contains(&code) {
-        Disposition::RejectedTransient(text)
+        Disposition::RejectedTransient(reply)
     } else {
-        Disposition::RejectedPermanent(text)
+        Disposition::RejectedPermanent(reply)
     }
 }
 

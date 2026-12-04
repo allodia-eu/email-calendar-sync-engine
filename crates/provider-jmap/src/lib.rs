@@ -58,6 +58,7 @@ mod email_band;
 mod email_window;
 mod endpoint;
 mod error;
+mod error_cause;
 mod executor;
 mod fetch;
 mod fetch_scope;
@@ -75,7 +76,6 @@ mod report;
 mod request;
 mod response;
 mod rules;
-mod server_text;
 mod session;
 mod session_accounts;
 mod session_limits;
@@ -105,7 +105,6 @@ pub use error::JmapError;
 pub use request::{CallId, Request, ResultRef, capability};
 use reqwest::Url;
 pub use response::Response;
-pub use server_text::ServerText;
 pub use session::{CoreLimits, Session, SessionUrlPolicy};
 pub use session_accounts::JmapAccountId;
 pub use watch::{DEFAULT_EVENT_SOURCE_PING, JmapWatcher};
@@ -448,8 +447,8 @@ pub(crate) async fn fetch_session(
         if status.is_success() {
             observer.step(&ConnectStep::Authenticated);
         }
-        let served_by = Url::parse(&url)
-            .map_err(|e| JmapError::session(format!("bad session URL {url:?}: {e}")))?;
+        let served_by =
+            Url::parse(&url).map_err(|e| JmapError::session(format!("bad session URL: {e}")))?;
         return Ok((transport::read_json(resp).await?, served_by));
     }
     Err(JmapError::session("too many session redirects"))

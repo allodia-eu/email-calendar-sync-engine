@@ -8,7 +8,7 @@
 //! The status mapping follows the WebDAV/CalDAV RFCs (4918 §11, 4791, 6578 §3.2).
 
 use engine_core::error::FailureClass;
-use engine_provider::ProviderError;
+use engine_provider::{ProviderError, ServerText};
 
 /// A CalDAV protocol or transport failure.
 #[derive(Debug, thiserror::Error)]
@@ -19,14 +19,15 @@ pub enum CalDavError {
     #[error("CalDAV transport error: {0}")]
     Transport(#[from] engine_http::SendError),
 
-    /// The server returned a non-success HTTP status. The body is captured for
-    /// diagnostics and for detecting the RFC 6578 `valid-sync-token` precondition.
-    #[error("CalDAV HTTP {status}: {body}")]
+    /// The server returned a non-success HTTP status. The body is kept, for detecting the
+    /// RFC 6578 `valid-sync-token` precondition and the like, but shown nowhere
+    /// ([`ServerText`]): it can echo what the request carried.
+    #[error("CalDAV HTTP {status}")]
     Status {
         /// The HTTP status code.
         status: u16,
         /// The response body (possibly a WebDAV `DAV:error` document).
-        body: String,
+        body: ServerText,
         /// When the server said to come back, from [`engine_http::Sent::stated_wait`]. Stalwart
         /// names one on a quota refusal (`Retry-After: 2688` on a full blob store); no DAV
         /// RFC requires it, so this is frequently `None` and a derived backoff decides.
@@ -105,7 +106,7 @@ impl CalDavError {
     pub(crate) fn status(status: u16, body: impl Into<String>) -> Self {
         Self::Status {
             status,
-            body: body.into(),
+            body: ServerText::from(body.into()),
             retry_after: None,
         }
     }
@@ -182,7 +183,7 @@ impl CalDavError {
     pub fn failure_class(&self) -> FailureClass {
         match self {
             Self::Transport(e) => transport_class(e),
-            Self::Status { status, body, .. } => status_class(*status, body),
+            Self::Status { status, body, .. } => status_class(*status, body.as_str()),
             // A malformed response/object is a protocol-level incompatibility:
             // retrying the same request will not fix it.
             // An authentication method the credential cannot answer is permanent too: neither
@@ -279,7 +280,7 @@ impl CalDavError {
             return source;
         }
         if matches!(self, CalDavError::Unconfirmed(_)) {
-            return ProviderError::needs_confirmation(detail).with_source(self);
+            return self.carrying(ProviderError::needs_confirmation(detail));
         }
         let class = self.failure_class();
         // A rate limit is the one class that carries *when*: the outbox obeys a provider's
@@ -289,7 +290,7 @@ impl CalDavError {
         } else {
             ProviderError::new(class, detail)
         };
-        error.with_source(self)
+        self.carrying(error)
     }
 }
 
@@ -327,16 +328,22 @@ impl CalDavError {
         if let Self::Credential(source) = &self {
             return source.reworded(detail);
         }
+        let cause = self.cause();
         if matches!(self, Self::Unconfirmed(_)) {
-            return ProviderError::needs_confirmation(detail);
+            return ProviderError::needs_confirmation(detail).with_cause(cause);
         }
         let class = self.failure_class();
         if class == FailureClass::RateLimited {
-            return ProviderError::rate_limited(detail, self.retry_after().map(Into::into));
+            return ProviderError::rate_limited(detail, self.retry_after().map(Into::into))
+                .with_cause(cause);
         }
-        ProviderError::new(class, detail)
+        ProviderError::new(class, detail).with_cause(cause)
     }
 }
+
+#[cfg(test)]
+#[path = "error_cause_tests.rs"]
+mod cause_tests;
 
 #[cfg(test)]
 mod tests {

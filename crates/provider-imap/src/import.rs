@@ -33,7 +33,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::{
     ImapProvider,
     cursor::{CURSOR_VERSION, MailboxCursor},
-    error::{ImapError, opens_with_code},
+    error::ImapError,
     mail::message_key,
     store_message::{FolderKeywords, store_message},
     sync::effective_uid_next,
@@ -175,12 +175,10 @@ where
                 .map(|(validity, uid)| message_key(mailbox.as_str(), validity, uid));
             Ok(Ok(ImportedMessage::created(key).with_kept(stored.kept)))
         }
-        Err(AppendFailure::NotStored(ImapError::No(detail)))
-            if opens_with_code(&detail, "TOOBIG") =>
-        {
-            Ok(Err(ProviderError::item_unavailable(
+        Err(AppendFailure::NotStored(refused)) if matches!(&refused, ImapError::No(reply) if reply.opens_with("TOOBIG")) => {
+            Ok(Err(refused.carrying(ProviderError::item_unavailable(
                 "the target refused the message as too large",
-            )))
+            ))))
         }
         Err(AppendFailure::NotStored(refused @ (ImapError::No(_) | ImapError::Bad(_)))) => {
             Ok(Err(refused.into()))
@@ -189,6 +187,7 @@ where
         Err(AppendFailure::Unanswered(lost)) => Err(ProviderError::needs_confirmation(
             "the message went out and no answer came back: it may be stored",
         )
+        .with_cause(lost.cause())
         .with_source(lost)),
     }
 }

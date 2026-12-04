@@ -117,10 +117,7 @@ fn settled(result: &Value, call: &CallId, draft: &ProviderKey) -> Result<(), Jma
         .and_then(Value::as_str);
     match error_type {
         None | Some("notFound") => Ok(()),
-        Some(other) => Err(JmapError::Method {
-            call_id: call.clone(),
-            error_type: other.to_owned(),
-        }),
+        Some(other) => Err(JmapError::method(call.clone(), other)),
     }
 }
 

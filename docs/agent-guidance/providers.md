@@ -637,6 +637,56 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
 - CalDAV writes use ETags and `If-Match`; conflicts refetch before merge. (**Implemented** in `provider-caldav` — the neutral create/patch/delete verbs render as a conditional `PUT` (`If-None-Match`/`If-Match`) + `DELETE`, outbox-driven by `engine_sync::create_calendar_event`/`patch_calendar_event`/`delete_calendar_event`, a `412` → `Conflict`; `caldav.md`. This is the transport that can actually promise the guard — `WriteGuard::Enforced`.)
 - iTIP/iMIP scheduling is distinct from ordinary event storage. (**Implemented** for the inbound half: detect (`find_calendar_part`) → parse (`provider_caldav::imip::parse`) → `reconcile`/trust → apply, and the outbound half as the neutral `rsvp_event` verb across all four adapters. The CalDAV Scheduling-Inbox `REPORT`, client-iMIP SMTP delivery, and `ClientImip` local-origin persistence stay deferred; `calendar-semantics.md`.)
 
+## What a refusal answered (`ProviderError::cause`)
+
+The class says what to do, and the detail is the engine's own words. What the server answered is
+`ProviderError::cause()`, a `FailureCause` (`engine-provider`, `cause.rs`): a status
+(`CauseStatus::Http(u16)`, `Reply(No | Bad | Bye)` for IMAP and ManageSieve, `Smtp(u16)`), the
+machine code the server named, and a qualifier that narrows it. It is the same shape on every
+adapter, safe to log, show and send on, and `None` where no answer is behind the failure (a
+credential that could not be had, a connection that never opened). A host that has to say why a
+server refused reads it; it never reads a server's text, which no engine error carries.
+
+**It cannot hold server text.** A code is a `CauseCode`, which only exists as a token: ASCII
+letters, digits and `_ . : -`, starting with a letter, at most 64 bytes (an RFC 3463 enhanced
+status code has its own checked constructor, `CauseCode::enhanced`). Prose a server echoes (a
+subject, an address, a name) is not of that shape and is dropped, and the status is kept. Where a
+protocol has a closed registry the adapter maps into it, and a value outside it reads as `other`,
+so a server cannot choose the word: IMAP and ManageSieve response codes, DAV preconditions, and JMAP's problem types. `Display` shows the same value as the cause, never a looser reading of the body. Where
+the vocabulary is open (Graph `error.code`, Google `reason`, JMAP error types) only the shape
+rule applies, so a server can still choose which well-formed token it sends; it cannot send
+anything with a space, `@` or `/`, but a single word could pass. Real servers send fixed
+identifiers there.
+
+Each adapter reads its answer in one place, and every error it builds from a refusal goes through
+it (`carrying`, or the `From` into `ProviderError`):
+
+| Adapter | Read in | Status | Code and qualifier |
+|---|---|---|---|
+| Graph | `GraphError::cause` | HTTP status | `error.code` |
+| Google | `GoogleError::cause` | HTTP status | `error.errors[0].reason`, else `error.status` |
+| JMAP | `JmapError::cause` | HTTP status; `200` for a method or set error | the problem `type` of the body's top level, from RFC 8620's four (`unknownCapability`, `notJSON`, `notRequest`, `limit`) else `other`, with its `limit` as qualifier; a method or `SetError` `type`, with the one property a `SetError` names |
+| CalDAV, CardDAV | `CalDavError::cause` | HTTP status | the `DAV:error` precondition, from the RFCs' set; a concurrency refusal's `limit` |
+| IMAP | `ImapError::cause` | `NO`, `BAD`, `BYE` | the leading `[CODE]`, from the IANA registry; an OAuth error's `status` as qualifier |
+| ManageSieve | `SieveError::cause` | `NO` | the response code; a quota's kind as qualifier |
+| SMTP (sign-in and submission) | `ImapError::cause`, `Disposition` | the reply code | the enhanced status code; an OAuth error's `status` |
+
+Read live, by status and code only: Stalwart JMAP `HTTP 200 accountNotFound` (a method error),
+`HTTP 400 unknownCapability` (a problem) and `HTTP 200 notFound` (a set error), and `HTTP 401`
+for a wrong password (its body says `about:blank`, which names no type);
+CalDAV `HTTP 404` (SabreDAV, Nextcloud) or `HTTP 409` (Stalwart) for a calendar that is not
+there, and `HTTP 412` for a held name (SabreDAV and Nextcloud name no precondition the RFCs
+define, so it reads `other`); IMAP `NO CANNOT` (Dovecot) against a bare `NO` (Stalwart) for a
+refused folder name; ManageSieve `NO` and `NO NONEXISTENT` on both servers; SMTP `550 5.1.1`
+(Stalwart, an unknown local recipient); Graph `HTTP 400 ErrorInvalidIdMalformed` and `HTTP 401
+InvalidAuthenticationToken`; Google `HTTP 401 authError`.
+
+Nothing else is shown from a refusal either. `Display`, `Debug` and the `source` chain of every
+adapter's error carry the status and the cause and never the body or the server's words: a body is
+a `ServerText`, whose `Debug` is its length; a JSON failure is a `JsonFault`, which names a
+position and a kind and not the value it refused; an HTTP client's own error is stripped of the
+request's address (`engine-http`).
+
 ## Credentials and remote-content URLs
 
 Some URLs an adapter fetches are **not** server-issued endpoints — they come from

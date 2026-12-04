@@ -66,7 +66,7 @@ pub(crate) fn keys(result: &Value, field: &str) -> Result<Vec<ProviderKey>, Jmap
             let id = id
                 .as_str()
                 .ok_or_else(|| JmapError::protocol(format!("{field} entry is not a string")))?;
-            ProviderKey::new(id).map_err(|e| JmapError::protocol(format!("bad id {id:?}: {e}")))
+            ProviderKey::new(id).map_err(|e| JmapError::protocol(format!("bad id: {e}")))
         })
         .collect()
 }

@@ -7,7 +7,7 @@
 //! sends are built in `crate::sasl`, once for every protocol here; this module is only the
 //! framing, where strings are quoted rather than bare.
 
-use engine_provider::{Credential, CredentialFailure};
+use engine_provider::{Credential, CredentialFailure, ReplyStatus};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::{
@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     credentials::{SignIn, sign_in},
-    error::ImapError,
+    error::{ImapError, ServerReply},
     sasl::{self, Mechanism},
     secret_line::{Part, secret_line},
 };
@@ -196,15 +196,20 @@ fn signed_in(status: Status, code: Option<ResponseCode>) -> SieveResult<()> {
                 | ResponseCode::AuthTooWeak
                 | ResponseCode::EncryptNeeded),
             ),
-        ) => Err(ImapError::auth_unsupported(format!(
-            "the ManageSieve server will not take this sign-in ({code})"
-        ))
+        ) => Err(ImapError::AuthUnsupported(
+            ServerReply::completion(ReplyStatus::No, &format!("[{code}]")).worded(format!(
+                "the ManageSieve server will not take this sign-in ({code})"
+            )),
+        )
         .into()),
-        (Status::No, _) => {
-            Err(ImapError::auth("the ManageSieve server refused the credential").into())
-        }
-        (Status::Bye, _) => Err(ImapError::bye(
-            "the ManageSieve server closed the connection during AUTHENTICATE",
+        (Status::No, _) => Err(ImapError::Auth(
+            ServerReply::completion(ReplyStatus::No, "")
+                .worded("the ManageSieve server refused the credential"),
+        )
+        .into()),
+        (Status::Bye, _) => Err(ImapError::Bye(
+            ServerReply::completion(ReplyStatus::Bye, "")
+                .worded("the ManageSieve server closed the connection during AUTHENTICATE"),
         )
         .into()),
     }

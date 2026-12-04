@@ -7,7 +7,7 @@
 //! numbers and the commands in it), so it never reaches an error.
 
 use engine_core::error::FailureClass;
-use engine_provider::{CredentialFailure, ProviderError, TargetRefusal};
+use engine_provider::{CredentialFailure, FailureCause, ProviderError, ReplyStatus, TargetRefusal};
 
 use super::response::{Quota, ResponseCode};
 use crate::error::ImapError;
@@ -76,6 +76,37 @@ impl SieveError {
     }
 }
 
+impl SieveError {
+    /// What the server answered, as `NO` and the response code it named (a quota as `QUOTA` and
+    /// its kind), and nothing it wrote in prose. An IMAP-level failure says what it says.
+    pub(crate) fn cause(&self) -> Option<FailureCause> {
+        match self {
+            Self::Imap(error) => error.cause(),
+            Self::Refused { code, .. } => {
+                let cause = FailureCause::reply(ReplyStatus::No);
+                Some(match code {
+                    None => cause,
+                    Some(ResponseCode::Quota(quota)) => {
+                        cause.with_code("QUOTA").with_qualifier(match quota {
+                            Quota::Unspecified => "UNSPECIFIED",
+                            Quota::MaxScripts => "MAXSCRIPTS",
+                            Quota::MaxSize => "MAXSIZE",
+                        })
+                    }
+                    Some(ResponseCode::Other) => cause.with_other_code(),
+                    Some(code) => cause.with_code(&code.to_string()),
+                })
+            }
+            Self::Unconfirmed | Self::NotOffered | Self::NotReached => None,
+        }
+    }
+
+    /// `error` with this error as its source and what the server answered as its cause.
+    pub(crate) fn carrying(self, error: ProviderError) -> ProviderError {
+        error.with_cause(self.cause()).with_source(self)
+    }
+}
+
 impl From<SieveError> for ProviderError {
     /// A refusal is classed by its code (RFC 5804 §1.3): `TRYLATER` may pass if asked again; a
     /// quota on the number of scripts or the account's space is the target's own state, which
@@ -89,33 +120,37 @@ impl From<SieveError> for ProviderError {
         let (command, code) = match error {
             SieveError::Imap(error) => return error.into(),
             SieveError::Unconfirmed => {
-                return ProviderError::needs_confirmation(error.to_string()).with_source(error);
+                let detail = error.to_string();
+                return error.carrying(ProviderError::needs_confirmation(detail));
             }
             // Nothing was dialled: the capability the caller reached is gone, as the accessors
             // now say, until a later probe finds it again.
             SieveError::NotOffered => {
-                return ProviderError::item_unavailable(error.to_string()).with_source(error);
+                let detail = error.to_string();
+                return error.carrying(ProviderError::item_unavailable(detail));
             }
             SieveError::NotReached => {
-                return ProviderError::retryable(error.to_string()).with_source(error);
+                let detail = error.to_string();
+                return error.carrying(ProviderError::retryable(detail));
             }
             SieveError::Refused { command, code } => (command, code),
         };
         match code {
             // The script was listed a moment ago and is gone: another client removed it in
             // between. Read again, as after any stale read.
-            Some(ResponseCode::Nonexistent) if command == "GETSCRIPT" => {
-                ProviderError::conflict("a Sieve script was removed while it was read; read again")
-                    .with_source(error)
-            }
+            Some(ResponseCode::Nonexistent) if command == "GETSCRIPT" => error.carrying(
+                ProviderError::conflict("a Sieve script was removed while it was read; read again"),
+            ),
             Some(ResponseCode::Quota(Quota::Unspecified | Quota::MaxScripts)) => {
-                ProviderError::refused_by_target(TargetRefusal::StorageFull).with_source(error)
+                error.carrying(ProviderError::refused_by_target(TargetRefusal::StorageFull))
             }
             Some(ResponseCode::TryLater) => {
-                ProviderError::new(FailureClass::Retryable, error.to_string()).with_source(error)
+                let detail = error.to_string();
+                error.carrying(ProviderError::new(FailureClass::Retryable, detail))
             }
             _ => {
-                ProviderError::new(FailureClass::InvalidState, error.to_string()).with_source(error)
+                let detail = error.to_string();
+                error.carrying(ProviderError::new(FailureClass::InvalidState, detail))
             }
         }
     }

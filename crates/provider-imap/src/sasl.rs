@@ -97,11 +97,6 @@ pub(crate) enum Mechanism {
 /// mechanism would be encoding which provider it is talking to.
 const SUPPORTED: [Mechanism; 2] = [Mechanism::OAuthBearer, Mechanism::XOAuth2];
 
-/// The longest server challenge text carried into an error message. A rejected token
-/// is answered with a short JSON object; anything beyond this is a server misbehaving,
-/// and an unbounded error string is an allocation an adversary controls.
-const MAX_CHALLENGE_DETAIL: usize = 512;
-
 impl Mechanism {
     /// The mechanism name as it appears in `CAPABILITY` (after `AUTH=`), in an
     /// `EHLO` `AUTH` list, and on the command line itself.
@@ -221,27 +216,20 @@ pub(crate) fn advertised_mechanism(atom: &str) -> Option<&str> {
         .filter(|mechanism| !mechanism.is_empty())
 }
 
-/// Renders a server error challenge as failure detail.
+/// The `status` of a server's error challenge (`invalid_token`), where it is a token.
 ///
-/// The challenge is base64 JSON (`{"status":"invalid_token",…}`) and is the only place
-/// the server says *why* a token was refused — expired, wrong scope, wrong account —
-/// so it is worth carrying into the error a host sees. It is hostile input: it is
-/// decoded leniently (an undecodable challenge is reported verbatim), stripped of
-/// control characters so it cannot forge log lines, and truncated.
-pub(crate) fn describe_challenge(challenge: &str) -> String {
-    let trimmed = challenge.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let decoded = crate::base64::decode(trimmed)
-        .map_or_else(|| trimmed.to_owned(), String::from_utf8_lossy_owned);
-    decoded
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(MAX_CHALLENGE_DETAIL)
-        .collect::<String>()
-        .trim()
-        .to_owned()
+/// The challenge is base64 JSON (`{"status":"invalid_token",…}`, RFC 7628 §3.2.2) and is the only
+/// place the server says *why* a token was refused: expired, wrong scope, wrong account. Only the
+/// `status`, an RFC 6749 error code, is kept, and only where it has the shape of a code; the rest
+/// of the challenge (a scope, a URL) is the server's own text and goes nowhere. It is hostile
+/// input: anything that does not decode, parse or fit gives `None`.
+pub(crate) fn challenge_status(challenge: &str) -> Option<String> {
+    let decoded = String::from_utf8(crate::base64::decode(challenge.trim())?).ok()?;
+    // Read as RFC 7628's own flat object: the first `"status"` key and the string after it.
+    let after = decoded.split_once("\"status\"")?.1.trim_start();
+    let value = after.strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let status = &value[..value.find('"')?];
+    engine_provider::CauseCode::new(status).map(|code| code.as_str().to_owned())
 }
 
 /// `username` as a GS2 `saslname` (RFC 5801 §4, which RFC 7628 §3.1 uses for `OAUTHBEARER`'s

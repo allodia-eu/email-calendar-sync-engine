@@ -93,7 +93,12 @@ async fn the_submission_identity_is_the_one_for_the_drafts_from() {
     // An address no identity covers is refused before anything is created: sending it
     // under some other identity would break RFC 8621 §6's MUST on the client's side.
     let refused = identity_sent_for(context(), "stranger@example.test").await;
-    assert!(refused.unwrap_err().contains("may send as"));
+    let refused = refused.unwrap_err();
+    assert!(refused.contains("may send as"));
+    assert!(
+        !refused.contains("stranger"),
+        "no address in the error: {refused}"
+    );
 }
 
 #[tokio::test]

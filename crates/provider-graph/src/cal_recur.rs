@@ -104,7 +104,7 @@ fn days_of_week(pattern: &Value, nth: Option<NonZeroI32>) -> Result<Vec<NDay>, G
                     day,
                     nth_of_period: nth,
                 })
-                .ok_or_else(|| GraphError::protocol(format!("unknown weekday {name:?}")))
+                .ok_or_else(|| GraphError::protocol("unknown weekday".to_owned()))
         })
         .collect()
 }
@@ -155,9 +155,9 @@ fn parse_bound(range: &Value) -> Result<RecurrenceBound, GraphError> {
                 .ok_or_else(|| GraphError::protocol("endDate range has no endDate"))?;
             // `endDate` is the last *date* an occurrence may start; UNTIL is an instant,
             // so bound at the end of that day to include an occurrence on it.
-            let until = format!("{end}T23:59:59").parse().map_err(|e| {
-                GraphError::protocol(format!("bad recurrence endDate {end:?}: {e}"))
-            })?;
+            let until = format!("{end}T23:59:59")
+                .parse()
+                .map_err(|e| GraphError::protocol(format!("bad recurrence endDate: {e}")))?;
             Ok(RecurrenceBound::Until(until))
         }
         Some(other) => Err(GraphError::protocol(format!(

@@ -557,7 +557,7 @@ sharing both is listed by each under the same handle.
   server and whose reply was lost, or never came within the `reply` bound, may have been
   applied, and is `needs_confirmation` (`CalDavError::Unconfirmed`, `providers.md`), as is a
   gateway's `502`/`504`. The classification is in `DavClient::send_write`, the one place a
-  write meets the network, and in `into_write_etag`. A write's status is its whole answer:
+  write meets the network, and in `into_write_etag`. What a refusal answered is `ProviderError::cause()` (`providers.md`, "What a refusal answered"). A write's status is its whole answer:
   the new `ETag` rides in a header, so a body lost after the status leaves the reply as the
   status says.
 - **`DELETE` is idempotent: already-gone is success.** A `DELETE` whose resource is

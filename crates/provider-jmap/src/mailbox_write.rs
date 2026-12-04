@@ -136,7 +136,8 @@ async fn create(
             if about_role {
                 return Err(ProviderError::invalid_state(
                     "the server will not give a folder that role",
-                ));
+                )
+                .with_cause(crate::error_cause::set_error_cause(error)));
             }
         }
         return Err(refused(NEW, error));
@@ -419,6 +420,11 @@ fn names_property(error: &Value, property: &str) -> bool {
 /// would sit inside itself), so a conflict. An `invalidProperties` naming only `name` is a
 /// name this server will not take. Every other type keeps the class RFC 8620 gives it.
 fn refused(object: &str, error: &Value) -> ProviderError {
+    let cause = crate::error_cause::set_error_cause(error);
+    refused_as(object, error).with_cause(cause)
+}
+
+fn refused_as(object: &str, error: &Value) -> ProviderError {
     let kind = error_type(error);
     let about_name_only = error
         .get("properties")

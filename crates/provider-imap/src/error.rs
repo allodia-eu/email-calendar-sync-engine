@@ -11,7 +11,9 @@
 //! `cannotCalculateChanges` — see [`crate::sync`].
 
 use engine_core::error::FailureClass;
-use engine_provider::{ProviderError, TargetRefusal};
+use engine_provider::{ProviderError, ReplyStatus, TargetRefusal};
+
+pub use crate::error_cause::ServerReply;
 
 /// An IMAP (or SMTP) protocol or transport failure.
 #[derive(Debug, thiserror::Error)]
@@ -25,7 +27,7 @@ pub enum ImapError {
     /// SMTP `AUTH` answered `535`. The host must re-auth before the call can succeed, and the
     /// account's credential source is asked once for a replacement.
     #[error("IMAP authentication failed: {0}")]
-    Auth(String),
+    Auth(ServerReply),
 
     /// Sign-in failed without the server judging the credential: it offers no mechanism this
     /// credential can use (no OAuth mechanism advertised; SMTP `504`, `534`, `538`), or it
@@ -33,14 +35,14 @@ pub enum ImapError {
     /// Classed as authentication like [`Auth`](Self::Auth), but no replacement is asked for:
     /// another credential of the same kind would meet the same answer.
     #[error("IMAP authentication not possible: {0}")]
-    AuthUnsupported(String),
+    AuthUnsupported(ServerReply),
 
     /// The server refused a sign-in for now rather than judging the credential: `LOGIN`
     /// answered `NO [LIMIT]` (RFC 5530), too many connections or logins, or SMTP `AUTH`
     /// answered a 4xx. Retrying after a backoff can succeed; asking the user to sign in
     /// again cannot help.
     #[error("server is limiting sign-ins for this account: {0}")]
-    RateLimited(String),
+    RateLimited(ServerReply),
 
     /// No credential could be had: the account's [`CredentialSource`](crate::CredentialSource)
     /// did not permit the server, had no credential to give, or did not answer within the dial
@@ -65,12 +67,12 @@ pub enum ImapError {
     /// `SERVERBUG`) may pass if asked again, and any other `NO` is invalid in the
     /// resource's current state (e.g. `SELECT` of a missing mailbox).
     #[error("IMAP command rejected: {0}")]
-    No(String),
+    No(ServerReply),
 
     /// A command returned a tagged `BAD`, or a request was malformed: a
     /// client/protocol error that will not succeed unchanged.
     #[error("IMAP protocol error: {0}")]
-    Bad(String),
+    Bad(ServerReply),
 
     /// A server response was structurally not what the protocol requires (a
     /// malformed `FETCH`/`LIST`/`ENVELOPE`, an unexpected line). Hostile input is
@@ -81,28 +83,24 @@ pub enum ImapError {
     /// The server sent an unsolicited `* BYE`, closing the connection; reconnecting
     /// may succeed.
     #[error("IMAP server closed the connection: {0}")]
-    Bye(String),
+    Bye(ServerReply),
 }
 
 impl ImapError {
     /// Builds an [`ImapError::Auth`].
-    pub(crate) fn auth(detail: impl Into<String>) -> Self {
-        Self::Auth(detail.into())
+    #[cfg(test)]
+    pub(crate) fn auth(words: impl Into<String>) -> Self {
+        Self::Auth(ServerReply::words(words))
     }
 
     /// Builds an [`ImapError::AuthUnsupported`].
-    pub(crate) fn auth_unsupported(detail: impl Into<String>) -> Self {
-        Self::AuthUnsupported(detail.into())
-    }
-
-    /// Builds an [`ImapError::RateLimited`].
-    pub(crate) fn rate_limited(detail: impl Into<String>) -> Self {
-        Self::RateLimited(detail.into())
+    pub(crate) fn auth_unsupported(words: impl Into<String>) -> Self {
+        Self::AuthUnsupported(ServerReply::words(words))
     }
 
     /// Builds an [`ImapError::No`].
-    pub(crate) fn no(detail: impl Into<String>) -> Self {
-        Self::No(detail.into())
+    pub(crate) fn no(detail: &str) -> Self {
+        Self::No(ServerReply::completion(ReplyStatus::No, detail))
     }
 
     /// Classes a `NO` to `LOGIN` or `AUTHENTICATE`, the two ways into a session.
@@ -115,20 +113,19 @@ impl ImapError {
     /// `LIMIT` is read this way only here, because RFC 5530's `LIMIT` is any implementation
     /// limit: on `STORE` it can mean too many keywords, which no wait will fix. Before a
     /// session exists, the only limit left to hit is on sessions.
-    pub(crate) fn refused_sign_in(detail: impl Into<String>) -> Self {
-        let detail = detail.into();
-        if opens_with_code(&detail, "LIMIT") {
-            Self::RateLimited(detail)
-        } else if opens_with_temporary_code(&detail) {
-            Self::No(detail)
+    pub(crate) fn refused_sign_in(reply: ServerReply) -> Self {
+        if reply.opens_with("LIMIT") {
+            Self::RateLimited(reply)
+        } else if opens_with_temporary_code(&reply) {
+            Self::No(reply)
         } else {
-            Self::Auth(detail)
+            Self::Auth(reply)
         }
     }
 
     /// Builds an [`ImapError::Bad`].
-    pub(crate) fn bad(detail: impl Into<String>) -> Self {
-        Self::Bad(detail.into())
+    pub(crate) fn bad(detail: &str) -> Self {
+        Self::Bad(ServerReply::completion(ReplyStatus::Bad, detail))
     }
 
     /// Builds an [`ImapError::Protocol`].
@@ -137,8 +134,10 @@ impl ImapError {
     }
 
     /// Builds an [`ImapError::Bye`].
-    pub(crate) fn bye(detail: impl Into<String>) -> Self {
-        Self::Bye(detail.into())
+    pub(crate) fn bye(detail: &str) -> Self {
+        // A `BYE` read whole still has its `* BYE ` on.
+        let detail = detail.strip_prefix("* BYE").unwrap_or(detail).trim_start();
+        Self::Bye(ServerReply::completion(ReplyStatus::Bye, detail))
     }
 
     /// The engine-neutral class this protocol error maps to.
@@ -150,7 +149,7 @@ impl ImapError {
             Self::Auth(_) | Self::AuthUnsupported(_) => FailureClass::Authentication,
             Self::RateLimited(_) => FailureClass::RateLimited,
             Self::Credential(source) => source.class(),
-            Self::No(detail) if opens_with_temporary_code(detail) => FailureClass::Retryable,
+            Self::No(reply) if opens_with_temporary_code(reply) => FailureClass::Retryable,
             // Any other `NO` means "not in this state": recompute, do not blind-retry.
             Self::No(_) | Self::SignedInAsAnotherAccount => FailureClass::InvalidState,
             // `BAD`/malformed is a protocol-level incompatibility: the same request
@@ -168,11 +167,11 @@ impl From<ImapError> for ProviderError {
             return source;
         }
         if let Some(reason) = err.target_refusal() {
-            return ProviderError::refused_by_target(reason).with_source(err);
+            return err.carrying(ProviderError::refused_by_target(reason));
         }
         let class = err.failure_class();
         let detail = err.to_string();
-        ProviderError::new(class, detail).with_source(err)
+        err.carrying(ProviderError::new(class, detail))
     }
 }
 
@@ -182,10 +181,10 @@ impl ImapError {
     /// (`TRYCREATE`, RFC 3501; `NONEXISTENT`, RFC 5530), and a folder this credential may not
     /// write (`NOPERM`, RFC 5530). Each is already `InvalidState`; this names which.
     fn target_refusal(&self) -> Option<TargetRefusal> {
-        let Self::No(detail) = self else {
+        let Self::No(reply) = self else {
             return None;
         };
-        let named = |code: &str| opens_with_code(detail, code);
+        let named = |code: &str| reply.opens_with(code);
         if named("OVERQUOTA") {
             Some(TargetRefusal::StorageFull)
         } else if named("TRYCREATE") || named("NONEXISTENT") {
@@ -205,10 +204,10 @@ impl ImapError {
 ///
 /// `LIMIT` is not among them: it is any implementation limit, so on `STORE` it can mean too
 /// many keywords, which no wait fixes. Only a sign-in reads it as a limit on sessions.
-pub(crate) fn opens_with_temporary_code(detail: &str) -> bool {
+pub(crate) fn opens_with_temporary_code(reply: &ServerReply) -> bool {
     ["UNAVAILABLE", "INUSE", "SERVERBUG"]
         .iter()
-        .any(|code| opens_with_code(detail, code))
+        .any(|code| reply.opens_with(code))
 }
 
 impl ImapError {
@@ -219,16 +218,6 @@ impl ImapError {
     pub(crate) fn refuses_name(&self) -> bool {
         crate::mailbox_write::carries_code(self, "CANNOT")
     }
-}
-
-/// Whether a completion's text opens with the argument-less response code `code`. A code
-/// is only a code at the start of the text (RFC 3501 `resp-text`), and it is an atom, so
-/// case does not matter.
-pub(crate) fn opens_with_code(detail: &str, code: &str) -> bool {
-    detail
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once(']'))
-        .is_some_and(|(found, _)| found.eq_ignore_ascii_case(code))
 }
 
 /// The result type the IMAP client's internal operations return.
@@ -253,7 +242,7 @@ mod tests {
             FailureClass::Authentication
         );
         assert_eq!(
-            ImapError::rate_limited("[LIMIT] LOGIN").failure_class(),
+            ImapError::RateLimited("[LIMIT] LOGIN".into()).failure_class(),
             FailureClass::RateLimited
         );
         assert_eq!(

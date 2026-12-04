@@ -217,31 +217,31 @@ pub(crate) async fn activate<T: AsyncRead + AsyncWrite + Unpin + Send>(
     target: &ScriptName,
 ) -> ProviderResult<()> {
     session.set_active(Some(target)).await.map_err(|err| {
-        ProviderError::needs_confirmation(
+        err.carrying(ProviderError::needs_confirmation(
             "the Sieve script was stored and may not have been switched on; read it again",
-        )
-        .with_source(err)
+        ))
     })
 }
 
 /// A failed `PUTSCRIPT`, classified ([`store`]).
 fn refused_store(err: SieveError) -> ProviderError {
     match err {
-        SieveError::Refused { code: None, .. } => {
-            ProviderError::item_unavailable("the server refused the Sieve script as invalid")
-                .with_source(err)
-        }
+        SieveError::Refused { code: None, .. } => err.carrying(ProviderError::item_unavailable(
+            "the server refused the Sieve script as invalid",
+        )),
         SieveError::Refused {
             code: Some(ResponseCode::Quota(Quota::MaxSize)),
             ..
-        } => ProviderError::item_unavailable("the server refused the Sieve script as too large")
-            .with_source(err),
+        } => err.carrying(ProviderError::item_unavailable(
+            "the server refused the Sieve script as too large",
+        )),
         SieveError::Refused { .. } | SieveError::NotOffered | SieveError::NotReached => err.into(),
         // The command went out: the script may have been stored.
-        SieveError::Imap(_) | SieveError::Unconfirmed => ProviderError::needs_confirmation(
-            "the Sieve script may have been stored; read it again",
-        )
-        .with_source(err),
+        SieveError::Imap(_) | SieveError::Unconfirmed => {
+            err.carrying(ProviderError::needs_confirmation(
+                "the Sieve script may have been stored; read it again",
+            ))
+        }
     }
 }
 

@@ -278,7 +278,7 @@ pub(crate) fn parse_endpoint(
     let raw = req_str(obj, "dateTime")?;
     let local: LocalDateTime = raw
         .parse()
-        .map_err(|e| GraphError::protocol(format!("bad {key} dateTime {raw:?}: {e}")))?;
+        .map_err(|e| GraphError::protocol(format!("bad {key} dateTime: {e}")))?;
     if all_day {
         let date = CalendarDate::new(local.year(), local.month(), local.day())
             .map_err(|e| GraphError::protocol(format!("bad all-day {key}: {e}")))?;
@@ -296,7 +296,7 @@ pub(crate) fn parse_endpoint(
 /// (a legacy `tzone://Microsoft/Custom`, or an unknown name) is preserved as a custom
 /// zone rather than guessed (`calendar-semantics.md`).
 fn resolve_zone(name: &str) -> Result<TimeZoneId, GraphError> {
-    resolve_zone_name(name).map_err(|e| GraphError::protocol(format!("bad zone {name:?}: {e}")))
+    resolve_zone_name(name).map_err(|e| GraphError::protocol(format!("bad zone: {e}")))
 }
 
 /// The event description: the `body` when Graph sent it as text, which the sync asks for

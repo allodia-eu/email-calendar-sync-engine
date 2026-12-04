@@ -386,10 +386,7 @@ pub(crate) fn bound_account<'a>(
         .iter()
         .find(|account| account.id == handle)
         .ok_or_else(|| {
-            JmapError::session(format!(
-                "the session lists no account {handle:?}; the credential may have lost access \
-                 to the shared mailbox"
-            ))
+            JmapError::session("the session lists no such account; the credential may have lost access to the shared mailbox")
         })
 }
 

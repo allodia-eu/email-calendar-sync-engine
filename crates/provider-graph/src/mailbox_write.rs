@@ -249,7 +249,9 @@ fn refuses_name(err: &GraphError, request: &Value) -> bool {
 /// `err` as the refusal of the name `request` carries, where it is one, else as classified.
 fn name_refusal(err: GraphError, request: &Value) -> ProviderError {
     if refuses_name(&err, request) {
-        ProviderError::refused_name("the server refused the folder's name").with_source(err)
+        err.carrying(ProviderError::refused_name(
+            "the server refused the folder's name",
+        ))
     } else {
         err.into()
     }
@@ -275,7 +277,7 @@ fn refusal(err: GraphError, taken: &str) -> ProviderError {
 
 /// A [`FailureClass::Conflict`] carrying `err` as its source.
 fn conflict(err: GraphError, detail: &str) -> ProviderError {
-    ProviderError::new(FailureClass::Conflict, detail).with_source(err)
+    err.carrying(ProviderError::new(FailureClass::Conflict, detail))
 }
 
 #[cfg(test)]

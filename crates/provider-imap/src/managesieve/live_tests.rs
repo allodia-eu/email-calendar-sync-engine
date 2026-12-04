@@ -40,6 +40,15 @@ pub(super) const SERVERS: [(&str, &str, &str, &str, &str); 2] = [
 /// moment would make a write look stale. The test binary runs its tests on several threads.
 pub(super) static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// What the server answered to a refused command, as a host reads it: status and code.
+fn said(error: impl Into<engine_provider::ProviderError>) -> String {
+    error
+        .into()
+        .cause()
+        .map(ToString::to_string)
+        .unwrap_or_default()
+}
+
 /// The names Stalwart keeps its reply's script under: `vacation` before 1.2, `managed` from 1.2.
 pub(super) const REPLY_NAMES: [&str; 2] = ["managed", "vacation"];
 
@@ -99,6 +108,9 @@ async fn the_client_s_commands_are_answered_by_both_servers() {
             .await
             .expect_err("a wrong password is refused");
         assert!(err.is_sign_in_refusal(), "{label}: {err:?}");
+        let cause = said(err);
+        println!("{label}: wrong password: cause [{cause}]");
+        assert!(cause.starts_with("NO"), "{label}: {cause}");
 
         let config = config(&addr, user, password);
         let mut session = dial::connect(&config, &endpoint, &connector)
@@ -133,10 +145,16 @@ async fn the_client_s_commands_are_answered_by_both_servers() {
             .unwrap_err();
         assert_eq!(refused.code(), None, "{label}: {refused:?}");
         assert!(!refused.to_string().contains(lacking));
+        let cause = said(refused);
+        println!("{label}: unlisted extension: cause [{cause}]");
+        assert_eq!(cause, "NO", "{label}");
 
         session.delete_script(&name).await.unwrap();
         let refused = session.get_script(&name).await.unwrap_err();
         assert_eq!(refused.code(), Some(ResponseCode::Nonexistent), "{label}");
+        let cause = said(refused);
+        println!("{label}: a script that is gone: cause [{cause}]");
+        assert_eq!(cause, "NO NONEXISTENT", "{label}");
         session.logout().await;
     }
 }

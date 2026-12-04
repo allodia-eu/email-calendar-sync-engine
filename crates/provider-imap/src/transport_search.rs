@@ -19,7 +19,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     capability::Extension,
-    error::{ImapError, ImapResult, opens_with_code},
+    error::{ImapError, ImapResult},
     parse::{self, FetchRow},
     transport::Connection,
     transport_command::imap_day,
@@ -103,11 +103,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         // doing.
         let found = match self.uid_search(&search.criteria()).await {
             Ok(found) => Some(found),
-            Err(ImapError::No(detail))
-                if fallback.is_some() && opens_with_code(&detail, "LIMIT") =>
-            {
-                None
-            }
+            Err(ImapError::No(reply)) if fallback.is_some() && reply.opens_with("LIMIT") => None,
             Err(err) => return Err(err),
         };
         let Some((limit, uid_next)) = fallback else {

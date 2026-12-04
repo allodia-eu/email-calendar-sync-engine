@@ -30,7 +30,7 @@ pub enum KeywordError {
     },
     /// The keyword contained a control character, space, non-ASCII byte, or one
     /// of the forbidden characters `( ) { ] % * " \`.
-    #[error("a keyword must not contain {found:?}")]
+    #[error("a keyword must not contain a forbidden character")]
     InvalidCharacter {
         /// The offending character.
         found: char,

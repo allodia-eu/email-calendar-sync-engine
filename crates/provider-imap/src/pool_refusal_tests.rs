@@ -110,7 +110,10 @@ async fn a_temporary_refusal_at_sign_in_lowers_the_ceiling_too() {
     // The credential was not judged, but other sessions hold it right now: what the server
     // is short of is sessions, whichever code it chose to say so with.
     let (dial, _dials) = limited_dialler(1, || {
-        ImapError::refused_sign_in("[UNAVAILABLE] Too many connections")
+        ImapError::refused_sign_in(crate::ServerReply::completion(
+            engine_provider::ReplyStatus::No,
+            "[UNAVAILABLE] Too many connections",
+        ))
     });
     let pool = ImapPool::new(dial, 5, NEVER_CHECK);
 

@@ -292,9 +292,9 @@ fn parse_overrides(
         return Ok(overrides);
     };
     for (recurrence_id, patch) in entries {
-        let rid: LocalDateTime = recurrence_id.parse().map_err(|e| {
-            JmapError::protocol(format!("bad recurrence id {recurrence_id:?}: {e}"))
-        })?;
+        let rid: LocalDateTime = recurrence_id
+            .parse()
+            .map_err(|e| JmapError::protocol(format!("bad recurrence id: {e}")))?;
         let over = if patch.get("excluded").and_then(Value::as_bool) == Some(true) {
             RecurrenceOverride::Excluded
         } else {

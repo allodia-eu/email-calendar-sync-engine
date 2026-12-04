@@ -37,7 +37,7 @@ pub(crate) fn patch_body(base: &ContactCard, patch: &ContactPatch) -> Result<Vec
             ContactField::Titles => apply_map(edit, &mut titles)?,
             _ => {
                 let key = field_name(*field).ok_or_else(|| {
-                    GoogleError::protocol(format!("unsupported Google contact field {field:?}"))
+                    GoogleError::protocol("unsupported Google contact field".to_owned())
                 })?;
                 let value = match edit {
                     FieldPatch::Set(value) => field_value(*field, value)?,
@@ -65,9 +65,11 @@ pub(crate) fn update_fields(patch: &ContactPatch) -> Result<String, GoogleError>
     validate_kind(patch)?;
     let mut fields = BTreeSet::new();
     for field in patch.fields.keys().copied() {
-        fields.insert(field_name(field).ok_or_else(|| {
-            GoogleError::protocol(format!("unsupported Google contact field {field:?}"))
-        })?);
+        fields.insert(
+            field_name(field).ok_or_else(|| {
+                GoogleError::protocol("unsupported Google contact field".to_owned())
+            })?,
+        );
     }
     Ok(fields.into_iter().collect::<Vec<_>>().join(","))
 }
@@ -123,9 +125,9 @@ fn field_value(field: ContactField, value: &Value) -> Result<Value, GoogleError>
         ContactField::Relations => relation_values(&decode(value)?),
         ContactField::Keywords => keyword_values(&decode(value)?),
         _ => {
-            return Err(GoogleError::protocol(format!(
-                "unsupported Google contact field {field:?}"
-            )));
+            return Err(GoogleError::protocol(
+                "unsupported Google contact field".to_owned(),
+            ));
         }
     })
 }

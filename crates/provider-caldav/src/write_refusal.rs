@@ -65,6 +65,7 @@ impl CalDavError {
         let Self::Status { status, body, .. } = self else {
             return None;
         };
+        let body = body.as_str();
         let names = |name| crate::dav::has_precondition(body, name);
         let target = WriteRefusal::Target;
         Some(match status {
@@ -99,7 +100,8 @@ impl CalDavError {
     /// [`ProviderError::refused_by_target`], and anything else is
     /// [`content_free`](Self::content_free).
     pub(crate) fn refused_write(self, what: &str) -> ProviderError {
-        match self.write_refusal() {
+        let cause = self.cause();
+        let refused = match self.write_refusal() {
             Some(WriteRefusal::Object) => {
                 let status = match &self {
                     Self::Status { status, .. } | Self::NotStored(status) => *status,
@@ -110,8 +112,9 @@ impl CalDavError {
                 ))
             }
             Some(WriteRefusal::Target(reason)) => ProviderError::refused_by_target(reason),
-            None => self.content_free(what),
-        }
+            None => return self.content_free(what),
+        };
+        refused.with_cause(cause)
     }
 }
 

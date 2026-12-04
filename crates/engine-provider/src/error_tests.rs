@@ -181,3 +181,20 @@ fn a_batch_ends_on_a_throttle_a_refused_credential_or_no_credential() {
         assert!(!one.ends_batch(), "{one:?}");
     }
 }
+
+#[test]
+fn a_cause_rides_with_the_failure_and_is_kept_when_it_is_reworded() {
+    use crate::FailureCause;
+
+    let cause = FailureCause::http(429).with_code("ApplicationThrottled");
+    let wait: Duration = "PT30S".parse().unwrap();
+    let throttled = ProviderError::rate_limited("slow", Some(wait)).with_cause(Some(cause.clone()));
+    assert_eq!(throttled.cause(), Some(&cause));
+    assert_eq!(throttled.reworded("our words").cause(), Some(&cause));
+    // Display and detail do not change with it.
+    assert_eq!(throttled.to_string(), "RateLimited provider error: slow");
+    assert_eq!(
+        ProviderError::rate_limited("slow", Some(wait)).cause(),
+        None
+    );
+}

@@ -67,9 +67,8 @@ where
 /// The mailbox, `UIDVALIDITY` and UID a key names, refused when it is unparseable or its
 /// mailbox name could inject a command.
 fn parse_target(key: &ProviderKey) -> ProviderResult<(&str, u32, u32)> {
-    let (mailbox, key_validity, uid) = parse_message_key(key.as_str()).ok_or_else(|| {
-        ProviderError::invalid_state(format!("unparseable IMAP message key: {}", key.as_str()))
-    })?;
+    let (mailbox, key_validity, uid) = parse_message_key(key.as_str())
+        .ok_or_else(|| ProviderError::invalid_state("unparseable IMAP message key"))?;
     reject_control_chars(mailbox)?;
     Ok((mailbox, key_validity, uid))
 }

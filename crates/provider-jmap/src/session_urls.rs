@@ -23,7 +23,7 @@ pub(crate) fn resolve_against(
 ) -> Result<String, JmapError> {
     let joined = base
         .join(target)
-        .map_err(|e| JmapError::session(format!("bad URL {target:?}: {e}")))?;
+        .map_err(|e| JmapError::session(format!("bad URL: {e}")))?;
     match policy {
         SessionUrlPolicy::TrustAdvertised => Ok(joined.into()),
         SessionUrlPolicy::RebaseToConnection => {

@@ -58,7 +58,7 @@ pub mod capability {
 /// let echo = request.invoke("Core/echo", json!({ "hello": true }));
 /// assert_eq!(request.to_json()["methodCalls"][0][2], echo.as_str());
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CallId(String);
 
 impl CallId {
@@ -74,9 +74,28 @@ impl CallId {
     }
 }
 
+/// An id this adapter sent is a short token. One a server sent back that is not (it may echo
+/// anything) is shown by its length only, so no error or log carries it; [`as_str`](CallId::as_str)
+/// still gives it as it is.
 impl fmt::Display for CallId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        let token = !self.0.is_empty()
+            && self.0.len() <= 64
+            && self
+                .0
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
+        if token {
+            f.write_str(&self.0)
+        } else {
+            write!(f, "<{} bytes>", self.0.len())
+        }
+    }
+}
+
+impl fmt::Debug for CallId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CallId({self})")
     }
 }
 

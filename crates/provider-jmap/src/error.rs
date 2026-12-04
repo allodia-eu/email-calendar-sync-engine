@@ -8,10 +8,10 @@
 //! and the provider classification in `providers.md`.
 
 use engine_core::error::FailureClass;
-use engine_provider::ProviderError;
+use engine_provider::{ProviderError, ServerText};
 use serde_json::Value;
 
-use crate::{request::CallId, server_text::ServerText};
+use crate::request::CallId;
 
 /// A JMAP protocol or transport failure.
 #[derive(Debug, thiserror::Error)]
@@ -44,11 +44,14 @@ pub enum JmapError {
 
     /// A response (session or API) was not the JSON the protocol requires.
     #[error("malformed JMAP JSON: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(engine_provider::JsonFault),
 
     /// A method returned an error response (`["error", { "type": .. }, callId]`,
     /// RFC 8620 §3.6.2) instead of its result.
-    #[error("JMAP method error '{error_type}' for call '{call_id}'")]
+    #[error(
+        "JMAP method error '{}' for call '{call_id}'",
+        crate::error_cause::token_or_other(error_type)
+    )]
     Method {
         /// The call the server answered with the error.
         call_id: CallId,
@@ -126,7 +129,7 @@ pub enum JmapError {
 
 /// ` (<type>)` where `body` names a problem type, else nothing.
 fn problem_suffix(body: &ServerText) -> String {
-    body.problem_type()
+    crate::error_cause::problem_code(body)
         .map(|kind| format!(" ({kind})"))
         .unwrap_or_default()
 }
@@ -188,7 +191,7 @@ impl JmapError {
     pub(crate) fn set(object_id: impl Into<String>, error_type: impl Into<String>) -> Self {
         Self::Set {
             object_id: object_id.into(),
-            error_type: error_type.into(),
+            error_type: crate::error_cause::token_or_other(&error_type.into()).to_owned(),
             properties: Vec::new(),
         }
     }
@@ -198,14 +201,14 @@ impl JmapError {
     pub(crate) fn refused(object_id: impl Into<String>, set_error: &Value) -> Self {
         Self::Set {
             object_id: object_id.into(),
-            error_type: set_error_type(set_error).to_owned(),
+            error_type: crate::error_cause::token_or_other(set_error_type(set_error)).to_owned(),
             properties: set_error
                 .get("properties")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
-                .map(str::to_owned)
+                .map(crate::error_cause::property_or_other)
                 .collect(),
         }
     }
@@ -234,7 +237,7 @@ impl JmapError {
         };
         if lost {
             let detail = format!("{self}; the message may have been sent");
-            ProviderError::needs_confirmation(detail).with_source(self)
+            self.carrying(ProviderError::needs_confirmation(detail))
         } else {
             self.into()
         }
@@ -248,7 +251,7 @@ impl JmapError {
             Self::Set { .. } | Self::Method { .. } => self.into(),
             _ => {
                 let detail = format!("{self}; the message may have been sent");
-                ProviderError::needs_confirmation(detail).with_source(self)
+                self.carrying(ProviderError::needs_confirmation(detail))
             }
         }
     }
@@ -437,6 +440,13 @@ impl From<engine_provider::CredentialFailure> for JmapError {
 }
 
 /// A client error outside any exchange, such as a client that could not be built.
+/// A response that is not the JSON a read needs, without what it held.
+impl From<serde_json::Error> for JmapError {
+    fn from(err: serde_json::Error) -> Self {
+        Self::Json(err.into())
+    }
+}
+
 impl From<reqwest::Error> for JmapError {
     fn from(err: reqwest::Error) -> Self {
         Self::Transport(err.into())
@@ -451,7 +461,8 @@ impl From<JmapError> for ProviderError {
             return source;
         }
         if matches!(err, JmapError::Unconfirmed(_)) {
-            return ProviderError::needs_confirmation(err.to_string()).with_source(err);
+            let detail = err.to_string();
+            return err.carrying(ProviderError::needs_confirmation(detail));
         }
         let class = err.failure_class();
         let detail = err.to_string();
@@ -462,7 +473,7 @@ impl From<JmapError> for ProviderError {
         } else {
             ProviderError::new(class, detail)
         };
-        error.with_source(err)
+        err.carrying(error)
     }
 }
 
@@ -470,25 +481,8 @@ impl From<JmapError> for ProviderError {
 #[path = "error_tests.rs"]
 mod tests;
 
-/// The `SetError` a `/set` result reports for `target` under `map` (`notCreated`,
-/// `notUpdated` or `notDestroyed`), if any (RFC 8620 §5.3).
-pub(crate) fn set_refusal<'a>(result: &'a Value, map: &str, target: &str) -> Option<&'a Value> {
-    result.get(map).and_then(|refused| refused.get(target))
-}
+pub(crate) use crate::error_cause::{named_properties, set_error_type, set_refusal};
 
-/// A `SetError`'s `type`, or `unknown` when it carries none.
-pub(crate) fn set_error_type(set_error: &Value) -> &str {
-    set_error
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-}
-
-/// The ` (properties: a, b)` suffix a [`JmapError::Set`] message carries when it names any.
-fn named_properties(properties: &[String]) -> String {
-    if properties.is_empty() {
-        String::new()
-    } else {
-        format!(" (properties: {})", properties.join(", "))
-    }
-}
+#[cfg(test)]
+#[path = "error_cause_tests.rs"]
+mod cause_tests;

@@ -201,7 +201,12 @@ async fn a_rename_the_server_finds_nothing_to_rename_is_a_conflict() {
     };
     let (result, _) = run(TREE, &["a3 NO [NONEXISTENT] No such mailbox\r\n"], &update).await;
 
-    assert_eq!(result.unwrap_err().class(), FailureClass::Conflict);
+    let err = result.unwrap_err();
+    assert_eq!(err.class(), FailureClass::Conflict);
+    assert_eq!(
+        err.cause().map(ToString::to_string).as_deref(),
+        Some("NO NONEXISTENT")
+    );
 }
 
 #[tokio::test]

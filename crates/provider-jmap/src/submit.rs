@@ -201,10 +201,7 @@ fn identity_for(result: &Value, from: &EmailAddress) -> Result<String, JmapError
         })
         .map(|(id, _)| (*id).to_owned())
         .ok_or_else(|| {
-            JmapError::Refused(format!(
-                "no identity on this account may send as {:?}",
-                from.email
-            ))
+            JmapError::Refused("no identity on this account may send as this address".to_owned())
         })
 }
 
@@ -433,12 +430,8 @@ pub(crate) fn set_error(result: &Value, creation_id: &str, call: &CallId) -> Jma
         .and_then(|nc| nc.get(creation_id))
         .and_then(|err| err.get("type"))
         .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_owned();
-    JmapError::Method {
-        call_id: call.clone(),
-        error_type,
-    }
+        .unwrap_or("unknown");
+    JmapError::method(call.clone(), error_type)
 }
 
 #[cfg(test)]

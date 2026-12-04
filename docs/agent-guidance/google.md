@@ -35,7 +35,7 @@ Auth-Code+PKCE loopback flow and captures fixtures — the exact mirror of
 - **`error`** — `GoogleError` (`Status`/`HistoryExpired`/`Json`/`Protocol`/`Transport`)
   → the engine-neutral `FailureClass`. Google error bodies are a documented
   `{ "error": { "code", "message", "status", "errors": [{ "reason" }] } }` envelope; the
-  machine `reason` (or canonical `status`) is captured. The HTTP status drives
+  machine `reason` (or canonical `status`) is captured. What a host reads of a refusal is `ProviderError::cause()`, never the body (`providers.md`, "What a refusal answered"). The HTTP status drives
   classification, with **one status the code alone cannot classify**: a `403` is a
   **rate limit** when its reason says so (`rateLimitExceeded`/`userRateLimitExceeded`/…)
   and an insufficient-permission **permanent** failure otherwise. `401`→auth, `409`/`412`

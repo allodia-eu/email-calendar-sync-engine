@@ -424,3 +424,17 @@ async fn a_key_s_uid_is_its_place_in_the_order_its_folder_created_messages_in() 
         assert_eq!(mark(key), None, "{key}");
     }
 }
+
+#[tokio::test]
+async fn a_message_the_target_refuses_as_too_big_names_the_code() {
+    let (provider, _) = provider(&["+ go\r\n", "a3 NO [TOOBIG] Message too large\r\n"]).await;
+    let answers = provider
+        .import_messages(&account(), &[message(b"fits", &["INBOX"])])
+        .await;
+    let err = answers[0].as_ref().unwrap_err();
+    assert!(err.is_item_unavailable());
+    assert_eq!(
+        err.cause().map(ToString::to_string).as_deref(),
+        Some("NO TOOBIG")
+    );
+}

@@ -22,6 +22,7 @@ each over its own `GraphClient` on the same token. The mail layers:
   `{ "error": { "code", "message" } }` envelope; the `code` is captured for
   diagnostics, the HTTP status drives classification (`401`→auth, `429`→rate
   limit, `410 Gone`→`NeedsResync` for an expired delta token, `5xx`→retryable).
+  What a host reads of a refusal is `ProviderError::cause()`, never the body (`providers.md`, "What a refusal answered").
 - **`json`/`normalize`** — pure `serde_json::Value` → `Mailbox`/`Message`,
   unit-tested against captured fixtures.
 - **`transport`** — a `GraphTransport` seam over bearer HTTP. `HttpTransport`

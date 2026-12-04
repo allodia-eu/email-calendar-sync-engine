@@ -416,6 +416,7 @@ fn failure(err: JmapError, stored: Stored) -> ProviderError {
     let classified = ProviderError::from(err);
     if classified.requires_confirmation() {
         ProviderError::needs_confirmation(format!("{code}: the message may be stored"))
+            .with_cause(classified.cause().cloned())
     } else {
         classified.reworded(format!("not stored: {code}"))
     }

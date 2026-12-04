@@ -307,11 +307,11 @@ where
                 let held = tree.folders.iter().any(|folder| {
                     store.relative(&folder.path).is_some() && folder.has_attribute(attribute)
                 });
-                Err(if held {
+                Err(err.carrying(if held {
                     ProviderError::conflict("another folder already has that role")
                 } else {
                     ProviderError::invalid_state("the server will not give a folder that role")
-                })
+                }))
             }
             _ => Err(refusal(err, parent_holds)),
         },
@@ -365,7 +365,8 @@ where
         return Err(if err.refuses_name() {
             Refused::Cannot(refusal(err, in_place))
         } else if carries_code(&err, "NONEXISTENT") || carries_code(&err, "ALREADYEXISTS") {
-            Refused::Other(ProviderError::conflict(err.to_string()))
+            let detail = err.to_string();
+            Refused::Other(err.carrying(ProviderError::conflict(detail)))
         } else {
             Refused::Other(err.into())
         });
@@ -451,18 +452,7 @@ where
 /// Whether a refusal opens with the response code `code` (RFC 5530), the only part of a
 /// `NO` a client may act on: the text after it is the server's prose.
 pub(crate) fn carries_code(err: &ImapError, code: &str) -> bool {
-    let ImapError::No(detail) = err else {
-        return false;
-    };
-    detail
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once(']'))
-        .is_some_and(|(found, _)| {
-            found
-                .split_whitespace()
-                .next()
-                .is_some_and(|atom| atom.eq_ignore_ascii_case(code))
-        })
+    matches!(err, ImapError::No(reply) if reply.opens_with(code))
 }
 
 fn resolved(path: &str) -> ProviderResult<MailboxEditReceipt> {
