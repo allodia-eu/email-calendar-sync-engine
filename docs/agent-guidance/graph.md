@@ -104,6 +104,14 @@ each over its own `GraphClient` on the same token. The mail layers:
   short tree. And **`childFolderCount` counts hidden folders that `childFolders` does not
   return** (Conversation History has one), so a folder can promise a child and answer with
   an empty page; that is ordinary, not a failure.
+- **A folder's size rides the folder list.** Every level of the walk carries
+  `$expand=singleValueExtendedProperties($filter=id eq 'Long 0x0E08')`
+  (`PR_MESSAGE_SIZE_EXTENDED`, `normalize::FOLDER_EXPAND`), which Graph answers as a decimal
+  string on each folder; it becomes `Mailbox::size`. It measures the MAPI store, not MIME, so
+  it is close to, not equal to, what an IMAP copy holds. Graph documents this expand on
+  `mailFolders`, unlike `PR_MESSAGE_SIZE` on the message **delta** endpoint, which `400`s
+  (`normalize::estimated_size`); `live_mail_folders_include_the_nested_ones` checks it on both
+  levels. It does not change the default projection, so the counts still ride along.
 - **Roles resolved by id, never by name.** A `mailFolder` has a **localized** `displayName`
   (e.g. Dutch "Postvak IN"), and `wellKnownName` is not in v1.0's schema: selecting it `400`s
   on the personal account and the work/school tenant we test with. (The default projection

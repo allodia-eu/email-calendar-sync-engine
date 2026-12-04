@@ -2,7 +2,7 @@
 //! decides a role, and that the tree walk reaches folders `/mailFolders` does not list.
 //!
 //! Skips unless `GRAPH_ACCESS_TOKEN` is set, like every live suite here; see
-//! `live_provider.rs` for the command.
+//! `live_provider.rs` for the command. Also checks that every folder carries its size.
 
 mod common;
 
@@ -81,6 +81,12 @@ async fn live_mail_folders_include_the_nested_ones() {
     let child = named("Fixture child").expect("the twice-nested fixture folder");
     assert_eq!(parent.parent.as_ref(), Some(&archive.id));
     assert_eq!(child.parent.as_ref(), Some(&parent.id));
+    // Graph accepts the size `$expand` on the root list and on `childFolders`, and answers it
+    // for every folder, an empty one with `0`.
+    assert!(
+        objects.iter().all(|m| m.size.is_some()),
+        "every folder is measured"
+    );
 }
 
 /// Every folder a well-known alias names carries that alias's role, whatever the folder is
