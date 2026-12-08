@@ -1,12 +1,16 @@
-//! Checking that a delegated credential can open a named mailbox, or its calendar.
+//! Checking that a delegated credential can open a named mailbox, its calendar or its contacts.
 //!
 //! Each Graph provider asks about the domain **it** serves (`engine_provider::shared`): the
 //! mail provider probes the mailbox's Inbox ([`resolve`]), the calendar provider its default
-//! calendar ([`resolve_calendar`], `GET /users/{address}/calendar?$select=id`). A host that wants
-//! both asks both and onboards the store once. The two probes share everything else: the
-//! address check, what each answer means, and the own-store refusal, which compares the default
-//! calendar's id with `/me/calendar`'s the way the Inbox probe compares Inbox ids (observed:
-//! a shared mailbox's default calendar id differs from the delegate's own).
+//! calendar ([`resolve_calendar`], `GET /users/{address}/calendar?$select=id`), the contacts
+//! provider its default contacts folder ([`resolve_contacts`],
+//! `GET /users/{address}/contactFolders/contacts?$select=id`, the folder's well-known name). A
+//! host that wants several asks each and onboards the store once. The probes share everything
+//! else: the address check, what each answer means, and the own-store refusal, which compares
+//! the probed folder's id with the same path under `/me` the way the Inbox probe compares Inbox
+//! ids (observed for both: a shared mailbox's default calendar and default contacts folder have
+//! ids that differ from the delegate's own, and are the same through `/me` and
+//! `/users/{own address}`).
 //!
 //! Graph has **no list route** for this: nothing answers "which mailboxes have been shared
 //! with me". `GET /users/{address}/…` either works or it does not, so the adapter
@@ -78,6 +82,13 @@ const CALENDAR: Probe = Probe {
     what: "calendar",
 };
 
+/// The contacts provider's probe: the mailbox's default contacts folder, by its well-known name.
+const CONTACTS: Probe = Probe {
+    path: "/contactFolders/contacts?$select=id",
+    domain: SearchDomain::Contacts,
+    what: "contacts folder",
+};
+
 /// Resolves `address` to a mailbox this credential can open that is not its own.
 ///
 /// # Errors
@@ -104,6 +115,19 @@ pub(crate) async fn resolve_calendar(
     address: &str,
 ) -> ProviderResult<SharedAccount> {
     resolve_with(client, address, &CALENDAR).await
+}
+
+/// Resolves `address` to a contacts folder this credential can open that is not its own: the
+/// contacts provider's half, with the same errors as [`resolve`].
+///
+/// # Errors
+///
+/// As [`resolve`], for the default contacts folder rather than the Inbox.
+pub(crate) async fn resolve_contacts(
+    client: &GraphClient,
+    address: &str,
+) -> ProviderResult<SharedAccount> {
+    resolve_with(client, address, &CONTACTS).await
 }
 
 async fn resolve_with(
@@ -190,3 +214,7 @@ mod tests;
 #[cfg(test)]
 #[path = "shared_calendar_tests.rs"]
 mod calendar_tests;
+
+#[cfg(test)]
+#[path = "shared_contacts_tests.rs"]
+mod contacts_tests;

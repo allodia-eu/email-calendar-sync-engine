@@ -15,7 +15,7 @@ use engine_core::{
 use engine_provider::{
     CalendarSync, CalendarWrites, Capabilities, ConnectionInfo, ContactDestination, ContactPhoto,
     ContactSourceSync, ContactUnavailable, ContactWriteReceipt, ContactsProvider, Provider,
-    ProviderResult, ScopeSync, WriteGuard,
+    ProviderResult, ScopeSync, SharedAccount, SharedAccounts, WriteGuard,
 };
 use serde_json::Value;
 
@@ -97,7 +97,11 @@ impl GraphContactProvider {
     fn new(client: GraphClient, source: GraphContactSource) -> Self {
         let mut capabilities = Capabilities::none().with_contacts().with_contact_photos();
         if matches!(source, GraphContactSource::Personal(_)) {
-            capabilities = capabilities.with_contact_writes(WriteGuard::Absent);
+            // A mailbox's own folders are what a delegate may be given (`crate::shared`); the
+            // tenant's sources are the same whichever mailbox the client is rooted at.
+            capabilities = capabilities
+                .with_contact_writes(WriteGuard::Absent)
+                .with_shared_accounts(SharedAccounts::ByAddress);
         }
         Self {
             client,
@@ -270,6 +274,19 @@ impl Provider for GraphContactProvider {
             tls_version: self.client.tls_version(),
             ..ConnectionInfo::new(self.capabilities)
         }
+    }
+
+    /// Checks that this credential can open the contacts of the mailbox at `address`, and that
+    /// they are not the credential's own (`crate::shared`). As for mail, no route lists the
+    /// stores shared with a credential, so enumeration stays at its rejecting default.
+    /// A tenant source belongs to no mailbox, so it has no mechanism, as the trait's default.
+    async fn resolve_shared_account(&self, address: &str) -> ProviderResult<SharedAccount> {
+        if !self.writable() {
+            return Err(engine_provider::ProviderError::invalid_state(
+                "a tenant contact source is the same for every mailbox",
+            ));
+        }
+        crate::shared::resolve_contacts(&self.client, address).await
     }
 }
 

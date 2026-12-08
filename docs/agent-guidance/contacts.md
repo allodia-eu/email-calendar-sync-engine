@@ -144,6 +144,10 @@ combined convenience, but stores and reports retain separate source scopes.
   a normal absence, not a failed contact sync — see "Absence is an outcome, not a
   failure" below, including which photo route each resource kind actually offers.
 
+A shared mailbox's contacts are a shared store, resolved by address and bound with
+`MailboxPrincipal::shared` (`graph.md`, "The shared mailbox's contacts"); a delegate's token
+then also needs `Contacts.Read.Shared` or `Contacts.ReadWrite.Shared`.
+
 Relevant permissions include `Contacts.Read`/`Contacts.ReadWrite`,
 `OrgContact.Read.All`, directory user permissions appropriate to the host, and
 `ProfilePhoto.Read.All` for cross-user photos. The capture helper currently asks

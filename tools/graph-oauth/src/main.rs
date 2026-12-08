@@ -69,7 +69,7 @@ const DEFAULT_AUTHORITY: &str = "https://login.microsoftonline.com/common";
 /// user's photo.
 const DEFAULT_SCOPES: &str = "offline_access openid profile User.Read \
     Mail.ReadWrite Mail.ReadWrite.Shared Mail.Send Mail.Send.Shared \
-    Calendars.ReadWrite Calendars.ReadWrite.Shared Contacts.ReadWrite \
+    Calendars.ReadWrite Calendars.ReadWrite.Shared Contacts.ReadWrite Contacts.ReadWrite.Shared \
     MailboxSettings.ReadWrite User.ReadBasic.All";
 /// Loopback port the redirect server listens on. The Microsoft identity platform
 /// ignores the port when matching a registered `http://localhost` redirect, so the

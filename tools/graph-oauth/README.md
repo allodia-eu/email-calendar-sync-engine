@@ -21,8 +21,8 @@ In <https://entra.microsoft.com> → **App registrations** → **New registratio
 3. **API permissions → Microsoft Graph → Delegated**: `offline_access`, `openid`,
    `profile`, `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`,
    and (for shared-mailbox delegate access) `Mail.ReadWrite.Shared`,
-   `Mail.Send.Shared`, `Calendars.ReadWrite.Shared`. For mail rules and automatic
-   replies, add `MailboxSettings.ReadWrite`. For contacts, add
+   `Mail.Send.Shared`, `Calendars.ReadWrite.Shared`, `Contacts.ReadWrite.Shared`.
+   For mail rules and automatic replies, add `MailboxSettings.ReadWrite`. For contacts, add
    `Contacts.ReadWrite`; for the independently optional tenant sources add
    `OrgContact.Read.All`, `User.ReadBasic.All`, and `ProfilePhoto.Read.All`.
    Tenant directory permissions may require administrator consent.
