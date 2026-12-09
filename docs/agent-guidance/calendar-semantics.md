@@ -938,7 +938,7 @@ sees:
 `Provider::free_busy() -> Option<&dyn FreeBusy>` asks a server when other people are busy
 (`FreeBusy::busy_times(account, &FreeBusyQuery) -> FreeBusyReport`); `Provider::rooms()` lists the
 rooms an account can book (`Rooms::list_rooms`, a `RoomList` that says whether it is `Complete` or
-`VisibleOnly`). Both follow the accessor rule in `providers.md`. Nothing is stored: an answer is
+`VisibleOnly`, or `NotListed` where the server lists no rooms and one can still be invited by its address). Both follow the accessor rule in `providers.md`. Nothing is stored: an answer is
 true at the moment of asking.
 
 - **A server never says "free".** Free is only the absence of a busy period inside a range the

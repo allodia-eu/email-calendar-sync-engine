@@ -100,7 +100,7 @@ async fn a_server_that_does_not_offer_the_search_lists_no_rooms_and_is_not_asked
         .unwrap();
 
     assert_eq!(list.rooms.len(), 0);
-    assert_eq!(list.coverage, RoomCoverage::VisibleOnly);
+    assert_eq!(list.coverage, RoomCoverage::NotListed);
     let reads = replay.reads();
     assert!(
         reads
@@ -137,4 +137,32 @@ fn offers_reads_the_property_names_a_collection_can_be_searched_on() {
     assert!(offers(OFFERS_ROOMS, "calendar-user-type"));
     assert!(!offers(NEXTCLOUD_PROPERTIES, "calendar-user-type"));
     assert!(!offers("<not-xml", "calendar-user-type"));
+}
+
+#[tokio::test]
+async fn a_principal_that_refuses_the_collection_question_lists_no_rooms() {
+    for refusal in [403, 404] {
+        let mut responses = connecting();
+        responses.push(status(refusal, ""));
+        let provider = connect(Arc::new(Replay::new(responses))).await;
+        let list = provider
+            .rooms()
+            .unwrap()
+            .list_rooms(&account())
+            .await
+            .unwrap();
+        assert_eq!(list.rooms.len(), 0);
+        assert_eq!(list.coverage, RoomCoverage::NotListed, "{refusal}");
+    }
+    let mut responses = connecting();
+    responses.push(status(500, ""));
+    let provider = connect(Arc::new(Replay::new(responses))).await;
+    assert!(
+        provider
+            .rooms()
+            .unwrap()
+            .list_rooms(&account())
+            .await
+            .is_err()
+    );
 }

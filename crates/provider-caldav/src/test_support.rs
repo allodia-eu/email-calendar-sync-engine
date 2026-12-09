@@ -113,6 +113,14 @@ impl DavExecutor for Replay {
                 "a POST states its calendar content type"
             );
             assert_eq!(request.precondition, Precondition::None);
+            assert!(
+                request.href.as_str().ends_with("/outbox/"),
+                "a POST goes to the scheduling outbox"
+            );
+            assert!(
+                request.body.contains("\r\nORGANIZER:mailto:"),
+                "a request names its organiser"
+            );
             assert!(request.body.contains("METHOD:REQUEST\r\nBEGIN:VFREEBUSY"));
         }
         self.seen

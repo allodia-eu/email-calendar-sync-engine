@@ -14,7 +14,7 @@
 
 use async_trait::async_trait;
 use engine_core::{
-    calendar::UtcRange,
+    calendar::{BusyPeriod, UtcRange},
     dav_href::{DavHref, HrefContext},
     ids::AccountId,
     time::UtcDateTime,
@@ -150,7 +150,7 @@ impl FreeBusy for CalDavProvider {
             .await?;
         match response.status {
             200..=299 => {}
-            403 => {
+            403 if response.retry_after.is_none() => {
                 return Err(ProviderError::invalid_state(
                     "the server does not answer free/busy questions for this account",
                 ));
@@ -198,12 +198,20 @@ fn now() -> ProviderResult<UtcDateTime> {
     .map_err(|_| ProviderError::invalid_state("the clock is outside the range a request can state"))
 }
 
+/// What one response says about its recipient.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Answered(UtcRange, Vec<BusyPeriod>),
+    Unknown(BusyUnknown, Option<String>),
+}
+
 /// What `replies` say about each address `query` asked: the server's answer clipped back to the
 /// range asked, `NotFound` for `3.7` and `NotPermitted` for `3.8` (RFC 5546 §3.6), and
 /// `NotAnswered` for anything else, an unreadable calendar included. An address with no reply
-/// stays `NotAnswered` when the report is finished.
+/// stays `NotAnswered` when the report is finished, and so does one the server answered twice
+/// with different outcomes: neither is taken over the other.
 fn report(query: &FreeBusyQuery, replies: &[ScheduleReply]) -> FreeBusyReport {
-    let mut report = FreeBusyReport::builder(query);
+    let mut outcomes: Vec<(CalendarAddress, Outcome)> = Vec::new();
     for reply in replies {
         let Ok(address) = CalendarAddress::parse(
             reply
@@ -215,14 +223,31 @@ fn report(query: &FreeBusyQuery, replies: &[ScheduleReply]) -> FreeBusyReport {
             continue;
         };
         let status = reply.code().map(str::to_owned);
-        let _ = match reply.code() {
+        let outcome = match reply.code() {
             Some(code) if code.starts_with("2.") => match answer(query, &address, reply) {
-                Some((window, periods)) => report.answered(&address, window, periods),
-                None => report.unknown(&address, BusyUnknown::NotAnswered, status),
+                Some((window, periods)) => Outcome::Answered(window, periods),
+                None => Outcome::Unknown(BusyUnknown::NotAnswered, status),
             },
-            Some("3.7") => report.unknown(&address, BusyUnknown::NotFound, status),
-            Some("3.8") => report.unknown(&address, BusyUnknown::NotPermitted, status),
-            _ => report.unknown(&address, BusyUnknown::NotAnswered, status),
+            Some("3.7") => Outcome::Unknown(BusyUnknown::NotFound, status),
+            Some("3.8") => Outcome::Unknown(BusyUnknown::NotPermitted, status),
+            _ => Outcome::Unknown(BusyUnknown::NotAnswered, status),
+        };
+        match outcomes
+            .iter_mut()
+            .find(|(known, _)| known.as_str().eq_ignore_ascii_case(address.as_str()))
+        {
+            Some((_, known)) if *known != outcome => {
+                *known = Outcome::Unknown(BusyUnknown::NotAnswered, None);
+            }
+            Some(_) => {}
+            None => outcomes.push((address, outcome)),
+        }
+    }
+    let mut report = FreeBusyReport::builder(query);
+    for (address, outcome) in outcomes {
+        let _ = match outcome {
+            Outcome::Answered(window, periods) => report.answered(&address, window, periods),
+            Outcome::Unknown(reason, status) => report.unknown(&address, reason, status),
         };
     }
     report.finish()
@@ -231,17 +256,25 @@ fn report(query: &FreeBusyQuery, replies: &[ScheduleReply]) -> FreeBusyReport {
 /// The window and busy periods of the reply `reply` carries for `address`, clipped to the
 /// query's range; `None` when there is no calendar, it does not read, or it covers none of the
 /// range.
+///
+/// A `VFREEBUSY` naming the recipient is the answer. One that names nobody is taken only when
+/// it is the only one, since with several there is no telling whose it is.
 fn answer(
     query: &FreeBusyQuery,
     address: &CalendarAddress,
     reply: &ScheduleReply,
-) -> Option<(UtcRange, Vec<engine_core::calendar::BusyPeriod>)> {
-    let readable = parse_free_busy_reply(reply.calendar_data.as_deref()?).ok()?;
-    let own = readable.into_iter().find(|part| {
+) -> Option<(UtcRange, Vec<BusyPeriod>)> {
+    let mut parts = parse_free_busy_reply(reply.calendar_data.as_deref()?).ok()?;
+    let named = parts.iter().position(|part| {
         part.attendee
             .as_ref()
-            .is_none_or(|who| who.as_str().eq_ignore_ascii_case(address.as_str()))
-    })?;
+            .is_some_and(|who| who.as_str().eq_ignore_ascii_case(address.as_str()))
+    });
+    let own = match named {
+        Some(index) => parts.swap_remove(index),
+        None if parts.len() == 1 && parts[0].attendee.is_none() => parts.remove(0),
+        None => return None,
+    };
     let window = own.window.intersection(query.range())?;
     Some((window, own.periods))
 }

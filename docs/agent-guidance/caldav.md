@@ -947,7 +947,7 @@ and answers a `POST` `501`. A bound (shared) store never asks.
   `principal-collection-set` collection for its `principal-search-property-set` once, and runs a
   `principal-property-search` for `calendar-user-type` = `ROOM` only where that property is
   offered. Nextcloud offers only `displayname` and `email-address`, so it lists no rooms, as an
-  empty `VisibleOnly` list: a search can only list what the account may read. A room needs a
+  empty `NotListed` list (as is a principal that refuses the collection question with `403` or `404`; `VisibleOnly` where a search runs): a search can only list what the account may read. A room needs a
   `mailto:` address to be invitable and is left out without one. No harness server has a room
   directory, so the listing is tested offline against RFC-shaped fixtures.
 - **Writes.** An invitee's kind is written as `CUTYPE` on create and on an invitee patch.

@@ -217,3 +217,145 @@ fn whole_days_widens_an_end_that_is_not_midnight_and_keeps_one_that_is() {
         "2026-12-31T00:00:00Z/2027-01-01T00:00:00Z"
     );
 }
+
+fn part(attendee: Option<&str>, free_busy: &str) -> String {
+    let who = attendee.map_or(String::new(), |who| format!("ATTENDEE:mailto:{who}\r\n"));
+    format!(
+        "BEGIN:VFREEBUSY\r\nDTSTART:20260401T000000Z\r\nDTEND:20260402T000000Z\r\n{who}{free_busy}END:VFREEBUSY\r\n"
+    )
+}
+
+fn response(recipient: &str, status: &str, parts: &[String]) -> String {
+    let data = if parts.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<A:calendar-data><![CDATA[BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\n{}END:VCALENDAR\r\n]]></A:calendar-data>",
+            parts.concat()
+        )
+    };
+    format!(
+        "<A:response><A:recipient><D:href>mailto:{recipient}</D:href></A:recipient><A:request-status>{status}</A:request-status>{data}</A:response>"
+    )
+}
+
+const BUSY: &str = "FREEBUSY:20260401T090000Z/20260401T100000Z\r\n";
+
+async fn ask_bob(body: &str) -> PersonBusy {
+    let (provider, _) = stalwart(&schedule_response(body), Some(AUTO)).await;
+    let report = ask(
+        &provider,
+        &query(
+            "2026-04-01T08:00:00Z",
+            "2026-04-01T18:00:00Z",
+            &["bob@test.local"],
+        ),
+    )
+    .await
+    .unwrap();
+    report.get(&who("bob@test.local")).unwrap().clone()
+}
+
+#[tokio::test]
+async fn the_part_naming_the_recipient_is_preferred_and_an_unnamed_one_must_be_alone() {
+    let named = part(Some("bob@test.local"), BUSY);
+    let other = part(Some("erin@test.local"), "");
+    let unnamed = part(None, "FREEBUSY:20260401T120000Z/20260401T130000Z\r\n");
+
+    // An unnamed part before the named one does not win.
+    let answered = ask_bob(&response(
+        "bob@test.local",
+        "2.0;Success",
+        &[unnamed.clone(), named.clone()],
+    ))
+    .await;
+    assert!(
+        matches!(&answered, PersonBusy::Answered { periods, .. } if periods.len() == 1
+            && periods[0].span.to_string() == "2026-04-01T09:00:00Z/2026-04-01T10:00:00Z"),
+        "{answered:?}"
+    );
+    // A single unnamed part is taken as the recipient's.
+    assert!(matches!(
+        ask_bob(&response(
+            "bob@test.local",
+            "2.0;Success",
+            std::slice::from_ref(&unnamed)
+        ))
+        .await,
+        PersonBusy::Answered { .. }
+    ));
+    // Two unnamed parts, or an unnamed one beside another person's, are nobody's.
+    for parts in [vec![unnamed.clone(), unnamed.clone()], vec![unnamed, other]] {
+        assert!(
+            matches!(
+                ask_bob(&response("bob@test.local", "2.0;Success", &parts)).await,
+                PersonBusy::Unknown {
+                    reason: BusyUnknown::NotAnswered,
+                    ..
+                }
+            ),
+            "{parts:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_recipient_listed_twice_with_different_outcomes_is_not_answered() {
+    let busy = part(Some("bob@test.local"), BUSY);
+    let free = part(Some("bob@test.local"), "");
+    let differing = [
+        response("bob@test.local", "2.0;Success", std::slice::from_ref(&busy)),
+        response("Bob@test.local", "2.0;Success", &[free]),
+    ]
+    .concat();
+    assert!(matches!(
+        ask_bob(&differing).await,
+        PersonBusy::Unknown {
+            reason: BusyUnknown::NotAnswered,
+            server_status: None
+        }
+    ));
+    let mixed = [
+        response("bob@test.local", "2.0;Success", std::slice::from_ref(&busy)),
+        response("bob@test.local", "3.7;gone", &[]),
+    ]
+    .concat();
+    assert!(matches!(
+        ask_bob(&mixed).await,
+        PersonBusy::Unknown {
+            reason: BusyUnknown::NotAnswered,
+            ..
+        }
+    ));
+    // The same answer twice is that answer.
+    let same = [
+        response("bob@test.local", "2.0;Success", std::slice::from_ref(&busy)),
+        response("bob@test.local", "2.0;Success", &[busy]),
+    ]
+    .concat();
+    assert!(matches!(ask_bob(&same).await, PersonBusy::Answered { .. }));
+}
+
+#[tokio::test]
+async fn a_forbidden_post_that_says_when_to_come_back_keeps_its_usual_class() {
+    let mut limited = status(403, "");
+    limited.retry_after = Some(core::time::Duration::from_secs(30));
+    let replay = Arc::new(Replay::new(vec![
+        ok(&root("/dav/pal/alice%40test.local/")),
+        ok(STALWART_PRINCIPAL),
+        options(Some(AUTO)),
+        limited,
+    ]));
+    let provider = connect(replay).await;
+    let error = ask(
+        &provider,
+        &query(
+            "2026-04-01T08:00:00Z",
+            "2026-04-01T18:00:00Z",
+            &["bob@test.local"],
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_ne!(error.class(), FailureClass::InvalidState);
+}

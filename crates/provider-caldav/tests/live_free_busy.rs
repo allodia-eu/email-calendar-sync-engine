@@ -148,7 +148,14 @@ async fn lists_rooms_without_error(provider: &CalDavProvider, account: &AccountI
         .list_rooms(account)
         .await
         .expect("the listing is answered");
-    assert_eq!(list.coverage, RoomCoverage::VisibleOnly);
+    assert!(
+        matches!(
+            list.coverage,
+            RoomCoverage::VisibleOnly | RoomCoverage::NotListed
+        ),
+        "{:?}",
+        list.coverage
+    );
 }
 
 #[tokio::test]

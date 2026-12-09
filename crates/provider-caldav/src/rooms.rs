@@ -5,10 +5,11 @@
 //! Whether a collection offers it is read once from its `principal-search-property-set`
 //! (RFC 3744 §9.5): Nextcloud offers only `displayname` and `email-address`, and answers a search
 //! on `calendar-user-type` with an empty listing, so a server that does not offer the property is
-//! not asked. A server that does not offer it lists no rooms: [`Provider::rooms`] still answers
-//! `Some` (the account can ask), and the list is empty. It is
-//! [`VisibleOnly`](RoomCoverage::VisibleOnly): a search lists the principals the account may
-//! read, which is not the server's whole directory.
+//! not asked. A server that offers it nowhere (or whose principal names no collection, or
+//! refuses the question with `403` or `404`) lists no rooms: [`Provider::rooms`] still answers
+//! `Some` (the account can ask), and the list is empty with [`NotListed`](RoomCoverage::NotListed).
+//! Where it is offered the list is [`VisibleOnly`](RoomCoverage::VisibleOnly): a search lists the
+//! principals the account may read, which is not the server's whole directory.
 //!
 //! [`Provider::rooms`]: engine_provider::Provider::rooms
 
@@ -96,7 +97,12 @@ impl Rooms for CalDavProvider {
                 );
             }
         }
-        Ok(RoomList::new(rooms, RoomCoverage::VisibleOnly))
+        let coverage = if collections.is_empty() {
+            RoomCoverage::NotListed
+        } else {
+            RoomCoverage::VisibleOnly
+        };
+        Ok(RoomList::new(rooms, coverage))
     }
 }
 
@@ -109,15 +115,19 @@ async fn searchable_collections(
     let Some(principal) = principal else {
         return Ok(Vec::new());
     };
-    let named = exec
+    let answer = exec
         .send(
             DavMethod::Propfind,
             Target::Issued(principal),
             "0",
             COLLECTIONS.to_owned(),
         )
-        .await?
-        .into_multistatus()?;
+        .await?;
+    // A principal that refuses or does not have the property names no collection to search.
+    if matches!(answer.status, 403 | 404) {
+        return Ok(Vec::new());
+    }
+    let named = answer.into_multistatus()?;
     let mut offered = Vec::new();
     let hrefs: Vec<&String> = named
         .responses
