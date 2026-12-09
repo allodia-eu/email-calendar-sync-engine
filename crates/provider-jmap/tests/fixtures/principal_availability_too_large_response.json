@@ -1,0 +1,13 @@
+{
+  "methodResponses": [
+    [
+      "error",
+      {
+        "type": "tooLarge",
+        "description": "The requested time span exceeds maxAvailabilityDuration"
+      },
+      "0"
+    ]
+  ],
+  "sessionState": "9632b282"
+}

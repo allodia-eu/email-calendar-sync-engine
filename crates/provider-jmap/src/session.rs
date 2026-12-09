@@ -32,7 +32,7 @@ use crate::{
     error::JmapError,
     request::capability,
     session_accounts::{self, Addressing, JmapAccountId, SessionAccount},
-    session_limits::{max_participants_per_event, parse_limits},
+    session_limits::{max_availability_duration, max_participants_per_event, parse_limits},
     session_urls::{origin_of, rebase_template, resolve_against},
 };
 
@@ -69,6 +69,8 @@ pub struct Session {
     /// Every capability URN the server lists (`capabilities`).
     pub(crate) server_capabilities: BTreeSet<String>,
     pub(crate) max_participants_per_event: Option<usize>,
+    /// `maxAvailabilityDuration` of the availability account (`crate::free_busy`).
+    pub(crate) max_availability_duration: Option<core::time::Duration>,
     /// What the mail account states about the messages stored in it; only an import reads it.
     #[cfg(feature = "import")]
     pub(crate) mail_limits: crate::session_limits::MailLimits,
@@ -305,6 +307,12 @@ impl Session {
             max_participants_per_event: max_participants_per_event(
                 value,
                 calendar_account_id.as_ref().map(JmapAccountId::as_str),
+            ),
+            max_availability_duration: max_availability_duration(
+                value,
+                addressing
+                    .account_for(capability::PRINCIPALS_AVAILABILITY)
+                    .map(JmapAccountId::as_str),
             ),
             #[cfg(feature = "import")]
             mail_limits,

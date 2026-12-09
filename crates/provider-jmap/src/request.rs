@@ -39,6 +39,12 @@ pub mod capability {
     /// `urn:ietf:params:jmap:sieve` (RFC 9661): the account's Sieve scripts, `SieveScript/get`
     /// and `/set`.
     pub const SIEVE: &str = "urn:ietf:params:jmap:sieve";
+    /// `urn:ietf:params:jmap:principals` (RFC 9670): `Principal/get` and `Principal/query`, the
+    /// people, groups and rooms the account can see.
+    pub const PRINCIPALS: &str = "urn:ietf:params:jmap:principals";
+    /// `urn:ietf:params:jmap:principals:availability` (draft-ietf-jmap-calendars):
+    /// `Principal/getAvailability`, when a principal is busy.
+    pub const PRINCIPALS_AVAILABILITY: &str = "urn:ietf:params:jmap:principals:availability";
 }
 
 /// The id of one method call within a [`Request`] (RFC 8620 §3.2, the `callId`).

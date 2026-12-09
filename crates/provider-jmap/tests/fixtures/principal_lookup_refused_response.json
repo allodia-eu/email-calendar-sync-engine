@@ -1,0 +1,29 @@
+{
+  "methodResponses": [
+    [
+      "error",
+      {
+        "type": "forbidden",
+        "description": "The administrator has disabled directory queries."
+      },
+      "0"
+    ],
+    [
+      "error",
+      {
+        "type": "invalidResultReference",
+        "description": "Result reference to 0#Principal/query not found."
+      },
+      "1"
+    ],
+    [
+      "error",
+      {
+        "type": "forbidden",
+        "description": "The administrator has disabled directory queries."
+      },
+      "2"
+    ]
+  ],
+  "sessionState": "42948f04"
+}

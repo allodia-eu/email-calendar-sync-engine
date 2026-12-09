@@ -344,6 +344,54 @@ Fixtures: `vacation_get_response.json`, `vacation_set_response.json`,
 `vacation_set_stale_response.json`, `vacation_set_clears_response.json`,
 `vacation_get_cleared_response.json`.
 
+## Free/busy, rooms and the participant kind
+
+`provider-jmap/src/free_busy.rs` and `principals.rs` implement `FreeBusy` and `Rooms`
+(`calendar-semantics.md`, "Free/busy"). Proven against the harness by `tests/live_free_busy.rs`.
+
+- **Reached where the session lists `urn:ietf:params:jmap:principals:availability`**, with the
+  principals and calendars it builds on, in one account (`free_busy::scope`). `rooms()` needs
+  only `urn:ietf:params:jmap:principals`. A bound shared account that lists neither has none.
+- **An address becomes a principal id first.** `Principal/query` on `calendarAddress` is asked
+  for every address, each followed by a `Principal/get` of its ids that is matched on the
+  address again exactly (a server may read the filter as "contains"). Stalwart refuses the query
+  to an ordinary user (`forbidden`) and the filter even to an administrator
+  (`unsupportedFilter`), so on `forbidden`, `unsupportedFilter` or `unknownMethod` the addresses
+  are matched against one `Principal/get` with `ids: null`, case-insensitively (STALWART-NEW-1).
+  Only the lookups the server refused go on to the listing; an answer or another error for an
+  address stands. No principal is `NotFound`; `mayGetAvailability: false` is `NotPermitted` and
+  is not asked; an address more than one principal holds is `NotAnswered`, since whose busy
+  times they would be cannot be told.
+- **`Principal/getAvailability` is one call per person and piece, with explicit ids.** Stalwart
+  does not resolve `#id` (STALWART-NEW-2). The calls fill requests of up to `maxCallsInRequest`
+  calls; an error answers its own call only (`notFound`, `forbidden`, `tooLarge` and the rest
+  map to `NotFound`, `NotPermitted`, `RangeTooLarge` and `NotAnswered`, and the kept
+  `server_status` is the error type alone).
+- **A range over the account's `maxAvailabilityDuration` (`P52W1D` on the harness, a duration
+  with weeks) is asked in consecutive pieces**, at most eight (`free_busy_wire::MAX_PIECES`);
+  longer is `RangeTooLarge` for everyone with nothing sent. A person is `Answered` for the
+  range only if every piece was, and a failed piece makes them unknown with its reason. Each
+  piece's periods are clipped to the piece, and one that spans a seam is one period after
+  `normalise_periods`. The cost is one call per person and piece: at most 100 people (the
+  query's cap) times 8 pieces, so up to 800 calls in as many requests as `maxCallsInRequest`
+  allows, against a server's own rate limit (the harness: 100 availability calls a minute).
+- **`busyStatus`** `confirmed` is `Busy`, `tentative` `Tentative`, `unavailable` `Unavailable`;
+  anything else, or none, is `Busy`. An unreadable period leaves the person `NotAnswered`.
+- **Rooms are the `location` principals** that have a `calendarAddress`, `VisibleOnly`. A
+  `resource` (a projector, a vehicle) is not listed: the host invites a room as `location`, and
+  a place to hold a meeting is what the room listing is for. `capacity` is asked for.
+  Stalwart v1 cannot create a `location` principal (its accounts are `User` and `Group`), so the
+  live suite proves the empty, `VisibleOnly` list and the shapes of a room come from the draft.
+- **The participant `kind`** is written on a create and on an invitee patch as given
+  (`location` for a room, `ParticipantKind::as_str`), and none is written for a person; a patch
+  that states no kind leaves the one the server holds, so a patch cannot clear a stored kind. It is read back into `Participant::kind`.
+  Stalwart stores and returns `kind: "location"` (`live_free_busy.rs`).
+- Fixtures: `principal_get_directory_response.json`, `principal_lookup_refused_response.json`
+  (three calls: the query, the get whose reference cannot resolve, the next query),
+  `principal_availability_response.json` (three calls, the third `notFound`) and
+  `principal_availability_too_large_response.json`, captured on v1.2.1 (the availability
+  answers carry events the scratch seeding added for Bob, which the default harness does not).
+
 ## Mail rules (JMAP Sieve)
 
 `JmapProvider` implements `engine_provider::MailRules` (`src/rules.rs`), and `Provider::mail_rules`
@@ -1333,6 +1381,11 @@ the shares the user has **subscribed** to, so a share appears there once accepte
     `recurrenceOverrides/<start>/…` prefix, the `null`-removes-a-property patch. What
     offline still cannot prove is that a real server **accepts** it; that is the live suite,
     and it is not optional for a write.
+  - **A test can say which requests to expect** (`FakeExecutor::expecting`): each request's
+    `(method, arguments)` calls, in order, compared as sent, so a wrong method, argument,
+    back-reference or batching fails where it is sent (`free_busy_tests.rs`). The fake also
+    fails a `Principal/` call whose capability is not in `using`, as a server answers
+    `unknownMethod`.
   The **multipart body-structure** assembly is
   unit-tested directly (`submit_body`), and the **EventSource watcher** is driven over
   a **scripted `ChunkSource`** — SSE frame parsing (split chunks, CRLF, comments,

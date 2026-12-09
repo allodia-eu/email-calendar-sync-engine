@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use engine_core::{
     calendar::{
         Calendar, DetectionSources, Event, EventStatus, FreeBusyStatus, Frequency, Location, NDay,
-        Participant, ParticipantRole, ParticipationStatus, Privacy, Recurrence, RecurrenceBound,
-        RecurrenceOverride, RecurrenceRule, Weekday, add_detected,
+        Participant, ParticipantKind, ParticipantRole, ParticipationStatus, Privacy, Recurrence,
+        RecurrenceBound, RecurrenceOverride, RecurrenceRule, Weekday, add_detected,
     },
     ids::{CalendarId, EventId, Uid},
     membership::Memberships,
@@ -374,7 +374,7 @@ fn participant_from_json(participant: &Value) -> Participant {
         // A cal-address URI ("mailto:alice@…") in either JSCalendar version; store the
         // bare address as the reconciliation key.
         email: participant_address(participant).map(engine_core::scheduling::normalize_address),
-        kind: None,
+        kind: opt_str(participant, "kind").map(ParticipantKind::from_wire),
         roles,
         participation_status,
         expect_reply: participant

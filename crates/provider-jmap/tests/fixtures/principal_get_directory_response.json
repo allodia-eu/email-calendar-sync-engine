@@ -1,0 +1,84 @@
+{
+  "methodResponses": [
+    [
+      "Principal/get",
+      {
+        "accountId": "c",
+        "state": "n",
+        "list": [
+          {
+            "id": "c",
+            "type": "individual",
+            "name": "alice@test.local",
+            "capabilities": {
+              "urn:ietf:params:jmap:mail": {},
+              "urn:ietf:params:jmap:contacts": {},
+              "urn:ietf:params:jmap:filenode": {},
+              "urn:ietf:params:jmap:principals": {},
+              "urn:ietf:params:jmap:calendars": {
+                "accountId": "c",
+                "mayGetAvailability": true,
+                "mayShareWith": false,
+                "calendarAddress": "mailto:alice@test.local"
+              }
+            }
+          },
+          {
+            "id": "g",
+            "type": "group",
+            "name": "support@test.local",
+            "capabilities": {
+              "urn:ietf:params:jmap:mail": {},
+              "urn:ietf:params:jmap:contacts": {},
+              "urn:ietf:params:jmap:filenode": {},
+              "urn:ietf:params:jmap:principals": {},
+              "urn:ietf:params:jmap:calendars": {
+                "accountId": "g",
+                "mayGetAvailability": true,
+                "mayShareWith": true,
+                "calendarAddress": "mailto:support@test.local"
+              }
+            }
+          },
+          {
+            "id": "d",
+            "type": "individual",
+            "name": "bob@test.local",
+            "capabilities": {
+              "urn:ietf:params:jmap:mail": {},
+              "urn:ietf:params:jmap:contacts": {},
+              "urn:ietf:params:jmap:filenode": {},
+              "urn:ietf:params:jmap:principals": {},
+              "urn:ietf:params:jmap:calendars": {
+                "accountId": "d",
+                "mayGetAvailability": true,
+                "mayShareWith": true,
+                "calendarAddress": "mailto:bob@test.local"
+              }
+            }
+          },
+          {
+            "id": "f",
+            "type": "individual",
+            "name": "dave@test.local",
+            "capabilities": {
+              "urn:ietf:params:jmap:mail": {},
+              "urn:ietf:params:jmap:contacts": {},
+              "urn:ietf:params:jmap:filenode": {},
+              "urn:ietf:params:jmap:principals": {},
+              "urn:ietf:params:jmap:calendars": {
+                "accountId": "f",
+                "mayGetAvailability": true,
+                "mayShareWith": true,
+                "calendarAddress": "mailto:dave@test.local"
+              }
+            }
+          }
+        ],
+        "notFound": []
+      },
+      "0"
+    ]
+  ],
+  "sessionState": "42948f04"
+}

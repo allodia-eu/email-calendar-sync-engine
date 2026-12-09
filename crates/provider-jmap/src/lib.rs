@@ -62,6 +62,8 @@ mod error_cause;
 mod executor;
 mod fetch;
 mod fetch_scope;
+mod free_busy;
+mod free_busy_wire;
 mod identity;
 #[cfg(feature = "import")]
 mod import;
@@ -70,6 +72,7 @@ mod mail;
 mod mailbox_write;
 mod mutate;
 mod participant_identity;
+mod principals;
 mod provider;
 mod provider_calendar;
 mod report;

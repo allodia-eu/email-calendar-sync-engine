@@ -302,6 +302,18 @@ impl Provider for JmapProvider {
         crate::vacation::reachable(self.executor.session()).then_some(self)
     }
 
+    /// When other people are busy (`crate::free_busy`), where the session gives this client an
+    /// account with `urn:ietf:params:jmap:principals:availability`.
+    fn free_busy(&self) -> Option<&dyn engine_provider::FreeBusy> {
+        crate::free_busy::reachable(self.executor.session()).then_some(self)
+    }
+
+    /// The rooms the account can see (`crate::principals`), where the session lists
+    /// `urn:ietf:params:jmap:principals`.
+    fn rooms(&self) -> Option<&dyn engine_provider::Rooms> {
+        crate::principals::reachable(self.executor.session()).then_some(self)
+    }
+
     /// The account's mail rules (`crate::rules`), where the session gives this client an account
     /// with `urn:ietf:params:jmap:sieve`.
     fn mail_rules(&self) -> Option<&dyn engine_provider::MailRules> {
