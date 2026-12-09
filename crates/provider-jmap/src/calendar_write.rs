@@ -373,6 +373,7 @@ fn draft_to_json(draft: &EventDraft, organiser_id: Option<&str>) -> Result<Value
                 json!({ "owner": true, "chair": true }),
                 "accepted",
                 false,
+                None,
             ),
         );
         for (index, invitee) in meeting.invitees().iter().enumerate() {
@@ -382,7 +383,13 @@ fn draft_to_json(draft: &EventDraft, organiser_id: Option<&str>) -> Result<Value
             };
             participants.insert(
                 format!("invitee-{}", index + 1),
-                participant_json(invitee.identity(), roles, "needs-action", true),
+                participant_json(
+                    invitee.identity(),
+                    roles,
+                    "needs-action",
+                    true,
+                    invitee.kind(),
+                ),
             );
         }
         object.insert("participants".to_owned(), Value::Object(participants));
@@ -395,6 +402,7 @@ fn participant_json(
     roles: Value,
     status: &str,
     expect_reply: bool,
+    kind: Option<&engine_core::calendar::ParticipantKind>,
 ) -> Value {
     let mut participant = Map::new();
     participant.insert("@type".to_owned(), json!("Participant"));
@@ -404,6 +412,10 @@ fn participant_json(
     );
     if let Some(name) = identity.name() {
         participant.insert("name".to_owned(), json!(name));
+    }
+    // Absent means an individual (RFC 8984 §4.4.6); a room is `location`.
+    if let Some(kind) = kind {
+        participant.insert("kind".to_owned(), json!(kind.as_str()));
     }
     participant.insert("roles".to_owned(), roles);
     participant.insert("participationStatus".to_owned(), json!(status));

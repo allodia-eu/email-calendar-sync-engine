@@ -158,7 +158,34 @@ pub(crate) fn max_participants_per_event(
         .and_then(|value| usize::try_from(value).ok())
 }
 
+/// The longest span one `Principal/getAvailability` may ask about
+/// (`maxAvailabilityDuration`, a JSCalendar duration) in the availability account, as seconds of
+/// elapsed time. `None` where the server states none or states one that is not a positive span.
+pub(crate) fn max_availability_duration(
+    session: &Value,
+    account_id: Option<&str>,
+) -> Option<core::time::Duration> {
+    let text = session
+        .get("accounts")?
+        .get(account_id?)?
+        .get("accountCapabilities")?
+        .get(capability::PRINCIPALS_AVAILABILITY)?
+        .get("maxAvailabilityDuration")?
+        .as_str()?;
+    let span: engine_core::time::Duration = text.parse().ok()?;
+    let seconds = span
+        .days()
+        .checked_mul(86_400)?
+        .checked_add(span.seconds())?;
+    (seconds > 0).then(|| core::time::Duration::from_secs(seconds))
+}
+
 impl Session {
+    /// The longest span one availability call may ask about, where the server states it.
+    pub(crate) fn max_availability_duration(&self) -> Option<core::time::Duration> {
+        self.max_availability_duration
+    }
+
     pub(crate) fn max_participants_per_event(&self) -> Option<usize> {
         self.max_participants_per_event
     }

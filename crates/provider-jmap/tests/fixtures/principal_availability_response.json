@@ -1,0 +1,57 @@
+{
+  "methodResponses": [
+    [
+      "Principal/getAvailability",
+      {
+        "list": [
+          {
+            "utcStart": "2026-04-01T09:00:00Z",
+            "utcEnd": "2026-04-01T10:30:00Z",
+            "busyStatus": "confirmed",
+            "event": null,
+            "accountId": null
+          },
+          {
+            "utcStart": "2026-04-01T11:00:00Z",
+            "utcEnd": "2026-04-01T12:00:00Z",
+            "busyStatus": "tentative",
+            "event": null,
+            "accountId": null
+          },
+          {
+            "utcStart": "2026-04-01T16:00:00Z",
+            "utcEnd": "2026-04-01T17:00:00Z",
+            "busyStatus": "confirmed",
+            "event": null,
+            "accountId": null
+          }
+        ]
+      },
+      "0"
+    ],
+    [
+      "Principal/getAvailability",
+      {
+        "list": [
+          {
+            "utcStart": "2026-03-18T09:00:00Z",
+            "utcEnd": "2026-03-18T10:00:00Z",
+            "busyStatus": "confirmed",
+            "event": null,
+            "accountId": null
+          }
+        ]
+      },
+      "1"
+    ],
+    [
+      "error",
+      {
+        "type": "notFound",
+        "description": "Principal not found."
+      },
+      "2"
+    ]
+  ],
+  "sessionState": "9632b282"
+}

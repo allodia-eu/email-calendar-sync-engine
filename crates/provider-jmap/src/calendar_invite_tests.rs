@@ -204,3 +204,115 @@ async fn a_create_asking_the_server_for_a_meeting_is_refused_before_anything_is_
     let err = p.create_event(&account(), &draft).await.unwrap_err();
     assert_eq!(err.class(), FailureClass::InvalidState);
 }
+
+fn room() -> Invitee {
+    Invitee::required(SchedulingIdentity::named(
+        CalendarAddress::parse("boardroom@test.local").unwrap(),
+        "Boardroom",
+    ))
+    .with_kind(engine_core::calendar::ParticipantKind::Location)
+}
+
+#[tokio::test]
+async fn a_room_is_created_as_a_location_participant_and_a_person_states_no_kind() {
+    let (provider, executor) = recording(vec![
+        fixture("participant_identity_organiser_get_response.json"),
+        set_response(&json!({ "created": { "new": { "id": EVENT } } })),
+    ]);
+    let draft = EventDraft::new(
+        calendar(),
+        uid(),
+        "Planning",
+        zoned("2026-08-01T09:00:00"),
+        zoned("2026-08-01T09:30:00"),
+        stamp(),
+    )
+    .meeting(MeetingDraft::new(
+        SchedulingIdentity::named(CalendarAddress::parse("BOB@test.local").unwrap(), "Owner"),
+        vec![
+            Invitee::required(SchedulingIdentity::new(
+                CalendarAddress::parse("guest@example.com").unwrap(),
+            )),
+            room(),
+        ],
+    ));
+
+    provider.create_event(&account(), &draft).await.unwrap();
+
+    let requests = executor.requests.lock().unwrap();
+    let participants = &requests[1]["methodCalls"][0][1]["create"]["new"]["participants"];
+    assert_eq!(participants["invitee-2"]["kind"], "location");
+    assert_eq!(
+        participants["invitee-2"]["calendarAddress"],
+        "mailto:boardroom@test.local"
+    );
+    assert!(participants["invitee-1"].get("kind").is_none());
+    assert!(participants["a"].get("kind").is_none());
+}
+
+#[tokio::test]
+async fn a_room_added_to_a_meeting_is_patched_in_as_a_location_participant() {
+    let (provider, executor) = recording(vec![set_response(
+        &json!({ "updated": { EVENT: Value::Null } }),
+    )]);
+    let base = invited();
+    let patch = EventPatch::new(stamp()).invitees(
+        InviteePatch::new()
+            .upsert(room())
+            // A change of role states no kind, so the kind the server holds stays.
+            .upsert(Invitee::optional(SchedulingIdentity::new(
+                CalendarAddress::parse("info@example.com").unwrap(),
+            ))),
+    );
+
+    provider
+        .patch_event(&account(), &base, &edit(&base, PatchTarget::Series, patch))
+        .await
+        .unwrap();
+
+    let (_, _, args) = executor.sole_call();
+    let participants = &args["update"][EVENT]["participants"];
+    assert_eq!(participants["invitee-1"]["kind"], "location");
+    assert!(participants["9f0c"].get("kind").is_none());
+}
+
+#[test]
+fn a_participant_reads_back_with_the_kind_the_server_holds() {
+    let event = crate::calendar::event_from_json(&json!({
+        "@type": "Event",
+        "id": "with-a-room",
+        "calendarIds": { "b": true },
+        "uid": "with-a-room@test.local",
+        "title": "Meeting",
+        "start": "2026-08-01T09:00:00",
+        "duration": "PT30M",
+        "participants": {
+            "room": {
+                "@type": "Participant",
+                "calendarAddress": "mailto:boardroom@test.local",
+                "kind": "location",
+                "roles": { "required": true },
+            },
+            "guest": {
+                "@type": "Participant",
+                "calendarAddress": "mailto:guest@example.com",
+                "roles": { "required": true },
+            },
+        },
+    }))
+    .unwrap();
+    let kind = |address: &str| {
+        event
+            .participants
+            .iter()
+            .find(|participant| participant.email.as_deref() == Some(address))
+            .unwrap()
+            .kind
+            .clone()
+    };
+    assert_eq!(
+        kind("boardroom@test.local"),
+        Some(engine_core::calendar::ParticipantKind::Location)
+    );
+    assert_eq!(kind("guest@example.com"), None);
+}

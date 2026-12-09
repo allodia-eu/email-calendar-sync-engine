@@ -105,3 +105,31 @@ fn a_session_stating_nothing_takes_the_suggested_minimums_and_no_mail_limit() {
         assert_eq!(session.mail_limits().blob_upload, BlobUpload::Unsupported);
     }
 }
+
+#[test]
+fn the_longest_availability_span_is_read_from_the_account_that_answers_for_it() {
+    let doc = |limit: Value| {
+        json!({
+            "capabilities": { "urn:ietf:params:jmap:principals:availability": {} },
+            "primaryAccounts": { "urn:ietf:params:jmap:principals:availability": "c" },
+            "accounts": { "c": { "accountCapabilities": {
+                "urn:ietf:params:jmap:principals:availability": { "maxAvailabilityDuration": limit }
+            } } },
+            "apiUrl": "https://mail.test.local/jmap/"
+        })
+    };
+    let day = core::time::Duration::from_hours(24);
+    // Weeks and days, as the harness states it.
+    assert_eq!(
+        parse(&doc(json!("P52W1D"))).max_availability_duration(),
+        Some(day * 365)
+    );
+    assert_eq!(
+        parse(&doc(json!("P1DT12H"))).max_availability_duration(),
+        Some(day * 3 / 2)
+    );
+    // Stated as nothing usable, it is no limit.
+    for unusable in [json!("PT0S"), json!("soon"), json!(7), Value::Null] {
+        assert_eq!(parse(&doc(unusable)).max_availability_duration(), None);
+    }
+}

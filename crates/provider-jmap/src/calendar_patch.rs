@@ -288,6 +288,10 @@ fn merge_participants(
         if let Some(name) = invitee.identity().name() {
             object.insert("name".to_owned(), json!(name));
         }
+        // A kind the caller states replaces the stored one; none leaves it as the server has it.
+        if let Some(kind) = invitee.kind() {
+            object.insert("kind".to_owned(), json!(kind.as_str()));
+        }
         let roles = object
             .entry("roles")
             .or_insert_with(|| json!({}))

@@ -987,7 +987,7 @@ true at the moment of asking.
 | Adapter | Request | Answer | Status |
 |---|---|---|---|
 | CalDAV | `POST` a `VFREEBUSY` `METHOD:REQUEST` to the principal's scheduling Outbox (RFC 6638 section 5) | `schedule-response`, one `VFREEBUSY` per attendee; `3.7` is `NotFound`, `3.8` is `NotPermitted`, `5.x` is `NotAnswered`; Nextcloud is asked whole UTC days, `NEXTCLOUD-NEW-1` | `provider-caldav`: `free_busy()` only where the server advertises `calendar-auto-schedule` and names an outbox (SabreDAV without its plugin: `None`); rooms through `principal-property-search` on `calendar-user-type`, where offered; live on Stalwart and Nextcloud |
-| JMAP | `Principal/query` by `calendarAddress`, back-referenced into `Principal/getAvailability` | `BusyPeriod[]` with `busyStatus`; `notFound`, `forbidden`, `tooLarge` | to come |
+| JMAP | `Principal/query` by `calendarAddress`, else (Stalwart refuses it) the `Principal/get` listing matched on `calendarAddress`; then one `Principal/getAvailability` per person and piece, with explicit ids, a range over `maxAvailabilityDuration` asked in pieces | `BusyPeriod[]` with `busyStatus`; `notFound`, `forbidden`, `tooLarge`; rooms are the `location` principals, `VisibleOnly` | done (`provider-jmap`) |
 | Graph | `POST /me/calendar/getSchedule` in UTC | `scheduleItems` with `status`; `5006` is `RangeTooLarge`; not for a personal account | to come |
 | Google | `POST /calendar/v3/freeBusy`, at most 50 calendars per call | `calendars.<id>.busy[]` or `errors[]` | to come |
 | IMAP | not applicable | | none |

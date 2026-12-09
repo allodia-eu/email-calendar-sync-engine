@@ -30,6 +30,9 @@ use crate::{
     session::{Session, SessionUrlPolicy},
 };
 
+/// The `(method, arguments)` calls one expected request holds.
+type ExpectedCalls = Vec<(String, Value)>;
+
 /// An executor that replays canned response documents, FIFO — driving the
 /// orchestration with real captured Stalwart responses, offline. It also serves a
 /// canned blob-download body and records the download URLs it was asked for, so the
@@ -49,6 +52,10 @@ pub(crate) struct FakeExecutor {
     /// (url, media_type, bytes) it was asked to upload for assertions.
     upload_blob_ids: Mutex<VecDeque<String>>,
     pub(crate) uploads: Mutex<Vec<(String, String, Vec<u8>)>>,
+    /// The requests a test says the adapter must send, FIFO, each as its `(method, arguments)`
+    /// calls. Unset, the test checks nothing in advance; set, a request that differs in any
+    /// method or argument fails the test where it is sent, and so does one beyond them.
+    expected: Mutex<Option<VecDeque<ExpectedCalls>>>,
 }
 
 impl FakeExecutor {
@@ -117,6 +124,61 @@ impl FakeExecutor {
             download_urls: Mutex::new(Vec::new()),
             upload_blob_ids: Mutex::new(VecDeque::new()),
             uploads: Mutex::new(Vec::new()),
+            expected: Mutex::new(None),
+        }
+    }
+
+    /// Requires the adapter to send exactly `requests`, in order, each as the `(method, arguments)`
+    /// calls it holds: the canned replies are served whatever is sent, so this is what makes a
+    /// wrong method name or argument fail.
+    pub(crate) fn expecting(self, requests: Vec<Vec<(&str, Value)>>) -> Self {
+        *self.expected.lock().unwrap() = Some(
+            requests
+                .into_iter()
+                .map(|calls| {
+                    calls
+                        .into_iter()
+                        .map(|(method, arguments)| (method.to_owned(), arguments))
+                        .collect()
+                })
+                .collect(),
+        );
+        self
+    }
+
+    /// Fails unless every request that was expected was sent.
+    pub(crate) fn all_expected_were_sent(&self) {
+        if let Some(left) = self.expected.lock().unwrap().as_ref() {
+            assert!(
+                left.is_empty(),
+                "{} expected request(s) never sent",
+                left.len()
+            );
+        }
+    }
+
+    /// Fails unless `request` declares the capability of every method it calls, as a server does
+    /// (`unknownMethod` otherwise): only the principals' methods are checked.
+    fn check_declared(request: &Value) {
+        let using: Vec<&str> = request["using"]
+            .as_array()
+            .expect("using")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        for call in request["methodCalls"].as_array().expect("methodCalls") {
+            let method = call[0].as_str().expect("method");
+            let needed = match method {
+                "Principal/getAvailability" => Some("urn:ietf:params:jmap:principals:availability"),
+                _ if method.starts_with("Principal/") => Some("urn:ietf:params:jmap:principals"),
+                _ => None,
+            };
+            if let Some(urn) = needed {
+                assert!(
+                    using.contains(&urn),
+                    "{method} sent without declaring {urn}"
+                );
+            }
         }
     }
 
@@ -177,7 +239,26 @@ impl Executor for FakeExecutor {
     async fn execute(&self, request: &Request) -> Result<Response, JmapError> {
         // Record the exact envelope before serving the canned reply: the reply does not
         // depend on it, so this is the only offline evidence of what we actually sent.
-        self.requests.lock().unwrap().push(request.to_json());
+        let sent = request.to_json();
+        Self::check_declared(&sent);
+        if let Some(expected) = self.expected.lock().unwrap().as_mut() {
+            let want = expected
+                .pop_front()
+                .expect("a request beyond those expected");
+            let calls: Vec<(String, Value)> = sent["methodCalls"]
+                .as_array()
+                .expect("methodCalls")
+                .iter()
+                .map(|call| {
+                    (
+                        call[0].as_str().expect("method").to_owned(),
+                        call[1].clone(),
+                    )
+                })
+                .collect();
+            assert_eq!(calls, want, "the request sent is not the one expected");
+        }
+        self.requests.lock().unwrap().push(sent);
         self.responses
             .lock()
             .unwrap()
@@ -212,6 +293,12 @@ impl Executor for FakeExecutor {
     fn session(&self) -> &Session {
         &self.session
     }
+}
+
+/// A provider over `exec`, whose handle the caller keeps (see [`recording`]).
+pub(crate) fn over(exec: FakeExecutor) -> (JmapProvider, Arc<FakeExecutor>) {
+    let exec = Arc::new(exec);
+    (JmapProvider::with_executor(Box::new(exec.clone())), exec)
 }
 
 pub(crate) fn provider(responses: Vec<Value>) -> JmapProvider {

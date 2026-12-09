@@ -63,6 +63,10 @@ tests driven through a fake executor.
 | `event_snapshot_response.json` | `[CalendarEvent/query, CalendarEvent/get(#ids)]` response | Event member snapshot orchestration. |
 | `participant_identity_get_response.json` | `[ParticipantIdentity/get]` response | The addresses the calendar account schedules as, read as its calendar user addresses. |
 | `participant_identity_organiser_get_response.json` | `[ParticipantIdentity/get]` response | Meeting creation resolves the organiser's account identity by calendar address before writing participants. |
+| `principal_get_directory_response.json` | `Principal/get` with `ids: null` and `properties` `id`, `type`, `name`, `capacity`, `capabilities`, as `alice@`, v1.2.1 | The directory an ordinary user can read: four principals (herself, bob, dave, the `support` group), each with its `calendarAddress` and `mayGetAvailability` under the calendars capability. `name` is the login, not a display name; `capacity` is accepted and not returned. |
+| `principal_lookup_refused_response.json` | `[Principal/query` with a `calendarAddress` filter, `Principal/get` with a `#ids` reference to it, `Principal/query]` as `alice@`, v1.2.1 | A user's directory query is `forbidden`, the get whose reference cannot resolve is `invalidResultReference`, and every call is answered. |
+| `principal_availability_response.json` | three `Principal/getAvailability` calls in one request as `alice@`, v1.2.1; call ids renumbered to the adapter's | Bob's day with a confirmed and a tentative period, Alice's confirmed one, and a `notFound` for an unknown id: an error answers its own call. The periods are from Bob's events the scratch seeding added, not the default harness's. |
+| `principal_availability_too_large_response.json` | `Principal/getAvailability` over ten years as `alice@`, v1.2.1 | `tooLarge`, "The requested time span exceeds maxAvailabilityDuration". |
 
 ## Re-capturing
 
