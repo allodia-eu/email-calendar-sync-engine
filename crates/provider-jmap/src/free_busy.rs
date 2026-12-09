@@ -9,9 +9,9 @@
 //!   principals the account can see. An address no principal has is `NotFound`; a principal the
 //!   account may not ask about is `NotPermitted`.
 //! - **One call per person and piece, with explicit ids.** A server does not resolve a
-//!   back-reference into `getAvailability`'s `id` (STALWART-16), so the calls carry the ids and
-//!   are packed into as few requests as `maxCallsInRequest` allows. An error answers its own call
-//!   and stops no other.
+//!   back-reference into `getAvailability`'s `id` (STALWART-16), so the calls carry the ids and are
+//!   packed into as few requests as `maxCallsInRequest` allows. An error answers its own call and
+//!   stops no other.
 //! - **A range longer than `maxAvailabilityDuration` is asked in consecutive pieces**
 //!   ([`pieces`](crate::free_busy_wire::pieces)) and the answers stitched. A person is answered
 //!   only when every piece was; one that failed makes that person unknown, with its error's reason.
