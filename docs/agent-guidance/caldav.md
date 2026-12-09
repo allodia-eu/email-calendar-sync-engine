@@ -924,6 +924,34 @@ what a client would assume:
   the organizer's `PUT` with `201`, and logs nothing. The harness raises the throttle at
   bootstrap so the suite is re-runnable (`stalwart-harness.md`).
 
+## Free/busy and rooms
+
+`CalDavProvider::free_busy()` is `Some` only where the server advertises `calendar-auto-schedule`
+and the principal names a `schedule-outbox-URL` (a server whose discovery answered the home
+without the principal reads it on first use); SabreDAV without its scheduling plugin has neither,
+and answers a `POST` `501`. A bound (shared) store never asks.
+
+- **The request.** `build_free_busy_request` posted to the outbox as
+  `text/calendar; method=REQUEST` (`DavMethod::Post`, through `send_write`, with no precondition).
+  A `POST` that asks and changes nothing is not an unconfirmed write: a lost answer is retryable.
+  The organiser is the first `mailto:` address of the principal's `calendar-user-address-set`; a
+  principal with none cannot ask, which is `ProviderError::invalid_state`, as is a `403` on the
+  whole `POST` (Nextcloud's `disableFreeBusy`, another user's outbox).
+- **Whole UTC days.** The range sent is widened to whole UTC days and the answer clipped back to
+  the range asked (`NEXTCLOUD-NEW-1`).
+- **The answer.** `schedule_response.rs` reads each `response` by its `recipient`, never by
+  position: `2.x` with `calendar-data` becomes `Answered`, `3.7` `NotFound`, `3.8` `NotPermitted`,
+  and anything else, or unreadable `calendar-data`, `NotAnswered` for that person alone. Only the
+  status code token is kept. An address the server never mentions is `NotAnswered`.
+- **Rooms.** `rooms()` is `Some` under the same condition. `list_rooms` asks each
+  `principal-collection-set` collection for its `principal-search-property-set` once, and runs a
+  `principal-property-search` for `calendar-user-type` = `ROOM` only where that property is
+  offered. Nextcloud offers only `displayname` and `email-address`, so it lists no rooms, as an
+  empty `VisibleOnly` list: a search can only list what the account may read. A room needs a
+  `mailto:` address to be invitable and is left out without one. No harness server has a room
+  directory, so the listing is tested offline against RFC-shaped fixtures.
+- **Writes.** An invitee's kind is written as `CUTYPE` on create and on an invitee patch.
+
 ## Known limitations (documented, not bugs)
 
 - **A bearer token is only ever sent as `Bearer`, never as a Basic password**, whatever the

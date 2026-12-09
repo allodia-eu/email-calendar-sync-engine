@@ -94,6 +94,8 @@ pub struct CalDavProvider {
     )]
     silent_import: bool,
     multigets: Multigets,
+    /// Where free/busy questions go (`free_busy.rs`).
+    pub(crate) scheduling: crate::free_busy::SchedulingAccess,
 }
 
 impl core::fmt::Debug for CalDavProvider {
@@ -242,6 +244,7 @@ impl CalDavProvider {
         } else {
             capabilities
         };
+        let outbox = crate::free_busy::SchedulingAccess::new(&home, &executor.href_context());
         let provider = Self {
             executor,
             capabilities: if scheduling {
@@ -255,6 +258,7 @@ impl CalDavProvider {
             user: home.user,
             owners: crate::owners::Owners::default(),
             multigets: Multigets::default(),
+            scheduling: outbox,
             // RFC 6638 §7.1 binds a server that schedules (and so advertises it) to honour
             // `SCHEDULE-AGENT=CLIENT`; a principal with no scheduling inbox or outbox on a server
             // that advertises nothing has nothing to send with. Anything else is unknown.
@@ -373,6 +377,16 @@ impl Provider for CalDavProvider {
     #[cfg(feature = "import")]
     fn calendar_importer(&self) -> Option<&dyn engine_provider::import::CalendarImporter> {
         self.silent_import.then_some(self)
+    }
+
+    /// Free/busy through the scheduling outbox, where the server schedules and has one.
+    fn free_busy(&self) -> Option<&dyn engine_provider::FreeBusy> {
+        self.can_ask_free_busy().then_some(self)
+    }
+
+    /// The rooms the server's principal search lists, asked where it can be (`crate::rooms`).
+    fn rooms(&self) -> Option<&dyn engine_provider::Rooms> {
+        self.can_ask_free_busy().then_some(self)
     }
 
     /// CalDAV creates calendars with `MKCALENDAR` (`crate::calendar_create`).

@@ -1,0 +1,2 @@
+<?xml version="1.0"?>
+<d:principal-search-property-set xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns"><d:principal-search-property><d:prop><d:displayname/></d:prop><d:description xml:lang="en">Display name</d:description></d:principal-search-property><d:principal-search-property><d:prop><s:email-address/></d:prop><d:description xml:lang="en">Email address</d:description></d:principal-search-property></d:principal-search-property-set>

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cal:schedule-response xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">
+  <cal:response>
+    <cal:recipient>
+      <d:href>mailto:bob@test.local</d:href>
+    </cal:recipient>
+    <cal:request-status>2.0;Success</cal:request-status>
+    <cal:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Sabre//Sabre VObject 4.5.6//EN
+CALSCALE:GREGORIAN
+METHOD:REPLY
+BEGIN:VFREEBUSY
+DTSTART:20260318T080000Z
+DTEND:20260318T120000Z
+DTSTAMP:20261209T160814Z
+ATTENDEE:mailto:bob@test.local
+UID:probe-10875@test.local
+ORGANIZER:mailto:alice@test.local
+END:VFREEBUSY
+END:VCALENDAR
+</cal:calendar-data>
+  </cal:response>
+  <cal:response>
+    <cal:recipient>
+      <d:href>mailto:nobody@test.local</d:href>
+    </cal:recipient>
+    <cal:request-status>3.7;Could not find principal</cal:request-status>
+  </cal:response>
+  <cal:response>
+    <cal:recipient>
+      <d:href>mailto:alice@test.local</d:href>
+    </cal:recipient>
+    <cal:request-status>2.0;Success</cal:request-status>
+    <cal:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Sabre//Sabre VObject 4.5.6//EN
+CALSCALE:GREGORIAN
+METHOD:REPLY
+BEGIN:VFREEBUSY
+DTSTART:20260318T080000Z
+DTEND:20260318T120000Z
+DTSTAMP:20261209T160814Z
+FREEBUSY:20260318T090000Z/20260318T100000Z
+ATTENDEE:mailto:alice@test.local
+UID:probe-10875@test.local
+ORGANIZER:mailto:alice@test.local
+END:VFREEBUSY
+END:VCALENDAR
+</cal:calendar-data>
+  </cal:response>
+  <cal:response>
+    <cal:recipient>
+      <d:href>mailto:carol@test.local</d:href>
+    </cal:recipient>
+    <cal:request-status>2.0;Success</cal:request-status>
+    <cal:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Sabre//Sabre VObject 4.5.6//EN
+CALSCALE:GREGORIAN
+METHOD:REPLY
+BEGIN:VFREEBUSY
+DTSTART:20260318T080000Z
+DTEND:20260318T120000Z
+DTSTAMP:20261209T160814Z
+ATTENDEE:mailto:carol@test.local
+UID:probe-10875@test.local
+ORGANIZER:mailto:alice@test.local
+END:VFREEBUSY
+END:VCALENDAR
+</cal:calendar-data>
+  </cal:response>
+  <cal:response>
+    <cal:recipient>
+      <d:href>mailto:alice</d:href>
+    </cal:recipient>
+    <cal:request-status>3.7;Could not find principal</cal:request-status>
+  </cal:response>
+</cal:schedule-response>
+

@@ -28,7 +28,7 @@ use crate::{
     response::HttpResponse,
     target::Target,
     test_support::{Replay, ok, options},
-    transport::{DavClient, DavExecutor, DavMethod, WriteRequest},
+    transport::{DavClient, DavExecutor, DavMethod, Precondition, WriteRequest, WriteTarget},
     write,
 };
 
@@ -105,6 +105,27 @@ async fn a_create_or_delete_whose_reply_never_comes_may_have_been_applied() {
         assert!(!err.is_retryable(), "{verb}: {err}");
         assert_eq!(server.received(), 1, "{verb}: written once, never again");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_free_busy_question_whose_reply_never_comes_is_not_an_unconfirmed_write() {
+    // The `POST` to an outbox asks and applies nothing, so a lost answer is asked again.
+    let server = SilentServer::start(Vec::new()).await;
+    let sender = client(server.url());
+    let ask = sender.send_write(WriteRequest {
+        method: DavMethod::Post,
+        href: WriteTarget::Href(crate::test_support::dav("/dav/itip/alice/outbox/")),
+        content_type: Some("text/calendar; method=REQUEST"),
+        precondition: Precondition::None,
+        body: String::new(),
+    });
+    let outcome = held_until(server.has_received(1), tokio::time::timeout(GUARD, ask))
+        .await
+        .expect("bounded");
+
+    let err = ProviderError::from(outcome.expect_err("a silent server is a failure"));
+    assert!(!err.requires_confirmation(), "{err}");
+    assert!(err.is_retryable(), "{err}");
 }
 
 #[tokio::test(start_paused = true)]

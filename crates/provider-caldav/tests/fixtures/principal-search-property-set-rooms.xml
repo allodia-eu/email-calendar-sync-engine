@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="utf-8"?>
+<d:principal-search-property-set xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:principal-search-property><d:prop><d:displayname/></d:prop><d:description xml:lang="en">Display name</d:description></d:principal-search-property><d:principal-search-property><d:prop><c:calendar-user-type/></d:prop><d:description xml:lang="en">Calendar user type</d:description></d:principal-search-property></d:principal-search-property-set>

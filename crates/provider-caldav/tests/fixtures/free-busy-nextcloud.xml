@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cal:schedule-response xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">
+  <cal:response>
+    <cal:recipient>
+      <d:href>mailto:bob@test.local</d:href>
+    </cal:recipient>
+    <cal:request-status>2.0;Success</cal:request-status>
+    <cal:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Sabre//Sabre VObject 4.5.6//EN
+CALSCALE:GREGORIAN
+METHOD:REPLY
+BEGIN:VFREEBUSY
+DTSTART:20260401T000000Z
+DTEND:20260403T000000Z
+DTSTAMP:20261209T160847Z
+FREEBUSY:20260401T090000Z/20260401T103000Z
+FREEBUSY;FBTYPE=BUSY-TENTATIVE:20260401T110000Z/20260401T120000Z
+FREEBUSY:20260401T160000Z/20260401T170000Z
+FREEBUSY:20260402T000000Z/20260403T000000Z
+ATTENDEE:mailto:bob@test.local
+UID:probe-18379@test.local
+ORGANIZER:mailto:alice@test.local
+END:VFREEBUSY
+END:VCALENDAR
+</cal:calendar-data>
+  </cal:response>
+  <cal:response>
+    <cal:recipient>
+      <d:href>mailto:carol@test.local</d:href>
+    </cal:recipient>
+    <cal:request-status>2.0;Success</cal:request-status>
+    <cal:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Sabre//Sabre VObject 4.5.6//EN
+CALSCALE:GREGORIAN
+METHOD:REPLY
+BEGIN:VFREEBUSY
+DTSTART:20260401T000000Z
+DTEND:20260403T000000Z
+DTSTAMP:20261209T160847Z
+FREEBUSY:20260401T090000Z/20260401T100000Z
+ATTENDEE:mailto:carol@test.local
+UID:probe-18379@test.local
+ORGANIZER:mailto:alice@test.local
+END:VFREEBUSY
+END:VCALENDAR
+</cal:calendar-data>
+  </cal:response>
+  <cal:response>
+    <cal:recipient>
+      <d:href>mailto:alice@test.local</d:href>
+    </cal:recipient>
+    <cal:request-status>2.0;Success</cal:request-status>
+    <cal:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Sabre//Sabre VObject 4.5.6//EN
+CALSCALE:GREGORIAN
+METHOD:REPLY
+BEGIN:VFREEBUSY
+DTSTART:20260401T000000Z
+DTEND:20260403T000000Z
+DTSTAMP:20261209T160847Z
+ATTENDEE:mailto:alice@test.local
+UID:probe-18379@test.local
+ORGANIZER:mailto:alice@test.local
+END:VFREEBUSY
+END:VCALENDAR
+</cal:calendar-data>
+  </cal:response>
+</cal:schedule-response>
+

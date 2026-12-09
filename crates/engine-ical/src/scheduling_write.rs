@@ -8,6 +8,15 @@ use crate::{
     unfold::{split_once_unquoted, split_unquoted},
 };
 
+/// The `CUTYPE` value (RFC 5545 §3.2.3) that states `kind`: a location is a `ROOM`, and the
+/// other kinds are written under their own name.
+fn cutype(kind: &ParticipantKind) -> Option<String> {
+    match kind {
+        ParticipantKind::Location => Some("ROOM".to_owned()),
+        other => token(other.as_str()),
+    }
+}
+
 pub(crate) fn organiser_line(identity: &SchedulingIdentity) -> String {
     identity_line("ORGANIZER", identity, None, None)
 }
@@ -38,6 +47,7 @@ pub(crate) fn attendee_address(line: &str) -> Option<&str> {
 }
 
 pub(crate) fn update_attendee_line(line: &str, invitee: &Invitee) -> String {
+    let kind = invitee.kind().and_then(cutype);
     let (head, _) = split_once_unquoted(line, ':').unwrap_or(("ATTENDEE", ""));
     let mut parameters: Vec<String> = split_unquoted(head, ';')
         .into_iter()
@@ -47,12 +57,16 @@ pub(crate) fn update_attendee_line(line: &str, invitee: &Invitee) -> String {
                 .split_once('=')
                 .map_or(*parameter, |(name, _)| name);
             !(name.eq_ignore_ascii_case("ROLE")
-                || invitee.identity().name().is_some() && name.eq_ignore_ascii_case("CN"))
+                || invitee.identity().name().is_some() && name.eq_ignore_ascii_case("CN")
+                || kind.is_some() && name.eq_ignore_ascii_case("CUTYPE"))
         })
         .map(str::to_owned)
         .collect();
     if let Some(name) = invitee.identity().name() {
         parameters.push(format!("CN={}", escape_parameter(name)));
+    }
+    if let Some(kind) = kind {
+        parameters.push(format!("CUTYPE={kind}"));
     }
     parameters.push(format!("ROLE={}", role_value(invitee.role())));
 
@@ -80,7 +94,7 @@ fn identity_line(
         parameters.extend([
             (
                 "CUTYPE",
-                kind.and_then(|kind| token(kind.as_str()))
+                kind.and_then(cutype)
                     .unwrap_or_else(|| "INDIVIDUAL".to_owned()),
             ),
             ("ROLE", role_value(role).to_owned()),
@@ -136,11 +150,7 @@ pub(crate) fn participant_lines(participant: &Participant) -> Vec<String> {
         return lines;
     };
     let mut parameters = common;
-    if let Some(kind) = participant
-        .kind
-        .as_ref()
-        .and_then(|kind| token(kind.as_str()))
-    {
+    if let Some(kind) = participant.kind.as_ref().and_then(cutype) {
         parameters.push(("CUTYPE", kind));
     }
     parameters.push(("ROLE", role));
@@ -219,6 +229,28 @@ mod tests {
         let blank = Invitee::required(SchedulingIdentity::new(address()))
             .with_kind(ParticipantKind::Other(";\"".into()));
         assert!(attendee_line(&blank).contains("CUTYPE=INDIVIDUAL;"));
+    }
+
+    #[test]
+    fn a_room_is_written_and_patched_as_cutype_room() {
+        let address = || CalendarAddress::parse("room@example.com").unwrap();
+        let room = Invitee::required(SchedulingIdentity::new(address()))
+            .with_kind(ParticipantKind::Location);
+        assert!(attendee_line(&room).starts_with("ATTENDEE;CUTYPE=ROOM;ROLE="));
+        // An attendee already on the event as a person becomes a room, keeping its other
+        // parameters; one given no kind keeps the `CUTYPE` it has.
+        let stored = "ATTENDEE;CUTYPE=INDIVIDUAL;PARTSTAT=ACCEPTED;ROLE=OPT-PARTICIPANT:mailto:room@example.com";
+        let patched = update_attendee_line(stored, &room);
+        assert!(patched.contains("CUTYPE=ROOM;"), "{patched}");
+        assert!(!patched.contains("INDIVIDUAL"), "{patched}");
+        assert!(patched.contains("PARTSTAT=ACCEPTED"), "{patched}");
+        let plain = Invitee::required(SchedulingIdentity::new(address()));
+        assert!(update_attendee_line(stored, &plain).contains("CUTYPE=INDIVIDUAL"));
+        let participant = Participant {
+            kind: Some(ParticipantKind::Location),
+            ..Participant::attendee("room@example.com")
+        };
+        assert!(participant_lines(&participant)[0].contains("CUTYPE=ROOM;"));
     }
 
     #[test]
