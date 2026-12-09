@@ -29,6 +29,15 @@ use crate::{
     transport::GraphTransport,
 };
 
+/// The optional headers of a write.
+#[derive(Default)]
+struct WriteHeaders<'a> {
+    content_type: Option<&'a str>,
+    if_match: Option<&'a str>,
+    /// A `Prefer` value beside the immutable-id one.
+    prefer: Option<&'a str>,
+}
+
 /// The production reqwest transport: bearer auth + immutable-id preference.
 pub(crate) struct HttpTransport {
     /// The account's client, which asks its source for the token on every request.
@@ -134,15 +143,20 @@ impl HttpTransport {
         &self,
         method: reqwest::Method,
         url: &str,
-        content_type: Option<&str>,
-        if_match: Option<&str>,
+        headers: WriteHeaders<'_>,
         body: Vec<u8>,
         exchange: Exchange<'_>,
     ) -> Result<engine_http::Sent, GraphError> {
-        let mut request = self
-            .http
-            .request(method, url)
-            .header("Prefer", "IdType=\"ImmutableId\"");
+        let WriteHeaders {
+            content_type,
+            if_match,
+            prefer: extra_prefer,
+        } = headers;
+        let prefer = match extra_prefer {
+            Some(extra) => format!("IdType=\"ImmutableId\", {extra}"),
+            None => "IdType=\"ImmutableId\"".to_owned(),
+        };
+        let mut request = self.http.request(method, url).header("Prefer", prefer);
         if let Some(content_type) = content_type {
             request = request.header("Content-Type", content_type);
         }
@@ -268,8 +282,33 @@ impl GraphTransport for HttpTransport {
             .send_write(
                 post,
                 url,
-                Some(content_type),
-                None,
+                WriteHeaders {
+                    content_type: Some(content_type),
+                    ..WriteHeaders::default()
+                },
+                body,
+                Exchange::Ordinary,
+            )
+            .await?;
+        write_body(resp).await
+    }
+
+    async fn post_with_prefer(
+        &self,
+        url: &str,
+        content_type: &str,
+        prefer: &str,
+        body: Vec<u8>,
+    ) -> Result<Option<Value>, GraphError> {
+        let resp = self
+            .send_write(
+                reqwest::Method::POST,
+                url,
+                WriteHeaders {
+                    content_type: Some(content_type),
+                    prefer: Some(prefer),
+                    ..WriteHeaders::default()
+                },
                 body,
                 Exchange::Ordinary,
             )
@@ -289,8 +328,10 @@ impl GraphTransport for HttpTransport {
             .send_write(
                 post,
                 url,
-                Some(content_type),
-                None,
+                WriteHeaders {
+                    content_type: Some(content_type),
+                    ..WriteHeaders::default()
+                },
                 body,
                 Exchange::Submission(hand_over),
             )
@@ -309,8 +350,11 @@ impl GraphTransport for HttpTransport {
             .send_write(
                 reqwest::Method::PATCH,
                 url,
-                Some(content_type),
-                if_match,
+                WriteHeaders {
+                    content_type: Some(content_type),
+                    if_match,
+                    prefer: None,
+                },
                 body,
                 Exchange::Ordinary,
             )
@@ -323,8 +367,10 @@ impl GraphTransport for HttpTransport {
             .send_write(
                 reqwest::Method::DELETE,
                 url,
-                None,
-                if_match,
+                WriteHeaders {
+                    if_match,
+                    ..WriteHeaders::default()
+                },
                 Vec::new(),
                 Exchange::Ordinary,
             )

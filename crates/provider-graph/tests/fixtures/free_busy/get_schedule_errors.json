@@ -1,0 +1,52 @@
+{
+    "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#Collection(microsoft.graph.scheduleInformation)",
+    "value": [
+        {
+            "scheduleId": "nobody@example.com",
+            "scheduleItems": [],
+            "error": {
+                "message": "No mailbox found for nobody@example.com",
+                "responseCode": "ErrorMailRecipientNotFound"
+            }
+        },
+        {
+            "scheduleId": "nodirectory@example.com",
+            "scheduleItems": [],
+            "error": {
+                "message": "Unable to resolve e-mail address nodirectory@example.com to an Active Directory object.",
+                "responseCode": "5009"
+            }
+        },
+        {
+            "scheduleId": "elsewhere@example.net",
+            "error": {
+                "message": "Proxy web request failed. ",
+                "responseCode": "5016"
+            }
+        },
+        {
+            "scheduleId": "private@example.com",
+            "scheduleItems": [],
+            "error": {
+                "message": "Access is denied.",
+                "responseCode": "ErrorAccessDenied"
+            }
+        },
+        {
+            "scheduleId": "busy-all-year@example.com",
+            "scheduleItems": [],
+            "error": {
+                "message": "The result set contains too many calendar entries. The allowed size is 1000; the actual size is 1500",
+                "responseCode": "5006"
+            }
+        },
+        {
+            "scheduleId": "odd@example.com",
+            "scheduleItems": [],
+            "error": {
+                "message": "Something else, for odd@example.com",
+                "responseCode": "ErrorInternalServerError"
+            }
+        }
+    ]
+}

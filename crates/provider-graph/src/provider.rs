@@ -54,6 +54,8 @@ pub struct GraphProvider {
     categories: Categories,
     /// How much of each message a listing reads ([`GraphProvider::with_message_detail`]).
     detail: MessageDetail,
+    /// Who the account belongs to, asked once and kept (`crate::free_busy`).
+    pub(crate) affiliation: tokio::sync::OnceCell<engine_core::affiliation::Affiliation>,
 }
 
 impl core::fmt::Debug for GraphProvider {
@@ -112,6 +114,7 @@ impl GraphProvider {
             since: None,
             categories: Categories::default(),
             detail: MessageDetail::Full,
+            affiliation: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -440,6 +443,17 @@ impl Provider for GraphProvider {
 
     /// The automatic replies (`crate::vacation`), as for the rules.
     fn vacation(&self) -> Option<&dyn engine_provider::Vacation> {
+        Some(self)
+    }
+
+    /// Free/busy (`crate::free_busy`), on every Graph mailbox: whether the account can be asked
+    /// is known only by asking, and a personal Microsoft account says it cannot.
+    fn free_busy(&self) -> Option<&dyn engine_provider::FreeBusy> {
+        Some(self)
+    }
+
+    /// The rooms (`crate::rooms`), as for free/busy.
+    fn rooms(&self) -> Option<&dyn engine_provider::Rooms> {
         Some(self)
     }
 }

@@ -1,0 +1,9 @@
+{
+    "@odata.context": "https://graph.microsoft.com/beta/$metadata#Collection(microsoft.graph.emailAddress)",
+    "value": [
+        { "name": "Conf Room Adams", "address": "adams@example.com" },
+        { "name": "Conf Room Baker", "address": "baker@example.com" },
+        { "name": "", "address": "hood@example.com" },
+        { "name": "No address" }
+    ]
+}

@@ -69,6 +69,18 @@ pub(crate) trait GraphTransport: Send + Sync {
         body: Vec<u8>,
     ) -> Result<Option<Value>, GraphError>;
 
+    /// [`post`](Self::post) with an extra `Prefer` value; the default ignores it.
+    async fn post_with_prefer(
+        &self,
+        url: &str,
+        content_type: &str,
+        prefer: &str,
+        body: Vec<u8>,
+    ) -> Result<Option<Value>, GraphError> {
+        let _ = prefer;
+        self.post(url, content_type, body).await
+    }
+
     /// [`post`](Self::post) for the one request that submits a message (`sendMail`): its reply
     /// waits the submission bound, and its failure after it may have reached the server
     /// leaves the send ambiguous (`crate::submit`). A fake has no wait to make, so it posts.
@@ -382,6 +394,19 @@ impl GraphClient {
     ) -> Result<Option<Value>, GraphError> {
         self.transport
             .post(&self.rebase(url), content_type, body)
+            .await
+    }
+
+    /// [`post`](Self::post) with an extra `Prefer` value (`getSchedule`'s `outlook.timezone`).
+    pub(crate) async fn post_with_prefer(
+        &self,
+        url: &str,
+        content_type: &str,
+        prefer: &str,
+        body: Vec<u8>,
+    ) -> Result<Option<Value>, GraphError> {
+        self.transport
+            .post_with_prefer(&self.rebase(url), content_type, prefer, body)
             .await
     }
 

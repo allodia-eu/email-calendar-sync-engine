@@ -373,7 +373,7 @@ pub(crate) fn participants(value: &Value) -> Vec<Participant> {
 
 /// One Graph attendee → a [`Participant`], mapping the `type` to a role and the
 /// `status.response` to a participation status.
-fn attendee_from_json(attendee: &Value, email: (String, Option<String>)) -> Participant {
+pub(crate) fn attendee_from_json(attendee: &Value, email: (String, Option<String>)) -> Participant {
     let mut participant = Participant::attendee(&email.0);
     participant.name = email.1;
     participant.roles = match opt_str(attendee, "type") {

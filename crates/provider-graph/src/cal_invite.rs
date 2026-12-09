@@ -1,7 +1,9 @@
 //! Microsoft Graph attendee array rendering and preservation.
 
-use engine_core::calendar::Event;
-use engine_provider::{EventDraft, InviteePatch, InviteeRole, ProviderError, ProviderResult};
+use engine_core::calendar::{Event, ParticipantKind};
+use engine_provider::{
+    EventDraft, Invitee, InviteePatch, InviteeRole, ProviderError, ProviderResult,
+};
 use serde_json::{Map, Value, json};
 
 use crate::{cal_normalize::RAW_EVENT_KEY, json::opt_str};
@@ -28,14 +30,24 @@ pub(crate) fn draft_attendees(draft: &EventDraft) -> ProviderResult<Option<Value
                 }
                 json!({
                     "emailAddress": email,
-                    "type": match invitee.role() {
-                        InviteeRole::Required => "required",
-                        InviteeRole::Optional => "optional",
-                    },
+                    "type": attendee_type(invitee),
                 })
             })
             .collect(),
     )))
+}
+
+/// Graph's attendee `type`. A room or other resource is `resource`, whichever of
+/// [`ParticipantKind::Resource`] and [`ParticipantKind::Location`] was asked for: Graph's
+/// attendee has one resource type and no way to say a room from equipment, and it takes the
+/// place of the required or optional role, which a resource does not have. A resource reads
+/// back as [`ParticipantKind::Resource`] (`cal_normalize`).
+fn attendee_type(invitee: &Invitee) -> &'static str {
+    match (invitee.kind(), invitee.role()) {
+        (Some(ParticipantKind::Resource | ParticipantKind::Location), _) => "resource",
+        (_, InviteeRole::Required) => "required",
+        (_, InviteeRole::Optional) => "optional",
+    }
 }
 
 pub(crate) fn merge_attendees(base: &Event, edit: &InviteePatch) -> ProviderResult<Value> {
@@ -82,13 +94,7 @@ pub(crate) fn merge_attendees(base: &Event, edit: &InviteePatch) -> ProviderResu
         if let Some(name) = invitee.identity().name() {
             email.insert("name".to_owned(), json!(name));
         }
-        value.insert(
-            "type".to_owned(),
-            json!(match invitee.role() {
-                InviteeRole::Required => "required",
-                InviteeRole::Optional => "optional",
-            }),
-        );
+        value.insert("type".to_owned(), json!(attendee_type(invitee)));
     }
     if attendees.len() > 500 {
         return Err(ProviderError::invalid_state(format!(

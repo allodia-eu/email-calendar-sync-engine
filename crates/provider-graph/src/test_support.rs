@@ -118,6 +118,20 @@ impl GraphTransport for Fake {
         GraphTransport::get_bytes(self, url).await
     }
 
+    async fn post_with_prefer(
+        &self,
+        url: &str,
+        content_type: &str,
+        prefer: &str,
+        body: Vec<u8>,
+    ) -> Result<Option<Value>, GraphError> {
+        self.prefers
+            .lock()
+            .expect("prefers lock")
+            .push((url.to_owned(), Some(prefer.to_owned())));
+        GraphTransport::post(self, url, content_type, body).await
+    }
+
     async fn post(
         &self,
         url: &str,
