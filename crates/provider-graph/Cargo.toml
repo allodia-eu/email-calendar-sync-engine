@@ -41,7 +41,7 @@ futures-util = { workspace = true }
 # at submission (engine time types deliberately cannot), mirroring provider-imap's SMTP path.
 time = { workspace = true }
 # `time` for the waits between lookups of a sent message's filed copy (`categories`).
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["time", "sync"] }
 
 [dev-dependencies]
 engine-vcard = { workspace = true, features = ["conformance"] }

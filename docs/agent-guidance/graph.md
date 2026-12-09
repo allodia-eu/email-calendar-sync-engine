@@ -1366,6 +1366,69 @@ tokens swapped. Fixtures: `organization/organization.json`,
 Google has the same split (Gmail against a Workspace domain), answered from `userinfo`'s `hd`
 ([`google.md`](google.md)).
 
+## Free/busy, rooms and resource attendees
+
+`GraphProvider` answers `Provider::free_busy()` and `Provider::rooms()` with `Some` on every
+mailbox: the accessor is synchronous and the account can be told apart only by asking.
+`GraphProvider::require_work_account` asks `GraphClient::affiliation` once and caches it on the
+provider (`tokio::sync::OnceCell`); a personal account's `busy_times` and `list_rooms` fail with
+`ProviderError::invalid_state`, because Graph supports neither for a personal Microsoft account.
+Both are asked at the provider's root, so a provider bound to a shared mailbox asks as
+`/users/{address}/...`.
+
+- **`getSchedule`** (`free_busy.rs`, `free_busy_wire.rs`):
+  `POST {root}/calendar/getSchedule` with `schedules`, `startTime` and `endTime` in UTC and
+  `Prefer: outlook.timezone="UTC"`
+  ([reference](https://learn.microsoft.com/en-us/graph/api/calendar-getschedule)). The `Prefer`
+  value goes through `GraphTransport::post_with_prefer`. Items are read only in UTC: an item in
+  another zone leaves its person unknown rather than being guessed.
+- **Limits** ([Limits and error conditions](https://learn.microsoft.com/en-us/graph/outlook-get-free-busy-schedule)):
+  up to 20 entities per call, so addresses go 20 to a call; the period "must be less than 62
+  days", so a longer range is asked in consecutive pieces of at most 61 days and stitched, at most
+  eight pieces (longer is `RangeTooLarge` for everyone, with no request). A person is answered only
+  when every piece was.
+- **Matched by `scheduleId`**, case-insensitively, never by position; an address Graph leaves out
+  of its answer is `Unknown(NotAnswered)`. The window of an answer is the range asked: the reference
+  states no narrower reading.
+- **Statuses**: `busy` is `Busy`, `tentative`, `oof` (`OutOfOffice`) and `workingElsewhere` are
+  their kinds, `free` is dropped, and `unknown` or a status not known here is `Busy`. Compared
+  case-insensitively (the reference's own two pages differ in case). A zero-length item is dropped;
+  an item that cannot be read leaves the person unknown. `workingHours` is not read.
+- **`error.responseCode`** (`freeBusyError`) is the only thing kept, never its `message`, and only
+  when token-shaped. The reference lists no values; `5006` (more than 1000 calendar entries) is the
+  one it names, and is `RangeTooLarge`. Exchange's `ErrorMailRecipientNotFound`,
+  `ErrorInvalidSmtpAddress`, `ErrorNonExistentMailbox` are `NotFound` and `ErrorAccessDenied` is
+  `NotPermitted`
+  ([`ResponseCodeType`](https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/responsecodetype)).
+  **Observed live** (an Exchange Online tenant, 2026-12-09, not documented): `5009` ("Unable to
+  resolve e-mail address ... to an Active Directory object") for an address in no directory is
+  `NotFound`; `5016` ("Proxy web request failed") for both a missing mailbox in the tenant's own
+  domain and an address in another organisation names neither, so it stays `NotAnswered`. Any other
+  code is `NotAnswered`.
+- **A `400` from `/organization` is cached as Personal** for the provider's lifetime, as
+  `GraphClient::affiliation` reads any such refusal as the personal answer (`Personal or
+  organization`, above). A provider that met one stays refused until it is rebuilt.
+- **`findRooms`** (`rooms.rs`): `GET /beta/{root}/findRooms`
+  ([reference](https://learn.microsoft.com/en-us/graph/api/user-findrooms), delegated work or
+  school, `User.Read`). **Beta only**: under v1.0 both `/me/findRooms` and
+  `/users/{id}/findRooms` answered `404 Request_ResourceNotFound`, and both answered `200` under
+  beta (observed 2026-12-09, work token). The answer is a list of `emailAddress` (`name`, `address`), so a room has no capacity.
+  It is "up to the first 100 rooms in the tenant" and leaves out a room hidden from the address
+  list, so the list is `RoomCoverage::VisibleOnly`, never `Complete`.
+- **Resource attendees on writes** (`cal_invite.rs`): an invitee with `ParticipantKind::Resource`
+  or `Location` is written as attendee `type: "resource"`, on create and on the invitee patch. It
+  takes the place of `required` or `optional`, which a resource does not have. Graph's attendee
+  cannot say a room from equipment, so both kinds write the same and **read back as `Resource`**
+  (`type: "resource"` is `Participant.kind = Resource`, `cal_normalize.rs`); a `Location` does not
+  survive a round trip.
+
+✅ **Live-verified** (`tests/live_free_busy.rs`, a personal account and an Exchange Online tenant in
+one run): the personal refusal on both calls, the tenant account's own answer over a two-day range
+in UTC, `5009` and `5016` for the two unanswerable addresses, and the empty `findRooms` answer of a
+tenant with no rooms. **Not verified**: a room's own free/busy and a populated `findRooms` (the
+test tenant has no rooms), and the resource attendee write (a write invites someone; no test does
+so from here).
+
 ## The mailbox's sender identity (read-only)
 
 `GET {principal}?$select=displayName,mail,userPrincipalName` backs the neutral

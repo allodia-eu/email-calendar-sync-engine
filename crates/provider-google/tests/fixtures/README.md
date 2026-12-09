@@ -268,3 +268,13 @@ handle → a placeholder.
     replayed on every pass and the address book never changes again. A malformed token
     is a different answer again (`400 INVALID_ARGUMENT`), so a live test cannot produce
     this one on demand; the fixture is the body a real client received.
+
+## Free/busy and rooms
+
+`free_busy/free_busy.json` and `free_busy_group.json` follow the shape a personal account's
+`POST /calendar/v3/freeBusy` answered (an entry with `errors` still carries `busy: []`, and the
+reply restates `timeMin`/`timeMax` with milliseconds), with the addresses and periods written by
+hand; `free_busy/time_range_too_long.json` is the `400` Google answered for a ten-year range
+(`timeRangeTooLong`, `calendar` domain), addresses aside. `free_busy/calendar_list_rooms.json` is
+a `calendarList` shaped after the reference, with room entries Google names
+`...@resource.calendar.google.com`; no measured account had one.

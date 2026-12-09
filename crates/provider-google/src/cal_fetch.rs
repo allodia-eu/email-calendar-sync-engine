@@ -78,7 +78,16 @@ impl From<Horizon> for CalendarWindow {
 /// Fetches the account's calendars as a snapshot (`calendarList.list`), draining every
 /// `nextPageToken` page.
 pub(crate) async fn calendars(client: &GoogleClient) -> Result<Vec<Calendar>, GoogleError> {
-    let mut calendars = Vec::new();
+    calendar_list(client)
+        .await?
+        .iter()
+        .map(calendar_from_json)
+        .collect()
+}
+
+/// Every `calendarList` entry as Google sent it, draining every `nextPageToken` page.
+pub(crate) async fn calendar_list(client: &GoogleClient) -> Result<Vec<Value>, GoogleError> {
+    let mut entries = Vec::new();
     let mut page: Option<String> = None;
     loop {
         let mut url = format!("{CALENDAR_BASE}/users/me/calendarList?maxResults=250");
@@ -87,15 +96,13 @@ pub(crate) async fn calendars(client: &GoogleClient) -> Result<Vec<Calendar>, Go
             let _ = write!(url, "&pageToken={}", encode_query_value(token));
         }
         let doc = client.get(&client.url(&url)).await?;
-        for entry in array(&doc, "items", "calendarList")? {
-            calendars.push(calendar_from_json(entry)?);
-        }
+        entries.extend(array(&doc, "items", "calendarList")?.iter().cloned());
         match opt_str(&doc, "nextPageToken") {
             Some(token) => page = Some(token.to_owned()),
             None => break,
         }
     }
-    Ok(calendars)
+    Ok(entries)
 }
 
 /// The address the account's calendars schedule as: the id of its `primary` calendar

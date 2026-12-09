@@ -919,6 +919,52 @@ Workspace account in one run, both with tokens narrowed to `userinfo.email`; sho
 two tokens swapped. Fixtures: `identity/userinfo_workspace.json`,
 `identity/userinfo_personal.json`, `error/userinfo_without_scope.json`.
 
+## Free/busy, rooms and resource attendees
+
+`GoogleCalendarProvider` answers `Provider::free_busy()` and `Provider::rooms()` with `Some`
+(`free_busy.rs`, `rooms.rs`).
+
+- **`freeBusy`**: `POST /calendar/v3/freeBusy` with `timeMin`, `timeMax` (RFC 3339 UTC) and
+  `items[{id}]` ([reference](https://developers.google.com/workspace/calendar/api/v3/reference/freebusy/query)).
+  The reference gives `calendarExpansionMax` a maximum of 50, so addresses go 50 to a call.
+  Every period is `Busy`: Google grades nothing.
+- **No splitting of the range.** The reference documents no longest range, so the adapter does not
+  cut one. Google answers a long one with `400 timeRangeTooLong` (`calendar` domain; observed, on
+  a personal account: 90 days answered, 121 days refused, so the limit is between), which is read
+  as `RangeTooLarge` for every address of the call, a report and not an error. Any other failed
+  call is an error.
+- **Matched by id**, case-insensitively, never by position. An entry with `errors` is an error:
+  Google sends `busy: []` beside it (observed), which is no answer and never free. The `reason` of
+  the first error is the only thing kept: `notFound` is `NotFound` (the
+  [errors page](https://developers.google.com/workspace/calendar/api/guides/errors) says "never
+  existed, or the calendar isn't accessible to the user", and an address no Google account has,
+  another provider's address and an inaccessible calendar all answered `notFound`, observed), so
+  Google does not say a refusal from an absence and `NotPermitted` is not produced. The listed
+  `groupTooBig`, `tooManyCalendarsRequested` and `internalError`, and any reason not listed, are
+  `NotAnswered`.
+- **The window** is the reply's `timeMin`/`timeMax` ("the interval that was queried") inside the
+  range asked, and the range asked where the reply gives none. An entry with no errors answers
+  that whole interval.
+- **Groups**: not asked for. An address that is a group comes back under `groups`, its members
+  expanded into `calendars`; it has no `calendars` entry of its own, so it is `NotAnswered`, and
+  the members, which nobody asked about, are ignored.
+- **Rooms** list only the rooms in the user's calendar list: entries whose id ends in
+  `@resource.calendar.google.com`, named by `summary`, from the `calendarList` read the calendar
+  sync uses. Listing every room needs an administrator's scope (the Admin SDK Directory's
+  `resources.calendars.list`), so the list is `RoomCoverage::VisibleOnly`. No capacity.
+- **Resource attendees on writes** (`cal_invite.rs`): `ParticipantKind::Resource` and `Location`
+  are both written as `resource: true`, on create and for an attendee the patch adds. Google
+  takes the flag only when an attendee is first added (its reference says later changes are
+  ignored), so an upsert of one already on the event does not send it. Google's attendee cannot
+  say a room from equipment: both read back as `Resource`, and a `Location` does not survive a
+  round trip.
+
+✅ **Live-verified** (`tests/live_free_busy.rs`, a personal account): the account's own answer over
+exactly the range asked, `notFound` for an address nobody has, `timeRangeTooLong` as
+`RangeTooLarge`. **Not verified**: the room listing against a Workspace calendar list that holds
+rooms (the Workspace token's refresh is refused and needs an interactive sign-in), a room asked
+like a person, and the resource attendee write (a write invites someone).
+
 ## Sender identities (send-as settings)
 
 `users.settings.sendAs` backs the neutral `sender_identities`/`set_sender_name` verbs

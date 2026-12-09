@@ -1,6 +1,9 @@
 //! Microsoft Graph calendar invitation request tests.
 
-use engine_core::{calendar::Event, error::FailureClass};
+use engine_core::{
+    calendar::{Event, ParticipantKind},
+    error::FailureClass,
+};
 use engine_provider::{
     CalendarAddress, EventDraft, EventPatch, Invitee, InviteePatch, MeetingDraft,
     SchedulingIdentity,
@@ -132,4 +135,55 @@ fn roster_patch_cannot_cross_graphs_attendee_limit() {
         build_patch(&event, &patch).unwrap_err().class(),
         FailureClass::InvalidState
     );
+}
+
+#[test]
+fn a_room_is_written_as_a_resource_attendee_on_create_and_on_patch() {
+    let room = |address: &str| SchedulingIdentity::new(CalendarAddress::parse(address).unwrap());
+    let draft = draft().meeting(MeetingDraft::new(
+        SchedulingIdentity::new(CalendarAddress::parse("owner@example.com").unwrap()),
+        vec![
+            Invitee::required(room("adams@example.com")).with_kind(ParticipantKind::Location),
+            Invitee::optional(room("projector@example.com")).with_kind(ParticipantKind::Resource),
+            Invitee::required(room("person@example.com")).with_kind(ParticipantKind::Individual),
+        ],
+    ));
+    let body = build_create(&draft).unwrap();
+    let types: Vec<_> = body["attendees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types, ["resource", "resource", "required"]);
+
+    let patch = EventPatch::new(stamp()).invitees(
+        InviteePatch::new()
+            .upsert(
+                Invitee::required(room("adams@example.com")).with_kind(ParticipantKind::Location),
+            )
+            .upsert(Invitee::required(room("keep@example.com"))),
+    );
+    let body = build_patch(&invited_event(), &patch).unwrap();
+    let attendees = body["attendees"].as_array().unwrap();
+    let kind_of = |address: &str| {
+        attendees
+            .iter()
+            .find(|a| a["emailAddress"]["address"] == address)
+            .map(|a| a["type"].clone())
+    };
+    assert_eq!(kind_of("adams@example.com"), Some(json!("resource")));
+    assert_eq!(kind_of("keep@example.com"), Some(json!("required")));
+}
+
+#[test]
+fn a_resource_attendee_reads_back_as_a_resource() {
+    let attendee = json!({
+        "emailAddress": { "address": "adams@example.com" },
+        "type": "resource",
+        "status": { "response": "accepted" }
+    });
+    let read =
+        crate::cal_normalize::attendee_from_json(&attendee, ("adams@example.com".to_owned(), None));
+    assert_eq!(read.kind, Some(ParticipantKind::Resource));
 }

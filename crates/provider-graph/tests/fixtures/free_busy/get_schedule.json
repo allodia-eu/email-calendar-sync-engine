@@ -1,0 +1,63 @@
+{
+    "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#Collection(microsoft.graph.scheduleInformation)",
+    "value": [
+        {
+            "scheduleId": "adele@example.com",
+            "availabilityView": "000220130",
+            "scheduleItems": [
+                {
+                    "isPrivate": false,
+                    "status": "busy",
+                    "subject": "Let's go for lunch",
+                    "location": "Harry's Bar",
+                    "start": { "dateTime": "2026-12-14T12:00:00.0000000", "timeZone": "UTC" },
+                    "end": { "dateTime": "2026-12-14T14:00:00.0000000", "timeZone": "UTC" }
+                },
+                {
+                    "subject": "free is represented by 0 in availabilityView",
+                    "status": "free",
+                    "start": { "dateTime": "2026-12-14T10:00:00.0000000", "timeZone": "UTC" },
+                    "end": { "dateTime": "2026-12-14T11:00:00.0000000", "timeZone": "UTC" }
+                },
+                {
+                    "status": "workingElsewhere",
+                    "start": { "dateTime": "2026-12-14T11:00:00.0000000", "timeZone": "UTC" },
+                    "end": { "dateTime": "2026-12-14T12:00:00.0000000", "timeZone": "UTC" }
+                },
+                {
+                    "status": "tentative",
+                    "start": { "dateTime": "2026-12-14T15:00:00.0000000", "timeZone": "UTC" },
+                    "end": { "dateTime": "2026-12-14T16:00:00.0000000", "timeZone": "UTC" }
+                },
+                {
+                    "status": "oof",
+                    "start": { "dateTime": "2026-12-14T16:00:00.0000000", "timeZone": "UTC" },
+                    "end": { "dateTime": "2026-12-14T17:00:00.0000000", "timeZone": "UTC" }
+                }
+            ],
+            "workingHours": {
+                "daysOfWeek": ["monday", "tuesday", "wednesday", "thursday", "friday"],
+                "startTime": "08:00:00.0000000",
+                "endTime": "17:00:00.0000000",
+                "timeZone": { "name": "Pacific Standard Time" }
+            }
+        },
+        {
+            "scheduleId": "megan@example.com",
+            "availabilityView": "200120010",
+            "scheduleItems": [
+                {
+                    "status": "busy",
+                    "start": { "dateTime": "2026-12-14T08:30:00.0000000", "timeZone": "UTC" },
+                    "end": { "dateTime": "2026-12-14T09:30:00.0000000", "timeZone": "UTC" }
+                }
+            ],
+            "workingHours": {
+                "daysOfWeek": ["monday", "tuesday", "wednesday", "thursday", "friday"],
+                "startTime": "08:00:00.0000000",
+                "endTime": "17:00:00.0000000",
+                "timeZone": { "name": "Pacific Standard Time" }
+            }
+        }
+    ]
+}

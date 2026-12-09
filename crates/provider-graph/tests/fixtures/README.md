@@ -465,3 +465,13 @@ Content-Type: application/json; odata.metadata=minimal; …
 - **`ApplicationThrottled` is a concurrency refusal, not a quota one.** It says the account
   had too many requests *in flight*, not too many this window — the distinction the fan-out
   fix turned on, and one a bare `429` cannot make.
+
+The free/busy and room fixtures are **not captures**: they follow the shapes in Microsoft's
+reference for `getSchedule` and `findRooms`, anonymised to `example.com`, until a live run
+replaces them (`tests/live_free_busy.rs`).
+
+| Fixture | Call | Protects |
+| --- | --- | --- |
+| `free_busy/get_schedule.json` | `POST /me/calendar/getSchedule` | busy, tentative, oof and workingElsewhere items read, `free` dropped |
+| `free_busy/get_schedule_errors.json` | the same, for addresses it cannot answer | `error.responseCode` read as a reason, never its message |
+| `rooms/find_rooms.json` | `GET /beta/me/findRooms` | rooms read as name and address |

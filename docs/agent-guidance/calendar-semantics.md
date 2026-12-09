@@ -983,13 +983,14 @@ true at the moment of asking.
 - **Rooms are invited as resources.** `Invitee::with_kind(ParticipantKind::Resource)` (or
   `Location`); the iCalendar writer states it as `CUTYPE` on a create and on an invitee patch
   (`ROOM` for a `Location`, `RESOURCE` for a `Resource`), and reads `CUTYPE=ROOM` back as `Location`.
+- **A room comes back as `Location` from CalDAV and JMAP and as `Resource` from Graph and Google**, which cannot tell a room from equipment, so a host grouping rooms treats both kinds alike.
 
 | Adapter | Request | Answer | Status |
 |---|---|---|---|
 | CalDAV | `POST` a `VFREEBUSY` `METHOD:REQUEST` to the principal's scheduling Outbox (RFC 6638 section 5) | `schedule-response`, one `VFREEBUSY` per attendee; `3.7` is `NotFound`, `3.8` is `NotPermitted`, `5.x` is `NotAnswered`; Nextcloud is asked whole UTC days, `NEXTCLOUD-NEW-1` | `provider-caldav`: `free_busy()` only where the server advertises `calendar-auto-schedule` and names an outbox (SabreDAV without its plugin: `None`); rooms through `principal-property-search` on `calendar-user-type`, where offered; live on Stalwart and Nextcloud |
 | JMAP | `Principal/query` by `calendarAddress`, else (Stalwart refuses it) the `Principal/get` listing matched on `calendarAddress`; then one `Principal/getAvailability` per person and piece, with explicit ids, a range over `maxAvailabilityDuration` asked in pieces | `BusyPeriod[]` with `busyStatus`; `notFound`, `forbidden`, `tooLarge`; rooms are the `location` principals, `VisibleOnly` | done (`provider-jmap`) |
-| Graph | `POST /me/calendar/getSchedule` in UTC | `scheduleItems` with `status`; `5006` is `RangeTooLarge`; not for a personal account | to come |
-| Google | `POST /calendar/v3/freeBusy`, at most 50 calendars per call | `calendars.<id>.busy[]` or `errors[]` | to come |
+| Graph | `POST {root}/calendar/getSchedule` in UTC, 20 addresses and under 62 days a call | `scheduleItems` with `status`; `error.responseCode` `5006` is `RangeTooLarge`, `5009` and the `ErrorMailRecipientNotFound` family `NotFound`; not for a personal account (`invalid_state`); rooms from beta `findRooms` (`VisibleOnly`); a room or resource is attendee `type: resource` | done (`graph.md`) |
+| Google | `POST /calendar/v3/freeBusy`, at most 50 calendars per call, no split range | `calendars.<id>.busy[]` or `errors[]` (`notFound` is `NotFound`; `400 timeRangeTooLong` is `RangeTooLarge`); rooms are the `@resource.calendar.google.com` entries of the calendar list (`VisibleOnly`); a room or resource is attendee `resource: true` | done (`google.md`) |
 | IMAP | not applicable | | none |
 
 ## A calendar's visibility
