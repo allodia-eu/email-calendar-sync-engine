@@ -188,6 +188,14 @@ impl<P: Provider + ?Sized> Provider for Box<P> {
         (**self).vacation()
     }
 
+    fn free_busy(&self) -> Option<&dyn crate::FreeBusy> {
+        (**self).free_busy()
+    }
+
+    fn rooms(&self) -> Option<&dyn crate::Rooms> {
+        (**self).rooms()
+    }
+
     fn mail_rules(&self) -> Option<&dyn crate::MailRules> {
         (**self).mail_rules()
     }
@@ -405,6 +413,9 @@ impl<P: ContactsProvider + ?Sized> ContactsProvider for Box<P> {
 #[path = "boxed_contacts_tests.rs"]
 mod contacts_tests;
 
+#[cfg(test)]
+#[path = "boxed_free_busy_tests.rs"]
+mod free_busy_tests;
 #[cfg(test)]
 #[path = "boxed_report_tests.rs"]
 mod report_tests;

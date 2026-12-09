@@ -231,7 +231,10 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   comes from the adapter crate. So are the capabilities a host reaches through `Provider` and
   drives itself: an account's mail rules and reply (`MailRules`, `Vacation`, the
   `engine_core::rules` and `engine_core::vacation` models, `plan_rules`, `RuleSetVersion`,
-  `RawRules`, and `ProviderError`, which each of their calls fails with).
+  `RawRules`, and `ProviderError`, which each of their calls fails with). Likewise the free/busy
+  vocabulary (`FreeBusy`, `Rooms`, `FreeBusyQuery`, `FreeBusyReport` and its entries, `UtcRange`,
+  `BusyKind`, `BusyPeriod`, `normalise_periods`): the host reaches `Provider::free_busy` and
+  `Provider::rooms` like `Vacation`, and the facade has no method of its own for them.
 - **Display-side timezone resolution.** `resolve_instant` / `resolve_instant_in` /
   `is_supported_zone` / `available_zones` / `primary_zone` (with `ExpandError`) are
   re-exported from `engine-recurrence`

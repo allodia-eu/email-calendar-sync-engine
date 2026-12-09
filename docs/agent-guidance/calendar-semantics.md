@@ -933,6 +933,56 @@ sees:
     link does not make it an event conversation, so Talk's event retention never removes it.
     `live_talk` runs against the Nextcloud harness, whose hook installs a pinned Talk.
 
+## Free/busy
+
+`Provider::free_busy() -> Option<&dyn FreeBusy>` asks a server when other people are busy
+(`FreeBusy::busy_times(account, &FreeBusyQuery) -> FreeBusyReport`); `Provider::rooms()` lists the
+rooms an account can book (`Rooms::list_rooms`, a `RoomList` that says whether it is `Complete` or
+`VisibleOnly`). Both follow the accessor rule in `providers.md`. Nothing is stored: an answer is
+true at the moment of asking.
+
+- **A server never says "free".** Free is only the absence of a busy period inside a range the
+  server answered for. So a `FreeBusyReport` holds **exactly one entry per address asked, in asking
+  order, never fewer**, and each is `PersonBusy::Answered { window, periods }` (`window` is what the
+  server actually covered, which can be less than the range asked) or
+  `PersonBusy::Unknown { reason, server_status }` (`NotFound`, `NotPermitted`, `RangeTooLarge`,
+  `NotAnswered`; the server's own status is kept for the log). **An address the server did not
+  answer for is unknown, never free.** The only way to build a report is
+  `FreeBusyReport::builder(&query)`, whose `finish` turns every address an adapter did not fill into
+  `Unknown(NotAnswered)`, so forgetting one cannot make a person look free. Each adapter tests that
+  an omitted address comes out unknown.
+- **The query is validated at the type.** A `UtcRange` has `start < end`; a `FreeBusyQuery` refuses
+  an empty list and more than `FreeBusyQuery::MAX_ADDRESSES` (100, a sanity bound) distinct
+  addresses, de-duplicating in asking order. The error never echoes an address. The adapter hides
+  the server's own limits (splitting a range, batching addresses) and reports the window it covered.
+- **Periods are lossless.** `normalise_periods(periods, &window)` is the one shaping rule every
+  adapter applies (the report builder does it): clip to the window, sort, merge periods of the
+  **same** `BusyKind` that overlap or touch, and keep periods of different kinds that overlap. The
+  host decides which to draw on top. `BusyKind` is `Busy`, `Tentative`, `OutOfOffice`,
+  `WorkingElsewhere` or `Unavailable` (an open enum).
+- **Working hours are not part of the answer.** Only Graph returns them separately; Nextcloud folds
+  them into `BUSY-UNAVAILABLE`, and JMAP and Google return none. A server that grades a period as
+  unavailable is `Unavailable`; the neutral model does not promise working hours.
+- **An account that cannot ask.** Where the adapter knows at connect (CalDAV without scheduling, a
+  JMAP server without the availability capability, mail only) `free_busy()` is `None`. Where it
+  learns only by asking (a personal Microsoft account), `busy_times` fails with
+  `ProviderError::invalid_state`, a stable class that is never retryable.
+- **VFREEBUSY** (`engine-ical`): `build_free_busy_request` writes the RFC 6638 section 5 request
+  (`METHOD:REQUEST`, `ORGANIZER`, one bare `ATTENDEE` per address, UTC `DTSTART`/`DTEND`) and
+  `parse_free_busy_reply` reads a reply's `FREEBUSY` periods (`start/end` and `start/duration`,
+  `FBTYPE` `BUSY`, `BUSY-TENTATIVE`, `BUSY-UNAVAILABLE`; `FREE` is no period, an unknown type reads
+  as `BUSY`) with the window it states. Imports still refuse `VFREEBUSY`.
+- **Rooms are invited as resources.** `Invitee::with_kind(ParticipantKind::Resource)` (or
+  `Location`); the iCalendar writer states it as `CUTYPE`.
+
+| Adapter | Request | Answer | Status |
+|---|---|---|---|
+| CalDAV | `POST` a `VFREEBUSY` `METHOD:REQUEST` to the principal's scheduling Outbox (RFC 6638 section 5) | `schedule-response`, one `VFREEBUSY` per attendee; `3.7` is `NotFound`, `3.8` is `NotPermitted`, `5.x` is `NotAnswered` | to come |
+| JMAP | `Principal/query` by `calendarAddress`, back-referenced into `Principal/getAvailability` | `BusyPeriod[]` with `busyStatus`; `notFound`, `forbidden`, `tooLarge` | to come |
+| Graph | `POST /me/calendar/getSchedule` in UTC | `scheduleItems` with `status`; `5006` is `RangeTooLarge`; not for a personal account | to come |
+| Google | `POST /calendar/v3/freeBusy`, at most 50 calendars per call | `calendars.<id>.busy[]` or `errors[]` | to come |
+| IMAP | not applicable | | none |
+
 ## A calendar's visibility
 
 `Calendar::is_visible` is an `Option<bool>`: whether the user has the calendar shown, or `None`

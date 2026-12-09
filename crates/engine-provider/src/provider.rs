@@ -436,20 +436,22 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
     }
 
     /// This adapter as a [`Vacation`](crate::Vacation), the account's out-of-office reply, or
-    /// `None` where the account has none the adapter can reach (the default).
-    ///
-    /// Reached as [`mail_importer`](Self::mail_importer) is: the answer is the capability, and an
-    /// adapter answers per account, so a read-only share without the setting answers `None`.
-    ///
-    /// `Some` says the transport has the setting, not that the credential may use it. Where an
-    /// adapter can learn that only by asking (Graph, whose permission is a token scope), it
-    /// answers `Some`, and a credential without the permission shows as a `Permanent` refusal of
-    /// the first read: the host asks the user to grant it, as for any refused scope.
-    /// While an adapter has not yet found out (an IMAP account's first ManageSieve probe) it
-    /// answers `Some` and a call waits for the answer; a setting found missing answers `None`
-    /// until a later probe finds it, and fails a call `item_unavailable` where the server said no,
-    /// `Retryable` where it did not answer.
+    /// `None` where the account has none the adapter can reach (the default), as for
+    /// [`mail_importer`](Self::mail_importer). `Some` says the transport has the setting, not
+    /// that the credential may use it: [`Vacation`](crate::Vacation) says what a call then
+    /// refuses with.
     fn vacation(&self) -> Option<&dyn crate::Vacation> {
+        None
+    }
+
+    /// This adapter as a [`FreeBusy`](crate::FreeBusy), asking when other people are busy, or
+    /// `None` where it cannot ask (the default), as for [`vacation`](Self::vacation).
+    fn free_busy(&self) -> Option<&dyn crate::FreeBusy> {
+        None
+    }
+
+    /// This adapter as [`Rooms`](crate::Rooms), the rooms an account can book, or `None`.
+    fn rooms(&self) -> Option<&dyn crate::Rooms> {
         None
     }
 

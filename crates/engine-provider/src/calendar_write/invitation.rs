@@ -3,6 +3,7 @@
 use core::fmt;
 
 use engine_core::{
+    calendar::ParticipantKind,
     people::{CanonicalEmail, CanonicalEmailError},
     scheduling::addresses_match,
 };
@@ -146,6 +147,9 @@ pub enum InviteeRole {
 pub struct Invitee {
     identity: SchedulingIdentity,
     role: InviteeRole,
+    /// What kind of entity is invited; absent means an individual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<ParticipantKind>,
 }
 
 impl Invitee {
@@ -155,6 +159,7 @@ impl Invitee {
         Self {
             identity,
             role: InviteeRole::Required,
+            kind: None,
         }
     }
 
@@ -164,13 +169,29 @@ impl Invitee {
         Self {
             identity,
             role: InviteeRole::Optional,
+            kind: None,
         }
+    }
+
+    /// States what kind of entity this is, for a room or other resource
+    /// ([`ParticipantKind::Resource`], [`ParticipantKind::Location`]). Without it the invitee is
+    /// an individual.
+    #[must_use]
+    pub fn with_kind(mut self, kind: ParticipantKind) -> Self {
+        self.kind = Some(kind);
+        self
     }
 
     /// Returns the invitee's identity.
     #[must_use]
     pub fn identity(&self) -> &SchedulingIdentity {
         &self.identity
+    }
+
+    /// Returns the kind of entity, or `None` for an individual.
+    #[must_use]
+    pub fn kind(&self) -> Option<&ParticipantKind> {
+        self.kind.as_ref()
     }
 
     /// Returns the invitee's role.
@@ -413,5 +434,27 @@ mod tests {
         let patch = patch.remove(address("GUEST@example.com"));
         assert_eq!(patch.upserts(), []);
         assert_eq!(patch.removals().len(), 1);
+    }
+
+    #[test]
+    fn an_invitee_is_an_individual_until_a_kind_is_stated() {
+        let guest = Invitee::required(SchedulingIdentity::new(address("guest@example.com")));
+        assert_eq!(guest.kind(), None);
+        let room = guest.with_kind(ParticipantKind::Resource);
+        assert_eq!(room.kind(), Some(&ParticipantKind::Resource));
+        assert_eq!(room.role(), InviteeRole::Required);
+    }
+
+    #[test]
+    fn an_invitee_stored_before_kinds_existed_still_reads() {
+        let stored =
+            r#"{"identity":{"address":"guest@example.com","name":null},"role":"Required"}"#;
+        let invitee: Invitee = serde_json::from_str(stored).unwrap();
+        assert_eq!(invitee.kind(), None);
+        assert_eq!(serde_json::to_string(&invitee).unwrap(), stored);
+
+        let room = invitee.with_kind(ParticipantKind::Location);
+        let round: Invitee = serde_json::from_str(&serde_json::to_string(&room).unwrap()).unwrap();
+        assert_eq!(round, room);
     }
 }

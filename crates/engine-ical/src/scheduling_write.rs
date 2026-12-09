@@ -1,6 +1,6 @@
 //! iCalendar organiser and attendee content lines.
 
-use engine_core::calendar::{Participant, ParticipantRole};
+use engine_core::calendar::{Participant, ParticipantKind, ParticipantRole};
 use engine_provider::{Invitee, InviteeRole, SchedulingIdentity};
 
 use crate::{
@@ -9,11 +9,16 @@ use crate::{
 };
 
 pub(crate) fn organiser_line(identity: &SchedulingIdentity) -> String {
-    identity_line("ORGANIZER", identity, None)
+    identity_line("ORGANIZER", identity, None, None)
 }
 
 pub(crate) fn attendee_line(invitee: &Invitee) -> String {
-    identity_line("ATTENDEE", invitee.identity(), Some(invitee.role()))
+    identity_line(
+        "ATTENDEE",
+        invitee.identity(),
+        Some(invitee.role()),
+        invitee.kind(),
+    )
 }
 
 pub(crate) fn attendee_address(line: &str) -> Option<&str> {
@@ -60,6 +65,7 @@ fn identity_line(
     property: &str,
     identity: &SchedulingIdentity,
     role: Option<InviteeRole>,
+    kind: Option<&ParticipantKind>,
 ) -> String {
     let mut parameters = Vec::new();
     if let Some(name) = identity.name() {
@@ -67,7 +73,11 @@ fn identity_line(
     }
     if let Some(role) = role {
         parameters.extend([
-            ("CUTYPE", "INDIVIDUAL".to_owned()),
+            (
+                "CUTYPE",
+                kind.and_then(|kind| token(kind.as_str()))
+                    .unwrap_or_else(|| "INDIVIDUAL".to_owned()),
+            ),
             ("ROLE", role_value(role).to_owned()),
             ("PARTSTAT", "NEEDS-ACTION".to_owned()),
             ("RSVP", "TRUE".to_owned()),
@@ -187,6 +197,20 @@ mod tests {
     use engine_provider::{CalendarAddress, Invitee, SchedulingIdentity};
 
     use super::*;
+
+    #[test]
+    fn an_invitee_kind_is_written_as_cutype() {
+        let address = || CalendarAddress::parse("room@example.com").unwrap();
+        let room = Invitee::required(SchedulingIdentity::new(address()))
+            .with_kind(ParticipantKind::Resource);
+        assert!(attendee_line(&room).starts_with("ATTENDEE;CUTYPE=RESOURCE;ROLE="));
+        let hall = Invitee::optional(SchedulingIdentity::new(address()))
+            .with_kind(ParticipantKind::Other("x-hall".into()));
+        assert!(attendee_line(&hall).contains("CUTYPE=X-HALL;"));
+        let blank = Invitee::required(SchedulingIdentity::new(address()))
+            .with_kind(ParticipantKind::Other(";\"".into()));
+        assert!(attendee_line(&blank).contains("CUTYPE=INDIVIDUAL;"));
+    }
 
     #[test]
     fn rfc_6868_escapes_parameter_text() {
