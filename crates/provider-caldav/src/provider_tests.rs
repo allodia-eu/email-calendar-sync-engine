@@ -159,7 +159,8 @@ async fn scheduling_is_discovered_at_connect_rather_than_implied_by_the_rsvp_ver
 // normalization + occurrences); splitting it would obscure the single scenario.
 #[tokio::test]
 async fn calendar_sync_loop_normalizes_folds_and_expands_the_seed() {
-    let provider = connect(replay(&[PRINCIPAL, HOME, SYNC_INITIAL])).await;
+    // The listing is followed by the read of the default calendar the principal may name.
+    let provider = connect(replay(&[PRINCIPAL, HOME, PRINCIPAL, SYNC_INITIAL])).await;
     let store =
         SqliteStore::open_in_memory(ManualClock::new("2026-06-20T00:00:00Z".parse().unwrap()))
             .expect("store");

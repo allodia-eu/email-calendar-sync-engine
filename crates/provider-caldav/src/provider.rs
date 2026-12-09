@@ -443,6 +443,7 @@ impl CalendarSync for CalDavProvider {
                 .await?;
             calendars.push(calendar);
         }
+        self.mark_default(&mut calendars).await;
         let present = calendars.iter().map(|c| c.id.key().clone()).collect();
         Ok(CalendarListing {
             sync: ScopeSync::new(

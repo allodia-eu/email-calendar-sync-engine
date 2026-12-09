@@ -18,7 +18,8 @@
 //! The same `PROPFIND` asks for the principal's `calendar-user-address-set` (RFC 6638
 //! §2.4.1), the addresses the server schedules as for this user. Only the principal carries
 //! it, so the short-circuit leaves it unread and [`principal_addresses`] asks for it when a
-//! host does.
+//! host does. The calendar the server files scheduling messages in (RFC 6638 §9.2) is read the
+//! same way (`default_calendar.rs`): from the principal, else from its scheduling inbox.
 
 use engine_core::{calendar::Calendar, version::CollectionTag};
 use engine_provider::{CalendarUserAddresses, ConnectObserver, ConnectStep, IgnoreConnectSteps};
@@ -227,7 +228,7 @@ pub(crate) async fn principal_addresses(
 /// `PROPFIND`s `href` for the principal/home properties, following up to
 /// [`MAX_REDIRECTS`] redirects and reporting each to `observer`. Returns the answer with the
 /// href it came from, which the hrefs in it resolve against.
-async fn propfind_principal(
+pub(crate) async fn propfind_principal(
     exec: &dyn DavExecutor,
     href: &str,
     observer: &dyn ConnectObserver,
