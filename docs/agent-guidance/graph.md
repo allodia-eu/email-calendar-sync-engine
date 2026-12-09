@@ -604,6 +604,29 @@ Probed live on a work tenant (2026-11-10 and 11), a delegate with Full Access, t
 - **Not verified**: a delegate granted the calendar alone, or granted it read-only. The test
   tenant has no such share yet, so what `/calendar` and `canEdit` answer there is unobserved.
 
+### The shared mailbox's contacts
+
+Probed live on a work tenant (2026-12-08), a delegate with Full Access, token with
+`Contacts.ReadWrite.Shared`; pinned in `tests/live_shared_contacts.rs`:
+
+- **Reached as the calendar is.** A personal `GraphContactProvider` advertises
+  `SharedAccounts::ByAddress` and resolves with
+  `GET /users/{addr}/contactFolders/contacts?$select=id`, the default contacts folder by its
+  well-known name (`crate::shared::resolve_contacts`). An unknown address is `404
+  ErrorInvalidUser`. The directory and organisational sources are the tenant's, the same
+  whichever mailbox the client is rooted at, so they advertise nothing and refuse to resolve.
+- **The own-store check compares the default folder's id**, which differs between the shared
+  mailbox and the delegate's own and is the same through `/me` and `/users/{own address}` in
+  either case.
+- **Everything else is the provider under `/users/{address}`, unchanged**: the folder list,
+  `contacts/delta` (ending in a `deltaLink`), create and delete. A card made there is in the
+  shared mailbox's delta and not in the delegate's own.
+- **No `canEdit`.** A `contactFolder` carries `id`, `displayName`, `parentFolderId` and
+  `wellKnownName`, nothing that says whether the delegate may write, so a bound provider
+  offers a destination and a read-only delegate learns otherwise from a refused write.
+- **Not verified**: a delegate granted the contacts folder alone or read-only, and what a group
+  address answers on this route; the test tenant has neither to probe.
+
 ### An address is a URL path segment: validate, then encode
 
 The address is user input, and every request the client makes splices it into a path.
