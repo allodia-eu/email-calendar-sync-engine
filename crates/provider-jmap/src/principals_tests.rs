@@ -4,7 +4,7 @@
 use engine_provider::{CalendarAddress, Provider, RoomCoverage};
 use serde_json::{Value, json};
 
-use super::{named, parse};
+use super::{Named, named, parse};
 use crate::provider::provider_test_support::{FakeExecutor, account, fixture, over};
 
 fn directory() -> Value {
@@ -22,16 +22,31 @@ fn room(id: &str, kind: &str, name: &str, address: &str, capacity: &Value) -> Va
 
 #[test]
 fn the_calendar_address_loses_its_scheme_and_is_matched_whatever_its_case() {
-    let principals = parse(&directory());
+    let principals = parse(&directory()).unwrap();
     assert_eq!(principals.len(), 4);
-    let bob = named(&principals, "BOB@test.local").unwrap();
+    let Named::One(bob) = named(&principals, "BOB@test.local") else {
+        panic!("bob is one principal");
+    };
     assert_eq!((bob.id.as_str(), bob.kind.as_str()), ("d", "individual"));
+    assert!(matches!(
+        named(&principals, "mailto:alice@test.local"),
+        Named::One(alice) if alice.id == "c"
+    ));
+    assert_eq!(named(&principals, "ob@test.local"), Named::No);
+    assert_eq!(named(&principals, "nobody@test.local"), Named::No);
+}
+
+#[test]
+fn an_address_two_principals_hold_is_several_and_a_list_that_is_not_one_is_no_answer() {
+    let mut list = directory();
+    let twin = list["list"][2].clone();
+    list["list"].as_array_mut().unwrap().push(twin);
     assert_eq!(
-        named(&principals, "mailto:alice@test.local").unwrap().id,
-        "c"
+        named(&parse(&list).unwrap(), "bob@test.local"),
+        Named::Several
     );
-    assert!(named(&principals, "ob@test.local").is_none());
-    assert!(named(&principals, "nobody@test.local").is_none());
+    assert!(parse(&json!({ "list": { "id": "d" } })).is_none());
+    assert!(parse(&json!({ "notFound": [] })).is_none());
 }
 
 #[tokio::test]
@@ -97,45 +112,6 @@ async fn the_rooms_are_the_location_principals_with_an_address_and_say_they_are_
         rooms.rooms[0].address,
         CalendarAddress::parse("boardroom@test.local").unwrap()
     );
-}
-
-#[tokio::test]
-async fn a_server_that_does_not_know_capacity_lists_the_rooms_without_it() {
-    let mut list = directory();
-    list["list"].as_array_mut().unwrap().push(room(
-        "r1",
-        "location",
-        "Boardroom",
-        "mailto:boardroom@test.local",
-        &json!(null),
-    ));
-    let unknown = json!({ "methodResponses": [
-        ["error", { "type": "invalidArguments" }, "0"]
-    ], "sessionState": "s" });
-    let answer = json!({ "methodResponses": [["Principal/get", list, "0"]], "sessionState": "s" });
-    let get = |properties: Value| {
-        vec![(
-            "Principal/get",
-            json!({ "accountId": "c", "ids": null, "properties": properties }),
-        )]
-    };
-    let exec = FakeExecutor::from_session(
-        &fixture("session_shared_accounts.json"),
-        vec![unknown, answer],
-    )
-    .expecting(vec![
-        get(json!(["id", "type", "name", "capacity", "capabilities"])),
-        get(json!(["id", "type", "name", "capabilities"])),
-    ]);
-    let (provider, exec) = over(exec);
-    let rooms = provider
-        .rooms()
-        .unwrap()
-        .list_rooms(&account())
-        .await
-        .unwrap();
-    exec.all_expected_were_sent();
-    assert_eq!(rooms.rooms.len(), 1);
 }
 
 #[tokio::test]

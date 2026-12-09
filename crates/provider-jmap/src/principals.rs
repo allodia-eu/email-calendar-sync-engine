@@ -59,9 +59,9 @@ pub(crate) struct Principal {
     pub(crate) calendar: Option<CalendarFacet>,
 }
 
-/// The principals `result` (a `Principal/get` answer) lists. An entry without an id is not
-/// one.
-pub(crate) fn parse(result: &Value) -> Vec<Principal> {
+/// The principals `result` (a `Principal/get` answer) lists, or `None` where it has no `list`
+/// array. An entry without an id or a type is not one.
+pub(crate) fn parse(result: &Value) -> Option<Vec<Principal>> {
     let text = |value: &Value, key: &str| {
         value
             .get(key)
@@ -69,61 +69,52 @@ pub(crate) fn parse(result: &Value) -> Vec<Principal> {
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
     };
-    result
-        .get("list")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|principal| {
-            let calendar = principal
-                .get("capabilities")
-                .and_then(|facets| facets.get(capability::CALENDARS))
-                .and_then(|facet| {
-                    let address = text(facet, "calendarAddress")?;
-                    Some(CalendarFacet {
-                        address: address
-                            .strip_prefix("mailto:")
-                            .map_or(address.clone(), str::to_owned),
-                        may_get_availability: facet
-                            .get("mayGetAvailability")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(true),
-                    })
-                });
-            Some(Principal {
-                id: text(principal, "id")?,
-                kind: text(principal, "type")?,
-                name: text(principal, "name"),
-                capacity: principal
-                    .get("capacity")
-                    .and_then(Value::as_u64)
-                    .and_then(|value| u32::try_from(value).ok()),
-                calendar,
+    let list = result.get("list")?.as_array()?;
+    Some(
+        list.iter()
+            .filter_map(|principal| {
+                let calendar = principal
+                    .get("capabilities")
+                    .and_then(|facets| facets.get(capability::CALENDARS))
+                    .and_then(|facet| {
+                        let address = text(facet, "calendarAddress")?;
+                        Some(CalendarFacet {
+                            address: address
+                                .strip_prefix("mailto:")
+                                .map_or(address.clone(), str::to_owned),
+                            may_get_availability: facet
+                                .get("mayGetAvailability")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(true),
+                        })
+                    });
+                Some(Principal {
+                    id: text(principal, "id")?,
+                    kind: text(principal, "type")?,
+                    name: text(principal, "name"),
+                    capacity: principal
+                        .get("capacity")
+                        .and_then(Value::as_u64)
+                        .and_then(|value| u32::try_from(value).ok()),
+                    calendar,
+                })
             })
-        })
-        .collect()
+            .collect(),
+    )
 }
 
 /// What a listing asks of each principal.
-const PROPERTIES: [&str; 4] = ["id", "type", "name", "capabilities"];
+const PROPERTIES: [&str; 5] = ["id", "type", "name", "capacity", "capabilities"];
 
 /// Every principal the account can see: one `Principal/get` with `ids: null`.
 ///
 /// # Errors
 ///
-/// [`JmapError::Method`] where the server refuses the listing, or the transport's.
+/// [`JmapError::Method`] where the server refuses the listing, [`JmapError::Protocol`] where its
+/// answer holds no list, or the transport's.
 pub(crate) async fn directory(
     executor: &dyn Executor,
     account: &JmapAccountId,
-) -> Result<Vec<Principal>, JmapError> {
-    list(executor, account, &PROPERTIES).await
-}
-
-/// [`directory`] naming `properties`.
-async fn list(
-    executor: &dyn Executor,
-    account: &JmapAccountId,
-    properties: &[&str],
 ) -> Result<Vec<Principal>, JmapError> {
     let mut request = Request::new([
         capability::CORE,
@@ -132,25 +123,38 @@ async fn list(
     ]);
     let get = request.invoke(
         "Principal/get",
-        json!({
-            "accountId": account,
-            "ids": null,
-            "properties": properties,
-        }),
+        json!({ "accountId": account, "ids": null, "properties": PROPERTIES }),
     );
     let response = executor.execute(&request).await?;
-    Ok(parse(response.result(&get)?))
+    parse(response.result_named(&get, "Principal/get")?)
+        .ok_or_else(|| JmapError::protocol("Principal/get answered no list"))
+}
+
+/// Which principal an address names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Named<'a> {
+    /// None has it.
+    No,
+    /// Exactly one does.
+    One(&'a Principal),
+    /// More than one does: whose busy times they are cannot be told, so none is chosen.
+    Several,
 }
 
 /// The principal `address` names among `principals`: the one whose calendar address matches it,
 /// whatever the case or a `mailto:` scheme.
-pub(crate) fn named<'a>(principals: &'a [Principal], address: &str) -> Option<&'a Principal> {
-    principals.iter().find(|principal| {
+pub(crate) fn named<'a>(principals: &'a [Principal], address: &str) -> Named<'a> {
+    let mut hits = principals.iter().filter(|principal| {
         principal
             .calendar
             .as_ref()
             .is_some_and(|facet| addresses_match(&facet.address, address))
-    })
+    });
+    match (hits.next(), hits.next()) {
+        (None, _) => Named::No,
+        (Some(one), None) => Named::One(one),
+        (Some(_), Some(_)) => Named::Several,
+    }
 }
 
 /// The rooms among `principals`: the `location` ones that have an address to invite.
@@ -183,21 +187,7 @@ impl Rooms for JmapProvider {
         let executor = self.executor();
         let account = principals_account(executor.session())
             .ok_or_else(|| ProviderError::invalid_state("this account lists no principals"))?;
-        // `capacity` is a property a server may not know, and one that does not is entitled to
-        // refuse the listing that names it (RFC 8620 §5.1): the rooms are then listed without it.
-        let with_capacity = [
-            PROPERTIES[0],
-            PROPERTIES[1],
-            PROPERTIES[2],
-            "capacity",
-            PROPERTIES[3],
-        ];
-        let principals = match list(executor, account, &with_capacity).await {
-            Err(JmapError::Method { error_type, .. }) if error_type == "invalidArguments" => {
-                directory(executor, account).await?
-            }
-            answer => answer?,
-        };
+        let principals = directory(executor, account).await?;
         Ok(RoomList::new(rooms(&principals), RoomCoverage::VisibleOnly))
     }
 }

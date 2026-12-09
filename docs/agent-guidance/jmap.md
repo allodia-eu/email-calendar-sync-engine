@@ -358,7 +358,10 @@ Fixtures: `vacation_get_response.json`, `vacation_set_response.json`,
   to an ordinary user (`forbidden`) and the filter even to an administrator
   (`unsupportedFilter`), so on `forbidden`, `unsupportedFilter` or `unknownMethod` the addresses
   are matched against one `Principal/get` with `ids: null`, case-insensitively (STALWART-NEW-1).
-  No principal is `NotFound`; `mayGetAvailability: false` is `NotPermitted` and is not asked.
+  Only the lookups the server refused go on to the listing; an answer or another error for an
+  address stands. No principal is `NotFound`; `mayGetAvailability: false` is `NotPermitted` and
+  is not asked; an address more than one principal holds is `NotAnswered`, since whose busy
+  times they would be cannot be told.
 - **`Principal/getAvailability` is one call per person and piece, with explicit ids.** Stalwart
   does not resolve `#id` (STALWART-NEW-2). The calls fill requests of up to `maxCallsInRequest`
   calls; an error answers its own call only (`notFound`, `forbidden`, `tooLarge` and the rest
@@ -367,19 +370,21 @@ Fixtures: `vacation_get_response.json`, `vacation_set_response.json`,
 - **A range over the account's `maxAvailabilityDuration` (`P52W1D` on the harness, a duration
   with weeks) is asked in consecutive pieces**, at most eight (`free_busy_wire::MAX_PIECES`);
   longer is `RangeTooLarge` for everyone with nothing sent. A person is `Answered` for the
-  range only if every piece was, and a failed piece makes them unknown with its reason. A period
-  that spans a seam is one period after `normalise_periods`.
+  range only if every piece was, and a failed piece makes them unknown with its reason. Each
+  piece's periods are clipped to the piece, and one that spans a seam is one period after
+  `normalise_periods`. The cost is one call per person and piece: at most 100 people (the
+  query's cap) times 8 pieces, so up to 800 calls in as many requests as `maxCallsInRequest`
+  allows, against a server's own rate limit (the harness: 100 availability calls a minute).
 - **`busyStatus`** `confirmed` is `Busy`, `tentative` `Tentative`, `unavailable` `Unavailable`;
   anything else, or none, is `Busy`. An unreadable period leaves the person `NotAnswered`.
 - **Rooms are the `location` principals** that have a `calendarAddress`, `VisibleOnly`. A
   `resource` (a projector, a vehicle) is not listed: the host invites a room as `location`, and
-  a place to hold a meeting is what the room listing is for. `capacity` is asked for, and a
-  server that refuses the listing for naming it (`invalidArguments`) is asked again without.
+  a place to hold a meeting is what the room listing is for. `capacity` is asked for.
   Stalwart v1 cannot create a `location` principal (its accounts are `User` and `Group`), so the
   live suite proves the empty, `VisibleOnly` list and the shapes of a room come from the draft.
 - **The participant `kind`** is written on a create and on an invitee patch as given
   (`location` for a room, `ParticipantKind::as_str`), and none is written for a person; a patch
-  that states no kind leaves the one the server holds. It is read back into `Participant::kind`.
+  that states no kind leaves the one the server holds, so a patch cannot clear a stored kind. It is read back into `Participant::kind`.
   Stalwart stores and returns `kind: "location"` (`live_free_busy.rs`).
 - Fixtures: `principal_get_directory_response.json`, `principal_lookup_refused_response.json`
   (three calls: the query, the get whose reference cannot resolve, the next query),

@@ -88,7 +88,7 @@ pub(super) fn listing() -> Vec<(&'static str, Value)> {
         json!({
             "accountId": "c",
             "ids": null,
-            "properties": ["id", "type", "name", "capabilities"],
+            "properties": ["id", "type", "name", "capacity", "capabilities"],
         }),
     )]
 }

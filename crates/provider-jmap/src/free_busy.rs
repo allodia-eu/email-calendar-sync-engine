@@ -38,7 +38,7 @@ use crate::{
     error::JmapError,
     executor::Executor,
     free_busy_wire::{periods, pieces, why},
-    principals::{self, Principal},
+    principals::{self, Named},
     request::{Request, ResultRef, capability},
     session::Session,
     session_accounts::JmapAccountId,
@@ -157,9 +157,9 @@ async fn ask(
             })
             .collect();
         let response = executor.execute(&request).await?;
-        for (&(person, _), call) in batch.iter().zip(&calls) {
-            let piece = match response.result(call) {
-                Ok(result) => periods(result).ok_or((BusyUnknown::NotAnswered, None)),
+        for (&(person, piece), call) in batch.iter().zip(&calls) {
+            let piece = match response.result_named(call, "Principal/getAvailability") {
+                Ok(result) => periods(result, piece).ok_or((BusyUnknown::NotAnswered, None)),
                 Err(error) => Err(why(&error)),
             };
             // The first piece that failed is the reason; one that answered adds its periods.
@@ -186,7 +186,7 @@ async fn resolve(
     let directory = match principals::directory(executor, account).await {
         Ok(directory) => Ok(directory),
         // A server that lists nobody to this account says why for everyone it was asked about.
-        Err(error @ JmapError::Method { .. }) => Err(why(&error)),
+        Err(error @ (JmapError::Method { .. } | JmapError::Protocol(_))) => Err(why(&error)),
         Err(error) => return Err(error),
     };
     Ok(addresses
@@ -201,11 +201,13 @@ async fn resolve(
         .collect())
 }
 
-/// `principal` as something to ask about: refused where the account may not.
-fn target(principal: Option<&Principal>) -> Resolved {
-    match principal {
-        None => Resolved::Unknown(BusyUnknown::NotFound, None),
-        Some(principal)
+/// `named` as something to ask about: refused where the account may not, and where the address
+/// is more than one principal's.
+fn target(named: Named<'_>) -> Resolved {
+    match named {
+        Named::No => Resolved::Unknown(BusyUnknown::NotFound, None),
+        Named::Several => Resolved::Unknown(BusyUnknown::NotAnswered, None),
+        Named::One(principal)
             if principal
                 .calendar
                 .as_ref()
@@ -213,7 +215,7 @@ fn target(principal: Option<&Principal>) -> Resolved {
         {
             Resolved::Unknown(BusyUnknown::NotPermitted, None)
         }
-        Some(principal) => Resolved::Target(principal.id.clone()),
+        Named::One(principal) => Resolved::Target(principal.id.clone()),
     }
 }
 
@@ -261,9 +263,12 @@ async fn by_query(
         let mut refused = false;
         for ((address, slot), (query, get)) in batch.iter().zip(slots.iter_mut()).zip(&calls) {
             let outcome = response
-                .result(query)
-                .and_then(|_| response.result(get))
-                .map(principals::parse);
+                .result_named(query, "Principal/query")
+                .and_then(|_| response.result_named(get, "Principal/get"))
+                .and_then(|result| {
+                    principals::parse(result)
+                        .ok_or_else(|| JmapError::protocol("Principal/get answered no list"))
+                });
             *slot = match outcome {
                 Ok(found) => Some(target(principals::named(&found, address.as_str()))),
                 Err(JmapError::Method { error_type, .. })
@@ -282,19 +287,16 @@ async fn by_query(
             };
         }
         if refused {
-            // What else came back in this batch rides on the same refusal: ask the directory.
-            for slot in slots
-                .iter_mut()
-                .filter(|slot| matches!(slot, Some(Resolved::Unknown(..))))
-            {
-                *slot = None;
-            }
+            // Only what was refused is left to the directory: an answer or another error stands.
             break;
         }
     }
     Ok(resolved)
 }
 
+#[cfg(test)]
+#[path = "free_busy_lookup_tests.rs"]
+mod lookup_tests;
 #[cfg(test)]
 #[path = "free_busy_split_tests.rs"]
 mod split_tests;

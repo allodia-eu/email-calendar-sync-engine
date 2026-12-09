@@ -38,13 +38,14 @@ pub(crate) fn pieces(
     Some(pieces)
 }
 
-/// The busy periods of one `Principal/getAvailability` answer (`BusyPeriod[]`), or `None` where
-/// any of them cannot be read: a period that is not read must not make a person look free.
+/// The busy periods of one `Principal/getAvailability` answer (`BusyPeriod[]`) for `piece`, each
+/// clipped to it, or `None` where any of them cannot be read: a period that is not read must not
+/// make a person look free. A period wholly outside `piece` is dropped.
 ///
 /// `busyStatus` `confirmed` is `Busy`, `tentative` is `Tentative`, `unavailable` is
 /// `Unavailable`; a status this adapter does not know, or none, is `Busy`. A period of no length
 /// is dropped.
-pub(crate) fn periods(result: &Value) -> Option<Vec<BusyPeriod>> {
+pub(crate) fn periods(result: &Value, piece: &UtcRange) -> Option<Vec<BusyPeriod>> {
     let mut out = Vec::new();
     for period in result.get("list")?.as_array()? {
         let instant = |key: &str| {
@@ -62,7 +63,9 @@ pub(crate) fn periods(result: &Value) -> Option<Vec<BusyPeriod>> {
             Some("unavailable") => BusyKind::Unavailable,
             _ => BusyKind::Busy,
         };
-        out.push(BusyPeriod::new(UtcRange::new(start, end).ok()?, kind));
+        if let Some(span) = UtcRange::new(start, end).ok()?.intersection(piece) {
+            out.push(BusyPeriod::new(span, kind));
+        }
     }
     Some(out)
 }
