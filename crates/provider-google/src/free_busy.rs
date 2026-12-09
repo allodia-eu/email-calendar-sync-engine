@@ -12,8 +12,9 @@
 //!   though Google sends `busy: []` beside it (observed): an empty list there is no answer.
 //! - **Every busy period is `Busy`**: Google grades nothing.
 //! - **The window** is what the reply says it queried (`timeMin` and `timeMax`, "the interval that
-//!   was queried") inside the range asked, and the range asked where the reply does not say. An
-//!   entry without errors answers that whole interval.
+//!   was queried") inside the range asked, and the range asked where the reply does not say or says
+//!   unreadably. An entry without errors answers that whole interval. A stated interval that is
+//!   inverted or shares nothing with the range asked answers nobody.
 //! - **A group is not answered.** Groups are not asked for. An address that is a group, which
 //!   Google answers under `groups` and by expanding its members into `calendars`, has no entry of
 //!   its own in `calendars`, so it is unknown and its members are ignored.
@@ -106,20 +107,22 @@ fn read(reply: &Value, asked: &[CalendarAddress], range: &UtcRange) -> Vec<Answe
                 .find(|(id, _)| addresses_match(id, address.as_str()))
                 .map(|(_, entry)| entry)
                 .ok_or((BusyUnknown::NotAnswered, None))?;
+            let window = window.ok_or((BusyUnknown::NotAnswered, None))?;
             answer(entry).map(|periods| (window, periods))
         })
         .collect()
 }
 
-/// The interval Google says it answered, inside `range`; `range` where it does not say.
-fn window(reply: &Value, range: &UtcRange) -> UtcRange {
+/// The interval Google says it answered, inside `range`. Where the reply states none, or not in a
+/// form that reads, it is `range`. A stated interval that is inverted or shares no instant with
+/// `range` is `None`: the server vouches for nothing that was asked.
+fn window(reply: &Value, range: &UtcRange) -> Option<UtcRange> {
     let instant =
         |key: &str| opt_str(reply, key).and_then(|text| UtcDateTime::parse_rfc3339(text).ok());
-    instant("timeMin")
-        .zip(instant("timeMax"))
-        .and_then(|(start, end)| UtcRange::new(start, end).ok())
-        .and_then(|stated| stated.intersection(range))
-        .unwrap_or(*range)
+    match instant("timeMin").zip(instant("timeMax")) {
+        None => Some(*range),
+        Some((start, end)) => UtcRange::new(start, end).ok()?.intersection(range),
+    }
 }
 
 /// One `calendars.<id>` entry: errors first, then its busy periods.

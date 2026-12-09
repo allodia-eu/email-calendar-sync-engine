@@ -1405,10 +1405,14 @@ Both are asked at the provider's root, so a provider bound to a shared mailbox a
   `NotFound`; `5016` ("Proxy web request failed") for both a missing mailbox in the tenant's own
   domain and an address in another organisation names neither, so it stays `NotAnswered`. Any other
   code is `NotAnswered`.
+- **A `400` from `/organization` is cached as Personal** for the provider's lifetime, as
+  `GraphClient::affiliation` reads any such refusal as the personal answer (`Personal or
+  organization`, above). A provider that met one stays refused until it is rebuilt.
 - **`findRooms`** (`rooms.rs`): `GET /beta/{root}/findRooms`
   ([reference](https://learn.microsoft.com/en-us/graph/api/user-findrooms), delegated work or
-  school, `User.Read`). **Beta only**: the same path under v1.0 answers `Request_ResourceNotFound`
-  (observed). The answer is a list of `emailAddress` (`name`, `address`), so a room has no capacity.
+  school, `User.Read`). **Beta only**: under v1.0 both `/me/findRooms` and
+  `/users/{id}/findRooms` answered `404 Request_ResourceNotFound`, and both answered `200` under
+  beta (observed 2026-12-09, work token). The answer is a list of `emailAddress` (`name`, `address`), so a room has no capacity.
   It is "up to the first 100 rooms in the tenant" and leaves out a room hidden from the address
   list, so the list is `RoomCoverage::VisibleOnly`, never `Complete`.
 - **Resource attendees on writes** (`cal_invite.rs`): an invitee with `ParticipantKind::Resource`

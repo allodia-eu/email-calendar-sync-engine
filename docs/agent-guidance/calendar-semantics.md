@@ -983,6 +983,7 @@ true at the moment of asking.
 - **Rooms are invited as resources.** `Invitee::with_kind(ParticipantKind::Resource)` (or
   `Location`); the iCalendar writer states it as `CUTYPE` on a create and on an invitee patch
   (`ROOM` for a `Location`, `RESOURCE` for a `Resource`), and reads `CUTYPE=ROOM` back as `Location`.
+- **A room comes back as `Location` from CalDAV and JMAP and as `Resource` from Graph and Google**, which cannot tell a room from equipment, so a host grouping rooms treats both kinds alike.
 
 | Adapter | Request | Answer | Status |
 |---|---|---|---|

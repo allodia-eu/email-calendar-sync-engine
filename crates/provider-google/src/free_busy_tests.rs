@@ -267,3 +267,52 @@ fn a_busy_entry_that_cannot_be_read_is_unknown() {
         BusyUnknown::NotAnswered
     );
 }
+
+#[tokio::test]
+async fn a_stated_interval_outside_the_range_asked_answers_nobody() {
+    for (min, max) in [
+        ("2027-01-01T00:00:00.000Z", "2027-01-02T00:00:00.000Z"),
+        ("2026-12-16T00:00:00.000Z", "2026-12-14T00:00:00.000Z"),
+    ] {
+        let mut reply = json(REPLY);
+        reply["timeMin"] = json!(min);
+        reply["timeMax"] = json!(max);
+        let (provider, _) = self::provider(Ok(reply));
+        let report = provider
+            .free_busy()
+            .unwrap()
+            .busy_times(&account(), &two_days(&["megan@example.com"]))
+            .await
+            .unwrap();
+        assert_eq!(
+            unknown(&report, "megan@example.com"),
+            (BusyUnknown::NotAnswered, None),
+            "{min} {max}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_interval_that_is_not_stated_or_cannot_be_read_is_the_range_asked() {
+    for stated in [None, Some("not a time")] {
+        let mut reply = json(REPLY);
+        match stated {
+            Some(text) => reply["timeMin"] = json!(text),
+            None => {
+                reply.as_object_mut().unwrap().remove("timeMin");
+            }
+        }
+        let (provider, _) = self::provider(Ok(reply));
+        let asked = two_days(&["megan@example.com"]);
+        let report = provider
+            .free_busy()
+            .unwrap()
+            .busy_times(&account(), &asked)
+            .await
+            .unwrap();
+        assert!(matches!(
+            report.get(&address("megan@example.com")),
+            Some(PersonBusy::Answered { window, .. }) if window == asked.range()
+        ));
+    }
+}
