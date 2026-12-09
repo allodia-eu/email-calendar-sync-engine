@@ -174,8 +174,8 @@ async fn the_shared_stores_are_found_and_open_as_their_owners(server: Server) {
 
     // Alice's own home: what lives in it has no owner, whatever the server says of an in-home
     // share (SabreDAV names the sharee, alice, as `bob-readonly`'s). Stalwart also lists the
-    // calendars shared with her there, each a collection of its owner's home, and each says
-    // whose it is.
+    // calendars shared with her there (STALWART-14), each a collection of its owner's home, and
+    // each says whose it is.
     for calendar in calendars(&own).await {
         let id = calendar.id.as_str().replace("%40", "@");
         match [CALENDAR_SHARE_OWNER, SHARED_GROUP_ACCOUNT]
@@ -210,8 +210,9 @@ async fn stalwart_shared_calendar_stores() {
         .bound(&store(&dave, CALENDAR_SHARE_OWNER).handle)
         .await;
     assert_eq!(calendars(&bound).await[0].name, SHARED_CALENDAR_NAME);
-    // Stalwart also lists the calendars shared with alice in her own home, so its harness
-    // proves the read-only half of `DAV:current-user-privilege-set` too: dave's, seen there.
+    // Stalwart also lists the calendars shared with alice in her own home (STALWART-14), so its
+    // harness proves the read-only half of `DAV:current-user-privilege-set` too: dave's, seen
+    // there.
     let in_own_home = calendars(&own)
         .await
         .into_iter()

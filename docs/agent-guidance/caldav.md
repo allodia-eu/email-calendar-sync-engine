@@ -486,9 +486,10 @@ sharing both is listed by each under the same handle.
   pass rather than failing the calendar sync over a label.
   A calendar the user's principal owns has none. Observed: a calendar in another principal's
   home names that principal on all three servers; Stalwart **also lists the calendars shared
-  with the user in the user's own home**, each naming its true owner; Nextcloud's in-home share
-  (`…_shared_by_bob`) names its owner; SabreDAV names an in-home share's **sharee** as its
-  owner and offers nothing else without its sharing plugin, so `bob-readonly` stays ownerless.
+  with the user in the user's own home** (STALWART-14), each naming its true owner;
+  Nextcloud's in-home share (`…_shared_by_bob`) names its owner; SabreDAV names an in-home
+  share's **sharee** as its owner and offers nothing else without its sharing plugin, so
+  `bob-readonly` stays ownerless.
 - **Address books take the same routes** (`crate::carddav_shared`). The principal description
   also asks `addressbook-home-set`, and a candidate is kept when that home lists an address book
   the credential is granted properties on (`ADDRESS_BOOK_LIST_PROPFIND`). The proxy sets are a
@@ -500,7 +501,7 @@ sharing both is listed by each under the same handle.
   dave's read-only book is read and offers no destination, the group's takes a create and a
   delete. Stalwart also lists both shared address books in alice's **own** home, as it does
   calendars, so a host holding the store and the user's own account sees each book twice
-  unless it tells them apart by href.
+  unless it tells them apart by href (STALWART-14).
 - **Provenance of a calendar** (`Calendar::provenance`, `calendar-semantics.md`, "Calendar
   provenance"): `CS:subscribed` in the `resourcetype` is a subscribed feed, `CS:shared` or a
   `DAV:owner` that is not the account's principal is shared, and a collection the account holds
@@ -1083,7 +1084,7 @@ the preservation assertion is written. Observed against each:
 | Stale `If-Match` | `412` | `412` | `412` |
 | Master + `RECURRENCE-ID` in one resource | Accepted | Accepted | Accepted |
 | Address books | The seeded person and group cards; Bob's home for scratch books | Alice's empty `default` book; a card stored verbatim, converted to 3.0 when asked for with no version | The seeded `harness` book and two read-only ones |
-| Read-only collection | Dave's calendar, shared to Alice read-only and listed **in her home** beside her own (`live_shared_calendars.rs`) | **The privilege fixture**: Bob's calendar, shared to Alice read-only | Two **address books**: the instance's users and an app's recently contacted |
+| Read-only collection | Dave's calendar, shared to Alice read-only and listed **in her home** beside her own (STALWART-14, `live_shared_calendars.rs`) | **The privilege fixture**: Bob's calendar, shared to Alice read-only | Two **address books**: the instance's users and an app's recently contacted |
 | Another principal's home | Listed in the principal collection; a home she may not read answers `403` | Named in the proxy sets (`delegation.php`); a home she may not read answers `207` with everything `403` | Named in the proxy sets; the principal collections refuse listing `405` (observed by hand: the fixture has one user) |
 | Scheduling (RFC 6638) | **Full auto-schedule** — advertises `calendar-auto-schedule`, exposes `CALDAV:schedule-inbox-URL` | **None** — the fixture loads no `Schedule\Plugin`, so its `DAV:` header lists `calendar-access` and not `calendar-auto-schedule` | Advertises `calendar-auto-schedule` |
 | `Capabilities::calendar_scheduling` | `true` | `false` — **the only negative case in the repo** | `true`: the positive answer on the same server software |
