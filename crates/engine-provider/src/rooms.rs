@@ -12,6 +12,7 @@ use crate::{CalendarAddress, ProviderResult};
 
 /// A room or similar resource an account can book.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Room {
     /// The address that is asked about and invited.
     pub address: CalendarAddress,
@@ -19,6 +20,32 @@ pub struct Room {
     pub name: Option<String>,
     /// How many people it holds, where the server says.
     pub capacity: Option<u32>,
+}
+
+impl Room {
+    /// A room at `address`, with no name or capacity.
+    #[must_use]
+    pub fn new(address: CalendarAddress) -> Self {
+        Self {
+            address,
+            name: None,
+            capacity: None,
+        }
+    }
+
+    /// States the name the server gives it.
+    #[must_use]
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// States how many people it holds.
+    #[must_use]
+    pub fn with_capacity(mut self, capacity: u32) -> Self {
+        self.capacity = Some(capacity);
+        self
+    }
 }
 
 /// How much of the directory a [`RoomList`] holds.
@@ -34,11 +61,20 @@ pub enum RoomCoverage {
 
 /// The rooms an account can book.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RoomList {
     /// The rooms.
     pub rooms: Vec<Room>,
     /// How much of the directory `rooms` is.
     pub coverage: RoomCoverage,
+}
+
+impl RoomList {
+    /// A list of `rooms` that is `coverage` of the directory.
+    #[must_use]
+    pub fn new(rooms: Vec<Room>, coverage: RoomCoverage) -> Self {
+        Self { rooms, coverage }
+    }
 }
 
 /// Listing the rooms an account can book.

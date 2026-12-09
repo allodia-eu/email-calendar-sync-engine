@@ -67,7 +67,9 @@ impl CalendarAddress {
         self.0.as_str()
     }
 
-    fn matches(&self, other: &Self) -> bool {
+    /// Whether both name the same mailbox: the comparison [`addresses_match`] makes, ignoring
+    /// the case of the whole address and a `mailto:` scheme.
+    pub(crate) fn matches(&self, other: &Self) -> bool {
         addresses_match(self.as_str(), other.as_str())
     }
 }

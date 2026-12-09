@@ -77,7 +77,7 @@ impl FreeBusyQuery {
     ) -> Result<Self, FreeBusyQueryError> {
         let mut distinct: Vec<CalendarAddress> = Vec::new();
         for address in addresses {
-            if !distinct.contains(&address) {
+            if !distinct.iter().any(|known| known.matches(&address)) {
                 distinct.push(address);
             }
         }
@@ -140,7 +140,9 @@ pub enum PersonBusy {
     Unknown {
         /// Why.
         reason: BusyUnknown,
-        /// The server's own status for this address, kept for the log, never shown.
+        /// The server's own status **code** for this address (`3.7`, `notFound`, `5006`), kept
+        /// for a host's log and never shown. Only the code token: a status line's free text can
+        /// carry an address or a name, so an adapter drops it before it gets here.
         server_status: Option<String>,
     },
 }
@@ -187,7 +189,7 @@ impl FreeBusyReport {
     pub fn get(&self, address: &CalendarAddress) -> Option<&PersonBusy> {
         self.entries
             .iter()
-            .find(|entry| &entry.address == address)
+            .find(|entry| entry.address.matches(address))
             .map(|entry| &entry.busy)
     }
 }
@@ -200,8 +202,11 @@ pub struct FreeBusyReportBuilder {
 
 impl FreeBusyReportBuilder {
     /// Records that the server answered for `address` over `window` with `periods`, which are
-    /// normalised here. A later call for the same address replaces the earlier one. Returns
+    /// normalised here. A later call for the same address replaces the earlier one. The address is
+    /// matched as [`CalendarAddress`] matches (case-insensitively), and the report keeps the
+    /// spelling that was asked. Returns
     /// `false`, recording nothing, for an address that was not asked.
+    #[must_use = "false means the address was not asked and nothing was recorded"]
     pub fn answered(
         &mut self,
         address: &CalendarAddress,
@@ -214,6 +219,7 @@ impl FreeBusyReportBuilder {
 
     /// Records that the server gave no busy times for `address`, with its own status for the
     /// log. Returns `false`, recording nothing, for an address that was not asked.
+    #[must_use = "false means the address was not asked and nothing was recorded"]
     pub fn unknown(
         &mut self,
         address: &CalendarAddress,
@@ -230,7 +236,11 @@ impl FreeBusyReportBuilder {
     }
 
     fn set(&mut self, address: &CalendarAddress, busy: PersonBusy) -> bool {
-        match self.slots.iter_mut().find(|(asked, _)| asked == address) {
+        match self
+            .slots
+            .iter_mut()
+            .find(|(asked, _)| asked.matches(address))
+        {
             Some((_, slot)) => {
                 *slot = Some(busy);
                 true

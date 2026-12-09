@@ -46,6 +46,11 @@ pub enum UtcRangeError {
 }
 
 /// A non-empty half-open span of UTC instants `[start, end)`, with `start < end`.
+///
+/// Not [`crate::coverage::TimeRange`]: that one is closed and may be empty (an intersection of
+/// disjoint ranges), so it describes what a search covered. A busy period abuts the next without
+/// overlapping it and never covers nothing, so this one is half-open and non-empty by
+/// construction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct UtcRange {
     start: UtcDateTime,

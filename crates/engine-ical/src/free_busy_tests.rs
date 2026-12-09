@@ -25,7 +25,7 @@ fn request() -> String {
     )
     .unwrap();
     let organiser = SchedulingIdentity::named(who("alice"), "Alice, the \"Organiser\"");
-    let raw = build_free_busy_request(&organiser, &query, "4FD3AD926350", at(7, 12, 30));
+    let raw = build_free_busy_request(&organiser, &query, "4FD3AD926350", at(7, 12, 30)).unwrap();
     raw.as_str().to_owned()
 }
 
@@ -60,24 +60,50 @@ fn the_request_names_the_organiser_and_each_address_once_in_order() {
     assert_eq!(&lines[12..], ["END:VFREEBUSY", "END:VCALENDAR", ""]);
 }
 
+fn plain_query() -> FreeBusyQuery {
+    FreeBusyQuery::new(span((8, 0, 0), (9, 0, 0)), [who("bob")]).unwrap()
+}
+
 #[test]
 fn a_hostile_uid_cannot_inject_a_line() {
-    let query = FreeBusyQuery::new(span((8, 0, 0), (9, 0, 0)), [who("bob")]).unwrap();
     let organiser = SchedulingIdentity::new(who("alice"));
     let raw = build_free_busy_request(
         &organiser,
-        &query,
+        &plain_query(),
         "x\r\nATTENDEE:mailto:evil@example.com",
         at(7, 0, 0),
-    );
+    )
+    .unwrap();
     assert!(!raw.as_str().contains("\r\nATTENDEE:mailto:evil"));
 }
 
 #[test]
-fn the_request_reads_back_as_a_vfreebusy() {
-    let reply = parse_free_busy_reply(&request()).unwrap();
-    assert_eq!(reply.window, Some(span((8, 0, 0), (10, 0, 0))));
-    assert_eq!(reply.periods, []);
+fn an_empty_uid_is_refused() {
+    let organiser = SchedulingIdentity::new(who("alice"));
+    for uid in ["", "\r\n"] {
+        assert!(build_free_busy_request(&organiser, &plain_query(), uid, at(7, 0, 0)).is_err());
+    }
+}
+
+#[test]
+fn control_characters_in_an_address_cannot_inject_a_line() {
+    let hostile = CalendarAddress::parse("bob\r\nATTENDEE:mailto:evil@example.com").unwrap();
+    let query = FreeBusyQuery::new(span((8, 0, 0), (9, 0, 0)), [hostile.clone()]).unwrap();
+    let organiser = SchedulingIdentity::new(hostile);
+    let text = build_free_busy_request(&organiser, &query, "u", at(7, 0, 0))
+        .unwrap()
+        .as_str()
+        .to_owned();
+    assert!(
+        text.lines()
+            .all(|line| !line.starts_with("ATTENDEE:mailto:evil"))
+    );
+    assert_eq!(text.lines().count(), 13, "no line was added");
+}
+
+#[test]
+fn the_request_uses_the_prodid_every_document_here_does() {
+    assert!(request().contains(&format!("PRODID:{}\r\n", crate::export::PRODID)));
 }
 
 fn reply(freebusy: &str) -> String {
@@ -88,19 +114,32 @@ fn reply(freebusy: &str) -> String {
     )
 }
 
+fn only(text: &str) -> FreeBusyReply {
+    let mut replies = parse_free_busy_reply(text).unwrap();
+    assert_eq!(replies.len(), 1);
+    replies.remove(0)
+}
+
 fn busy(from: (u8, u8, u8), to: (u8, u8, u8), kind: BusyKind) -> BusyPeriod {
     BusyPeriod::new(span(from, to), kind)
 }
 
 #[test]
+fn the_request_reads_back_as_a_reply_shape_with_its_window() {
+    let parsed = only(&request().replace("METHOD:REQUEST", "METHOD:REPLY"));
+    assert_eq!(parsed.window, span((8, 0, 0), (10, 0, 0)));
+    assert_eq!(parsed.attendee, Some(who("bob")));
+    assert_eq!(parsed.periods, []);
+}
+
+#[test]
 fn rfc_5545_examples_read_in_both_period_forms() {
     // RFC 5545 section 3.8.2.6.
-    let parsed = parse_free_busy_reply(&reply(
+    let parsed = only(&reply(
         "FREEBUSY;FBTYPE=BUSY-UNAVAILABLE:19970308T160000Z/PT8H30M\r\n\
          FREEBUSY;FBTYPE=BUSY:19970308T160000Z/PT3H,19970308T200000Z/PT1H,\
          19970308T230000Z/19970309T000000Z",
-    ))
-    .unwrap();
+    ));
     assert_eq!(
         parsed.periods,
         [
@@ -110,17 +149,15 @@ fn rfc_5545_examples_read_in_both_period_forms() {
             busy((8, 23, 0), (9, 0, 0), BusyKind::Busy),
         ]
     );
-    assert_eq!(parsed.window, Some(span((8, 0, 0), (10, 0, 0))));
 }
 
 #[test]
 fn fbtype_defaults_to_busy_and_names_every_strength() {
-    let parsed = parse_free_busy_reply(&reply(
+    let parsed = only(&reply(
         "FREEBUSY:19970308T100000Z/19970308T110000Z\r\n\
          FREEBUSY;FBTYPE=busy-tentative:19970308T120000Z/19970308T130000Z\r\n\
          FREEBUSY;FBTYPE=BUSY-UNAVAILABLE:19970308T140000Z/19970308T150000Z",
-    ))
-    .unwrap();
+    ));
     let kinds: Vec<_> = parsed.periods.iter().map(|p| p.kind.clone()).collect();
     assert_eq!(
         kinds,
@@ -130,11 +167,10 @@ fn fbtype_defaults_to_busy_and_names_every_strength() {
 
 #[test]
 fn free_periods_are_not_busy_and_unknown_types_are_busy() {
-    let parsed = parse_free_busy_reply(&reply(
+    let parsed = only(&reply(
         "FREEBUSY;FBTYPE=FREE:19970308T100000Z/19970308T110000Z\r\n\
          FREEBUSY;FBTYPE=X-SOMETHING:19970308T120000Z/19970308T130000Z",
-    ))
-    .unwrap();
+    ));
     assert_eq!(
         parsed.periods,
         [busy((8, 12, 0), (8, 13, 0), BusyKind::Busy)]
@@ -142,17 +178,65 @@ fn free_periods_are_not_busy_and_unknown_types_are_busy() {
 }
 
 #[test]
-fn malformed_periods_are_skipped_and_the_rest_kept() {
-    let parsed = parse_free_busy_reply(&reply(
-        "FREEBUSY:nonsense,19970308T100000Z,19970308T110000Z/19970308T100000Z,\
-         19970308T100000Z/19970308T100000Z,19970308T100000/19970308T110000Z,\
-         19970308T100000Z/PXYZ,19970308T100000Z/-PT1H,19970308T150000Z/19970308T160000Z",
-    ))
-    .unwrap();
+fn garbage_inside_a_free_line_is_ignored() {
+    let parsed = only(&reply("FREEBUSY;FBTYPE=FREE:nonsense,19970308T100000/PXYZ"));
+    assert_eq!(parsed.periods, []);
+}
+
+#[test]
+fn an_unreadable_busy_period_fails_the_reply_rather_than_reading_as_free() {
+    for bad in [
+        "FREEBUSY:nonsense",
+        "FREEBUSY:19970308T100000Z",
+        "FREEBUSY:19970308T110000Z/19970308T100000Z",
+        "FREEBUSY:19970308T100000/19970308T110000",
+        "FREEBUSY:19970308T100000Z/PXYZ",
+        "FREEBUSY:19970308T100000Z/-PT1H",
+        "FREEBUSY;TZID=Europe/Amsterdam:19970308T100000/19970308T110000",
+        "FREEBUSY;TZID=Europe/Amsterdam:19970308T100000Z/19970308T110000Z",
+        "FREEBUSY:19970308T100000Z/19970308T110000Z,garbage",
+        "FREEBUSY:19970308T100000Z/19970308T110000Z,",
+        "FREEBUSY:",
+    ] {
+        assert!(parse_free_busy_reply(&reply(bad)).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_zero_length_period_covers_no_time_and_is_dropped() {
+    let parsed = only(&reply(
+        "FREEBUSY:19970308T100000Z/19970308T100000Z,19970308T110000Z/PT0S,19970308T120000Z/PT1H",
+    ));
     assert_eq!(
         parsed.periods,
-        [busy((8, 15, 0), (8, 16, 0), BusyKind::Busy)]
+        [busy((8, 12, 0), (8, 13, 0), BusyKind::Busy)]
     );
+}
+
+#[test]
+fn the_window_is_mandatory_utc_and_forward() {
+    let wrap = |head: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\n{head}FREEBUSY:19970308T100000Z/19970308T110000Z\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n"
+        )
+    };
+    assert!(
+        parse_free_busy_reply(&wrap(
+            "DTSTART:19970308T000000Z\r\nDTEND:19970310T000000Z\r\n"
+        ))
+        .is_ok()
+    );
+    for head in [
+        "",
+        "DTSTART:19970308T000000Z\r\n",
+        "DTEND:19970310T000000Z\r\n",
+        "DTSTART:19970308T000000\r\nDTEND:19970310T000000\r\n",
+        "DTSTART;TZID=Europe/Amsterdam:19970308T000000\r\nDTEND;TZID=Europe/Amsterdam:19970310T000000\r\n",
+        "DTSTART:19970310T000000Z\r\nDTEND:19970308T000000Z\r\n",
+        "DTSTART:19970308T000000Z\r\nDTEND:19970308T000000Z\r\n",
+    ] {
+        assert!(parse_free_busy_reply(&wrap(head)).is_err(), "{head}");
+    }
 }
 
 #[test]
@@ -164,30 +248,37 @@ fn a_reply_with_no_vfreebusy_is_an_error() {
 }
 
 #[test]
-fn a_reply_without_a_window_leaves_it_to_the_request() {
-    let parsed = parse_free_busy_reply(
-        "BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\nDTSTART:19970308T000000\r\n\
-         FREEBUSY:19970308T100000Z/19970308T110000Z\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n",
-    )
-    .unwrap();
-    assert_eq!(parsed.window, None);
-    assert_eq!(parsed.periods.len(), 1);
-}
-
-#[test]
 fn a_folded_freebusy_line_is_unfolded() {
-    let parsed = parse_free_busy_reply(&reply(
+    let parsed = only(&reply(
         "FREEBUSY;FBTYPE=BUSY:19970308T100000Z/19970308T110000Z,\r\n 19970308T120000Z/19970308T130000Z",
-    ))
-    .unwrap();
+    ));
     assert_eq!(parsed.periods.len(), 2);
 }
 
 #[test]
-fn several_vfreebusy_components_pool_their_periods() {
-    let text = "BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\n\
+fn each_vfreebusy_is_its_own_reply_with_its_own_attendee_and_window() {
+    let text = "BEGIN:VCALENDAR\r\n\
+        BEGIN:VFREEBUSY\r\nDTSTART:19970308T000000Z\r\nDTEND:19970309T000000Z\r\n\
+        ATTENDEE;CN=Bob:mailto:Bob@example.com\r\n\
         FREEBUSY:19970308T100000Z/19970308T110000Z\r\nEND:VFREEBUSY\r\n\
-        BEGIN:VFREEBUSY\r\nFREEBUSY:19970308T120000Z/19970308T130000Z\r\nEND:VFREEBUSY\r\n\
+        BEGIN:VFREEBUSY\r\nDTSTART:19970308T000000Z\r\nDTEND:19970308T120000Z\r\n\
+        FREEBUSY:19970308T100000Z/19970308T110000Z\r\nEND:VFREEBUSY\r\n\
         END:VCALENDAR\r\n";
-    assert_eq!(parse_free_busy_reply(text).unwrap().periods.len(), 2);
+    let replies = parse_free_busy_reply(text).unwrap();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(
+        replies[0].attendee.as_ref().map(CalendarAddress::as_str),
+        Some("Bob@example.com"),
+        "the spelling is the server's; matching is the caller's"
+    );
+    assert_eq!(replies[0].window, span((8, 0, 0), (9, 0, 0)));
+    assert_eq!(replies[1].attendee, None);
+    assert_eq!(replies[1].window, span((8, 0, 0), (8, 12, 0)));
+}
+
+#[test]
+fn an_unreadable_attendee_fails_the_reply() {
+    let text = reply("FREEBUSY:19970308T100000Z/19970308T110000Z")
+        .replace("mailto:bob@example.com", "mailto:not-an-address");
+    assert!(parse_free_busy_reply(&text).is_err());
 }

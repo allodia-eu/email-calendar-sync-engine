@@ -30,14 +30,10 @@ impl FreeBusy for Asks {
 #[async_trait]
 impl Rooms for Asks {
     async fn list_rooms(&self, _account: &AccountId) -> ProviderResult<RoomList> {
-        Ok(RoomList {
-            rooms: vec![Room {
-                address: address(),
-                name: Some("Room".into()),
-                capacity: Some(8),
-            }],
-            coverage: RoomCoverage::VisibleOnly,
-        })
+        Ok(RoomList::new(
+            vec![Room::new(address()).with_name("Room").with_capacity(8)],
+            RoomCoverage::VisibleOnly,
+        ))
     }
 }
 

@@ -11,13 +11,14 @@ use engine_core::{
     raw::RawIcal,
     time::UtcDateTime,
 };
-use engine_provider::{FreeBusyQuery, SchedulingIdentity};
+use engine_provider::{CalendarAddress, FreeBusyQuery, SchedulingIdentity};
 
 use crate::{
     component::{Component, parse_components},
     error::IcalError,
+    export::PRODID,
     format::{fold_line, format_utc, strip_control},
-    scheduling_write::organiser_line,
+    scheduling_write::{bare_attendee_line, organiser_line},
     unfold::ContentLine,
     value::{parse_duration, parse_utc},
 };
@@ -29,20 +30,28 @@ use crate::{
 /// `uid` is an opaque identifier of this request and `stamp` the caller's `DTSTAMP`:
 /// engine-core time types cannot read the clock, so the stamp is stated, not sampled. The
 /// server requires `organiser` to be an address of the Outbox's owner (RFC 6638 §5.1).
-#[must_use]
+///
+/// # Errors
+///
+/// [`IcalError`] when `uid` holds nothing but control characters (or is empty): a request with
+/// no `UID` is not a valid object.
 pub fn build_free_busy_request(
     organiser: &SchedulingIdentity,
     query: &FreeBusyQuery,
     uid: &str,
     stamp: UtcDateTime,
-) -> RawIcal {
+) -> Result<RawIcal, IcalError> {
+    let uid = strip_control(uid);
+    if uid.is_empty() {
+        return Err(IcalError::new("a free/busy request needs a UID"));
+    }
     let mut lines = vec![
         "BEGIN:VCALENDAR".to_owned(),
         "VERSION:2.0".to_owned(),
-        "PRODID:-//PIM Sync Engine//EN".to_owned(),
+        format!("PRODID:{PRODID}"),
         "METHOD:REQUEST".to_owned(),
         "BEGIN:VFREEBUSY".to_owned(),
-        format!("UID:{}", strip_control(uid)),
+        format!("UID:{uid}"),
         format!("DTSTAMP:{}", format_utc(stamp)),
         format!("DTSTART:{}", format_utc(query.range().start())),
         format!("DTEND:{}", format_utc(query.range().end())),
@@ -52,57 +61,86 @@ pub fn build_free_busy_request(
         query
             .addresses()
             .iter()
-            .map(|address| format!("ATTENDEE:mailto:{address}")),
+            .map(|address| bare_attendee_line(address.as_str())),
     );
     lines.push("END:VFREEBUSY".to_owned());
     lines.push("END:VCALENDAR".to_owned());
-    RawIcal::new(
+    Ok(RawIcal::new(
         lines
             .iter()
             .map(|line| fold_line(line, "\r\n"))
             .collect::<String>(),
-    )
+    ))
 }
 
-/// What one attendee's `VFREEBUSY` reply says.
+/// What one `VFREEBUSY` of a reply says: one attendee's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FreeBusyReply {
-    /// The span the reply covers (`DTSTART`/`DTEND`), when it states one in UTC. A server that
-    /// states none left the window to the request.
-    pub window: Option<UtcRange>,
+    /// Whose busy times these are (`ATTENDEE`), where the component names one.
+    pub attendee: Option<CalendarAddress>,
+    /// The span the reply covers (`DTSTART`/`DTEND`, which a reply must state in UTC, RFC 5546
+    /// §3.3.2). Free means only "no period inside it".
+    pub window: UtcRange,
     /// The busy periods, as the server listed them: not sorted, clipped or merged
     /// ([`normalise_periods`](engine_core::calendar::normalise_periods) does that).
     pub periods: Vec<BusyPeriod>,
 }
 
-/// Reads a `VFREEBUSY` reply (RFC 5545 §3.8.2.6).
+/// Reads a `VFREEBUSY` reply (RFC 5545 §3.8.2.6): one [`FreeBusyReply`] per `VFREEBUSY`
+/// component, in order, so a schedule response carrying one per attendee is attributed per
+/// person.
 ///
-/// Every `FREEBUSY` property of every `VFREEBUSY` contributes its comma-separated `PERIOD`s,
-/// each as `start/end` or `start/duration`, with the `FBTYPE` parameter (default `BUSY`):
-/// `BUSY` is [`BusyKind::Busy`], `BUSY-TENTATIVE` is [`BusyKind::Tentative`],
-/// `BUSY-UNAVAILABLE` is [`BusyKind::Unavailable`], and `FREE` is no period at all. An unknown
-/// `FBTYPE` is read as `BUSY`, as RFC 5545 §3.2.9 requires: an unreadable answer never makes
-/// somebody look free. A malformed or empty period is skipped, not fatal.
+/// Every `FREEBUSY` property contributes its comma-separated `PERIOD`s, each as `start/end` or
+/// `start/duration`, with the `FBTYPE` parameter (default `BUSY`): `BUSY` is
+/// [`BusyKind::Busy`], `BUSY-TENTATIVE` is [`BusyKind::Tentative`], `BUSY-UNAVAILABLE` is
+/// [`BusyKind::Unavailable`], and `FREE` is no period at all (and is not read further). An
+/// unknown `FBTYPE` is read as `BUSY`, as RFC 5545 §3.2.9 requires. A period of zero length
+/// covers no time and is dropped.
+///
+/// **A period that cannot be read fails the whole reply**, never reads as free: a period that
+/// is garbage, floating or zoned (periods are UTC), inverted, or has a bad duration.
 ///
 /// # Errors
 ///
-/// [`IcalError`] when the text has no `VFREEBUSY`.
-pub fn parse_free_busy_reply(text: &str) -> Result<FreeBusyReply, IcalError> {
+/// [`IcalError`] when the text has no `VFREEBUSY`, a component lacks a UTC, forward
+/// `DTSTART`/`DTEND`, its `ATTENDEE` is not an address, or a busy period is unreadable.
+pub fn parse_free_busy_reply(text: &str) -> Result<Vec<FreeBusyReply>, IcalError> {
     let roots = parse_components(text);
     let mut found = Vec::new();
     for root in &roots {
         collect_free_busy(root, &mut found);
     }
-    let first = found
-        .first()
-        .ok_or_else(|| IcalError::new("reply has no VFREEBUSY"))?;
-    let window = window_of(first);
-    let periods = found
-        .iter()
-        .flat_map(|component| component.all_properties("FREEBUSY"))
-        .flat_map(periods_of)
-        .collect();
-    Ok(FreeBusyReply { window, periods })
+    if found.is_empty() {
+        return Err(IcalError::new("reply has no VFREEBUSY"));
+    }
+    found.into_iter().map(reply_of).collect()
+}
+
+fn reply_of(component: &Component) -> Result<FreeBusyReply, IcalError> {
+    let window = window_of(component)?;
+    let attendee = match component.value("ATTENDEE") {
+        None => None,
+        Some(value) => {
+            let value = value.trim();
+            let address = value
+                .get(..7)
+                .filter(|scheme| scheme.eq_ignore_ascii_case("mailto:"))
+                .map_or(value, |_| &value[7..]);
+            Some(
+                CalendarAddress::parse(address)
+                    .map_err(|_| IcalError::new("VFREEBUSY ATTENDEE is not an address"))?,
+            )
+        }
+    };
+    let mut periods = Vec::new();
+    for line in component.all_properties("FREEBUSY") {
+        periods.extend(periods_of(line)?);
+    }
+    Ok(FreeBusyReply {
+        attendee,
+        window,
+        periods,
+    })
 }
 
 fn collect_free_busy<'a>(component: &'a Component, found: &mut Vec<&'a Component>) {
@@ -114,21 +152,34 @@ fn collect_free_busy<'a>(component: &'a Component, found: &mut Vec<&'a Component
     }
 }
 
-fn window_of(component: &Component) -> Option<UtcRange> {
-    let start = parse_utc(component.value("DTSTART")?).ok()?;
-    let end = parse_utc(component.value("DTEND")?).ok()?;
-    UtcRange::new(start, end).ok()
+fn window_of(component: &Component) -> Result<UtcRange, IcalError> {
+    let instant = |name: &str| {
+        let line = component
+            .property(name)
+            .ok_or_else(|| IcalError::new(format!("VFREEBUSY has no {name}")))?;
+        if line.param("TZID").is_some() {
+            return Err(IcalError::new(format!("VFREEBUSY {name} is not UTC")));
+        }
+        parse_utc(&line.value)
+    };
+    UtcRange::new(instant("DTSTART")?, instant("DTEND")?)
+        .map_err(|_| IcalError::new("VFREEBUSY window does not run forward"))
 }
 
-fn periods_of(line: &ContentLine) -> Vec<BusyPeriod> {
+fn periods_of(line: &ContentLine) -> Result<Vec<BusyPeriod>, IcalError> {
     let Some(kind) = kind_of(line.param("FBTYPE")) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    line.value
-        .split(',')
-        .filter_map(|period| span_of(period.trim()))
-        .map(|span| BusyPeriod::new(span, kind.clone()))
-        .collect()
+    if line.param("TZID").is_some() {
+        return Err(IcalError::new("FREEBUSY period is not UTC"));
+    }
+    let mut periods = Vec::new();
+    for period in line.value.split(',') {
+        if let Some(span) = span_of(period.trim())? {
+            periods.push(BusyPeriod::new(span, kind.clone()));
+        }
+    }
+    Ok(periods)
 }
 
 /// The kind an `FBTYPE` names, or `None` for `FREE`.
@@ -141,21 +192,32 @@ fn kind_of(fbtype: Option<&str>) -> Option<BusyKind> {
     }
 }
 
-/// A `PERIOD`: `start/end` or `start/duration`, start in UTC.
-fn span_of(period: &str) -> Option<UtcRange> {
-    let (start, rest) = period.split_once('/')?;
-    let start = parse_utc(start).ok()?;
+/// A `PERIOD`: `start/end` or `start/duration`, start in UTC. `None` for a period that covers
+/// no time.
+fn span_of(period: &str) -> Result<Option<UtcRange>, IcalError> {
+    let unreadable = || IcalError::new("unreadable FREEBUSY period");
+    let (start, rest) = period.split_once('/').ok_or_else(unreadable)?;
+    let start = parse_utc(start)?;
     let end = if rest.contains(['P', 'p']) {
-        let length = parse_duration(rest).ok()?;
+        let length = parse_duration(rest)?;
         let seconds = length
             .days()
-            .checked_mul(86_400)?
-            .checked_add(length.seconds())?;
-        start.checked_add(core::time::Duration::new(seconds, length.nanoseconds()))?
+            .checked_mul(86_400)
+            .and_then(|days| days.checked_add(length.seconds()))
+            .ok_or_else(unreadable)?;
+        start
+            .checked_add(core::time::Duration::new(seconds, length.nanoseconds()))
+            .ok_or_else(unreadable)?
     } else {
-        parse_utc(rest).ok()?
+        parse_utc(rest)?
     };
-    UtcRange::new(start, end).ok()
+    match start.cmp(&end) {
+        core::cmp::Ordering::Equal => Ok(None),
+        core::cmp::Ordering::Greater => Err(unreadable()),
+        core::cmp::Ordering::Less => UtcRange::new(start, end)
+            .map(Some)
+            .map_err(|_| unreadable()),
+    }
 }
 
 #[cfg(test)]

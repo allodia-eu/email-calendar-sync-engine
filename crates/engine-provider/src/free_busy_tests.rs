@@ -64,7 +64,7 @@ fn addresses_are_deduplicated_in_asking_order() {
 fn an_unfilled_address_is_unknown_never_free() {
     let query = query(&["a", "b", "c"]);
     let mut builder = FreeBusyReport::builder(&query);
-    builder.answered(&who("b"), range(8, 18), []);
+    assert!(builder.answered(&who("b"), range(8, 18), []));
     let report = builder.finish();
     assert_eq!(report.entries().len(), 3);
     for missing in ["a", "c"] {
@@ -99,8 +99,8 @@ fn an_untouched_builder_answers_nobody() {
 fn entries_follow_asking_order_whatever_the_answer_order() {
     let query = query(&["a", "b", "c"]);
     let mut builder = FreeBusyReport::builder(&query);
-    builder.unknown(&who("c"), BusyUnknown::NotFound, Some("3.7".into()));
-    builder.answered(&who("a"), range(8, 18), [busy(9, 10)]);
+    assert!(builder.unknown(&who("c"), BusyUnknown::NotFound, Some("3.7".into())));
+    assert!(builder.answered(&who("a"), range(8, 18), [busy(9, 10)]));
     let report = builder.finish();
     let order: Vec<_> = report.entries().iter().map(|e| e.address.clone()).collect();
     assert_eq!(order, [who("a"), who("b"), who("c")]);
@@ -117,11 +117,11 @@ fn entries_follow_asking_order_whatever_the_answer_order() {
 fn an_answer_is_normalised_into_its_window() {
     let query = query(&["a"]);
     let mut builder = FreeBusyReport::builder(&query);
-    builder.answered(
+    assert!(builder.answered(
         &who("a"),
         range(9, 12),
         [busy(8, 10), busy(10, 11), busy(13, 14)],
-    );
+    ));
     assert_eq!(
         builder.finish().get(&who("a")),
         Some(&PersonBusy::Answered {
@@ -151,5 +151,58 @@ fn a_later_answer_replaces_an_earlier_one() {
     assert!(matches!(
         builder.finish().get(&who("a")),
         Some(PersonBusy::Answered { .. })
+    ));
+}
+
+fn cased(address: &str) -> CalendarAddress {
+    CalendarAddress::parse(address).unwrap()
+}
+
+#[test]
+fn addresses_differing_only_in_case_are_one_person() {
+    let query = FreeBusyQuery::new(
+        range(8, 18),
+        [
+            cased("Ana@example.com"),
+            cased("ana@EXAMPLE.com"),
+            cased("ben@example.com"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(query.addresses().len(), 2);
+    assert_eq!(
+        query.addresses()[0].as_str(),
+        cased("Ana@example.com").as_str()
+    );
+}
+
+#[test]
+fn an_answer_in_another_case_lands_on_the_asked_entry_and_keeps_the_asked_spelling() {
+    let asked = cased("Ana@Example.com");
+    let query = FreeBusyQuery::new(range(8, 18), [asked.clone()]).unwrap();
+    let mut builder = FreeBusyReport::builder(&query);
+    assert!(builder.answered(&cased("ana@example.com"), range(8, 18), [busy(9, 10)]));
+    let report = builder.finish();
+    assert_eq!(report.entries()[0].address, asked);
+    assert!(matches!(
+        report.get(&cased("ANA@example.com")),
+        Some(PersonBusy::Answered { periods, .. }) if periods.len() == 1
+    ));
+    // And the other way round: asked in lower case, answered and looked up in upper case.
+    let query = FreeBusyQuery::new(range(8, 18), [cased("ben@example.com")]).unwrap();
+    let mut builder = FreeBusyReport::builder(&query);
+    assert!(builder.unknown(
+        &cased("BEN@EXAMPLE.COM"),
+        BusyUnknown::NotPermitted,
+        Some("403".into())
+    ));
+    let report = builder.finish();
+    assert_eq!(report.entries()[0].address.as_str(), "ben@example.com");
+    assert!(matches!(
+        report.get(&cased("Ben@example.com")),
+        Some(PersonBusy::Unknown {
+            reason: BusyUnknown::NotPermitted,
+            ..
+        })
     ));
 }

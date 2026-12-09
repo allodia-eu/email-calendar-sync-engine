@@ -968,10 +968,18 @@ true at the moment of asking.
   learns only by asking (a personal Microsoft account), `busy_times` fails with
   `ProviderError::invalid_state`, a stable class that is never retryable.
 - **VFREEBUSY** (`engine-ical`): `build_free_busy_request` writes the RFC 6638 section 5 request
-  (`METHOD:REQUEST`, `ORGANIZER`, one bare `ATTENDEE` per address, UTC `DTSTART`/`DTEND`) and
-  `parse_free_busy_reply` reads a reply's `FREEBUSY` periods (`start/end` and `start/duration`,
-  `FBTYPE` `BUSY`, `BUSY-TENTATIVE`, `BUSY-UNAVAILABLE`; `FREE` is no period, an unknown type reads
-  as `BUSY`) with the window it states. Imports still refuse `VFREEBUSY`.
+  (`METHOD:REQUEST`, `ORGANIZER`, one bare `ATTENDEE` per address, UTC `DTSTART`/`DTEND`; it refuses
+  an empty `UID`, and control characters never reach a line). `parse_free_busy_reply` returns one
+  `FreeBusyReply { attendee, window, periods }` per `VFREEBUSY`, so a schedule response is attributed
+  per person. The window is mandatory (RFC 5546 section 3.3.2: UTC, forward) and an unreadable busy
+  period (garbage, floating or `TZID`, inverted, bad duration) fails the reply, which the adapter
+  turns into `Unknown`: it never reads as free. `FBTYPE` `FREE` is no period and is not read
+  further, an unknown type reads as `BUSY`, a zero-length period is dropped. Imports still refuse
+  `VFREEBUSY`.
+- **`server_status` is a code, never text.** `PersonBusy::Unknown::server_status` holds only the
+  server's status code token (`3.7`, `notFound`, `5006`) for the host's log. A status line's free text
+  can carry an address or a name, so the adapter drops it. Addresses match as `CalendarAddress` does
+  (case-insensitively) and the report keeps the spelling that was asked.
 - **Rooms are invited as resources.** `Invitee::with_kind(ParticipantKind::Resource)` (or
   `Location`); the iCalendar writer states it as `CUTYPE`.
 

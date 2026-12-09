@@ -21,6 +21,11 @@ pub(crate) fn attendee_line(invitee: &Invitee) -> String {
     )
 }
 
+/// An `ATTENDEE` with no parameters, as a `VFREEBUSY` request names each person.
+pub(crate) fn bare_attendee_line(address: &str) -> String {
+    party_line("ATTENDEE", address, &[])
+}
+
 pub(crate) fn attendee_address(line: &str) -> Option<&str> {
     let (_, value) = split_once_unquoted(line, ':')?;
     Some(
@@ -57,7 +62,7 @@ pub(crate) fn update_attendee_line(line: &str, invitee: &Invitee) -> String {
         updated.push_str(&parameter);
     }
     updated.push_str(":mailto:");
-    updated.push_str(invitee.identity().address().as_str());
+    updated.push_str(&strip_control(invitee.identity().address().as_str()));
     updated
 }
 
@@ -88,7 +93,11 @@ fn identity_line(
 
 /// An `ORGANIZER` or `ATTENDEE` line for `address`, with `parameters` (already escaped) in
 /// order.
+///
+/// The address is stripped of control characters here, once, so no caller can write a line break
+/// into the document through it.
 fn party_line(property: &str, address: &str, parameters: &[(&str, String)]) -> String {
+    let address = strip_control(address);
     let mut line = property.to_owned();
     for (name, value) in parameters {
         line.push(';');
@@ -97,7 +106,7 @@ fn party_line(property: &str, address: &str, parameters: &[(&str, String)]) -> S
         line.push_str(value);
     }
     line.push_str(":mailto:");
-    line.push_str(address);
+    line.push_str(&address);
     line
 }
 
