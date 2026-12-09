@@ -122,7 +122,18 @@ pub fn gateway_without_answer(status: u16) -> bool {
 impl core::fmt::Display for SendError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match &self.cause {
-            Cause::Http(err) => core::fmt::Display::fmt(err, f),
+            Cause::Http(err) => {
+                core::fmt::Display::fmt(err, f)?;
+                // The client's own line names only the stage that failed ("error sending
+                // request"); why it failed (a name that did not resolve, a refused connection, a
+                // timeout) is in its sources, and is what tells a dead network from a slow server.
+                let mut next = std::error::Error::source(err);
+                while let Some(source) = next {
+                    write!(f, ": {source}")?;
+                    next = source.source();
+                }
+                Ok(())
+            }
             Cause::Silent { what, waited } => write!(f, "{what} for {}s", waited.as_secs()),
             Cause::Withheld(detail) => f.write_str(detail),
         }
@@ -191,7 +202,8 @@ mod tests {
         assert!(!err.may_have_been_received(), "{err}");
         assert!(!err.is_timeout(), "{err}");
         assert!(std::error::Error::source(&err).is_some());
-        assert_ne!(err.to_string(), "");
+        // The line says why, not only that sending failed.
+        assert!(err.to_string().to_lowercase().contains("refused"), "{err}");
     }
 
     /// A request's address names what it is about (a mailbox, an event's uid, a blob), and the
