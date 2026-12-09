@@ -5,11 +5,11 @@
 //!   calendars it builds on): [`scope`] is the session's own answer, so `free_busy()` is `None`
 //!   without it.
 //! - **An address is turned into a principal id first** (`crate::principals`): by `Principal/query`
-//!   on `calendarAddress`, else, where the server refuses that (STALWART-NEW-1), by reading the
+//!   on `calendarAddress`, else, where the server refuses that (STALWART-15), by reading the
 //!   principals the account can see. An address no principal has is `NotFound`; a principal the
 //!   account may not ask about is `NotPermitted`.
 //! - **One call per person and piece, with explicit ids.** A server does not resolve a
-//!   back-reference into `getAvailability`'s `id` (STALWART-NEW-2), so the calls carry the ids and
+//!   back-reference into `getAvailability`'s `id` (STALWART-16), so the calls carry the ids and
 //!   are packed into as few requests as `maxCallsInRequest` allows. An error answers its own call
 //!   and stops no other.
 //! - **A range longer than `maxAvailabilityDuration` is asked in consecutive pieces**
@@ -220,7 +220,7 @@ fn target(named: Named<'_>) -> Resolved {
 }
 
 /// Each address turned into a principal by `Principal/query` on `calendarAddress`; `None` for
-/// one not tried, because the server refused the method or the filter (STALWART-NEW-1) and the
+/// one not tried, because the server refused the method or the filter (STALWART-15) and the
 /// rest are left to the directory.
 ///
 /// The query's ids are read back with `Principal/get` and the address matched again exactly: a

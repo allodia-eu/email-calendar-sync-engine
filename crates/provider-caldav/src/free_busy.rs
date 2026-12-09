@@ -8,7 +8,7 @@
 //! (Nextcloud's `disableFreeBusy`, or another user's outbox).
 //!
 //! The range asked is always whole UTC days covering the query's, and the answer is clipped back
-//! to the query's (NEXTCLOUD-NEW-1: Nextcloud answers a window that does not start at UTC
+//! to the query's (NEXTCLOUD-1: Nextcloud answers a window that does not start at UTC
 //! midnight wrongly busy when the user has working hours). It costs nothing on a server that
 //! answers any window.
 

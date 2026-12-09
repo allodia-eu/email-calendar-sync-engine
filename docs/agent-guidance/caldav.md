@@ -938,7 +938,7 @@ and answers a `POST` `501`. A bound (shared) store never asks.
   principal with none cannot ask, which is `ProviderError::invalid_state`, as is a `403` on the
   whole `POST` (Nextcloud's `disableFreeBusy`, another user's outbox).
 - **Whole UTC days.** The range sent is widened to whole UTC days and the answer clipped back to
-  the range asked (`NEXTCLOUD-NEW-1`).
+  the range asked (`NEXTCLOUD-1`).
 - **The answer.** `schedule_response.rs` reads each `response` by its `recipient`, never by
   position: `2.x` with `calendar-data` becomes `Answered`, `3.7` `NotFound`, `3.8` `NotPermitted`,
   and anything else, or unreadable `calendar-data`, `NotAnswered` for that person alone. Only the

@@ -6,7 +6,7 @@
 //! - **A principal is asked about by its id, and an address is turned into one** by a
 //!   `Principal/query` on `calendarAddress` where the server takes it, else by reading the
 //!   principals the account can see and matching their `calendarAddress`
-//!   (`docs/spec-deviations.md`, STALWART-NEW-1).
+//!   (`docs/spec-deviations.md`, STALWART-15).
 //! - **Rooms are the `location` principals.** A `resource` (a projector, a vehicle) is not a place
 //!   to hold a meeting, and the participant kind a room is invited as is `location`. The list is
 //!   what the account can see, so it says [`RoomCoverage::VisibleOnly`].
