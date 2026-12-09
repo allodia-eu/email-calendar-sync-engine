@@ -357,13 +357,13 @@ Fixtures: `vacation_get_response.json`, `vacation_set_response.json`,
   address again exactly (a server may read the filter as "contains"). Stalwart refuses the query
   to an ordinary user (`forbidden`) and the filter even to an administrator
   (`unsupportedFilter`), so on `forbidden`, `unsupportedFilter` or `unknownMethod` the addresses
-  are matched against one `Principal/get` with `ids: null`, case-insensitively (STALWART-NEW-1).
+  are matched against one `Principal/get` with `ids: null`, case-insensitively (STALWART-15).
   Only the lookups the server refused go on to the listing; an answer or another error for an
   address stands. No principal is `NotFound`; `mayGetAvailability: false` is `NotPermitted` and
   is not asked; an address more than one principal holds is `NotAnswered`, since whose busy
   times they would be cannot be told.
 - **`Principal/getAvailability` is one call per person and piece, with explicit ids.** Stalwart
-  does not resolve `#id` (STALWART-NEW-2). The calls fill requests of up to `maxCallsInRequest`
+  does not resolve `#id` (STALWART-16). The calls fill requests of up to `maxCallsInRequest`
   calls; an error answers its own call only (`notFound`, `forbidden`, `tooLarge` and the rest
   map to `NotFound`, `NotPermitted`, `RangeTooLarge` and `NotAnswered`, and the kept
   `server_status` is the error type alone).

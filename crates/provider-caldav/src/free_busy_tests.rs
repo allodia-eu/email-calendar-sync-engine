@@ -235,7 +235,7 @@ async fn nextcloud_busy_kinds_and_periods_outside_the_range_are_read_and_clipped
 
 #[tokio::test]
 async fn a_window_that_does_not_start_at_utc_midnight_is_never_asked() {
-    // NEXTCLOUD-NEW-1: Nextcloud answers such a window wrongly busy for a user with working
+    // NEXTCLOUD-1: Nextcloud answers such a window wrongly busy for a user with working
     // hours, so every request covers whole UTC days.
     for (from, to, start, end) in [
         (
