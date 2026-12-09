@@ -59,6 +59,9 @@ pub use engine_core::calendar::{
     Recurrence, RecurrenceBound, RecurrenceOverride, RecurrenceRule, RecurrenceSkip, UriScheme,
     Weekday,
 };
+// When somebody is busy: the periods a `Provider::free_busy` answer is made of, and the one
+// rule that shapes them.
+pub use engine_core::calendar::{BusyKind, BusyPeriod, UtcRange, UtcRangeError, normalise_periods};
 // The payload of a `RecurrenceOverride::Patch` — what one occurrence changed about itself.
 // The variant is re-exported above, so without this a host can match on it and then not name
 // what it is holding.
@@ -185,20 +188,21 @@ pub use engine_http::{InvalidUserAgent, UserAgent};
 /// text this gives. The same rendering a message's HTML part with no text version gets.
 pub use engine_mime::html_to_text;
 pub use engine_provider::{
-    AttachedConference, CalendarAddress, CalendarSync, CalendarUserAddresses, CalendarWrites,
-    Capabilities, ConferenceEdit, ContactDestination, ContactPhoto, ContactsProvider,
-    ContentIdHeader, CreateRoleError, DeleteTarget, Draft, DraftAttachment,
+    AttachedConference, BusyUnknown, CalendarAddress, CalendarSync, CalendarUserAddresses,
+    CalendarWrites, Capabilities, ConferenceEdit, ContactDestination, ContactPhoto,
+    ContactsProvider, ContentIdHeader, CreateRoleError, DeleteTarget, Draft, DraftAttachment,
     DraftAttachmentDisposition, DraftCalendar, DraftReceipt, DraftRecurrence, EventDeletion,
-    EventDraft, EventEdit, EventPatch, EventRsvp, EventWrite, EventWriteReceipt, IdentityControls,
-    InvitationError, Invitee, InviteePatch, InviteeRole, JitsiMeetings, JitsiServerError,
-    KeywordName, MailEdit, MailEditReceipt, MailRules, MailboxEdit, MailboxEditReceipt,
-    MailboxWrites, MeetingDraft, MeetingKey, MeetingKeyError, MeetingRequest, MeetingService,
-    MessageReport, NewConference, Occurrence, OverrideSurvival, PatchTarget, Provider,
-    ProviderError, ProviderResult, RecurrenceEdit, ReplyDelivery, ReportControls, ReportEvidence,
-    ReportReceipt, ReportVerdict, ReportVerdicts, RsvpControls, RsvpResponse, SchedulingIdentity,
-    SenderIdentity, SenderIdentityId, SentCopy, SharedAccount, SharedAccounts, SourceStream,
-    StoreDomains, SubmissionReceipt, TextEdit, Vacation, VacationPrecondition, WriteGuard,
-    WritePrecondition,
+    EventDraft, EventEdit, EventPatch, EventRsvp, EventWrite, EventWriteReceipt, FreeBusy,
+    FreeBusyEntry, FreeBusyQuery, FreeBusyQueryError, FreeBusyReport, FreeBusyReportBuilder,
+    IdentityControls, InvitationError, Invitee, InviteePatch, InviteeRole, JitsiMeetings,
+    JitsiServerError, KeywordName, MailEdit, MailEditReceipt, MailRules, MailboxEdit,
+    MailboxEditReceipt, MailboxWrites, MeetingDraft, MeetingKey, MeetingKeyError, MeetingRequest,
+    MeetingService, MessageReport, NewConference, Occurrence, OverrideSurvival, PatchTarget,
+    PersonBusy, Provider, ProviderError, ProviderResult, RecurrenceEdit, ReplyDelivery,
+    ReportControls, ReportEvidence, ReportReceipt, ReportVerdict, ReportVerdicts, Room,
+    RoomCoverage, RoomList, Rooms, RsvpControls, RsvpResponse, SchedulingIdentity, SenderIdentity,
+    SenderIdentityId, SentCopy, SharedAccount, SharedAccounts, SourceStream, StoreDomains,
+    SubmissionReceipt, TextEdit, Vacation, VacationPrecondition, WriteGuard, WritePrecondition,
 };
 pub use engine_recurrence::{
     ExpandError, Horizon, available_zones, day_bounds_utc, is_supported_zone, primary_zone,

@@ -58,6 +58,7 @@ mod credential;
 mod deadline;
 mod draft_receipt;
 mod error;
+mod free_busy;
 mod hand_over;
 mod identity;
 #[cfg(feature = "import")]
@@ -75,6 +76,7 @@ mod provider;
 mod redirect;
 mod refusal;
 mod report;
+mod rooms;
 mod rule_listing;
 mod rule_write_ending;
 mod server_text;
@@ -119,6 +121,10 @@ pub use credential::{
 pub use deadline::Deadlines;
 pub use draft_receipt::DraftReceipt;
 pub use error::{CredentialFailureKind, ProviderError, ProviderResult, TargetRefusal};
+pub use free_busy::{
+    BusyUnknown, FreeBusy, FreeBusyEntry, FreeBusyQuery, FreeBusyQueryError, FreeBusyReport,
+    FreeBusyReportBuilder, PersonBusy,
+};
 pub use hand_over::{HandOver, HandOverLog, HandedOver, Unrecorded};
 pub use identity::{IdentityControls, SenderIdentity, SenderIdentityId};
 pub use keyword_name::{KeywordName, keyword_named};
@@ -137,6 +143,7 @@ pub use redirect::{redirect_off_tls, redirect_refused, redirect_target};
 pub use report::{
     MessageReport, ReportControls, ReportEvidence, ReportReceipt, ReportVerdict, ReportVerdicts,
 };
+pub use rooms::{Room, RoomCoverage, RoomList, Rooms};
 pub use rule_listing::{RuleListing, digest_hex};
 pub use rule_write_ending::RuleWriteEnding;
 pub use server_text::{JsonFault, ServerText};

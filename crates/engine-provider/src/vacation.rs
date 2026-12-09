@@ -22,6 +22,13 @@ use crate::{ProviderError, ProviderResult, WriteGuard};
 /// may have it while the adapter has not yet found out (an IMAP account's first ManageSieve probe,
 /// during which a call waits for the answer): `Some` is the capability check, and a call refused
 /// as described there says it turned out missing.
+///
+/// `Some` says the transport has the setting, not that the credential may use it. Where an
+/// adapter can learn that only by asking (Graph, whose permission is a token scope), it answers
+/// `Some`, and a credential without the permission shows as a `Permanent` refusal of the first
+/// read: the host asks the user to grant it, as for any refused scope. A setting found missing
+/// answers `None` until a later probe finds it, and fails a call `item_unavailable` where the
+/// server said no, `Retryable` where it did not answer.
 #[async_trait]
 pub trait Vacation: Send + Sync {
     /// What this account's reply can hold. A host offers only these parts, and

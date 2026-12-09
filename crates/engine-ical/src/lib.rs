@@ -36,6 +36,7 @@ mod event;
 mod export;
 mod export_vevent;
 mod format;
+mod free_busy;
 mod import;
 mod lines;
 mod party;
@@ -60,6 +61,7 @@ use engine_core::{
 pub use error::IcalError;
 // Writing a whole event out, for a source that holds no iCalendar of its own.
 pub use export::{EventIcal, ical_document, serialize_event};
+pub use free_busy::{FreeBusyReply, build_free_busy_request, parse_free_busy_reply};
 pub use recur::parse_series_rrule;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fidelity;

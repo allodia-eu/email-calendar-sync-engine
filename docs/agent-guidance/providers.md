@@ -73,7 +73,10 @@ If product pressure changes the order, the domain model tests still need JMAP an
   agree with a method that rejects. `Provider::vacation() -> Option<&dyn Vacation>` (below,
   "Out-of-office") is the second, `Provider::mail_rules() -> Option<&dyn MailRules>` (below,
   "Mail rules") the third, and `Provider::rules_importer() -> Option<&dyn RulesImporter>`
-  (behind `import`; below, "Importing rules and the reply") the fourth. `Box<dyn Provider>`
+  (behind `import`; below, "Importing rules and the reply") the fourth.
+  `Provider::free_busy() -> Option<&dyn FreeBusy>` (asking when other people are busy) and
+  `Provider::rooms() -> Option<&dyn Rooms>` (the rooms an account can book) follow
+  (`calendar-semantics.md`, "Free/busy"). `Box<dyn Provider>`
   delegates every accessor, so a host
   holding the box reaches the capability without knowing the adapter.
 

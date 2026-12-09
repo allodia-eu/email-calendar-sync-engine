@@ -1,6 +1,6 @@
 //! iCalendar organiser and attendee content lines.
 
-use engine_core::calendar::{Participant, ParticipantRole};
+use engine_core::calendar::{Participant, ParticipantKind, ParticipantRole};
 use engine_provider::{Invitee, InviteeRole, SchedulingIdentity};
 
 use crate::{
@@ -9,11 +9,21 @@ use crate::{
 };
 
 pub(crate) fn organiser_line(identity: &SchedulingIdentity) -> String {
-    identity_line("ORGANIZER", identity, None)
+    identity_line("ORGANIZER", identity, None, None)
 }
 
 pub(crate) fn attendee_line(invitee: &Invitee) -> String {
-    identity_line("ATTENDEE", invitee.identity(), Some(invitee.role()))
+    identity_line(
+        "ATTENDEE",
+        invitee.identity(),
+        Some(invitee.role()),
+        invitee.kind(),
+    )
+}
+
+/// An `ATTENDEE` with no parameters, as a `VFREEBUSY` request names each person.
+pub(crate) fn bare_attendee_line(address: &str) -> String {
+    party_line("ATTENDEE", address, &[])
 }
 
 pub(crate) fn attendee_address(line: &str) -> Option<&str> {
@@ -52,7 +62,7 @@ pub(crate) fn update_attendee_line(line: &str, invitee: &Invitee) -> String {
         updated.push_str(&parameter);
     }
     updated.push_str(":mailto:");
-    updated.push_str(invitee.identity().address().as_str());
+    updated.push_str(&strip_control(invitee.identity().address().as_str()));
     updated
 }
 
@@ -60,6 +70,7 @@ fn identity_line(
     property: &str,
     identity: &SchedulingIdentity,
     role: Option<InviteeRole>,
+    kind: Option<&ParticipantKind>,
 ) -> String {
     let mut parameters = Vec::new();
     if let Some(name) = identity.name() {
@@ -67,7 +78,11 @@ fn identity_line(
     }
     if let Some(role) = role {
         parameters.extend([
-            ("CUTYPE", "INDIVIDUAL".to_owned()),
+            (
+                "CUTYPE",
+                kind.and_then(|kind| token(kind.as_str()))
+                    .unwrap_or_else(|| "INDIVIDUAL".to_owned()),
+            ),
             ("ROLE", role_value(role).to_owned()),
             ("PARTSTAT", "NEEDS-ACTION".to_owned()),
             ("RSVP", "TRUE".to_owned()),
@@ -78,7 +93,11 @@ fn identity_line(
 
 /// An `ORGANIZER` or `ATTENDEE` line for `address`, with `parameters` (already escaped) in
 /// order.
+///
+/// The address is stripped of control characters here, once, so no caller can write a line break
+/// into the document through it.
 fn party_line(property: &str, address: &str, parameters: &[(&str, String)]) -> String {
+    let address = strip_control(address);
     let mut line = property.to_owned();
     for (name, value) in parameters {
         line.push(';');
@@ -87,7 +106,7 @@ fn party_line(property: &str, address: &str, parameters: &[(&str, String)]) -> S
         line.push_str(value);
     }
     line.push_str(":mailto:");
-    line.push_str(address);
+    line.push_str(&address);
     line
 }
 
@@ -187,6 +206,20 @@ mod tests {
     use engine_provider::{CalendarAddress, Invitee, SchedulingIdentity};
 
     use super::*;
+
+    #[test]
+    fn an_invitee_kind_is_written_as_cutype() {
+        let address = || CalendarAddress::parse("room@example.com").unwrap();
+        let room = Invitee::required(SchedulingIdentity::new(address()))
+            .with_kind(ParticipantKind::Resource);
+        assert!(attendee_line(&room).starts_with("ATTENDEE;CUTYPE=RESOURCE;ROLE="));
+        let hall = Invitee::optional(SchedulingIdentity::new(address()))
+            .with_kind(ParticipantKind::Other("x-hall".into()));
+        assert!(attendee_line(&hall).contains("CUTYPE=X-HALL;"));
+        let blank = Invitee::required(SchedulingIdentity::new(address()))
+            .with_kind(ParticipantKind::Other(";\"".into()));
+        assert!(attendee_line(&blank).contains("CUTYPE=INDIVIDUAL;"));
+    }
 
     #[test]
     fn rfc_6868_escapes_parameter_text() {
