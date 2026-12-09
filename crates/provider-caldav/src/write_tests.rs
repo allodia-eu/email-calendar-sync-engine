@@ -487,3 +487,6 @@ async fn removing_one_occurrence_without_the_stored_document_is_refused() {
         "and nothing reached the network on the way to failing"
     );
 }
+
+#[path = "room_write_tests.rs"]
+mod room_write_tests;

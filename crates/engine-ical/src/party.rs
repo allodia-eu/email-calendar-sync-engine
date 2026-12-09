@@ -123,7 +123,11 @@ fn add_party(
         participant.kind = line
             .param("CUTYPE")
             .filter(|kind| !kind.trim().is_empty())
-            .map(|kind| ParticipantKind::from_wire(&kind.trim().to_ascii_lowercase()));
+            .map(|kind| match kind.trim().to_ascii_lowercase().as_str() {
+                // iCalendar's name for a location (RFC 5545 §3.2.3); JSCalendar's is `location`.
+                "room" => ParticipantKind::Location,
+                other => ParticipantKind::from_wire(other),
+            });
     }
     if let Some(role) = role {
         participant.roles.insert(role);
@@ -237,6 +241,18 @@ mod tests {
         let carol = &participants[2];
         assert!(carol.roles.contains(&ParticipantRole::Optional));
         assert_eq!(carol.participation_status, ParticipationStatus::Tentative);
+    }
+
+    #[test]
+    fn a_room_attendee_reads_as_a_location() {
+        let event = vevent(
+            "ORGANIZER:mailto:alice@test.local\r\n\
+             ATTENDEE;CUTYPE=ROOM;CN=Boardroom:mailto:boardroom@test.local\r\n\
+             ATTENDEE;CUTYPE=RESOURCE:mailto:projector@test.local",
+        );
+        let participants = parse_participants(&event);
+        assert_eq!(participants[1].kind, Some(ParticipantKind::Location));
+        assert_eq!(participants[2].kind, Some(ParticipantKind::Resource));
     }
 
     #[test]

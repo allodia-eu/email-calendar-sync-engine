@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<d:error xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns">
+  <s:sabredav-version>4.7.0</s:sabredav-version>
+  <s:exception>Sabre\DAV\Exception\NotImplemented</s:exception>
+  <s:message>There was no plugin in the system that was willing to handle this POST method.</s:message>
+</d:error>
+

@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use crate::{
     error::CalDavError,
     target::Target,
-    transport::{DavExecutor, DavMethod, HttpResponse, WriteRequest},
+    transport::{DavExecutor, DavMethod, HttpResponse, Precondition, WriteRequest},
 };
 
 /// A fake [`DavExecutor`] that replays canned responses in request order and
@@ -103,6 +103,26 @@ impl DavExecutor for Replay {
     }
 
     async fn send_write(&self, request: WriteRequest) -> Result<HttpResponse, CalDavError> {
+        if request.method == DavMethod::Post {
+            // The shape of a free/busy question (RFC 6638 §5): an unconditional `text/calendar`
+            // `REQUEST` carrying a `VFREEBUSY`.
+            assert!(
+                request
+                    .content_type
+                    .is_some_and(|kind| kind.starts_with("text/calendar; method=REQUEST")),
+                "a POST states its calendar content type"
+            );
+            assert_eq!(request.precondition, Precondition::None);
+            assert!(
+                request.href.as_str().ends_with("/outbox/"),
+                "a POST goes to the scheduling outbox"
+            );
+            assert!(
+                request.body.contains("\r\nORGANIZER:mailto:"),
+                "a request names its organiser"
+            );
+            assert!(request.body.contains("METHOD:REQUEST\r\nBEGIN:VFREEBUSY"));
+        }
         self.seen
             .lock()
             .expect("seen lock")

@@ -938,7 +938,7 @@ sees:
 `Provider::free_busy() -> Option<&dyn FreeBusy>` asks a server when other people are busy
 (`FreeBusy::busy_times(account, &FreeBusyQuery) -> FreeBusyReport`); `Provider::rooms()` lists the
 rooms an account can book (`Rooms::list_rooms`, a `RoomList` that says whether it is `Complete` or
-`VisibleOnly`). Both follow the accessor rule in `providers.md`. Nothing is stored: an answer is
+`VisibleOnly`, or `NotListed` where the server lists no rooms and one can still be invited by its address). Both follow the accessor rule in `providers.md`. Nothing is stored: an answer is
 true at the moment of asking.
 
 - **A server never says "free".** Free is only the absence of a busy period inside a range the
@@ -981,11 +981,12 @@ true at the moment of asking.
   can carry an address or a name, so the adapter drops it. Addresses match as `CalendarAddress` does
   (case-insensitively) and the report keeps the spelling that was asked.
 - **Rooms are invited as resources.** `Invitee::with_kind(ParticipantKind::Resource)` (or
-  `Location`); the iCalendar writer states it as `CUTYPE`.
+  `Location`); the iCalendar writer states it as `CUTYPE` on a create and on an invitee patch
+  (`ROOM` for a `Location`, `RESOURCE` for a `Resource`), and reads `CUTYPE=ROOM` back as `Location`.
 
 | Adapter | Request | Answer | Status |
 |---|---|---|---|
-| CalDAV | `POST` a `VFREEBUSY` `METHOD:REQUEST` to the principal's scheduling Outbox (RFC 6638 section 5) | `schedule-response`, one `VFREEBUSY` per attendee; `3.7` is `NotFound`, `3.8` is `NotPermitted`, `5.x` is `NotAnswered` | to come |
+| CalDAV | `POST` a `VFREEBUSY` `METHOD:REQUEST` to the principal's scheduling Outbox (RFC 6638 section 5) | `schedule-response`, one `VFREEBUSY` per attendee; `3.7` is `NotFound`, `3.8` is `NotPermitted`, `5.x` is `NotAnswered`; Nextcloud is asked whole UTC days, `NEXTCLOUD-NEW-1` | `provider-caldav`: `free_busy()` only where the server advertises `calendar-auto-schedule` and names an outbox (SabreDAV without its plugin: `None`); rooms through `principal-property-search` on `calendar-user-type`, where offered; live on Stalwart and Nextcloud |
 | JMAP | `Principal/query` by `calendarAddress`, back-referenced into `Principal/getAvailability` | `BusyPeriod[]` with `busyStatus`; `notFound`, `forbidden`, `tooLarge` | to come |
 | Graph | `POST /me/calendar/getSchedule` in UTC | `scheduleItems` with `status`; `5006` is `RangeTooLarge`; not for a personal account | to come |
 | Google | `POST /calendar/v3/freeBusy`, at most 50 calendars per call | `calendars.<id>.busy[]` or `errors[]` | to come |

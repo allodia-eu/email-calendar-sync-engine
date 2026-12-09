@@ -178,6 +178,17 @@ impl CalDavError {
         }
     }
 
+    /// [`after_write`](Self::after_write) for a `method` that writes: a free/busy `POST` asks and
+    /// applies nothing, so a lost answer is not an unconfirmed write.
+    #[must_use]
+    pub(crate) fn after_write_of(self, method: crate::transport::DavMethod) -> Self {
+        if method == crate::transport::DavMethod::Post {
+            self
+        } else {
+            self.after_write()
+        }
+    }
+
     /// The engine-neutral class this protocol error maps to.
     #[must_use]
     pub fn failure_class(&self) -> FailureClass {

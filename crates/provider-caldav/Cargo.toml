@@ -33,6 +33,8 @@ thiserror = { workspace = true }
 futures-util = { workspace = true }
 # `sync` for the semaphore one provider's multigets share (`multiget::Multigets`).
 tokio = { workspace = true, features = ["sync"] }
+# Reads the clock for a free/busy request's `DTSTAMP` (`free_busy.rs`).
+time = { workspace = true }
 # Names a new object whose `UID` is too long to be its resource name by the UID's hash
 # (`href::resource_name`).
 sha2 = { workspace = true }

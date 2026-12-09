@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?><A:schedule-response xmlns:D="DAV:" xmlns:A="urn:ietf:params:xml:ns:caldav"><A:response><A:recipient><D:href>mailto:nobody@test.local</D:href></A:recipient><A:request-status>3.7;Invalid calendar user or insufficient permissions</A:request-status></A:response><A:response><A:recipient><D:href>mailto:alice@test.local</D:href></A:recipient><A:request-status>2.0;Success</A:request-status><A:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Stalwart Labs LLC//Stalwart Server//EN
+METHOD:REPLY
+BEGIN:VFREEBUSY
+DTSTART:20260318T080000Z
+DTEND:20260318T120000Z
+DTSTAMP:20261209T155817Z
+FREEBUSY;FBTYPE=BUSY:20260318T090000Z/20260318T100000Z
+ORGANIZER:mailto:alice@test.local
+ATTENDEE:mailto:alice@test.local
+UID:probe-23436@test.local
+END:VFREEBUSY
+END:VCALENDAR
+]]></A:calendar-data></A:response><A:response><A:recipient><D:href>mailto:bob@test.local</D:href></A:recipient><A:request-status>2.0;Success</A:request-status><A:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Stalwart Labs LLC//Stalwart Server//EN
+METHOD:REPLY
+BEGIN:VFREEBUSY
+DTSTART:20260318T080000Z
+DTEND:20260318T120000Z
+DTSTAMP:20261209T155817Z
+ORGANIZER:mailto:alice@test.local
+ATTENDEE:mailto:bob@test.local
+UID:probe-23436@test.local
+END:VFREEBUSY
+END:VCALENDAR
+]]></A:calendar-data></A:response><A:response><A:recipient><D:href>mailto:carol@test.local</D:href></A:recipient><A:request-status>2.0;Success</A:request-status><A:calendar-data><![CDATA[BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Stalwart Labs LLC//Stalwart Server//EN
+METHOD:REPLY
+BEGIN:VFREEBUSY
+DTSTART:20260318T080000Z
+DTEND:20260318T120000Z
+DTSTAMP:20261209T155817Z
+ORGANIZER:mailto:alice@test.local
+ATTENDEE:mailto:carol@test.local
+UID:probe-23436@test.local
+END:VFREEBUSY
+END:VCALENDAR
+]]></A:calendar-data></A:response></A:schedule-response>

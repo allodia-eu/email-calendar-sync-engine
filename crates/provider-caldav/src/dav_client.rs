@@ -475,8 +475,8 @@ impl DavExecutor for DavClient {
                 guarded,
             )
             .await
-            .map_err(CalDavError::after_write)?;
-        self.collect(response, true).await
+            .map_err(|err| err.after_write_of(method))?;
+        self.collect(response, method != DavMethod::Post).await
     }
 }
 

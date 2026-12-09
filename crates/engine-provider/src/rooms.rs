@@ -57,6 +57,9 @@ pub enum RoomCoverage {
     /// Only the rooms this account can see or has subscribed to, as Google lists only the rooms
     /// in the user's calendar list. A room missing from it may still exist.
     VisibleOnly,
+    /// This server lists no rooms (CalDAV on a server with no directory to search). A room can
+    /// still be invited by its address, so an empty list says nothing about which rooms exist.
+    NotListed,
 }
 
 /// The rooms an account can book.
