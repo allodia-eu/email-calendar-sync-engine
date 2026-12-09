@@ -396,7 +396,11 @@ fn merge_attendee(existing: &mut Participant, entry: Participant) {
 
 /// One Google attendee → a [`Participant`], mapping `optional`/`resource` to a role and
 /// `responseStatus` to a participation status.
-fn attendee_from_json(attendee: &Value, addr: &str, name: Option<String>) -> Participant {
+pub(crate) fn attendee_from_json(
+    attendee: &Value,
+    addr: &str,
+    name: Option<String>,
+) -> Participant {
     let mut participant = Participant::attendee(addr);
     participant.name = name;
     participant.roles = if bool_field(attendee, "optional") {

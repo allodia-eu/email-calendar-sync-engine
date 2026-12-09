@@ -1,0 +1,14 @@
+{
+  "kind": "calendar#freeBusy",
+  "timeMin": "2026-12-14T00:00:00.000Z",
+  "timeMax": "2026-12-16T00:00:00.000Z",
+  "groups": {
+    "team@example.com": {
+      "calendars": ["adele@example.com", "megan@example.com"]
+    }
+  },
+  "calendars": {
+    "adele@example.com": { "busy": [] },
+    "megan@example.com": { "busy": [] }
+  }
+}

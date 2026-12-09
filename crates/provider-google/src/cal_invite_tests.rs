@@ -1,6 +1,9 @@
 //! Google Calendar invitation request tests.
 
-use engine_core::{calendar::Event, error::FailureClass};
+use engine_core::{
+    calendar::{Event, ParticipantKind},
+    error::FailureClass,
+};
 use engine_provider::{
     CalendarAddress, EventDraft, EventPatch, Invitee, InviteePatch, MeetingDraft,
     SchedulingIdentity,
@@ -112,4 +115,58 @@ fn more_than_two_hundred_guests_remains_a_valid_google_request() {
 
     let body = build_create(&draft).unwrap();
     assert_eq!(body["attendees"].as_array().unwrap().len(), 201);
+}
+
+#[test]
+fn a_room_is_a_resource_attendee_when_it_is_added() {
+    let room = |address: &str| SchedulingIdentity::new(CalendarAddress::parse(address).unwrap());
+    let draft = draft().meeting(MeetingDraft::new(
+        SchedulingIdentity::new(CalendarAddress::parse("owner@example.com").unwrap()),
+        vec![
+            Invitee::required(room("adams@resource.calendar.google.com"))
+                .with_kind(ParticipantKind::Location),
+            Invitee::required(room("projector@resource.calendar.google.com"))
+                .with_kind(ParticipantKind::Resource),
+            Invitee::required(room("person@example.com")).with_kind(ParticipantKind::Individual),
+        ],
+    ));
+    let body = build_create(&draft).unwrap();
+    let resource = |at: usize| body["attendees"][at].get("resource").cloned();
+    assert_eq!(
+        (resource(0), resource(1), resource(2)),
+        (Some(json!(true)), Some(json!(true)), None)
+    );
+
+    let patch = EventPatch::new(stamp()).invitees(
+        InviteePatch::new()
+            .upsert(
+                Invitee::required(room("new-room@resource.calendar.google.com"))
+                    .with_kind(ParticipantKind::Location),
+            )
+            .upsert(Invitee::required(room("keep@example.com"))),
+    );
+    let body = build_patch(&invited_event(), &patch).unwrap();
+    let attendees = body["attendees"].as_array().unwrap();
+    let resource = |address: &str| {
+        attendees
+            .iter()
+            .find(|a| a["email"] == address)
+            .and_then(|a| a.get("resource").cloned())
+    };
+    assert_eq!(resource("keep@example.com"), None);
+    assert_eq!(
+        resource("new-room@resource.calendar.google.com"),
+        Some(json!(true))
+    );
+}
+
+#[test]
+fn a_resource_attendee_reads_back_as_a_resource() {
+    let attendee = json!({ "email": "adams@resource.calendar.google.com", "resource": true });
+    let read = crate::cal_normalize::attendee_from_json(
+        &attendee,
+        "adams@resource.calendar.google.com",
+        None,
+    );
+    assert_eq!(read.kind, Some(ParticipantKind::Resource));
 }

@@ -112,6 +112,16 @@ impl Provider for GoogleCalendarProvider {
             ..ConnectionInfo::new(self.capabilities)
         }
     }
+
+    /// Free/busy (`crate::free_busy`), on every account that has calendars.
+    fn free_busy(&self) -> Option<&dyn engine_provider::FreeBusy> {
+        Some(self)
+    }
+
+    /// The rooms in the calendar list (`crate::rooms`).
+    fn rooms(&self) -> Option<&dyn engine_provider::Rooms> {
+        Some(self)
+    }
 }
 
 #[async_trait]
@@ -157,6 +167,10 @@ impl CalendarSync for GoogleCalendarProvider {
 impl engine_provider::MailboxWrites for GoogleCalendarProvider {}
 
 impl GoogleCalendarProvider {
+    pub(crate) fn client(&self) -> &GoogleClient {
+        &self.client
+    }
+
     /// One events pass over `calendar`: a delta from `cursor`, or a snapshot opened over
     /// `window` where there is no cursor or Google expired it.
     async fn events(

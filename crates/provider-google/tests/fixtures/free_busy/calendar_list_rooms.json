@@ -1,0 +1,17 @@
+{
+  "kind": "calendar#calendarList",
+  "items": [
+    { "id": "owner@example.com", "summary": "owner@example.com", "primary": true, "accessRole": "owner" },
+    {
+      "id": "c_1888adams@resource.calendar.google.com",
+      "summary": "Adams (8)",
+      "accessRole": "reader",
+      "selected": true
+    },
+    {
+      "id": "c_1888nameless@resource.calendar.google.com",
+      "accessRole": "reader"
+    },
+    { "id": "en.dutch#holiday@group.v.calendar.google.com", "summary": "Holidays", "accessRole": "reader" }
+  ]
+}

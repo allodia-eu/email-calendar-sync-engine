@@ -1,0 +1,15 @@
+{
+  "error": {
+    "errors": [
+      {
+        "domain": "calendar",
+        "reason": "timeRangeTooLong",
+        "message": "The requested time range is too long.",
+        "locationType": "parameter",
+        "location": "timeMax"
+      }
+    ],
+    "code": 400,
+    "message": "The requested time range is too long."
+  }
+}

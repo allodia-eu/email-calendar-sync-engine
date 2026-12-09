@@ -1,7 +1,9 @@
 //! Google Calendar attendee array rendering and preservation.
 
-use engine_core::calendar::Event;
-use engine_provider::{EventDraft, InviteePatch, InviteeRole, ProviderError, ProviderResult};
+use engine_core::calendar::{Event, ParticipantKind};
+use engine_provider::{
+    EventDraft, Invitee, InviteePatch, InviteeRole, ProviderError, ProviderResult,
+};
 use serde_json::{Map, Value, json};
 
 use crate::{cal_normalize::RAW_EVENT_KEY, json::opt_str};
@@ -29,11 +31,26 @@ pub(crate) fn draft_attendees(draft: &EventDraft) -> ProviderResult<Option<Value
                 if invitee.role() == InviteeRole::Optional {
                     attendee.insert("optional".to_owned(), json!(true));
                 }
+                if is_resource(invitee) {
+                    attendee.insert("resource".to_owned(), json!(true));
+                }
                 attendee.insert("responseStatus".to_owned(), json!("needsAction"));
                 Value::Object(attendee)
             })
             .collect(),
     )))
+}
+
+/// Whether the invitee is a room or other resource, which Google marks `resource: true`:
+/// [`ParticipantKind::Resource`] and [`ParticipantKind::Location`] both, as Google's attendee has
+/// no way to say a room from equipment. It reads back as [`ParticipantKind::Resource`]
+/// (`cal_normalize`). Google takes the flag only when an attendee is added: sent for one already
+/// on the event, it is ignored, so only a new attendee carries it.
+fn is_resource(invitee: &Invitee) -> bool {
+    matches!(
+        invitee.kind(),
+        Some(ParticipantKind::Resource | ParticipantKind::Location)
+    )
 }
 
 pub(crate) fn merge_attendees(base: &Event, edit: &InviteePatch) -> ProviderResult<Value> {
@@ -91,6 +108,9 @@ pub(crate) fn merge_attendees(base: &Event, edit: &InviteePatch) -> ProviderResu
             }
             if invitee.role() == InviteeRole::Optional {
                 value.insert("optional".to_owned(), json!(true));
+            }
+            if is_resource(invitee) {
+                value.insert("resource".to_owned(), json!(true));
             }
             value.insert("responseStatus".to_owned(), json!("needsAction"));
             attendees.push(Value::Object(value));
