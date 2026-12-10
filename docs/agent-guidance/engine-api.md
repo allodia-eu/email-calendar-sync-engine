@@ -344,7 +344,8 @@ Step 6 lands in small, tested slices. Order and status:
        by re-reading what is owed (`engine/owed_rereads.rs`). Only a pass of another process
        or a restart leaves it to the next sync; re-read with `Engine::reconcile_calendar_events`
        (also the batch path for a host driving the low-level `engine_sync` drivers itself) —
-       **never** by re-issuing the write.
+       **never** by re-issuing the write. Contact writes follow the same rule:
+       `ContactReconciled::Busy` is settled by the end of `sync_contacts` / `sync_contact_cards`.
 4. **Mail sync — _one entrypoint, and the engine owns the fan-out._**
    `Engine::sync_mail(providers, account, tuning, observer)` takes the account's mail
    providers — one per folder wherever the mail delta is per-folder (IMAP, and **Graph**,

@@ -78,7 +78,9 @@ const LEASE_TTL: Duration = Duration::from_mins(5);
 pub struct Engine {
     pub(crate) store: SqliteStore<SystemClock>,
     /// Event scopes a write could not re-read while another pass held them.
-    owed: owed_rereads::OwedRereads,
+    owed: owed_rereads::Owed<engine_core::ids::CalendarId>,
+    /// Cards a contact write could not re-read while another pass held the contact scope.
+    owed_cards: owed_rereads::Owed<owed_rereads::OwedCard>,
 }
 
 impl Engine {
@@ -91,7 +93,8 @@ impl Engine {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ApiError> {
         Ok(Self {
             store: SqliteStore::open(path, SystemClock)?,
-            owed: owed_rereads::OwedRereads::default(),
+            owed: owed_rereads::Owed::default(),
+            owed_cards: owed_rereads::Owed::default(),
         })
     }
 
@@ -104,7 +107,8 @@ impl Engine {
     pub fn open_in_memory() -> Result<Self, ApiError> {
         Ok(Self {
             store: SqliteStore::open_in_memory(SystemClock)?,
-            owed: owed_rereads::OwedRereads::default(),
+            owed: owed_rereads::Owed::default(),
+            owed_cards: owed_rereads::Owed::default(),
         })
     }
 

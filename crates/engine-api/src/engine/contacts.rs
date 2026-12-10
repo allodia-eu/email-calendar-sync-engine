@@ -14,7 +14,6 @@ use engine_provider::{ContactDestination, ContactsProvider};
 use engine_store::{ContactStore, StoreRead};
 use engine_sync::{
     ContactReconcileReport, ContactWriteOutcome, create_contact, delete_contact, patch_contact,
-    reconcile_contact_card, reconcile_contact_deletion,
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +23,9 @@ use super::{
         PeopleCursor, PeopleMatcher, decode_cursor, display_key, encode_cursor, person_key,
         query_signature, sources_by_id,
     },
-    map_sync_error, worker,
+    map_sync_error,
+    owed_rereads::OwedCard,
+    worker,
 };
 use crate::{ApiError, Engine};
 
@@ -104,7 +105,13 @@ pub struct ContactDelete {
 pub enum ContactReconciled {
     /// Source row and people generation updated.
     Applied(ContactReconcileReport),
-    /// The contact sync scope was already leased.
+    /// Another pass held the contact scope for as long as the write would wait, so the card
+    /// could not be read again. The store still holds the pre-write card for now.
+    ///
+    /// The engine owes the card a re-read and makes it as soon as a contact sync of its own
+    /// ([`Engine::sync_contact_cards`], [`Engine::sync_contacts`]) ends, so the host need do
+    /// nothing: the pass holding the scope may have read before the write. Only a pass of
+    /// another process, or a restart, leaves it to the next sync.
     Busy,
     /// The provider write landed but local reconciliation failed.
     Failed(Box<ApiError>),
@@ -426,14 +433,11 @@ impl Engine {
         contact: &engine_core::ids::ContactId,
         deleted: bool,
     ) -> ContactReconciled {
-        let result = if deleted {
-            reconcile_contact_deletion(provider, &self.store, account, contact, worker(), LEASE_TTL)
-                .await
-        } else {
-            reconcile_contact_card(provider, &self.store, account, contact, worker(), LEASE_TTL)
-                .await
+        let card = OwedCard {
+            contact: contact.clone(),
+            deleted,
         };
-        match result.map_err(map_sync_error) {
+        match self.reconcile_written_card(provider, account, &card).await {
             Ok(report) => ContactReconciled::Applied(report),
             Err(ApiError::Busy) => ContactReconciled::Busy,
             Err(error) => ContactReconciled::Failed(Box::new(error)),

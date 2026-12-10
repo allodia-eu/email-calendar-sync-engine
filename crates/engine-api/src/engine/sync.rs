@@ -45,9 +45,11 @@ impl Engine {
         provider: &P,
         account: &AccountId,
     ) -> Result<(ContactSourceReport, PeopleRebuildReport), ApiError> {
-        sync_contact_cards(provider, &self.store, account, worker(), LEASE_TTL)
+        let result = sync_contact_cards(provider, &self.store, account, worker(), LEASE_TTL)
             .await
-            .map_err(map_sync_error)
+            .map_err(map_sync_error);
+        self.settle_owed_cards(provider, account).await;
+        result
     }
 
     /// Runs contact discovery, card sync, and people derivation.
@@ -60,9 +62,11 @@ impl Engine {
         provider: &P,
         account: &AccountId,
     ) -> Result<ContactSyncReport, ApiError> {
-        sync_contacts(provider, &self.store, account, worker(), LEASE_TTL)
+        let result = sync_contacts(provider, &self.store, account, worker(), LEASE_TTL)
             .await
-            .map_err(map_sync_error)
+            .map_err(map_sync_error);
+        self.settle_owed_cards(provider, account).await;
+        result
     }
 
     /// Syncs one account's mail: the folder list once, then every folder, each through the
