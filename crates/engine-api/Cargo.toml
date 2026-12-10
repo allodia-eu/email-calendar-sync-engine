@@ -40,11 +40,13 @@ time = { workspace = true, features = ["std"] }
 # Maps the per-message outcomes of `Engine::warm_message_sources` onto `ApiError` as they
 # stream.
 futures-util = { workspace = true }
+# The pause between a write's re-read attempts while another pass holds the event scope.
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 # `sync` adds tokio::sync::oneshot, used to deterministically interleave two syncs
 # in the concurrent-scope (ApiError::Busy) test.
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time", "test-util"] }
 async-trait = { workspace = true }
 tempfile = { workspace = true }
 

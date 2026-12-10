@@ -12,14 +12,12 @@ use engine_core::{
 };
 use engine_provider::{ContactDestination, ContactsProvider};
 use engine_store::{ContactStore, StoreRead};
-use engine_sync::{
-    ContactReconcileReport, ContactWriteOutcome, create_contact, delete_contact, patch_contact,
-    reconcile_contact_card, reconcile_contact_deletion,
-};
+use engine_sync::{create_contact, delete_contact, patch_contact};
 use serde::{Deserialize, Serialize};
 
 use super::{
     LEASE_TTL,
+    contact_outcomes::{ContactDelete, ContactReconciled, ContactWrite},
     contact_query::{
         PeopleCursor, PeopleMatcher, decode_cursor, display_key, encode_cursor, person_key,
         query_signature, sources_by_id,
@@ -79,35 +77,6 @@ pub struct RecipientSuggestions {
     pub suggestions: Vec<RecipientSuggestion>,
     /// Coverage per account.
     pub coverage: Vec<RecipientCoverage>,
-}
-
-/// A landed contact write and post-write store reconciliation.
-#[derive(Debug)]
-pub struct ContactWrite {
-    /// Durable outbox outcome.
-    pub write: ContactWriteOutcome,
-    /// Whether the store now contains the server-canonical card.
-    pub reconciled: ContactReconciled,
-}
-
-/// A landed contact deletion and post-write tombstone reconciliation.
-#[derive(Debug)]
-pub struct ContactDelete {
-    /// Durable outbox operation.
-    pub op: engine_core::write::PendingOpId,
-    /// Whether the source row and people index were reconciled.
-    pub reconciled: ContactReconciled,
-}
-
-/// Post-write contact reconciliation state.
-#[derive(Debug)]
-pub enum ContactReconciled {
-    /// Source row and people generation updated.
-    Applied(ContactReconcileReport),
-    /// The contact sync scope was already leased.
-    Busy,
-    /// The provider write landed but local reconciliation failed.
-    Failed(Box<ApiError>),
 }
 
 impl Engine {
@@ -310,6 +279,11 @@ impl Engine {
 
     /// Creates a contact through the outbox and refetches the canonical card.
     ///
+    /// # Panics
+    ///
+    /// Panics if called outside a Tokio runtime with its timer enabled: a reconcile that finds
+    /// its scope held pauses between attempts.
+    ///
     /// # Errors
     ///
     /// Returns [`ApiError::InvalidInput`] for an unsupported destination/field,
@@ -340,6 +314,11 @@ impl Engine {
     }
 
     /// Patches one explicit source card through the outbox.
+    ///
+    /// # Panics
+    ///
+    /// Panics if called outside a Tokio runtime with its timer enabled: a reconcile that finds
+    /// its scope held pauses between attempts.
     ///
     /// # Errors
     ///
@@ -387,6 +366,11 @@ impl Engine {
 
     /// Deletes one explicit source card through the outbox.
     ///
+    /// # Panics
+    ///
+    /// Panics if called outside a Tokio runtime with its timer enabled: a reconcile that finds
+    /// its scope held pauses between attempts.
+    ///
     /// # Errors
     ///
     /// Returns [`ApiError::InvalidInput`] for a read-only source, or the
@@ -426,14 +410,10 @@ impl Engine {
         contact: &engine_core::ids::ContactId,
         deleted: bool,
     ) -> ContactReconciled {
-        let result = if deleted {
-            reconcile_contact_deletion(provider, &self.store, account, contact, worker(), LEASE_TTL)
-                .await
-        } else {
-            reconcile_contact_card(provider, &self.store, account, contact, worker(), LEASE_TTL)
-                .await
-        };
-        match result.map_err(map_sync_error) {
+        match self
+            .reconcile_written_card(provider, account, contact, deleted)
+            .await
+        {
             Ok(report) => ContactReconciled::Applied(report),
             Err(ApiError::Busy) => ContactReconciled::Busy,
             Err(error) => ContactReconciled::Failed(Box::new(error)),
