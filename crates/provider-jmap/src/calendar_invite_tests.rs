@@ -256,14 +256,12 @@ async fn a_room_added_to_a_meeting_is_patched_in_as_a_location_participant() {
         &json!({ "updated": { EVENT: Value::Null } }),
     )]);
     let base = invited();
-    let patch = EventPatch::new(stamp()).invitees(
-        InviteePatch::new()
+    let patch = EventPatch::new(stamp()).invitees(InviteePatch::new()
             .upsert(room())
             // A change of role states no kind, so the kind the server holds stays.
             .upsert(Invitee::optional(SchedulingIdentity::new(
                 CalendarAddress::parse("info@example.com").unwrap(),
-            ))),
-    );
+            ))));
 
     provider
         .patch_event(&account(), &base, &edit(&base, PatchTarget::Series, patch))

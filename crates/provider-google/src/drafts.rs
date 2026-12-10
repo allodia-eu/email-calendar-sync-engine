@@ -187,3 +187,7 @@ fn stored_key(stored: Option<&Value>) -> Result<ProviderKey, GoogleError> {
 #[cfg(test)]
 #[path = "drafts_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "drafts_resolve_tests.rs"]
+mod resolve_tests;
