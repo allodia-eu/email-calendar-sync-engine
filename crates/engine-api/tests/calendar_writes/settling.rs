@@ -73,7 +73,16 @@ impl CalendarSync for StaleRead {
 }
 
 impl engine_provider::MailboxWrites for StaleRead {}
-impl engine_provider::CalendarWrites for StaleRead {}
+#[async_trait::async_trait]
+impl engine_provider::CalendarWrites for StaleRead {
+    async fn create_event(
+        &self,
+        account: &AccountId,
+        draft: &EventDraft,
+    ) -> ProviderResult<EventWriteReceipt> {
+        self.inner.create_event(account, draft).await
+    }
+}
 
 /// How the pass holding the scope is run.
 #[derive(Clone, Copy)]
@@ -297,4 +306,51 @@ async fn a_write_with_a_free_scope_reconciles_at_once_and_leaves_no_debt() {
         .unwrap();
     assert!(matches!(write.reconciled, Reconciled::Applied(_)));
     assert_eq!(engine.events(&account()).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_write_whose_own_read_holds_the_scope_settles_the_write_that_met_it() {
+    // W1's post-write read is slow and holds the scope; W2 lands meanwhile and owes. W1's read
+    // began before W2, so only W1 ending its call by settling brings W2 in.
+    let server = CalendarServer::holding(seeded_event());
+    let (engine, _) = shared_engine(&server).await;
+    let (release, held) = oneshot::channel();
+    let (started, wait) = oneshot::channel();
+    let slow = StaleRead {
+        inner: server.clone(),
+        started: Mutex::new(Some(started)),
+        release: Mutex::new(Some(held)),
+        unreadable_after: false,
+        parked: std::sync::atomic::AtomicBool::new(false),
+    };
+    let first = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move {
+            engine
+                .create_calendar_event(
+                    &slow,
+                    &account(),
+                    "create:evt-2",
+                    &draft("evt-2@test.local", "One"),
+                )
+                .await
+                .unwrap()
+        })
+    };
+    wait.await.unwrap();
+
+    let second = engine
+        .create_calendar_event(
+            &server,
+            &account(),
+            "create:evt-3",
+            &draft("evt-3@test.local", "Two"),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(second.reconciled, Reconciled::Busy));
+
+    release.send(()).unwrap();
+    first.await.unwrap();
+    assert_eq!(engine.events(&account()).await.unwrap().len(), 3);
 }

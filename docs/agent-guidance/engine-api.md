@@ -338,6 +338,8 @@ Step 6 lands in small, tested slices. Order and status:
      - **A write that did not reconcile is still a write.** The reconcile is a *local* step
        after a write the server already accepted, so it can never fail the write: it is
        reported as `Reconciled::{Applied, Busy, Failed}` on the outcome, never as an error.
+       The write methods pause between attempts with `tokio::time::sleep`, so they panic
+       outside a Tokio runtime with its timer enabled (their `# Panics` docs say so).
        `Busy` means a concurrent pass held the event scope past a short retry. The pass
        holding it may have read before the write, so the engine records the debt and every
        `sync_calendar`, `reconcile_calendar_events` and `reach_calendar` of this engine ends

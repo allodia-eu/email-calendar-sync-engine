@@ -46,7 +46,7 @@ tokio = { workspace = true, features = ["time"] }
 [dev-dependencies]
 # `sync` adds tokio::sync::oneshot, used to deterministically interleave two syncs
 # in the concurrent-scope (ApiError::Busy) test.
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time", "test-util"] }
 async-trait = { workspace = true }
 tempfile = { workspace = true }
 

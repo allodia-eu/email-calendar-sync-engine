@@ -21,6 +21,7 @@ use store_sqlite::SqliteStore;
 use crate::{ApiError, clock::SystemClock};
 
 mod calendar_writes;
+mod contact_outcomes;
 mod contact_photo;
 mod contact_query;
 mod contact_reads;
@@ -38,11 +39,9 @@ mod sync;
 mod writes;
 
 pub use calendar_writes::{CalendarDelete, CalendarWrite, Reconciled};
+pub use contact_outcomes::{ContactDelete, ContactReconciled, ContactWrite};
 pub use contact_reads::{AddressBookPeople, PeopleList};
-pub use contacts::{
-    ContactDelete, ContactReconciled, ContactWrite, PeopleFilter, PeoplePage, PeopleQuery,
-    RecipientSuggestions,
-};
+pub use contacts::{PeopleFilter, PeoplePage, PeopleQuery, RecipientSuggestions};
 pub use mailbox_reads::MailboxSpan;
 pub use mailbox_writes::MailboxWrite;
 pub use writes::queued_draft;
@@ -78,7 +77,7 @@ const LEASE_TTL: Duration = Duration::from_mins(5);
 pub struct Engine {
     pub(crate) store: SqliteStore<SystemClock>,
     /// Event scopes a write could not re-read while another pass held them.
-    owed: owed_rereads::Owed<engine_core::ids::CalendarId>,
+    owed: owed_rereads::Owed<owed_rereads::OwedCalendar>,
     /// Cards a contact write could not re-read while another pass held the contact scope.
     owed_cards: owed_rereads::Owed<owed_rereads::OwedCard>,
 }

@@ -14,7 +14,10 @@
 use core::{future::Future, time::Duration};
 use std::sync::Mutex;
 
-use engine_core::ids::{AccountId, CalendarId, ContactId};
+use engine_core::{
+    ids::{AccountId, CalendarId, ContactId},
+    sync::SyncScope,
+};
 use engine_provider::{ContactsProvider, Provider};
 use engine_sync::{
     EventSyncReport, SyncError, reconcile_calendar_events, reconcile_contact_card,
@@ -36,56 +39,91 @@ const GRACE: [Duration; 5] = [
     Duration::from_millis(400),
 ];
 
-/// What a contact write owes: the card to read again, or to find gone.
+/// What a calendar write owes: the calendar's events to read again, in the scope the writer's
+/// provider reads them under. A pass reads the debt only through a provider that names that
+/// scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct OwedCalendar {
+    pub(super) calendar: CalendarId,
+    pub(super) scope: SyncScope,
+}
+
+/// What a contact write owes: the card to read again, or to find gone, in the scope the
+/// writer's provider reads it under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct OwedCard {
     pub(super) contact: ContactId,
     pub(super) deleted: bool,
+    pub(super) scope: SyncScope,
+}
+
+#[derive(Debug)]
+struct Ledger<K> {
+    /// Stamps each time a debt is recorded, so a read can tell its own entry from a later one.
+    next: u64,
+    entries: Vec<(AccountId, K, u64)>,
 }
 
 /// The debts of one kind of scope, each under the account that owes it.
 #[derive(Debug)]
-pub(super) struct Owed<K>(Mutex<Vec<(AccountId, K)>>);
+pub(super) struct Owed<K>(Mutex<Ledger<K>>);
 
 impl<K> Default for Owed<K> {
     fn default() -> Self {
-        Self(Mutex::new(Vec::new()))
+        Self(Mutex::new(Ledger {
+            next: 0,
+            entries: Vec::new(),
+        }))
     }
 }
 
 impl<K: PartialEq + Clone> Owed<K> {
-    fn list(&self) -> std::sync::MutexGuard<'_, Vec<(AccountId, K)>> {
+    fn ledger(&self) -> std::sync::MutexGuard<'_, Ledger<K>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn owe(&self, account: &AccountId, key: &K) {
-        let mut owed = self.list();
-        if !owed.iter().any(|(a, k)| a == account && k == key) {
-            owed.push((account.clone(), key.clone()));
+    /// Records the debt, or renews it with a newer stamp, and returns the stamp.
+    fn owe(&self, account: &AccountId, key: &K) -> u64 {
+        let mut ledger = self.ledger();
+        ledger.next += 1;
+        let stamp = ledger.next;
+        match ledger
+            .entries
+            .iter_mut()
+            .find(|(a, k, _)| a == account && k == key)
+        {
+            Some(entry) => entry.2 = stamp,
+            None => ledger.entries.push((account.clone(), key.clone(), stamp)),
         }
+        stamp
     }
 
-    fn forgive(&self, account: &AccountId, key: &K) {
-        self.list().retain(|(a, k)| a != account || k != key);
+    /// Clears the debt recorded under `stamp`. A debt renewed since, by a write that landed
+    /// after the read that just ended began, stays.
+    fn forgive(&self, account: &AccountId, key: &K, stamp: u64) {
+        self.ledger()
+            .entries
+            .retain(|(a, k, s)| a != account || k != key || *s != stamp);
     }
 
-    fn take(&self, account: &AccountId) -> Vec<K> {
-        let mut owed = self.list();
-        let (mine, rest) = core::mem::take(&mut *owed)
+    /// Removes and returns the account's debts that `mine` accepts.
+    fn take(&self, account: &AccountId, mine: impl Fn(&K) -> bool) -> Vec<K> {
+        let mut ledger = self.ledger();
+        let (taken, kept) = core::mem::take(&mut ledger.entries)
             .into_iter()
-            .partition::<Vec<_>, _>(|(a, _)| a == account);
-        *owed = rest;
-        mine.into_iter().map(|(_, key)| key).collect()
+            .partition::<Vec<_>, _>(|(a, k, _)| a == account && mine(k));
+        ledger.entries = kept;
+        taken.into_iter().map(|(_, key, _)| key).collect()
     }
 
     /// Runs `attempt`, the re-read after a write, again for a short while while another pass
-    /// holds the scope; if it is still held, the debt is recorded and the caller gets
+    /// holds the scope; if it is still held, the debt stays and the caller gets
     /// [`ApiError::Busy`].
     ///
-    /// The debt is recorded before the first retry, so a pass that ends between two attempts
-    /// finds it.
+    /// The debt is recorded before **every** attempt, so a pass that ends during one finds it
+    /// and does not rely on a later attempt to cover it.
     async fn retry_while_held<T, F, Fut>(
         &self,
         account: &AccountId,
@@ -97,25 +135,19 @@ impl<K: PartialEq + Clone> Owed<K> {
         Fut: Future<Output = Result<T, SyncError>>,
     {
         let mut pauses = GRACE.iter();
-        let mut owed = false;
         loop {
+            let stamp = self.owe(account, key);
             let err = match attempt().await {
                 Ok(done) => {
-                    if owed {
-                        self.forgive(account, key);
-                    }
+                    self.forgive(account, key, stamp);
                     return Ok(done);
                 }
                 Err(err) => err,
             };
             if !err.is_busy() {
-                if owed {
-                    self.forgive(account, key);
-                }
+                self.forgive(account, key, stamp);
                 return Err(map_sync_error(err));
             }
-            self.owe(account, key);
-            owed = true;
             let Some(pause) = pauses.next() else {
                 return Err(ApiError::Busy);
             };
@@ -125,7 +157,8 @@ impl<K: PartialEq + Clone> Owed<K> {
 }
 
 impl Engine {
-    /// Re-reads one calendar's events after a write the server has accepted.
+    /// Re-reads one calendar's events after a write the server has accepted, then reads
+    /// whatever other writes found held meanwhile.
     ///
     /// A scope another pass holds is tried again for a short while; if it is still held, the
     /// debt is recorded and the caller gets [`ApiError::Busy`]: the pass holding it, or the
@@ -136,8 +169,13 @@ impl Engine {
         account: &AccountId,
         calendar: &CalendarId,
     ) -> Result<EventSyncReport, ApiError> {
-        self.owed
-            .retry_while_held(account, calendar, || {
+        let key = OwedCalendar {
+            calendar: calendar.clone(),
+            scope: provider.event_scope(account, calendar),
+        };
+        let result = self
+            .owed
+            .retry_while_held(account, &key, || {
                 reconcile_calendar_events(
                     provider,
                     &self.store,
@@ -147,33 +185,39 @@ impl Engine {
                     LEASE_TTL,
                 )
             })
-            .await
+            .await;
+        // A write that landed while this read held the scope owes, and this read began before it.
+        self.settle_owed_rereads(provider, account).await;
+        result
     }
 
     /// Reads every event scope of `account` that a write found held, once each.
     ///
-    /// Run by a pass over event scopes after it has released its own. A scope still held is
-    /// left owed for the pass that holds it; a read that fails is dropped, as the next sync
-    /// reads past the cursor anyway.
+    /// Run by a pass over event scopes after it has released its own, with the provider the
+    /// pass used: a debt is read only through a provider that names the scope it was owed in.
+    /// A scope still held is left owed for the pass that holds it; a read that fails is
+    /// dropped, as the next sync reads past the cursor anyway.
     pub(super) async fn settle_owed_rereads<P: Provider>(&self, provider: &P, account: &AccountId) {
         loop {
-            let owed = self.owed.take(account);
+            let owed = self.owed.take(account, |owed| {
+                provider.event_scope(account, &owed.calendar) == owed.scope
+            });
             if owed.is_empty() {
                 return;
             }
             let mut held = false;
-            for calendar in owed {
+            for debt in owed {
                 let read = reconcile_calendar_events(
                     provider,
                     &self.store,
                     account,
-                    &calendar,
+                    &debt.calendar,
                     worker(),
                     LEASE_TTL,
                 )
                 .await;
                 if read.is_err_and(|err| err.is_busy()) {
-                    self.owed.owe(account, &calendar);
+                    self.owed.owe(account, &debt);
                     held = true;
                 }
             }
@@ -189,13 +233,22 @@ impl Engine {
         &self,
         provider: &P,
         account: &AccountId,
-        card: &OwedCard,
+        contact: &ContactId,
+        deleted: bool,
     ) -> Result<engine_sync::ContactReconcileReport, ApiError> {
-        self.owed_cards
-            .retry_while_held(account, card, || {
-                self.reconcile_card(provider, account, card)
+        let key = OwedCard {
+            contact: contact.clone(),
+            deleted,
+            scope: provider.contact_scope(account),
+        };
+        let result = self
+            .owed_cards
+            .retry_while_held(account, &key, || {
+                self.reconcile_card(provider, account, &key)
             })
-            .await
+            .await;
+        self.settle_owed_cards(provider, account).await;
+        result
     }
 
     async fn reconcile_card<P: ContactsProvider>(
@@ -235,7 +288,9 @@ impl Engine {
         account: &AccountId,
     ) {
         loop {
-            let owed = self.owed_cards.take(account);
+            let owed = self.owed_cards.take(account, |owed| {
+                provider.contact_scope(account) == owed.scope
+            });
             if owed.is_empty() {
                 return;
             }
@@ -251,5 +306,55 @@ impl Engine {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account() -> AccountId {
+        AccountId::try_from("acct").unwrap()
+    }
+
+    fn key() -> u8 {
+        7
+    }
+
+    #[test]
+    fn a_debt_renewed_since_is_not_forgiven_by_an_older_read() {
+        let owed = Owed::<u8>::default();
+        let first = owed.owe(&account(), &key());
+        let second = owed.owe(&account(), &key());
+        owed.forgive(&account(), &key(), first);
+        assert_eq!(owed.take(&account(), |_| true), vec![key()]);
+        let third = owed.owe(&account(), &key());
+        owed.forgive(&account(), &key(), third);
+        assert_eq!(owed.take(&account(), |_| true).len(), 0);
+        assert_ne!(first, second);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_debt_exists_before_every_attempt_to_claim() {
+        let owed = Owed::<u8>::default();
+        let mut attempts = 0;
+        let result: Result<(), _> = owed
+            .retry_while_held(&account(), &key(), || {
+                attempts += 1;
+                assert_eq!(
+                    owed.ledger().entries.len(),
+                    1,
+                    "a holder that releases during this attempt must find the debt"
+                );
+                async { Err(SyncError::Store(engine_store::StoreError::ScopeHeld)) }
+            })
+            .await;
+        assert!(matches!(result, Err(ApiError::Busy)));
+        assert_eq!(attempts, GRACE.len() + 1);
+        assert_eq!(
+            owed.ledger().entries.len(),
+            1,
+            "and it stays after the last attempt"
+        );
     }
 }

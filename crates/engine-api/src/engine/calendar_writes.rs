@@ -71,14 +71,18 @@ pub enum Reconciled {
     /// The post-write delta ran: the store holds the server's canonical event — or, for a
     /// delete, no event at all.
     Applied(EventSyncReport),
-    /// Another pass held the account's event scope for as long as the write would wait, so
-    /// the delta could not run. The store still holds the pre-write copy for now.
+    /// Another pass held the account's event scope through every attempt the write made
+    /// (about 0.8 s), so the delta could not run. The store still holds the pre-write copy.
     ///
-    /// The engine owes the scope a re-read and makes it as soon as a pass of its own over
-    /// event scopes ([`Engine::sync_calendar`], [`Engine::reconcile_calendar_events`],
-    /// [`Engine::reach_calendar`]) ends, so the host need do nothing. The pass holding the
-    /// scope may have read before the write, so waiting for it alone is not enough. Only a
-    /// pass of another process, or a restart, leaves it to the next sync.
+    /// What the engine guarantees: the debt is recorded before each attempt, and the next pass
+    /// of this engine over event scopes through the same provider ([`Engine::sync_calendar`],
+    /// [`Engine::reconcile_calendar_events`], [`Engine::reach_calendar`], or another write's
+    /// own re-read) reads it once it has released the scope, so the host need do nothing.
+    /// The pass holding the scope may have read before the write, so waiting for it alone is
+    /// not enough. What it does not: a read that then fails is dropped and left to the next
+    /// sync, and a pass of another process on the same store, a restart, or a host that runs
+    /// none of those passes again, leaves the store stale until it re-reads. A pass through
+    /// another provider (another source for the account) never reads it.
     Busy,
     /// The delta itself failed — the provider fetch or the store apply. The store still
     /// holds the pre-write copy until something re-reads it.
@@ -112,6 +116,11 @@ impl Engine {
     /// The new event's occurrences are materialized over the window the **store** already
     /// holds, so a write never has to be told what the UI is showing, and can never narrow
     /// what the host has expanded ([`Engine::expand_horizon`] owns the window).
+    ///
+    /// # Panics
+    ///
+    /// Panics if called outside a Tokio runtime with its timer enabled: a reconcile that finds
+    /// its scope held pauses between attempts.
     ///
     /// # Errors
     ///
@@ -164,6 +173,11 @@ impl Engine {
     /// Under [`WriteGuard::Absent`](engine_provider::WriteGuard) a stale edit silently wins,
     /// so a successful write does not mean no concurrent edit was lost.
     ///
+    /// # Panics
+    ///
+    /// Panics if called outside a Tokio runtime with its timer enabled: a reconcile that finds
+    /// its scope held pauses between attempts.
+    ///
     /// # Errors
     ///
     /// Returns [`ApiError::Sync`] if the patch fails. A stale guard is recorded `Failed`
@@ -206,6 +220,11 @@ impl Engine {
     /// rather than a property patch, today the iMIP RSVP primitive
     /// (`provider_caldav::imip::set_my_partstat`), and only a document-oriented adapter
     /// supports it at all.
+    ///
+    /// # Panics
+    ///
+    /// Panics if called outside a Tokio runtime with its timer enabled: a reconcile that finds
+    /// its scope held pauses between attempts.
     ///
     /// # Errors
     ///
@@ -262,6 +281,11 @@ impl Engine {
     /// Because the write reconciles, the answer is visible in the store when this returns —
     /// including a decline that the provider responded to by removing the event.
     ///
+    /// # Panics
+    ///
+    /// Panics if called outside a Tokio runtime with its timer enabled: a reconcile that finds
+    /// its scope held pauses between attempts.
+    ///
     /// # Errors
     ///
     /// Returns [`ApiError::Sync`] if the RSVP fails. A stale guard is recorded `Failed` with
@@ -310,6 +334,11 @@ impl Engine {
     /// never loses it (`north-star.md` Write Contract). `idempotency` must be **unique per
     /// delete intent**. An already-gone event resolves as success (the delete is
     /// idempotent).
+    ///
+    /// # Panics
+    ///
+    /// Panics if called outside a Tokio runtime with its timer enabled: a reconcile that finds
+    /// its scope held pauses between attempts.
     ///
     /// # Errors
     ///
