@@ -342,6 +342,14 @@ are split escape-aware so the writer and the parser agree.
   Pinned offline by `src/truncated_tests.rs` (Stalwart's pages, scrubbed, in
   `tests/fixtures/truncated/`) and live by `tests/live_truncated_listing.rs`, which seeds more than
   the limit into a calendar of its own on each server and deletes it.
+- **The default calendar** is the one the server files new scheduling messages in
+  (`schedule-default-calendar-URL`, RFC 6638 §9.2, defined on the scheduling inbox). Every
+  calendar listing reads it: from the principal, where Sabre and Nextcloud also answer it, else
+  from the inbox the principal names with a `Depth: 0` `PROPFIND`, and marks the listed calendar
+  whose canonical href equals it `is_default` (`default_calendar.rs`). The principal is asked
+  afresh each time, since the user can change the default; this is also the read a lenient server's
+  short-circuit past the principal needs. A server that names none, a refused read, or a store
+  bound to another principal leaves every calendar unmarked.
 - **A server without `sync-collection`** is read through its CTag (`ctag_sync`), for
   calendars and address books alike. It counts as one when the report is refused with the
   `DAV:supported-report` precondition in a `403` or `409` (RFC 3253 §3.6, the answer the RFC
