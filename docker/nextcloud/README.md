@@ -47,8 +47,28 @@ NEXTCLOUD_HTTP_ADDR=127.0.0.1:18082 \
 docker compose down -v
 ```
 
-The first start takes about a minute while Nextcloud installs. `dav-cli` reaches it as the
+The first start takes about a minute and a half while Nextcloud installs, and so does every
+recreate: `docker compose up -d --force-recreate`, and `down` then `up` without `-v`, install
+afresh and come up healthy. The database is on a `tmpfs` and `/var/www/html` is the image's
+anonymous volume, which Compose keeps; `docker-compose.yml` therefore clears `version.php` and
+`config.php` before the image's entrypoint runs, so the image installs again instead of finding a
+`config.php` for a database that is gone (`status.php` answers `500`, `password authentication
+failed for user "nextcloud"`). `docker compose down -v` also removes the volume, which is not
+needed. `dav-cli` reaches it as the
 built-in `nextcloud` profile, bound to the `harness` calendar.
+
+## Sign-in throttling
+
+`hooks/seed.sh` turns brute-force protection off, so refused sign-ins do not accumulate. A
+fixture that answers `429` to sign-ins (one started before the hook did, or with the setting
+changed since) is reset with the gateway address of the compose network, which changes when the
+network is recreated:
+
+```sh
+gateway=$(docker network inspect nextcloud-harness_default \
+  --format '{{(index .IPAM.Config 0).Gateway}}')
+docker exec -u www-data pim-nextcloud-harness php occ security:bruteforce:reset "$gateway"
+```
 
 ## Account
 
