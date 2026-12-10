@@ -293,6 +293,84 @@ async fn removing_a_key_no_draft_holds_is_done_after_looking() {
     assert_eq!(urls(&log, "GET").len(), 1);
 }
 
+#[tokio::test]
+async fn a_listing_without_drafts_holds_nothing() {
+    let (client, _log) = recording_client(vec![
+        ("PUT /drafts/18cmsg", Err((404, json(NOT_FOUND)))),
+        ("GET /drafts?", Ok(json!({}))),
+    ]);
+    let err = GmailProvider::new(client)
+        .put_draft(
+            &account(),
+            &draft(),
+            Some(&ProviderKey::new("18cmsg").unwrap()),
+            &MessageMetadata::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.class(), FailureClass::Permanent);
+}
+
+#[tokio::test]
+async fn a_400_on_update_is_resolved_like_a_404() {
+    let (client, _log) = recording_client(vec![
+        ("PUT /drafts/r-draft-1", Ok(json(UPDATED))),
+        ("PUT /drafts/18cmsg", Err((400, json!({})))),
+        (
+            "GET /drafts?",
+            Ok(listing(&[("r-draft-1", "18cmsg")], None)),
+        ),
+    ]);
+    let key = GmailProvider::new(client)
+        .put_draft(
+            &account(),
+            &draft(),
+            Some(&ProviderKey::new("18cmsg").unwrap()),
+            &MessageMetadata::default(),
+        )
+        .await
+        .unwrap()
+        .key;
+    assert_eq!(key.as_str(), "r-draft-1");
+}
+
+#[tokio::test]
+async fn a_400_on_update_stays_permanent_when_the_lookup_fails_transiently() {
+    let (client, _log) = recording_client(vec![
+        ("PUT /drafts/18cmsg", Err((400, json!({})))),
+        ("GET /drafts?", Err((429, json!({})))),
+    ]);
+    let err = GmailProvider::new(client)
+        .put_draft(
+            &account(),
+            &draft(),
+            Some(&ProviderKey::new("18cmsg").unwrap()),
+            &MessageMetadata::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.class(), FailureClass::Permanent);
+}
+
+#[tokio::test]
+async fn the_lookup_asks_for_big_pages_and_only_the_ids() {
+    let (client, log) = recording_client(vec![
+        ("DELETE /drafts/18cmsg", Err((404, json(NOT_FOUND)))),
+        ("GET /drafts?", Ok(listing(&[], Some("")))),
+    ]);
+    GmailProvider::new(client)
+        .delete_draft(&account(), &ProviderKey::new("18cmsg").unwrap())
+        .await
+        .unwrap();
+    let gets = urls(&log, "GET");
+    assert_eq!(gets.len(), 1, "an empty page token ends the paging");
+    assert!(gets[0].contains("maxResults=500"), "{gets:?}");
+    assert!(
+        gets[0].contains("fields=drafts(id,message/id),nextPageToken"),
+        "{gets:?}"
+    );
+}
+
 /// The captured label list, whose `Label_1` (`Fixture Label`) is one of the keyword's names.
 const LABELS: &str = include_str!("../tests/fixtures/mail/labels.json");
 

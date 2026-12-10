@@ -6,8 +6,8 @@
 //! Keying by the draft is what lets a re-save be one atomic call rather than a create
 //! and a delete, which is what the other three adapters are reduced to.
 //!
-//! The key is opaque to a caller and is only ever handed back to these two verbs, so the
-//! difference does not reach one.
+//! A caller may still hand back the id of a draft's message (an IMAP-style listing of Drafts
+//! yields those): both verbs then resolve it to the draft that holds the message.
 //!
 //! A draft's keywords are labels on that message (`crate::named_labels`), put on after the
 //! save by the message id the save answers with.
@@ -80,10 +80,20 @@ async fn update(
         async move { client.put(&url, "application/json", body).await }
     };
     match put(key.as_str().to_owned()).await {
-        Err(first) if is_not_a_draft(&first) => match draft_of_message(client, key).await? {
-            Some(draft) => put(draft).await,
-            None => Err(first),
-        },
+        Err(first) if is_not_a_draft(&first) => {
+            // A 400 may be a genuine bad body: a list failure must not reclassify it.
+            let resolved = match draft_of_message(client, key).await {
+                Ok(found) => found,
+                Err(_) if matches!(first, GoogleError::Status { status: 400, .. }) => {
+                    return Err(first);
+                }
+                Err(list_error) => return Err(list_error),
+            };
+            match resolved {
+                Some(draft) => put(draft).await,
+                None => Err(first),
+            }
+        }
         other => other,
     }
 }
@@ -149,7 +159,11 @@ async fn draft_of_message(
         if let Some(id) = held.and_then(|d| d.get("id")).and_then(Value::as_str) {
             return Ok(Some(id.to_owned()));
         }
-        match page.get("nextPageToken").and_then(Value::as_str) {
+        match page
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+        {
             Some(token) => {
                 url = client.url(&format!(
                     "{DRAFTS}?maxResults=500&fields=drafts(id,message/id),nextPageToken&pageToken={}",
