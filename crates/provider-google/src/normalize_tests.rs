@@ -442,3 +442,24 @@ fn the_metadata_read_returns_every_occurrence_and_the_last_importance_decides() 
     ));
     assert_eq!(message.envelope.importance, Importance::High);
 }
+
+/// A `Sender` different from `From` (a message sent on someone's behalf) is read into the
+/// envelope's sender; the metadata read asks for the header.
+#[test]
+fn the_metadata_read_fills_the_sender_when_it_differs_from_from() {
+    assert!(METADATA_HEADERS.contains(&"Sender"));
+    let message = message(include_str!(
+        "../tests/fixtures/mail/message_metadata_sender.json"
+    ));
+    assert_eq!(message.envelope.from[0].email, "author@example.test");
+    assert_eq!(message.envelope.sender.len(), 1);
+    assert_eq!(message.envelope.sender[0].email, "secretary@example.test");
+}
+
+#[test]
+fn a_message_without_a_sender_header_leaves_the_sender_empty() {
+    let message = message(include_str!(
+        "../tests/fixtures/mail/message_metadata_importance.json"
+    ));
+    assert_eq!(message.envelope.sender.len(), 0);
+}

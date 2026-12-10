@@ -100,6 +100,7 @@ fn metadata_query() -> String {
     let mut q = String::from("format=metadata");
     for header in [
         "From",
+        "Sender",
         "To",
         "Cc",
         "Bcc",
