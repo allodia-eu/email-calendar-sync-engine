@@ -16,6 +16,7 @@ use engine_core::{
 use engine_provider::{Draft, KeywordName, Provider};
 use serde_json::{Value, json};
 
+use super::resolve_tests::listing;
 use crate::{
     named_labels::NamedLabels,
     provider::GmailProvider,
@@ -25,14 +26,14 @@ use crate::{
 /// The bytes Gmail actually returns, captured rather than invented: a create, the
 /// update of that same draft, and the `404` a retried delete meets.
 const CREATED: &str = include_str!("../tests/fixtures/mail/draft_created.json");
-const UPDATED: &str = include_str!("../tests/fixtures/mail/draft_updated.json");
-const NOT_FOUND: &str = include_str!("../tests/fixtures/error/draft_not_found.json");
+pub(super) const UPDATED: &str = include_str!("../tests/fixtures/mail/draft_updated.json");
+pub(super) const NOT_FOUND: &str = include_str!("../tests/fixtures/error/draft_not_found.json");
 
-fn account() -> AccountId {
+pub(super) fn account() -> AccountId {
     AccountId::try_from("acct-1").unwrap()
 }
 
-fn draft() -> Draft {
+pub(super) fn draft() -> Draft {
     Draft::new(
         MessageIdHeader::new("compose-1@test.local").unwrap(),
         EmailAddress::named("Alice", "alice@test.local"),
@@ -102,10 +103,10 @@ async fn a_store_that_returned_no_id_is_a_protocol_error() {
 #[tokio::test]
 async fn removing_a_draft_that_is_already_gone_is_done() {
     // The op is retryable, so the second attempt names a draft the first deleted.
-    let p = GmailProvider::new(fake_client_fallible(vec![(
-        "/drafts/r-draft-1",
-        Err((404, json(NOT_FOUND))),
-    )]));
+    let p = GmailProvider::new(fake_client_fallible(vec![
+        ("DELETE /drafts/r-draft-1", Err((404, json(NOT_FOUND)))),
+        ("GET /drafts?", Ok(listing(&[], None))),
+    ]));
 
     let key = ProviderKey::new("r-draft-1").unwrap();
     p.delete_draft(&account(), &key).await.unwrap();
@@ -143,7 +144,7 @@ fn named(p: GmailProvider) -> GmailProvider {
     ])
 }
 
-type Log = std::sync::Arc<std::sync::Mutex<Vec<Request>>>;
+pub(super) type Log = std::sync::Arc<std::sync::Mutex<Vec<Request>>>;
 
 fn labelling(stored: (&str, &str), modify: FakeRoute) -> (GmailProvider, Log) {
     let (client, log) = recording_client(vec![

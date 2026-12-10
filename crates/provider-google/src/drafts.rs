@@ -6,8 +6,8 @@
 //! Keying by the draft is what lets a re-save be one atomic call rather than a create
 //! and a delete, which is what the other three adapters are reduced to.
 //!
-//! The key is opaque to a caller and is only ever handed back to these two verbs, so the
-//! difference does not reach one.
+//! A caller may still hand back the id of a draft's message (an IMAP-style listing of Drafts
+//! yields those): both verbs then resolve it to the draft that holds the message.
 //!
 //! A draft's keywords are labels on that message (`crate::named_labels`), put on after the
 //! save by the message id the save answers with.
@@ -17,7 +17,11 @@ use engine_provider::{Draft, ProviderResult};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
-use crate::{base64url, error::GoogleError, transport::GoogleClient};
+use crate::{
+    base64url,
+    error::GoogleError,
+    transport::{GoogleClient, encode_query_value},
+};
 
 /// The `users.drafts` collection.
 const DRAFTS: &str = "/gmail/v1/users/me/drafts";
@@ -46,15 +50,7 @@ pub(crate) async fn put_draft(
     let stored = match replacing {
         // One call: the draft keeps its id and the old content is gone when it returns,
         // so there is no window in which the account holds two.
-        Some(existing) => {
-            client
-                .put(
-                    &client.url(&format!("{DRAFTS}/{}", existing.as_str())),
-                    "application/json",
-                    body,
-                )
-                .await?
-        }
+        Some(existing) => update(client, existing, body).await?,
         None => {
             client
                 .post(&client.url(DRAFTS), "application/json", body)
@@ -69,7 +65,43 @@ pub(crate) async fn put_draft(
     Ok((stored_key(stored.as_ref())?, message))
 }
 
+/// Replaces the draft `key` names. A key that is not a draft id, but the id of the message
+/// under one (what a mailbox listing of Drafts yields), is answered `404` or `400`; it is
+/// then resolved to its draft and the update repeated. A key no draft holds fails as first
+/// answered, never as a create.
+async fn update(
+    client: &GoogleClient,
+    key: &ProviderKey,
+    body: Vec<u8>,
+) -> Result<Option<Value>, GoogleError> {
+    let put = |id: String| {
+        let url = client.url(&format!("{DRAFTS}/{id}"));
+        let body = body.clone();
+        async move { client.put(&url, "application/json", body).await }
+    };
+    match put(key.as_str().to_owned()).await {
+        Err(first) if is_not_a_draft(&first) => {
+            // A 400 may be a genuine bad body: a list failure must not reclassify it.
+            let resolved = match draft_of_message(client, key).await {
+                Ok(found) => found,
+                Err(_) if matches!(first, GoogleError::Status { status: 400, .. }) => {
+                    return Err(first);
+                }
+                Err(list_error) => return Err(list_error),
+            };
+            match resolved {
+                Some(draft) => put(draft).await,
+                None => Err(first),
+            }
+        }
+        other => other,
+    }
+}
+
 /// Removes a stored draft, reporting one that is already gone as done.
+///
+/// A key that is a message id is resolved to its draft first (see [`update`]); it counts as
+/// gone only when no draft holds that message.
 ///
 /// # Errors
 ///
@@ -78,12 +110,68 @@ pub(crate) async fn put_draft(
 pub(crate) async fn delete_draft(client: &GoogleClient, draft: &ProviderKey) -> ProviderResult<()> {
     // The op behind this is retryable, so the second call names a draft the first one
     // deleted; reporting that as a failure would park the op forever.
-    match client
-        .delete(&client.url(&format!("{DRAFTS}/{}", draft.as_str())), None)
-        .await
-    {
+    let remove = |id: String| async move {
+        client
+            .delete(&client.url(&format!("{DRAFTS}/{id}")), None)
+            .await
+    };
+    let outcome = match remove(draft.as_str().to_owned()).await {
+        Err(first) if is_not_a_draft(&first) => match draft_of_message(client, draft).await? {
+            Some(id) => remove(id).await,
+            None => Ok(()),
+        },
+        other => other,
+    };
+    match outcome {
         Err(GoogleError::Status { status: 404, .. }) | Ok(()) => Ok(()),
         Err(other) => Err(other.into()),
+    }
+}
+
+/// Whether `drafts.update` or `drafts.delete` refused the key as naming no draft.
+fn is_not_a_draft(error: &GoogleError) -> bool {
+    matches!(
+        error,
+        GoogleError::Status {
+            status: 400 | 404,
+            ..
+        }
+    )
+}
+
+/// The id of the draft whose message is `message`, found by paging `drafts.list`, which
+/// carries each draft's message id. `None` when no draft holds it.
+async fn draft_of_message(
+    client: &GoogleClient,
+    message: &ProviderKey,
+) -> Result<Option<String>, GoogleError> {
+    let mut url = client.url(&format!(
+        "{DRAFTS}?maxResults=500&fields=drafts(id,message/id),nextPageToken"
+    ));
+    loop {
+        let page = client.get(&url).await?;
+        let held = page
+            .get("drafts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|d| d.pointer("/message/id").and_then(Value::as_str) == Some(message.as_str()));
+        if let Some(id) = held.and_then(|d| d.get("id")).and_then(Value::as_str) {
+            return Ok(Some(id.to_owned()));
+        }
+        match page
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+        {
+            Some(token) => {
+                url = client.url(&format!(
+                    "{DRAFTS}?maxResults=500&fields=drafts(id,message/id),nextPageToken&pageToken={}",
+                    encode_query_value(token)
+                ));
+            }
+            None => return Ok(None),
+        }
     }
 }
 
@@ -99,3 +187,7 @@ fn stored_key(stored: Option<&Value>) -> Result<ProviderKey, GoogleError> {
 #[cfg(test)]
 #[path = "drafts_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "drafts_resolve_tests.rs"]
+mod resolve_tests;
