@@ -96,6 +96,14 @@ async fn live_identity_lists_the_promised_fields_as_full_does() {
         assert!(b.envelope.to.is_empty() && b.preview.is_none(), "{id}");
     }
     assert!(compared > 0);
+    let with_sender = wide
+        .values()
+        .filter(|m| !m.envelope.sender.is_empty())
+        .count();
+    println!(
+        "gmail: {with_sender} of {} messages carry a Sender header",
+        wide.len()
+    );
     for round in 1..=3 {
         let (a, full_secs) = list(&full, max).await;
         let (b, identity_secs) = list(&identity, max).await;

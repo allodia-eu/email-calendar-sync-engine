@@ -86,6 +86,7 @@ pub(crate) const ALL_MAIL_ID: &str = "ALL_MAIL";
 /// [`message_from_json`] reads. Keeps the captured payload minimal and deterministic.
 pub(crate) const METADATA_HEADERS: &[&str] = &[
     "From",
+    "Sender",
     "To",
     "Cc",
     "Bcc",

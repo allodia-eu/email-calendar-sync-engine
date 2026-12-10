@@ -1,0 +1,40 @@
+{
+  "id": "message-2",
+  "threadId": "message-2",
+  "labelIds": [
+    "INBOX"
+  ],
+  "snippet": "Sender fixture.",
+  "payload": {
+    "mimeType": "text/plain",
+    "headers": [
+      {
+        "name": "From",
+        "value": "author@example.test"
+      },
+      {
+        "name": "Sender",
+        "value": "secretary@example.test"
+      },
+      {
+        "name": "To",
+        "value": "testuser@example.test"
+      },
+      {
+        "name": "Subject",
+        "value": "Fixture: sent on behalf"
+      },
+      {
+        "name": "Date",
+        "value": "Wed, 18 Nov 2026 05:14:05 -0500"
+      },
+      {
+        "name": "Message-Id",
+        "value": "<message-2@mail.gmail.test>"
+      }
+    ]
+  },
+  "sizeEstimate": 459,
+  "historyId": "44797",
+  "internalDate": "1794996845000"
+}
