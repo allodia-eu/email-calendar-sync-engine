@@ -58,6 +58,18 @@ services:
       # A fresh install every `up`, so no run inherits another's. `docker compose restart` keeps
       # the installed config and loses this, so recreate the container instead.
       - /var/www/html/data
+    # The database is on a tmpfs, but `/var/www/html` is the image's anonymous volume, which
+    # Compose keeps when it recreates the container. A kept `config.php` then names a database
+    # that is empty, and `status.php` answers 500. The image installs only when `version.php` is
+    # absent, and refuses to when `config.php` says it is installed, so drop both: every start
+    # is an install, whatever the volume held. (The whole directory on a tmpfs would do the same
+    # but costs about 850 MB of memory.)
+    entrypoint:
+      - /bin/sh
+      - -c
+      - rm -f /var/www/html/version.php /var/www/html/config/config.php && exec /entrypoint.sh "$$@"
+      - --
+    command: [apache2-foreground]
     healthcheck:
       test:
         - CMD-SHELL
