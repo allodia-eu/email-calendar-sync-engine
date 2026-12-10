@@ -210,4 +210,11 @@ async fn mail_folder_requests_select_nothing() {
         "{listed:?}"
     );
     assert!(folders.iter().any(|folder| folder.total_count.is_some()));
+    // Every level asks for the folder size, or nested folders come back unmeasured.
+    assert!(
+        listed
+            .iter()
+            .all(|url| url.contains(&format!("$expand={FOLDER_EXPAND}"))),
+        "{listed:?}"
+    );
 }
