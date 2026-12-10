@@ -187,9 +187,9 @@ shaped this way".
 scripts/ci/check-file-length.sh       # every tracked *.rs must be <= 500 lines
 scripts/ci/check-fixture-identifiers.sh   # no real domains in fixtures or docs
 scripts/ci/check-dav-id-construction.sh  # provider-caldav builds every DAV id from a DavHref
-cargo +nightly fmt --all              # fix formatting first (nightly rustfmt.toml)
+scripts/ci/fmt.sh                     # fix formatting first, on the nightly CI pins
 export CARGO_BUILD_WARNINGS=deny      # match CI: warnings are errors
-cargo +nightly fmt --all --check      # must now be clean
+scripts/ci/fmt.sh --check             # must now be clean
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo build --workspace --all-features
 cargo test --workspace --all-features

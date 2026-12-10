@@ -300,7 +300,7 @@ waits on.
 Code should be clean under:
 
 ```sh
-cargo +nightly fmt --check
+scripts/ci/fmt.sh --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 cargo doc --workspace --all-features --no-deps
