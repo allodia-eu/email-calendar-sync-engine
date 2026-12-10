@@ -71,8 +71,14 @@ pub enum Reconciled {
     /// The post-write delta ran: the store holds the server's canonical event — or, for a
     /// delete, no event at all.
     Applied(EventSyncReport),
-    /// Another sync holds the account's event scope, so the delta could not run. The store
-    /// still holds the pre-write copy; that sync, or the next one, picks the change up.
+    /// Another pass held the account's event scope for as long as the write would wait, so
+    /// the delta could not run. The store still holds the pre-write copy for now.
+    ///
+    /// The engine owes the scope a re-read and makes it as soon as a pass of its own over
+    /// event scopes ([`Engine::sync_calendar`], [`Engine::reconcile_calendar_events`],
+    /// [`Engine::reach_calendar`]) ends, so the host need do nothing. The pass holding the
+    /// scope may have read before the write, so waiting for it alone is not enough. Only a
+    /// pass of another process, or a restart, leaves it to the next sync.
     Busy,
     /// The delta itself failed — the provider fetch or the store apply. The store still
     /// holds the pre-write copy until something re-reads it.
@@ -397,6 +403,8 @@ impl Engine {
         };
         let mut scopes = Vec::new();
         let mut report = EventSyncReport::default();
+        // Every scope is tried, so each one a pass holds is owed its re-read.
+        let mut busy = false;
         for calendar in calendars {
             let scope = provider.event_scope(account, calendar);
             if scopes.contains(&scope) {
@@ -404,15 +412,19 @@ impl Engine {
             }
             scopes.push(scope);
             match self
-                .reconcile_calendar_events(provider, account, calendar)
+                .reconcile_written_calendar(provider, account, calendar)
                 .await
             {
                 Ok(one) => report.absorb(&one),
-                Err(ApiError::Busy) => return Reconciled::Busy,
+                Err(ApiError::Busy) => busy = true,
                 Err(err) => return Reconciled::Failed(Box::new(err)),
             }
         }
-        Reconciled::Applied(report)
+        if busy {
+            Reconciled::Busy
+        } else {
+            Reconciled::Applied(report)
+        }
     }
 }
 

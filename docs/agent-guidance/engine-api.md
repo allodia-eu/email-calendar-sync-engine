@@ -338,9 +338,13 @@ Step 6 lands in small, tested slices. Order and status:
      - **A write that did not reconcile is still a write.** The reconcile is a *local* step
        after a write the server already accepted, so it can never fail the write: it is
        reported as `Reconciled::{Applied, Busy, Failed}` on the outcome, never as an error.
-       `Busy` means a concurrent sync holds the event scope. Recover by re-reading
-       (`Engine::reconcile_calendar_events`, also the batch path for a host driving the
-       low-level `engine_sync` drivers itself) — **never** by re-issuing the write.
+       `Busy` means a concurrent pass held the event scope past a short retry. The pass
+       holding it may have read before the write, so the engine records the debt and every
+       `sync_calendar`, `reconcile_calendar_events` and `reach_calendar` of this engine ends
+       by re-reading what is owed (`engine/owed_rereads.rs`). Only a pass of another process
+       or a restart leaves it to the next sync; re-read with `Engine::reconcile_calendar_events`
+       (also the batch path for a host driving the low-level `engine_sync` drivers itself) —
+       **never** by re-issuing the write.
 4. **Mail sync — _one entrypoint, and the engine owns the fan-out._**
    `Engine::sync_mail(providers, account, tuning, observer)` takes the account's mail
    providers — one per folder wherever the mail delta is per-folder (IMAP, and **Graph**,

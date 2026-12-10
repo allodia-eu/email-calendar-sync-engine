@@ -30,6 +30,7 @@ mod identities;
 mod mail_depth;
 mod mailbox_reads;
 mod mailbox_writes;
+mod owed_rereads;
 mod previews;
 mod reads;
 mod shared_accounts;
@@ -76,6 +77,8 @@ const LEASE_TTL: Duration = Duration::from_mins(5);
 #[derive(Debug)]
 pub struct Engine {
     pub(crate) store: SqliteStore<SystemClock>,
+    /// Event scopes a write could not re-read while another pass held them.
+    owed: owed_rereads::OwedRereads,
 }
 
 impl Engine {
@@ -88,6 +91,7 @@ impl Engine {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ApiError> {
         Ok(Self {
             store: SqliteStore::open(path, SystemClock)?,
+            owed: owed_rereads::OwedRereads::default(),
         })
     }
 
@@ -100,6 +104,7 @@ impl Engine {
     pub fn open_in_memory() -> Result<Self, ApiError> {
         Ok(Self {
             store: SqliteStore::open_in_memory(SystemClock)?,
+            owed: owed_rereads::OwedRereads::default(),
         })
     }
 

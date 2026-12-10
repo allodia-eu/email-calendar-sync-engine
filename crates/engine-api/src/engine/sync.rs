@@ -248,7 +248,7 @@ impl Engine {
         host_zone: &TimeZoneId,
         observer: &O,
     ) -> Result<CalendarSyncReport, ApiError> {
-        sync_calendar(
+        let result = sync_calendar(
             provider,
             &self.store,
             account,
@@ -259,7 +259,9 @@ impl Engine {
             observer,
         )
         .await
-        .map_err(map_sync_error)
+        .map_err(map_sync_error);
+        self.settle_owed_rereads(provider, account).await;
+        result
     }
 
     /// Re-reads the **events** of `calendar`'s scope through the provider's delta and commits
@@ -273,9 +275,10 @@ impl Engine {
     /// ([`create_calendar_event`](Engine::create_calendar_event) and friends), so a host
     /// rarely calls it directly. Two cases still want it:
     ///
-    /// - **Recovery.** A write whose reconcile came back [`Reconciled::Busy`](crate::Reconciled) or
-    ///   [`Failed`](crate::Reconciled::Failed) left the store holding the pre-write copy. This
-    ///   brings it up to date without a full [`sync_calendar`](Engine::sync_calendar).
+    /// - **Recovery.** A write whose reconcile came back [`Failed`](crate::Reconciled::Failed), or
+    ///   [`Busy`](crate::Reconciled::Busy) with no pass of this engine to settle it, left the store
+    ///   holding the pre-write copy. This brings it up to date without a full
+    ///   [`sync_calendar`](Engine::sync_calendar).
     /// - **Batching.** A caller driving the *low-level* `engine_sync` drivers (which do not
     ///   reconcile) runs one of these after its last write rather than one per write. The facade
     ///   writes here always reconcile, so N of them cost N deltas.
@@ -292,7 +295,7 @@ impl Engine {
         account: &AccountId,
         calendar: &CalendarId,
     ) -> Result<EventSyncReport, ApiError> {
-        reconcile_calendar_events(
+        let result = reconcile_calendar_events(
             provider,
             &self.store,
             account,
@@ -301,7 +304,9 @@ impl Engine {
             LEASE_TTL,
         )
         .await
-        .map_err(map_sync_error)
+        .map_err(map_sync_error);
+        self.settle_owed_rereads(provider, account).await;
+        result
     }
 
     /// Re-expands one account's **already-synced** events over `horizon`, resolving
@@ -391,8 +396,10 @@ impl Engine {
         account: &AccountId,
         range: Horizon,
     ) -> Result<CalendarReach, ApiError> {
-        reach_calendar(provider, &self.store, account, worker(), LEASE_TTL, range)
+        let reach = reach_calendar(provider, &self.store, account, worker(), LEASE_TTL, range)
             .await
-            .map_err(map_sync_error)
+            .map_err(map_sync_error);
+        self.settle_owed_rereads(provider, account).await;
+        reach
     }
 }

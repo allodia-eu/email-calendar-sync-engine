@@ -67,6 +67,9 @@ mod scenarios;
 #[path = "calendar_writes/rsvp.rs"]
 mod rsvp;
 
+#[path = "calendar_writes/settling.rs"]
+mod settling;
+
 #[path = "calendar_writes/failing.rs"]
 mod failing;
 use failing::{BlockingSync, UnreadableEvents};
