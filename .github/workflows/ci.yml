@@ -70,7 +70,7 @@ jobs:
       # rustfmt runs on a PINNED nightly: the workspace rustfmt.toml uses nightly-only
       # options (crate-granular grouped imports, wrap_comments, style_edition 2024, …) and
       # nightly rustfmt output drifts between dates — pinning keeps `fmt --check` reproducible
-      # against what contributors run locally (`cargo +nightly fmt`). Bump this date and
+      # against what contributors run locally (`scripts/ci/fmt.sh`, which reads this date). Bump it and
       # re-run fmt when intentionally adopting a newer nightly. Everything else stays on
       # the pinned channel (installed last, so it is the default toolchain for
       # clippy/build/test/docs; rust-toolchain.toml would select it inside the checkout
@@ -116,7 +116,7 @@ jobs:
         run: scripts/ci/check-dav-id-construction.sh
 
       - name: Format
-        run: cargo +nightly-2026-10-28 fmt --all --check
+        run: scripts/ci/fmt.sh --check
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings

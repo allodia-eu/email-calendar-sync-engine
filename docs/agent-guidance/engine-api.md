@@ -517,7 +517,7 @@ outbox facade: a successful `submit_mail` commits the op `Succeeded` (read back 
 `pending_op_state`), a failed send surfaces as `ApiError::Sync`, and an unknown op id
 reads back `None`. A `sync_mail` with a closure observer then asserts
 one `SyncCommit` lands with `fetched == total == 2`. Run the standard gate (`AGENTS.md`):
-`cargo +nightly fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+`scripts/ci/fmt.sh --check`, `cargo clippy --workspace --all-targets --all-features -- -D
 warnings`, `cargo test --workspace --all-features`, `cargo doc`. `engine-api`'s own
 lines are 100%-covered by these tests (no live provider needed).
 

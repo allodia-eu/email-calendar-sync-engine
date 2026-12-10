@@ -1,7 +1,7 @@
 # Workspace rustfmt config for the PIM sync engine.
 #
 # It is deliberately as strict as rustfmt allows, which means several options here are
-# **nightly-only** — so formatting runs on nightly: `cargo +nightly fmt`. A plain stable
+# **nightly-only** — so formatting runs on nightly: `scripts/ci/fmt.sh`. A plain stable
 # `cargo build`/`test` is unaffected (formatting is a separate step); CI runs the fmt check on
 # a pinned nightly (see `.github/workflows/ci.yml`) so its output is reproducible against what
 # you run locally.

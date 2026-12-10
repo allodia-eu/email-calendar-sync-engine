@@ -13,7 +13,8 @@ This is a Cargo workspace containing the PIM sync engine crates, provider adapte
   ```
 
   The workspace [`rustfmt.toml`](rustfmt.toml) uses nightly-only options, so **formatting
-  runs on nightly** (`cargo +nightly fmt`); CI pins the nightly for reproducibility. Everything
+  runs on the nightly CI pins**, through `scripts/ci/fmt.sh` (`--check` to check): another nightly
+  formats differently, so `cargo +nightly fmt` can rewrite files CI accepts. Everything
   else (clippy, build, test, docs) runs on stable.
 - For coverage, `llvm-tools-preview` and `cargo-llvm-cov`:
 
@@ -45,7 +46,7 @@ These checks are mandatory before a change lands (see [`AGENTS.md`](AGENTS.md));
 export CARGO_BUILD_WARNINGS=deny
 
 scripts/ci/check-file-length.sh
-cargo +nightly fmt --all --check
+scripts/ci/fmt.sh --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo build --workspace --all-features
 cargo test --workspace --all-features
