@@ -213,6 +213,26 @@ impl<S: StoreRead> StoreRead for BeforeClaim<S> {
         self.inner.has_ungrouped_graphed_mail(account).await
     }
 
+    async fn list_mail_ordered(
+        &self,
+        scope: engine_store::MailListScope<'_>,
+        filter: Option<engine_store::MailFilter<'_>>,
+        order: engine_store::MailOrder,
+        limit: usize,
+    ) -> Result<Vec<MailListRow>> {
+        self.inner
+            .list_mail_ordered(scope, filter, order, limit)
+            .await
+    }
+
+    async fn count_mail(
+        &self,
+        scope: engine_store::MailListScope<'_>,
+        filter: Option<engine_store::MailFilter<'_>>,
+    ) -> Result<usize> {
+        self.inner.count_mail(scope, filter).await
+    }
+
     async fn list_mail(
         &self,
         accounts: &[AccountId],

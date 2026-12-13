@@ -15,13 +15,14 @@ use engine_core::{
     write::PendingOpId,
 };
 use engine_store::{
-    Clock, IndexRowCounts, MailListRow, MailSelector, MailboxCounts, OccurrenceRow, PendingOpRow,
-    PendingOpState, Result, SchemaStatus, StoreRead,
+    Clock, IndexRowCounts, MailFilter, MailListRow, MailListScope, MailOrder, MailSelector,
+    MailboxCounts, OccurrenceRow, PendingOpRow, PendingOpState, Result, SchemaStatus, StoreRead,
 };
 use serde_json::Value;
 
 use crate::{
-    SqliteStore, convert::scope_key, derived_ops, mail_ops, object_ops, outbox_ops, scope_ops,
+    SqliteStore, convert::scope_key, derived_ops, mail_ops, mail_ops::ordered, object_ops,
+    outbox_ops, scope_ops,
 };
 
 #[async_trait]
@@ -105,6 +106,34 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
         };
         let accounts = accounts.to_vec();
         self.read(move |conn| mail_ops::list_mail(conn, &accounts, &select, limit))
+            .await
+    }
+
+    async fn list_mail_ordered(
+        &self,
+        scope: MailListScope<'_>,
+        filter: Option<MailFilter<'_>>,
+        order: MailOrder,
+        limit: usize,
+    ) -> Result<Vec<MailListRow>> {
+        let Some(scope) = ordered::Scope::own(scope) else {
+            return Ok(Vec::new());
+        };
+        let filter = filter.map(ordered::Filter::own);
+        self.read(move |conn| ordered::list(conn, &scope, filter.as_ref(), order, limit))
+            .await
+    }
+
+    async fn count_mail(
+        &self,
+        scope: MailListScope<'_>,
+        filter: Option<MailFilter<'_>>,
+    ) -> Result<usize> {
+        let Some(scope) = ordered::Scope::own(scope) else {
+            return Ok(0);
+        };
+        let filter = filter.map(ordered::Filter::own);
+        self.read(move |conn| ordered::count(conn, &scope, filter.as_ref()))
             .await
     }
 

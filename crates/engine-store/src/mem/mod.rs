@@ -47,6 +47,7 @@ use crate::{
 mod contact;
 mod keyword_edits;
 mod lifecycle;
+mod list_order;
 mod outbox;
 mod read;
 mod threading;

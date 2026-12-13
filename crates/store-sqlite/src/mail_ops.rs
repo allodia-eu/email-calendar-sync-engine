@@ -395,6 +395,7 @@ fn sql_limit(limit: usize) -> i64 {
 }
 
 pub(crate) mod mailbox;
+pub(crate) mod ordered;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -6,6 +6,7 @@ mod collection_tag;
 mod fetch_window;
 mod forget;
 mod lease;
+mod list_ordered;
 mod mail;
 mod mailbox;
 mod mailbox_counts_of;
@@ -31,6 +32,10 @@ pub(super) use self::{
         abandon_sync_leases_preserves_cursor_and_fences_old_worker, maintenance_is_lease_gated,
         release_with_stale_token_is_noop, scope_lease_is_exclusive_until_released,
         stale_lease_is_rejected,
+    },
+    list_ordered::{
+        a_filtered_listing_keeps_what_it_names_and_counts_it,
+        a_sorted_listing_ranks_the_whole_folder,
     },
     mail::{
         a_resent_object_keeps_the_columns_no_provider_supplies,

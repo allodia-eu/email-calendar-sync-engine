@@ -67,6 +67,7 @@ pub(crate) fn tune(conn: &Connection, on_disk: bool) -> Result<()> {
          PRAGMA temp_store = MEMORY;"
     ))
     .map_err(backend)?;
+    crate::mail_ops::ordered::register_functions(conn)?;
     if on_disk {
         conn.execute_batch(&format!(
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA mmap_size = {MMAP_BYTES};"
