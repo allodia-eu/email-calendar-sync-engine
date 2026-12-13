@@ -32,6 +32,7 @@
 pub mod coverage;
 pub mod parse;
 pub mod query;
+mod render;
 pub mod result;
 pub mod rrf;
 

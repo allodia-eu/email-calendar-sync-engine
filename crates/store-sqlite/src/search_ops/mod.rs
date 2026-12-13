@@ -29,6 +29,10 @@ use rusqlite::{Connection, ToSql, params_from_iter, types::ToSqlOutput};
 
 use crate::convert;
 
+mod address;
+
+use address::address_filter;
+
 /// Converts ranked `(key, score)` rows into [`SearchResults`], assembling coverage
 /// from the searched scopes.
 ///
@@ -229,22 +233,6 @@ fn day_start(date: CalendarDate) -> String {
         .parse()
         .expect("a calendar date's midnight is an instant");
     crate::convert::instant_to_text(midnight)
-}
-
-/// `EXISTS` on the address junction: the message has a `field` address among
-/// `values` (normalized like the stored ones).
-fn address_filter(filter: &mut Filter, field: &str, values: &[String]) {
-    if values.is_empty() {
-        return;
-    }
-    let placeholders = in_list(values.len());
-    let clause = format!(
-        "EXISTS (SELECT 1 FROM mail_address a WHERE a.scope_key = mi.scope_key \
-         AND a.provider_key = mi.provider_key AND a.field = ? AND a.addr IN ({placeholders}))"
-    );
-    let mut params = vec![Param::Text(field.to_owned())];
-    params.extend(values.iter().map(|v| Param::Text(normalize_addr(v))));
-    filter.and(&clause, params);
 }
 
 /// `EXISTS` on the membership junction for a mail object (alias `mi`). Keyword

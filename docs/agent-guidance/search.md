@@ -11,7 +11,8 @@ Search splits into a **store-agnostic** half and a **per-store** half so a secon
 backend (Postgres) reuses the portable pieces and only re-implements execution.
 
 - **`engine-search`** (store-agnostic, no I/O, no SQL): the query **AST**
-  (`query.rs`), the textual **DSL parser** (`parse.rs`), **reciprocal-rank fusion**
+  (`query.rs`), the textual **DSL parser** (`parse.rs`) and its inverse for mail
+  (`render.rs`, `MailQuery`'s `Display`), **reciprocal-rank fusion**
   (`rrf.rs`), **coverage assembly** (`coverage.rs`, onto
   `engine_core::coverage::SearchCoverage`), and the **result types**
   (`result.rs`).
@@ -38,6 +39,12 @@ anything else (`http://x`, `3:1`, a typo) is free text, so there is no
 to `ParticipationStatus` (open enum, unknown values preserved). `subject:`/
 `location:` are full-text scopes, not structured filters — they execute through
 FTS, matching the schema below.
+
+A host that builds a query from fields (a search form) writes it with
+`MailQuery`'s `Display`, so the person sees the syntax they could have typed and
+the engine stays the one owner of quoting. It reads back what it wrote: a double
+quote inside a value is dropped (the DSL has no escape), and an empty value is
+left out.
 
 ## Projection → schema mapping
 
@@ -70,9 +77,12 @@ Projection decisions (settled with the user):
   independently for each.
 - **Addresses are normalized** (`engine_core::search_index::normalize_addr`,
   trimmed + lowercased) on **both** the storage and query sides, so a scoped
-  `from:`/`to:`/`cc:` query address matches the stored one. That *structured*
-  matching is exact-normalized (full substring on the operator is a future
-  refinement). Separately, the address text is also folded into the FTS `body`
+  `from:`/`to:`/`cc:` query address matches the stored one. A **whole address**
+  (`local@domain`) matches exactly; **any other value** (a name, part of one, a
+  domain) matches every stored address or display name containing it, ignoring
+  ASCII case (`search_ops/address.rs`), so `from:dennis` finds every sender
+  called or addressed that and `from:a@example.com` never finds
+  `ba@example.com`. Separately, the address text is also folded into the FTS `body`
   (see "FTS5"), so an *unscoped* search-box term prefix-matches an address.
 - **`OccurrenceRow`s are not projected by `search_index`** — expanding recurrence
   to UTC instants needs bundled tzdata, so it lives in `engine_recurrence::expand`
@@ -98,7 +108,7 @@ address — essential because a metadata-tier message (e.g. IMAP) has an empty b
 and the only searchable identity is the address. The `unicode61` tokenizer splits
 `info@allodia.eu` into `info`/`allodia`/`eu` and case-folds, so a typed `allodia`
 matches. This is in addition to the structured `mail_address` rows, which still
-back the exact, scoped `from:`/`to:`/`cc:` filters (the fold does not replace them).
+back the scoped `from:`/`to:`/`cc:` filters (the fold does not replace them).
 
 ## Executor
 
@@ -146,7 +156,3 @@ in without changing callers.
   horizon now exists (`engine-recurrence`, ingest/maintenance via `engine-cli`); the
   read-path expansion past the horizon and the temporal-coverage reporting are the
   follow-up (`search-coverage.md`).
-- **Substring/prefix matching on the *structured* `from:`/`to:`/`cc:` operators**
-  (those junction lookups are still exact-normalized). Unscoped free-text search
-  already prefix-matches addresses through the FTS `body` fold (see "FTS5"); this
-  remaining item is the scoped-operator form.
