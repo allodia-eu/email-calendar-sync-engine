@@ -22,6 +22,7 @@ use serde_json::Value;
 use crate::{
     apply::OccurrenceRow,
     error::Result,
+    list_order::{MailFilter, MailListScope, MailOrder},
     outbox::{PendingOpRow, PendingOpState},
 };
 
@@ -347,6 +348,38 @@ pub trait StoreRead: Send + Sync {
         select: MailSelector<'_>,
         limit: usize,
     ) -> Result<Vec<MailListRow>>;
+
+    /// The rows of `scope` that meet `filter` (every row when `None`), ranked by `order`
+    /// ([`MailOrder::compare`]) and capped at `limit`: a folder's list sorted or narrowed by the
+    /// person reading it.
+    ///
+    /// The whole scope is filtered and ranked before the cap, so the window is the true top of the
+    /// order and not a re-ranking of the newest rows. With no filter and
+    /// [`MailOrder::newest_first`] it returns what [`list_mail`](Self::list_mail) does. An empty
+    /// scope returns nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn list_mail_ordered(
+        &self,
+        scope: MailListScope<'_>,
+        filter: Option<MailFilter<'_>>,
+        order: MailOrder,
+        limit: usize,
+    ) -> Result<Vec<MailListRow>>;
+
+    /// How many rows of `scope` meet `filter` (every row when `None`): the length of the list
+    /// [`list_mail_ordered`](Self::list_mail_ordered) reads with no cap, without reading it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn count_mail(
+        &self,
+        scope: MailListScope<'_>,
+        filter: Option<MailFilter<'_>>,
+    ) -> Result<usize>;
 
     /// The date of the oldest message `account` holds in `mailbox`: how far back this store
     /// reaches for that mailbox, whatever window synced it. `None` when the mailbox holds no

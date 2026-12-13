@@ -23,6 +23,7 @@ use crate::{
     apply::OccurrenceRow,
     error::Result,
     lease::Clock,
+    list_order::{MailFilter, MailListScope, MailOrder},
     outbox::{PendingOpRow, PendingOpState},
     read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, SchemaStatus, StoreRead},
     settle::stays_listed,
@@ -182,6 +183,30 @@ impl<C: Clock> StoreRead for MemStore<C> {
         let mut rows: Vec<MailListRow> = rows.into_iter().map(|(_, row)| row).collect();
         rows.truncate(limit);
         Ok(rows)
+    }
+
+    async fn list_mail_ordered(
+        &self,
+        scope: MailListScope<'_>,
+        filter: Option<MailFilter<'_>>,
+        order: MailOrder,
+        limit: usize,
+    ) -> Result<Vec<MailListRow>> {
+        Ok(super::list_order::list(
+            &self.lock(),
+            scope,
+            filter,
+            order,
+            limit,
+        ))
+    }
+
+    async fn count_mail(
+        &self,
+        scope: MailListScope<'_>,
+        filter: Option<MailFilter<'_>>,
+    ) -> Result<usize> {
+        Ok(super::list_order::count(&self.lock(), scope, filter))
     }
 
     async fn oldest_in_mailbox(
@@ -368,7 +393,7 @@ fn selects(
 }
 
 /// One message's mailbox membership, out of the junction rows that hold every axis.
-fn keywords_of(cell: &ScopeCell, key: &ProviderKey) -> Vec<Keyword> {
+pub(super) fn keywords_of(cell: &ScopeCell, key: &ProviderKey) -> Vec<Keyword> {
     cell.memberships
         .get(key)
         .into_iter()
@@ -378,7 +403,7 @@ fn keywords_of(cell: &ScopeCell, key: &ProviderKey) -> Vec<Keyword> {
         .collect()
 }
 
-fn mailboxes_of(cell: &ScopeCell, key: &ProviderKey) -> Vec<MailboxId> {
+pub(super) fn mailboxes_of(cell: &ScopeCell, key: &ProviderKey) -> Vec<MailboxId> {
     cell.memberships
         .get(key)
         .into_iter()

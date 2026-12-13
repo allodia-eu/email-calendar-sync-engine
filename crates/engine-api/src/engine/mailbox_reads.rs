@@ -7,7 +7,9 @@ use engine_core::{
     mail::Message,
     time::UtcDateTime,
 };
-use engine_store::{MailListRow, MailSelector, MailboxCounts, StoreRead};
+use engine_store::{
+    MailFilter, MailListRow, MailListScope, MailOrder, MailSelector, MailboxCounts, StoreRead,
+};
 
 use crate::{ApiError, Engine};
 
@@ -65,6 +67,58 @@ impl Engine {
             .store
             .list_mail(&accounts, MailSelector::FiledIn(mailboxes), limit)
             .await?)
+    }
+
+    /// The first `limit` messages of `scope` that meet `filter` (all of them when `None`), in
+    /// `order`: **a folder's list as the person reading it sorted or narrowed it**, read like
+    /// [`mailbox_window`](Self::mailbox_window) (projected rows, no payload opened).
+    ///
+    /// The whole scope is narrowed and ranked before the cap, so the window is the true top of the
+    /// order, never a re-ranking of the newest rows: a folder sorted by sender starts at A however
+    /// old that mail is. That costs the size of the folder (of the account for
+    /// [`MailListScope::Accounts`]), where the newest-first reads cost the rows they return; with
+    /// no filter and [`MailOrder::newest_first`] this **is** the newest-first read
+    /// ([`mailbox_window`](Self::mailbox_window), [`mail_window`](Self::mail_window)), at its cost.
+    ///
+    /// A message with no value for the sort key (no date, sender, subject or reported size) comes
+    /// last in either direction; ties fall back to newest first. An empty scope returns nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiError::Store`] on a backend failure.
+    pub async fn mail_list_ordered(
+        &self,
+        scope: MailListScope<'_>,
+        filter: Option<MailFilter<'_>>,
+        order: MailOrder,
+        limit: usize,
+    ) -> Result<Vec<MailListRow>, ApiError> {
+        if filter.is_none() && order == MailOrder::newest_first() {
+            return match scope {
+                MailListScope::Accounts(accounts) => self.mail_window(accounts, limit).await,
+                MailListScope::FiledIn(pairs) => self.mailbox_window(pairs, limit).await,
+            };
+        }
+        Ok(self
+            .store
+            .list_mail_ordered(scope, filter, order, limit)
+            .await?)
+    }
+
+    /// How many messages of `scope` meet `filter` (all of them when `None`): the length
+    /// [`mail_list_ordered`](Self::mail_list_ordered) would reach with no cap, counted without
+    /// reading the rows. Of the mail this device holds, like
+    /// [`mailbox_counts`](Self::mailbox_counts).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiError::Store`] on a backend failure.
+    pub async fn mail_count(
+        &self,
+        scope: MailListScope<'_>,
+        filter: Option<MailFilter<'_>>,
+    ) -> Result<usize, ApiError> {
+        Ok(self.store.count_mail(scope, filter).await?)
     }
 
     /// The messages `account` holds in `mailbox` dated within `[since, until)`, newest first and

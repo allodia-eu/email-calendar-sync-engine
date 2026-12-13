@@ -192,6 +192,10 @@ where
     let (store, clock) = make();
     scope_cases::filed_in_orders_ties_and_scopes_exactly_like_newest(&store, &clock).await;
     let (store, clock) = make();
+    scope_cases::a_sorted_listing_ranks_the_whole_folder(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::a_filtered_listing_keeps_what_it_names_and_counts_it(&store, &clock).await;
+    let (store, clock) = make();
     scope_cases::a_resent_object_keeps_the_columns_no_provider_supplies(&store, &clock).await;
     let (store, clock) = make();
     scope_cases::a_reply_joins_its_original_across_scopes(&store, &clock).await;

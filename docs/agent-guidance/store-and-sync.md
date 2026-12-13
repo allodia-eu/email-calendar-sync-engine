@@ -112,6 +112,23 @@ Order is `date_utc DESC` with undated mail last, ties broken on the row's own id
 so the window a `LIMIT` cuts is the same on every read of an unchanged store — a host
 reconciling by row id must not see movement a data change did not cause.
 
+A list **sorted or narrowed by the person reading it** is the one other list read:
+`StoreRead::list_mail_ordered(scope, filter, order, limit)` and its count,
+`StoreRead::count_mail(scope, filter)` (`list_order.rs`). The scope is a set of accounts or of
+`(account, mailbox)` pairs, as for `Newest` and `FiledIn`; the filter is one of unread, flagged,
+has an attachment, or addressed (`To`/`Cc`) to given addresses; the order is a key (date, sender,
+subject, size, importance, flagged) and a direction. No ordering index can answer it, so the
+**folder** is the cost, never the account: SQLite finds the folder's members through
+`membership_lookup` (one seek per mailbox and account scope, `UNION`ed so a message in two of them
+is one row), probes `message` by primary key, and sorts. A row with no value for the key comes
+last in either direction, then the order is `list_mail`'s, so it stays total. The sort keys and
+the unread and flagged rules are `engine-store`'s functions (`sender_sort_key`,
+`subject_sort_key`, `importance_rank`, `MailFlags`), registered as SQL functions on every
+connection, so the SQLite and in-memory stores rank by one definition. A sender or subject is
+folded (NFKD, combining marks dropped, lowercased), and a subject loses RFC 5256's `Re:`, `Fw:`,
+`Fwd:` prefixes. With no filter and newest first, `Engine::mail_list_ordered` is the newest-first
+read at its own cost.
+
 `flags` carries the four RFC 8621 system keywords a row's appearance depends on
 (`$seen`, `$flagged`, `$draft`, `$answered`), because a sort or a filter must not pay a
 join for them. Every keyword, system and user alike, still lands in `membership`, which

@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 engine-core = { workspace = true }
 async-trait = { workspace = true }
+icu_normalizer = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

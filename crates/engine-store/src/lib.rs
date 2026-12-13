@@ -17,6 +17,7 @@ mod contact;
 pub mod contract;
 mod error;
 mod lease;
+mod list_order;
 pub mod mem;
 mod outbox;
 mod read;
@@ -35,6 +36,10 @@ pub use contact::{
 pub use error::{Result, StoreError};
 pub use lease::{
     Clock, FenceToken, LeaseRequest, ManualClock, OpLease, SyncClaim, SyncLease, WorkerId,
+};
+pub use list_order::{
+    MailFilter, MailListScope, MailOrder, MailSortKey, Ranked, SortDirection, importance_rank,
+    normalized_addresses, sender_sort_key, sort_text, subject_sort_key,
 };
 pub use outbox::{
     ClaimRejection, Confirmation, LeasedPendingOp, MAX_ATTEMPTS, OpRejection, PendingOpClaim,
