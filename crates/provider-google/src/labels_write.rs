@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use engine_core::ids::MailboxId;
+use engine_core::{ids::MailboxId, mail::LabelColour};
 use engine_provider::{
     Capabilities, MailboxEdit, MailboxEditReceipt, ProviderError, ProviderResult,
 };
@@ -52,10 +52,11 @@ const PLACEMENTS: &[&str] = &["INBOX", "SENT", "DRAFT"];
 /// One label as `users.labels.list` reports it: the full `/`-joined name, not the own name
 /// the folder list shows.
 #[derive(Debug, Clone)]
-struct Label {
-    id: String,
-    name: String,
-    user: bool,
+pub(crate) struct Label {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) user: bool,
+    pub(crate) colour: Option<LabelColour>,
 }
 
 /// Applies `edit` to the account's labels.
@@ -105,11 +106,23 @@ async fn create(
     if let Some(existing) = all.iter().find(|label| label.name == full) {
         return resolved(&existing.id);
     }
-    let body = json!({
+    create_named(client, &full, None).await
+}
+
+/// `labels.create` of the label called `full` (its whole name), in `colour` when given.
+pub(crate) async fn create_named(
+    client: &GoogleClient,
+    full: &str,
+    colour: Option<Value>,
+) -> ProviderResult<MailboxEditReceipt> {
+    let mut body = json!({
         "name": full,
         "labelListVisibility": "labelShow",
         "messageListVisibility": "show",
     });
+    if let Some(colour) = colour {
+        body["color"] = colour;
+    }
     let created = client
         .post(&client.url(LABELS), "application/json", encode(&body)?)
         .await
@@ -127,6 +140,16 @@ async fn update(
 ) -> ProviderResult<MailboxEditReceipt> {
     let label = user_label(all, target)?;
     let full = joined(&prefix(all, parent)?, name);
+    rename_tree(client, all, label, &full).await
+}
+
+/// Gives `label` the whole name `full` and every label beneath it the matching new prefix.
+pub(crate) async fn rename_tree(
+    client: &GoogleClient,
+    all: &[Label],
+    label: &Label,
+    full: &str,
+) -> ProviderResult<MailboxEditReceipt> {
     if full == label.name {
         return resolved(&label.id);
     }
@@ -145,10 +168,7 @@ async fn update(
         .map(|(other, _)| other.id.as_str())
         .chain([label.id.as_str()])
         .collect();
-    let wanted = renames
-        .iter()
-        .map(|(_, new)| new.as_str())
-        .chain([full.as_str()]);
+    let wanted = renames.iter().map(|(_, new)| new.as_str()).chain([full]);
     for new in wanted {
         if all
             .iter()
@@ -162,7 +182,7 @@ async fn update(
     for (other, new) in &renames {
         rename(client, &other.id, new).await?;
     }
-    rename(client, &label.id, &full).await?;
+    rename(client, &label.id, full).await?;
     resolved(&label.id)
 }
 
@@ -217,7 +237,7 @@ async fn trash_subtree(
     Ok(MailboxEditReceipt::removed())
 }
 
-async fn delete(
+pub(crate) async fn delete(
     client: &GoogleClient,
     all: &[Label],
     target: &MailboxId,
@@ -234,7 +254,7 @@ async fn delete(
 }
 
 /// The account's labels, full names intact.
-async fn labels(client: &GoogleClient) -> Result<Vec<Label>, GoogleError> {
+pub(crate) async fn labels(client: &GoogleClient) -> Result<Vec<Label>, GoogleError> {
     let doc = client.get(&client.url(LABELS)).await?;
     doc.get("labels")
         .and_then(Value::as_array)
@@ -245,6 +265,7 @@ async fn labels(client: &GoogleClient) -> Result<Vec<Label>, GoogleError> {
                 id: req_str(label, "id")?.to_owned(),
                 name: req_str(label, "name")?.to_owned(),
                 user: label.get("type").and_then(Value::as_str) == Some("user"),
+                colour: crate::labels_list::colour_of(label),
             })
         })
         .collect()
@@ -252,7 +273,7 @@ async fn labels(client: &GoogleClient) -> Result<Vec<Label>, GoogleError> {
 
 /// `label` and every label whose name puts it beneath, deepest first so a parent never goes
 /// before what it holds.
-fn subtree<'a>(all: &'a [Label], label: &'a Label) -> Vec<&'a Label> {
+pub(crate) fn subtree<'a>(all: &'a [Label], label: &'a Label) -> Vec<&'a Label> {
     let prefix = format!("{}/", label.name);
     let mut labels: Vec<&Label> = all
         .iter()
@@ -265,7 +286,7 @@ fn subtree<'a>(all: &'a [Label], label: &'a Label) -> Vec<&'a Label> {
 
 /// A user label the edit may change: gone is a conflict, a system label (and the archive home this
 /// adapter synthesizes, which Gmail has no label for) is refused.
-fn user_label<'a>(all: &'a [Label], id: &MailboxId) -> ProviderResult<&'a Label> {
+pub(crate) fn user_label<'a>(all: &'a [Label], id: &MailboxId) -> ProviderResult<&'a Label> {
     if id.as_str() == ALL_MAIL_ID {
         return Err(system_label());
     }
@@ -316,7 +337,7 @@ fn system_label() -> ProviderError {
 }
 
 /// `labels.patch` of the name; a label that has gone meanwhile is a conflict.
-async fn rename(client: &GoogleClient, id: &str, name: &str) -> ProviderResult<()> {
+pub(crate) async fn rename(client: &GoogleClient, id: &str, name: &str) -> ProviderResult<()> {
     let body = encode(&json!({ "name": name }))?;
     match client
         .patch(
@@ -338,7 +359,7 @@ async fn rename(client: &GoogleClient, id: &str, name: &str) -> ProviderResult<(
 /// A `400 invalidArgument` from a label write: the only thing a create or rename sends that a
 /// server can find invalid is the name (too long, a reserved or system label's name, a control
 /// character), so that is what it refused.
-fn name_refusal(err: GoogleError) -> ProviderError {
+pub(crate) fn name_refusal(err: GoogleError) -> ProviderError {
     match &err {
         GoogleError::Status {
             status: 400,
@@ -352,7 +373,7 @@ fn name_refusal(err: GoogleError) -> ProviderError {
 }
 
 /// `labels.delete` of each label, a label already gone counting as removed.
-async fn remove_labels(client: &GoogleClient, labels: &[&Label]) -> ProviderResult<()> {
+pub(crate) async fn remove_labels(client: &GoogleClient, labels: &[&Label]) -> ProviderResult<()> {
     for label in labels {
         match client
             .delete(&client.url(&format!("{LABELS}/{}", label.id)), None)
@@ -412,13 +433,13 @@ fn is_not_found(err: &GoogleError) -> bool {
     matches!(err, GoogleError::Status { status: 404, .. })
 }
 
-fn resolved(id: &str) -> ProviderResult<MailboxEditReceipt> {
+pub(crate) fn resolved(id: &str) -> ProviderResult<MailboxEditReceipt> {
     let id = MailboxId::try_from(id)
         .map_err(|_| ProviderError::from(GoogleError::protocol("a label with an empty id")))?;
     Ok(MailboxEditReceipt::resolved(id))
 }
 
-fn encode(body: &Value) -> Result<Vec<u8>, GoogleError> {
+pub(crate) fn encode(body: &Value) -> Result<Vec<u8>, GoogleError> {
     serde_json::to_vec(body).map_err(GoogleError::from)
 }
 

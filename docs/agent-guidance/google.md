@@ -457,6 +457,27 @@ fake (`labels_write_tests`), from the documented API, not from captured replies.
 tree, but it cannot reach the trash branch that sends mail to Trash: the only message it can make
 is one sent to itself, and `SENT` is a placement.
 
+### Labels (`MailLabels`)
+
+`GmailProvider::mail_labels` (`labels_list`) answers for the user labels of `labels.list`, reusing
+`labels_write` for the changes. A label is a mailbox id (`LabelId::Mailbox`); its name is the whole
+`/`-joined path, so `LabelSupport` says nesting `'/'`, rename in place, names of at most 225
+characters (the limit above).
+
+| Change | Gmail |
+|---|---|
+| list | the `type: user` entries with `color.backgroundColor` and `color.textColor`; a label without a colour has none |
+| create | `labels.create` of the whole name with `color`; a label of that name in the colour asked for is the one created (a retry), in another colour a `Conflict` |
+| rename | `labels.patch {name}` of the label and every label beneath it, as a folder rename |
+| recolour | `labels.patch {color}`; `None` sends `"color": null` |
+| delete | `labels.delete` of the label and the labels beneath it; the mail stays in All Mail; a label already gone is deleted |
+
+The palette is Gmail's fixed set of label colours (`labels_list::BACKGROUNDS`), each background with
+black or white text by its luminance. ⚠️ The pairs and clearing a colour with `null` are taken from
+the API reference, not yet verified against a live account:
+`tests/live_label_list.rs` creates, lists, renames, recolours, clears, labels a probe message and
+deletes the label, and says so if Gmail refuses a pair.
+
 ## Google Calendar
 
 One `GoogleCalendarProvider` serves every calendar of the account (like
