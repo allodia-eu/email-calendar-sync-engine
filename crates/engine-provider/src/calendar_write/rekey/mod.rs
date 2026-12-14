@@ -100,7 +100,7 @@ pub fn respell_pending_payload(kind: PendingOpKind, text: &str) -> Option<String
         | PendingOpKind::MailDraftPut
         | PendingOpKind::MailDraftDelete
         | PendingOpKind::MailboxEdit
-        | PendingOpKind::LabelEdit => None,
+        | PendingOpKind::MailLabelEdit => None,
     }
 }
 

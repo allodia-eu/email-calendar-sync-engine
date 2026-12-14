@@ -139,7 +139,7 @@ pub enum PendingOpKind {
     /// a folder.
     MailboxEdit,
     /// Changing an account's list of labels: creating, renaming, recolouring or deleting one.
-    LabelEdit,
+    MailLabelEdit,
     /// Creating an event.
     CalendarCreate,
     /// Applying an edit to a stored event.
@@ -172,7 +172,7 @@ impl PendingOpKind {
         Self::MailDraftPut,
         Self::MailDraftDelete,
         Self::MailboxEdit,
-        Self::LabelEdit,
+        Self::MailLabelEdit,
         Self::CalendarCreate,
         Self::CalendarPatch,
         Self::CalendarDocument,
@@ -194,7 +194,7 @@ impl PendingOpKind {
             | Self::MailDraftPut
             | Self::MailDraftDelete
             | Self::MailboxEdit
-            | Self::LabelEdit => SearchDomain::Mail,
+            | Self::MailLabelEdit => SearchDomain::Mail,
             Self::CalendarCreate
             | Self::CalendarPatch
             | Self::CalendarDocument

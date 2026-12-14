@@ -105,7 +105,7 @@ pub fn respell_contact_payload(kind: crate::write::PendingOpKind, text: &str) ->
         | Kind::MailDraftPut
         | Kind::MailDraftDelete
         | Kind::MailboxEdit
-        | Kind::LabelEdit
+        | Kind::MailLabelEdit
         | Kind::CalendarCreate
         | Kind::CalendarPatch
         | Kind::CalendarDocument

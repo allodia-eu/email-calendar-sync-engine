@@ -136,7 +136,7 @@ impl MailOp {
             Self::Write(Write::DraftPut) => PendingOpKind::MailDraftPut,
             Self::Write(Write::DraftDelete) => PendingOpKind::MailDraftDelete,
             Self::Write(Write::Mailbox) => PendingOpKind::MailboxEdit,
-            Self::Write(Write::Label) => PendingOpKind::LabelEdit,
+            Self::Write(Write::Label) => PendingOpKind::MailLabelEdit,
         }
     }
 }
@@ -158,7 +158,7 @@ fn dispatchable(row: &PendingOpRow) -> Option<MailOp> {
         PendingOpKind::MailDraftPut => Some(MailOp::Write(Write::DraftPut)),
         PendingOpKind::MailDraftDelete => Some(MailOp::Write(Write::DraftDelete)),
         PendingOpKind::MailboxEdit => Some(MailOp::Write(Write::Mailbox)),
-        PendingOpKind::LabelEdit => Some(MailOp::Write(Write::Label)),
+        PendingOpKind::MailLabelEdit => Some(MailOp::Write(Write::Label)),
         PendingOpKind::CalendarCreate
         | PendingOpKind::CalendarPatch
         | PendingOpKind::CalendarDocument

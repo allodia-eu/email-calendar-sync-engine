@@ -1206,7 +1206,7 @@ one event never race on either provider.
   which are labels, so those come from the list. The write takes no lease (a refresh is a
   cache; the latest wins) and forgetting an account or its mail drops it with the other
   account-keyed mail tables.
-  - `engine_sync::edit_label` stores a `LabelChange` as a `PendingOpKind::LabelEdit`. It refuses,
+  - `engine_sync::edit_label` stores a `LabelChange` as a `PendingOpKind::MailLabelEdit`. It refuses,
     before queueing, an account with no `mail_labels()` and a change `LabelChange::check` rejects
     for the account's `LabelSupport`; the drainer runs the same check again. A change to one
     account's labels serialises on one resource, `labels`: a rename makes a new label, and a

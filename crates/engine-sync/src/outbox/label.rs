@@ -81,7 +81,12 @@ where
         account,
         worker,
         ttl,
-        PendingOp::new(idempotency_key, PendingOpKind::LabelEdit, resource, payload),
+        PendingOp::new(
+            idempotency_key,
+            PendingOpKind::MailLabelEdit,
+            resource,
+            payload,
+        ),
     )
     .await?;
 

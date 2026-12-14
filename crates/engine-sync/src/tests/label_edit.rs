@@ -264,7 +264,7 @@ async fn a_change_made_offline_goes_out_when_the_drain_finds_the_account() {
     .unwrap();
 
     assert_eq!(report.attempted.len(), 1);
-    assert_eq!(report.attempted[0].kind, PendingOpKind::LabelEdit);
+    assert_eq!(report.attempted[0].kind, PendingOpKind::MailLabelEdit);
     assert_eq!(report.attempted[0].outcome, DrainOutcome::Succeeded);
     assert_eq!(provider.names(), ["Work", "Home"]);
     assert_eq!(
