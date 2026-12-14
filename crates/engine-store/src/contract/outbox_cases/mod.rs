@@ -37,7 +37,10 @@ pub(super) use self::{
         an_accepted_change_outlasts_a_pass_that_read_before_it,
         only_a_change_that_will_not_happen_goes_back, queued_changes_compose_and_one_can_drop_out,
     },
-    label_edits::a_queued_label_change_shows_on_its_own_axis,
+    label_edits::{
+        a_queued_change_never_leaves_a_message_in_no_mailbox,
+        a_queued_label_change_shows_on_its_own_axis,
+    },
     lifecycle::{
         claim_filters_dependencies_and_resources, claim_respects_limit, enqueue_is_idempotent,
         expired_op_lease_is_rejected, outcomes_record_failure_and_ambiguity,

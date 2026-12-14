@@ -130,7 +130,7 @@ impl MailEdit {
         let mut categories = (BTreeSet::new(), BTreeSet::new());
         let sides = add
             .iter()
-            .filter(|label| !remove.contains(label))
+            .filter(|label| !is_removed(label, remove))
             .map(|label| (label, true))
             .chain(remove.iter().map(|label| (label, false)));
         for (label, adding) in sides {
@@ -190,6 +190,17 @@ impl MailEdit {
             | Self::MoveTo { target, .. }
             | Self::Delete { target } => target,
         }
+    }
+}
+
+/// Whether `label` is among `remove`; a category by its name ignoring case, as the providers
+/// match it.
+fn is_removed(label: &LabelId, remove: &BTreeSet<LabelId>) -> bool {
+    match label {
+        LabelId::Category(category) => remove.iter().any(
+            |gone| matches!(gone, LabelId::Category(other) if category.same_name(other.as_str())),
+        ),
+        _ => remove.contains(label),
     }
 }
 
@@ -282,7 +293,7 @@ mod tests {
             label("category:Blue"),
             label("category:Both"),
         ]);
-        let remove = BTreeSet::from([label("category:Red"), label("category:Both")]);
+        let remove = BTreeSet::from([label("category:Red"), label("category:BOTH")]);
         let category = |name: &str| Category::new(name).unwrap();
         assert_eq!(
             MailEdit::set_labels(&target(), &add, &remove),
@@ -300,7 +311,7 @@ mod tests {
                 MailEdit::SetCategories {
                     target: target(),
                     add: BTreeSet::from([category("Blue")]),
-                    remove: BTreeSet::from([category("Both"), category("Red")]),
+                    remove: BTreeSet::from([category("BOTH"), category("Red")]),
                 },
             ],
         );

@@ -68,8 +68,8 @@ Projection decisions (settled with the user):
 - **`label:` takes a label's id** (`LabelId`, `modeling.md`): `label:keyword:x`,
   `label:mailbox:x` or `label:category:x`, matching the `keyword`, `mailbox` or
   `category` membership row of that value. Any other value is a mailbox id, so
-  `label:x` still means `mailbox:x`. A Graph category is matched by its name as
-  stored (case kept). `membership.value` for a mailbox is the collection **id**
+  `label:x` still means `mailbox:x`. A Graph category is matched by its name
+  ignoring ASCII case, as Graph matches it. `membership.value` for a mailbox is the collection **id**
   (not a display name); name→id resolution is a host concern. `keyword:`
   membership values are lowercased to match the canonical keyword form.
 - **`rsvp:` is "how *I* responded".** `project_event` takes the account's own

@@ -159,7 +159,9 @@ impl Inner {
     }
 
     /// Writes `values` as what every one of `account`'s rows for `key` shows on `kind`, and for
-    /// the keyword axis the `flags` bitfield beside it.
+    /// the keyword axis the `flags` bitfield beside it. A message is always filed somewhere, so a
+    /// change that would leave it in no mailbox is not shown: where it lands (a Gmail message
+    /// with no label left is in the archive) is the next sync's to say.
     fn show(
         &mut self,
         account: &AccountId,
@@ -167,6 +169,9 @@ impl Inner {
         kind: MembershipKind,
         values: &BTreeSet<String>,
     ) {
+        if kind == MembershipKind::Mailbox && values.is_empty() {
+            return;
+        }
         let flags = (kind == MembershipKind::Keyword).then(|| {
             let keywords: BTreeSet<Keyword> = values
                 .iter()

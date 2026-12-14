@@ -42,8 +42,8 @@ fn membership(key: &ProviderKey, kind: MembershipKind, value: &str) -> Membershi
     }
 }
 
-/// Stores flagged message `key`, filed in `INBOX` and carrying category `Red`.
-async fn stored<S: Store>(store: &S, account: &AccountId, key: &ProviderKey) {
+/// Stores flagged message `key`, filed in `mailboxes` and carrying category `Red`.
+async fn stored<S: Store>(store: &S, account: &AccountId, key: &ProviderKey, mailboxes: &[&str]) {
     let scope = email_scope(account);
     let claim = store
         .claim_sync_scope(account.clone(), &scope, lease_request("sync", 300))
@@ -69,9 +69,13 @@ async fn stored<S: Store>(store: &S, account: &AccountId, key: &ProviderKey) {
     }];
     derived.memberships = vec![
         membership(key, MembershipKind::Keyword, flagged.as_str()),
-        membership(key, MembershipKind::Mailbox, "INBOX"),
         membership(key, MembershipKind::Category, "Red"),
     ];
+    derived.memberships.extend(
+        mailboxes
+            .iter()
+            .map(|id| membership(key, MembershipKind::Mailbox, id)),
+    );
     let update = SyncUpdate::delta(vec![TestObject::new(key.as_str(), "payload")], vec![]);
     store
         .apply_sync_update(
@@ -146,7 +150,7 @@ pub(in crate::contract) async fn a_queued_label_change_shows_on_its_own_axis<
 ) {
     let account = acct("acct-label-queued");
     let key = pk("m1");
-    stored(store, &account, &key).await;
+    stored(store, &account, &key, &["INBOX"]).await;
 
     let none = BTreeSet::new();
     let recolour = queue(
@@ -196,4 +200,30 @@ pub(in crate::contract) async fn a_queued_label_change_shows_on_its_own_axis<
     );
     assert_eq!(mailboxes(&row), ["INBOX"], "the refused label goes back");
     assert!(row.mail.flags.flagged());
+}
+
+/// A message filed only under the label being taken off stays listed where it was: a message is
+/// always filed somewhere, and where it lands (Gmail's archive) is the next sync's to say.
+pub(in crate::contract) async fn a_queued_change_never_leaves_a_message_in_no_mailbox<
+    S: Store + StoreRead,
+>(
+    store: &S,
+    _clock: &ManualClock,
+) {
+    let account = acct("acct-label-last");
+    let key = pk("m1");
+    stored(store, &account, &key, &["Label_1"]).await;
+
+    queue(
+        store,
+        &account,
+        "unlabel",
+        StateEdit::mailboxes(
+            key.clone(),
+            &BTreeSet::new(),
+            &BTreeSet::from([mailbox("Label_1")]),
+        ),
+    )
+    .await;
+    assert_eq!(mailboxes(&shown(store, &account).await), ["Label_1"]);
 }

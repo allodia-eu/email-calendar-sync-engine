@@ -1068,7 +1068,10 @@ one event never race on either provider.
     server reported meanwhile;
   - a change accepted after a pass began reading (`ApplyBatch::observed_from`, the pass's
     claim instant) is applied over that pass too, because it may have read the message
-    before the change landed.
+    before the change landed;
+  - a change that would leave a message in no mailbox is not shown: a message is always filed
+    somewhere, and where it lands (a Gmail message whose last label goes is in the archive) is
+    the next sync's to say.
 
   A move or a delete is not shown early: hiding a row is the host's to do and undo, and the
   next sync brings the server's word. The rule is the same in both stores, held by the

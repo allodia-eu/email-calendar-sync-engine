@@ -334,7 +334,9 @@ fn row_values(
 
 /// Writes `values` as what every one of `account`'s rows for `key` shows on `kind`: its
 /// memberships of that kind, and for the keyword axis the `flags` bitfield beside them, the two
-/// places a message's keywords live.
+/// places a message's keywords live. A message is always filed somewhere, so a change that would
+/// leave it in no mailbox is not shown: where it lands (a Gmail message with no label left is in
+/// the archive) is the next sync's to say.
 fn show(
     tx: &Transaction<'_>,
     account: &str,
@@ -342,6 +344,9 @@ fn show(
     kind: MembershipKind,
     values: &BTreeSet<String>,
 ) -> Result<()> {
+    if kind == MembershipKind::Mailbox && values.is_empty() {
+        return Ok(());
+    }
     let flags = (kind == MembershipKind::Keyword).then(|| {
         let keywords: BTreeSet<Keyword> = values
             .iter()

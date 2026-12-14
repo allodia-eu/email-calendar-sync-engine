@@ -33,7 +33,11 @@ pub(crate) async fn set_categories(
     let url = client.url(&format!("/messages/{}", target.as_str()));
     let doc = client.get(&format!("{url}?$select=id,categories")).await?;
     let etag = doc.get("@odata.etag").and_then(Value::as_str);
-    let held = held_categories(Some(&doc)).unwrap_or_default();
+    // A read that does not say what the message carries is not an empty list: writing back over it
+    // would take every category the message has off.
+    let held = held_categories(Some(&doc)).ok_or_else(|| {
+        ProviderError::retryable("the message was read without its categories; read again")
+    })?;
     let changed = changed(&held, add, remove);
     if changed == held {
         return Ok(MailEditReceipt::new(target.clone()));
