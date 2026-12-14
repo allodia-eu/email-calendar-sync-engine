@@ -6,13 +6,12 @@
 //!   and its version is the source's: a book that does not name it in `supported-address-data`
 //!   refuses it before anything is sent ([`ContactImportLimits::check`]); converting is the host's,
 //!   with `engine_vcard::parse` and `engine_vcard::write`, not an import's.
-//! - **The `UID` is looked up with `addressbook-query`**, `match-type="equals"` (RFC 6352 §10.5.4),
-//!   and the answer still checked, before the `PUT`. Stalwart and Nextcloud refuse a second card
-//!   with a `UID` and name the first (`403` and `409` `no-uid-conflict`), which reads the same as
-//!   for events (`dav_import`); the lookup is for a server that does not, as SabreDAV's stock
-//!   backend does not for events (SABREDAV-1). It runs live on both (a re-import and another
-//!   client's card are found by it), but the harness has no CardDAV server that would otherwise
-//!   store the duplicate.
+//! - **The `UID` is checked as for events** (`uid_listing`): the book is listed once for its
+//!   `UID`s, with an `addressbook-query` per card (`match-type="equals"`, RFC 6352 §10.5.4, its
+//!   answer still checked) where the listing cannot be trusted. Stalwart and Nextcloud refuse a
+//!   second card with a `UID` and name the first (`403` and `409` `no-uid-conflict`), which reads
+//!   the same as for events (`dav_import`); SabreDAV's stock backend stores it, for cards as for
+//!   events (SABREDAV-1).
 //! - **A card without a `UID`** (vCard 3.0 makes it optional) is named by the hash of its bytes, so
 //!   a retry meets its own earlier write; it cannot be looked up.
 //!
@@ -43,9 +42,10 @@ use crate::{
     epoch::wrap,
     error::CalDavError,
     href::hashed_name,
-    request::{CONTACT_IMPORT_PROPFIND, card_uid_query},
+    request::{CONTACT_IMPORT_PROPFIND, card_uid_query, card_uid_sync_report},
     target::Target,
     transport::{DavExecutor, DavMethod, Precondition, WriteRequest},
+    uid_listing::{Held, MemberUid, is_there, list_uids},
 };
 
 #[async_trait]
@@ -83,20 +83,15 @@ impl ContactImporter for CardDavProvider {
         _account: &AccountId,
         batch: &[ContactImport],
     ) -> Vec<ProviderResult<ImportedContact>> {
-        let mut limits: BTreeMap<&AddressBookId, ContactImportLimits> = BTreeMap::new();
+        // What this call has asked already, so a book whose limits cannot be read is asked once
+        // per call, not once per card.
+        let mut asked: BTreeMap<&AddressBookId, ContactImportLimits> = BTreeMap::new();
         let mut answers = Vec::with_capacity(batch.len());
         for card in batch {
-            if !limits.contains_key(&card.address_book) {
-                // A book whose limits cannot be read states none; the server's refusal remains.
-                let stated = properties(self.executor.as_ref(), &card.address_book)
-                    .await
-                    .map_or_else(
-                        |_| ContactImportLimits::new(),
-                        |(props, body)| limits_of(&props, &body),
-                    );
-                limits.insert(&card.address_book, stated);
+            if !asked.contains_key(&card.address_book) {
+                asked.insert(&card.address_book, self.limits_of(&card.address_book).await);
             }
-            let answer = match limits[&card.address_book].check(card) {
+            let answer = match asked[&card.address_book].check(card) {
                 Ok(()) => self.import_card(card).await,
                 Err(refused) => Err(refused),
             };
@@ -113,6 +108,23 @@ impl ContactImporter for CardDavProvider {
 }
 
 impl CardDavProvider {
+    /// The limits of `address_book`: kept from the first read, or read now. A book whose limits
+    /// cannot be read states none here, and is asked again for the next card; the server's
+    /// refusal remains.
+    async fn limits_of(&self, address_book: &AddressBookId) -> ContactImportLimits {
+        if let Some(kept) = self.import_limits.get(address_book.as_str()) {
+            return kept;
+        }
+        match properties(self.executor.as_ref(), address_book).await {
+            Ok((props, body)) => {
+                let stated = limits_of(&props, &body);
+                self.import_limits.keep(address_book.as_str(), &stated);
+                stated
+            }
+            Err(_) => ContactImportLimits::new(),
+        }
+    }
+
     /// Imports one card: look its `UID` up, then `PUT` it where nothing is.
     async fn import_card(&self, card: &ContactImport) -> ProviderResult<ImportedContact> {
         let text = card.vcard.as_str();
@@ -155,7 +167,40 @@ impl CardDavProvider {
             .map(|found| found.and_then(key)),
             None => Ok(None),
         };
-        if let Some(existing) = held().await? {
+        if let Some(uid) = &uid {
+            let listed = self
+                .uid_listings
+                .find(collection.href(), uid.as_str(), || {
+                    list_uids(
+                        self.executor.as_ref(),
+                        collection.href(),
+                        card_uid_sync_report,
+                        "address-data",
+                        |data| {
+                            engine_vcard::uid(data).map_or(MemberUid::Nobody, |held| {
+                                MemberUid::Held(held.as_str().to_owned())
+                            })
+                        },
+                    )
+                })
+                .await?;
+            match listed {
+                Held::At(existing) => {
+                    if is_there(self.executor.as_ref(), &existing).await? {
+                        return Ok(ImportedContact::existing(key(existing)));
+                    }
+                    self.uid_listings
+                        .forget(collection.href(), uid.as_str())
+                        .await;
+                }
+                Held::Free => {}
+                Held::Unknown => {
+                    if let Some(existing) = held().await? {
+                        return Ok(ImportedContact::existing(Some(existing)));
+                    }
+                }
+            }
+        } else if let Some(existing) = held().await? {
             return Ok(ImportedContact::existing(Some(existing)));
         }
         let response = self
@@ -169,18 +214,32 @@ impl CardDavProvider {
             })
             .await
             .map_err(|err| err.content_free("importing a card"))?;
+        let remember = async |at: &DavHref| {
+            if let Some(uid) = &uid {
+                self.uid_listings
+                    .add(collection.href(), uid.as_str(), at)
+                    .await;
+            }
+        };
         match read_put(self.executor.as_ref(), &href, response).await {
-            PutAnswer::Stored(stored) => Ok(ImportedContact::created(
-                ContactId::from(DavContactId::from(stored.at)),
-                stored.etag.map_or_else(RevisionTokens::none, |etag| {
-                    RevisionTokens::from_etag(ETag::new(etag))
-                }),
-            )),
+            PutAnswer::Stored(stored) => {
+                remember(&stored.at).await;
+                Ok(ImportedContact::created(
+                    ContactId::from(DavContactId::from(stored.at)),
+                    stored.etag.map_or_else(RevisionTokens::none, |etag| {
+                        RevisionTokens::from_etag(ETag::new(etag))
+                    }),
+                ))
+            }
             PutAnswer::NameTaken => {
                 name_held_by(self.executor.as_ref(), &href, holds).await?;
+                remember(&href).await;
                 Ok(ImportedContact::existing(key(href)))
             }
-            PutAnswer::HeldBy(Some(named)) => Ok(ImportedContact::existing(key(named))),
+            PutAnswer::HeldBy(Some(named)) => {
+                remember(&named).await;
+                Ok(ImportedContact::existing(key(named)))
+            }
             PutAnswer::HeldBy(None) => Ok(ImportedContact::existing(held().await.ok().flatten())),
             PutAnswer::Failed(err) => Err(err.refused_write("importing a card")),
         }
@@ -277,3 +336,11 @@ fn vcard_versions(body: &str) -> Option<BTreeSet<VcardVersion>> {
 #[cfg(test)]
 #[path = "contact_import_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "contact_import_limits_tests.rs"]
+mod limits_tests;
+
+#[cfg(test)]
+#[path = "contact_uid_listing_tests.rs"]
+mod listing_tests;

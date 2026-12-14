@@ -94,6 +94,13 @@ pub struct CalDavProvider {
     )]
     silent_import: bool,
     multigets: Multigets,
+    /// Each calendar's import limits, once read (`import_limits`).
+    #[cfg(feature = "import")]
+    pub(crate) import_limits:
+        crate::import_limits::Limits<engine_provider::import::CalendarImportLimits>,
+    /// The `UID`s each calendar held when last listed (`uid_listing`).
+    #[cfg(feature = "import")]
+    pub(crate) uid_listings: crate::uid_listing::Listings,
     /// Where free/busy questions go (`free_busy.rs`).
     pub(crate) scheduling: crate::free_busy::SchedulingAccess,
 }
@@ -258,6 +265,10 @@ impl CalDavProvider {
             user: home.user,
             owners: crate::owners::Owners::default(),
             multigets: Multigets::default(),
+            #[cfg(feature = "import")]
+            import_limits: crate::import_limits::Limits::default(),
+            #[cfg(feature = "import")]
+            uid_listings: crate::uid_listing::Listings::default(),
             scheduling: outbox,
             // RFC 6638 §7.1 binds a server that schedules (and so advertises it) to honour
             // `SCHEDULE-AGENT=CLIENT`; a principal with no scheduling inbox or outbox on a server

@@ -84,13 +84,15 @@ pub(super) async fn target_advertising(
     let mut responses = vec![ok(PRINCIPAL), options(Some(classes))];
     responses.extend(after);
     let replay = Arc::new(Replay::new(responses));
-    let provider = CalDavProvider::with_executor(
+    let mut provider = CalDavProvider::with_executor(
         Box::new(Arc::clone(&replay)),
         "/.well-known/caldav",
         &IgnoreConnectSteps,
     )
     .await
     .expect("discovery");
+    // These tests are of the per-object lookup; the listing has tests of its own.
+    provider.uid_listings = crate::uid_listing::Listings::never();
     (provider, replay)
 }
 

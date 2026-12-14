@@ -241,6 +241,7 @@ async fn nextcloud_contact_import_round_trip() {
         base: format!("http://{}", std::env::var("NEXTCLOUD_HTTP_ADDR").unwrap()),
         user: std::env::var("NEXTCLOUD_USER").unwrap_or_else(|_| "alice".to_owned()),
         pass: std::env::var("NEXTCLOUD_PASS").unwrap_or_else(|_| "nextcloud-alice-pw".to_owned()),
+        refuses_second_uid: true,
     };
     let account = AccountId::try_from("nextcloud-contact-import").unwrap();
     contact_import::import_round_trip(&provider, &account, &server).await;

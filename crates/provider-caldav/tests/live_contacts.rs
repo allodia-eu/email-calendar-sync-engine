@@ -464,6 +464,7 @@ async fn stalwart_contact_import_round_trip() {
         base: base.clone(),
         user: bob.address.clone(),
         pass: bob.password.clone(),
+        refuses_second_uid: true,
     };
     let account = AccountId::try_from("stalwart-contact-import").unwrap();
     contact_import::import_round_trip(&provider, &account, &server).await;

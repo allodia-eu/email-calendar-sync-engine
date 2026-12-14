@@ -85,7 +85,7 @@ drops the parameter on save gets server scheduling back.
 | How a card `PUT` to `uid%40example.com.vcf` is listed | `uid@example.com.vcf` | `uid@example.com.vcf` |
 | ... to `urn%3Auuid%3A….vcf` | `urn:uuid:….vcf` | `urn:uuid:….vcf` |
 
-The SabreDAV fixture serves no CardDAV.
+SabreDAV stores a second card with a held `UID` under another name (`201`), as it does for events.
 
 ## Design
 
@@ -179,14 +179,20 @@ Per event:
    nest, a party line it cannot parse (an unbalanced quote) or a party outside every component
    refuse the object, and the rewritten text is parsed again and checked before it is answered.
    Which component a line is in is read off the read path's own component tree, by line index.
-2. The calendar's limits (one `PROPFIND` per calendar per batch) and the one `check`, on the
+2. The calendar's limits (one `PROPFIND` per calendar, kept by the provider for five minutes: `import_limits.rs`) and the one `check`, on the
    rewritten text: the size checked is the size stored.
-3. **A `UID` lookup** (`calendar-query`, keeping only results whose event's `UID` is ours, read
-   with `engine_ical::object_uid`), on every server. SabreDAV stores a duplicate and nothing
-   distinguishes it from a server that refuses one, so the lookup cannot be skipped where it is
-   needed; the measured cost is in the survey. A lookup the server refuses (a `Permanent` answer)
-   leaves the `PUT` to its own refusal; a throttle, a refused credential or a server error answers
-   the event, since an unanswered lookup is not one that found nothing.
+3. **The `UID` check.** SabreDAV stores a duplicate and nothing distinguishes it from a server that
+   refuses one, so it cannot be skipped. The collection is listed once per provider
+   (`uid_listing.rs`): a `sync-collection` asking for each object's `UID` alone (RFC 4791 §9.6),
+   which Stalwart honours and SabreDAV and Nextcloud answer with whole objects. Each `UID` the
+   provider stores or finds is added to the set, so an object whose `UID` it does not hold is
+   stored with no request but the `PUT`. A `UID` the set does hold is checked with one `PROPFIND` on its object before it is answered as already there, since another client may have deleted it. The listing is made again after five minutes, and so is the verdict that a server cannot be listed. Where the
+   listing cannot be trusted (the server refuses the report, truncates it past what it can
+   continue, or lists a member with no data, as iCloud does) the `UID` is looked up per object
+   (`calendar-query`, keeping only results whose event's `UID` is ours, read with
+   `engine_ical::object_uid`). A lookup the server refuses (a `Permanent` answer) leaves the
+   `PUT` to its own refusal; a throttle, a refused credential or a server error, in the listing or
+   the lookup, answers the event, since an unanswered lookup is not one that found nothing.
 4. `PUT` with `If-None-Match: *` to the name minted from the `UID` (`CalDavProvider::event_href`,
    the one rule every create uses). A bare `412`: the name is read (`GET`), and the event is
    already there only when the object there has our `UID`; another is a `Conflict`.
@@ -257,10 +263,9 @@ lookup and a collection's properties answer), with what a card changes:
 - The book's limits add its vCard versions (`supported-address-data`); a card in another, or one
   stating none, is `item_unavailable` before anything is sent. Converting is the host's job, with
   `engine_vcard::parse` and `engine_vcard::write`.
-- The lookup is `addressbook-query` with `match-type="equals"`, its answer still checked. Both
-  harness servers refuse a second `UID` themselves, so on them the lookup only saves a `PUT`; it
-  is there for a server that does not (as SabreDAV's backend does not for events), which the
-  harness cannot show for cards.
+- The `UID` check is the events' (listing, then the per-object `addressbook-query` with
+  `match-type="equals"`, its answer still checked). Stalwart and Nextcloud refuse a second `UID`
+  themselves; SabreDAV stores a second card with a held `UID`, as it does for events (SABREDAV-1).
 - A card without a `UID` (optional in vCard 3.0) is named by its bytes' hash, so a retry meets
   its own write; it cannot be looked up. Read back after a bare `412`, any one card at that name
   is taken as ours: the servers rewrite what they store (Stalwart writes 3.0 as 4.0, Nextcloud
@@ -319,10 +324,13 @@ default. Behaviour that changes on existing paths:
 
 ## Open questions
 
-- **The `UID` lookup's cost on SabreDAV grows with the calendar** (its backend parses every object
-  per query). A host that knows the target is empty, or already compared `UID`s, pays it anyway.
-  A per-batch listing does not help: SabreDAV and Nextcloud ignore partial retrieval and would send
-  every object each batch.
+- **The listing is as long as the collection.** Asking for the `UID` alone halves the bytes on
+  Stalwart; SabreDAV and Nextcloud ignore partial retrieval and send every object, once per
+  provider and again after five minutes. A host that imports into a collection it knows is empty
+  still pays one listing.
+- **A `UID` another client adds after the listing** is not in the set. On a server that refuses a
+  second `UID` it is refused and linked; on SabreDAV it is stored twice, until the next listing.
+  The per-object lookup had the same race between its report and the `PUT`, in milliseconds.
 - **The attendee's direction of the silence proof** has no control on Stalwart: Carol storing her
   accepted copy plainly made Stalwart send Bob no `REPLY` within 30 s (S3 saw the same), so the
   import arm would prove nothing there. A SabreDAV fixture with its scheduling plugin (as S3 ran)
@@ -333,6 +341,3 @@ default. Behaviour that changes on existing paths:
   compare; importing a calendar of such `UID`s grows with the square of its size.
 - **Google's CalDAV is unsurveyed** (GOOGLE-2): a live check with the Google test account is
   needed before a host imports into it.
-- **No live CardDAV server without `UID` enforcement.** The card lookup runs live (a re-import
-  and another client's card are found by it), but no harness server would store the duplicate
-  without it; adding CardDAV to the SabreDAV fixture would show that.

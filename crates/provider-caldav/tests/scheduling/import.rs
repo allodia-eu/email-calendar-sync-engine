@@ -191,6 +191,7 @@ async fn caldav_import_round_trip() {
         base: format!("http://{}", parties.harness.http_addr),
         user: parties.organizer_auth.address.clone(),
         pass: parties.organizer_auth.password.clone(),
+        refuses_second_uid: true,
     };
     common::import::import_round_trip(&parties.organizer, &parties.organizer_account, &server)
         .await;

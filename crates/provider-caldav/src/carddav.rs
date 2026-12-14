@@ -84,6 +84,13 @@ pub struct CardDavProvider {
     advertised: bool,
     capabilities: Capabilities,
     pub(crate) multigets: Multigets,
+    /// Each address book's import limits, once read (`import_limits`).
+    #[cfg(feature = "import")]
+    pub(crate) import_limits:
+        crate::import_limits::Limits<engine_provider::import::ContactImportLimits>,
+    /// The `UID`s each address book held when last listed (`uid_listing`).
+    #[cfg(feature = "import")]
+    pub(crate) uid_listings: crate::uid_listing::Listings,
 }
 
 impl core::fmt::Debug for CardDavProvider {

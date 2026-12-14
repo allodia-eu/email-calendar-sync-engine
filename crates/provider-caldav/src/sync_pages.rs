@@ -76,9 +76,35 @@ pub(crate) async fn sync_report(
     token: &str,
     report: fn(&str) -> String,
 ) -> Result<MultiStatus, CalDavError> {
+    let mut responses = Vec::new();
+    let sync_token = each_page(exec, collection, token, report, |page| {
+        merge(&mut responses, page);
+    })
+    .await?;
+    Ok(MultiStatus {
+        responses,
+        sync_token,
+    })
+}
+
+/// [`sync_report`] that hands each page's `<response>`s (without the `507` marks) to `take` as it
+/// arrives, instead of holding them all, and returns the last page's `sync-token`. A caller that
+/// keeps only a little of each member never holds the whole answer. A member a later page names
+/// again is `take`n again, as `sync_report` merges it.
+///
+/// # Errors
+///
+/// As [`sync_report`].
+pub(crate) async fn each_page(
+    exec: &dyn DavExecutor,
+    collection: &DavHref,
+    token: &str,
+    report: fn(&str) -> String,
+    mut take: impl FnMut(&mut Vec<DavResponse>),
+) -> Result<Option<String>, CalDavError> {
     let target = Target::Href(collection);
     let reader = exec.reader(&target);
-    let mut whole = MultiStatus::default();
+    let mut last_token: Option<String>;
     let mut asked = token.to_owned();
     let mut seen = BTreeSet::from([asked.clone()]);
     for page_number in 0..MAX_PAGES {
@@ -90,18 +116,18 @@ pub(crate) async fn sync_report(
         let truncated = page.is_truncated(collection);
         page.responses
             .retain(|response| !response.is_truncation_of(collection));
-        merge(&mut whole.responses, &mut page.responses);
-        whole.sync_token = page.sync_token;
+        take(&mut page.responses);
+        last_token = page.sync_token;
         if !truncated {
-            return if page_number > 0 && whole.sync_token.is_none() {
+            return if page_number > 0 && last_token.is_none() {
                 Err(CalDavError::incomplete(
                     "a later page carried no sync-token",
                 ))
             } else {
-                Ok(whole)
+                Ok(last_token)
             };
         }
-        match &whole.sync_token {
+        match &last_token {
             Some(next) if seen.insert(next.clone()) => asked.clone_from(next),
             Some(_) => {
                 return Err(CalDavError::incomplete(

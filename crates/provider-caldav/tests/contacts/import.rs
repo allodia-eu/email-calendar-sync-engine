@@ -24,6 +24,9 @@ pub(crate) struct DavServer {
     pub(crate) base: String,
     pub(crate) user: String,
     pub(crate) pass: String,
+    /// Whether the server refuses a second card with a `UID` the book holds (Stalwart and
+    /// Nextcloud do; SabreDAV stores it).
+    pub(crate) refuses_second_uid: bool,
 }
 
 /// The name every scratch book this scenario makes is given, so an interrupted run is swept.
@@ -160,25 +163,8 @@ async fn steps(
         assert_eq!(answer.key, earlier.as_ref().unwrap().key);
     }
 
-    let foreign = "live-import-foreign@example.com";
-    let elsewhere = format!("{}someone-else.vcf", book.as_str());
-    put(server, &elsewhere, &three(foreign)).await;
-    let linked = importer
-        .import_contacts(
-            account,
-            &[ContactImport::new(
-                RawVcard::new(three(foreign)),
-                book.clone(),
-            )],
-        )
-        .await;
-    let linked = linked[0].as_ref().expect("answered");
-    assert!(linked.already_there, "{linked:?}");
-    assert_eq!(
-        linked.key.as_ref().map(ContactId::as_str),
-        Some(elsewhere.as_str())
-    );
-
+    // A provider lists the book at its first import, so one that first imports after another
+    // client stored a card holds its `UID`, on every server.
     let bound = CardDavProvider::connect(
         CardDavConfig::new(
             server.base.clone(),
@@ -192,6 +178,28 @@ async fn steps(
     )
     .await
     .expect("connect bound to the scratch book");
+    let foreign = "live-import-foreign@example.com";
+    let elsewhere = format!("{}someone-else.vcf", book.as_str());
+    put(server, &elsewhere, &three(foreign)).await;
+    let linked = import_foreign(&bound, account, book, foreign).await;
+    assert!(linked.already_there, "{linked:?}");
+    assert_eq!(
+        linked.key.as_ref().map(ContactId::as_str),
+        Some(elsewhere.as_str())
+    );
+    if server.refuses_second_uid {
+        // Stored after `bound` listed the book: the server's refusal names the holder.
+        let late = "live-import-foreign-late@example.com";
+        let elsewhere = format!("{}someone-else-late.vcf", book.as_str());
+        put(server, &elsewhere, &three(late)).await;
+        let linked = import_foreign(&bound, account, book, late).await;
+        assert!(linked.already_there, "{linked:?}");
+        assert_eq!(
+            linked.key.as_ref().map(ContactId::as_str),
+            Some(elsewhere.as_str())
+        );
+    }
+
     let ContactSourceSync::Available { sync, .. } = bound
         .sync_contacts(account, Some(&cursor))
         .await
@@ -205,8 +213,8 @@ async fn steps(
     };
     assert_eq!(
         cards.len(),
-        4,
-        "the rich, the 3.0, the anonymous and the foreign card"
+        if server.refuses_second_uid { 5 } else { 4 },
+        "the rich, the 3.0, the anonymous and the foreign cards"
     );
     // The id the import answered is the id the server lists: what a host records is what it will
     // read back.
@@ -226,6 +234,35 @@ async fn steps(
         .find(|card| card.uid.as_ref().map(engine_core::ids::Uid::as_str) == Some(person))
         .expect("the rich card");
     every_property_kept(stored, &rich(person));
+    a_deleted_card_is_stored_again(provider, account, book, server).await;
+}
+
+/// A card the provider stored and listed, deleted by another client: importing it again stores it,
+/// where an answer from the provider's own set would link to a dead address.
+async fn a_deleted_card_is_stored_again(
+    provider: &CardDavProvider,
+    account: &AccountId,
+    book: &AddressBookId,
+    server: &DavServer,
+) {
+    let batch = [ContactImport::new(
+        RawVcard::new(three("live-import-deleted@example.com")),
+        book.clone(),
+    )];
+    let importer = provider.contact_importer().expect("CardDAV imports cards");
+    let first = importer.import_contacts(account, &batch).await;
+    let first = first[0].as_ref().expect("stored");
+    assert!(!first.already_there, "{first:?}");
+    remove(server, first.key.as_ref().unwrap().as_str()).await;
+
+    let again = importer.import_contacts(account, &batch).await;
+    let again = again[0].as_ref().expect("stored again");
+    assert!(
+        !again.already_there,
+        "a dead address is not linked: {again:?}"
+    );
+    let third = importer.import_contacts(account, &batch).await;
+    assert!(third[0].as_ref().expect("linked").already_there);
 }
 
 /// Every property the rich card was sent with is in the stored card, whatever the server did to
@@ -285,4 +322,21 @@ pub(crate) async fn remove(server: &DavServer, href: &str) {
         .await
         .expect("DELETE the scratch book");
     assert!(answer.status().is_success(), "{}", answer.status());
+}
+
+async fn import_foreign(
+    importing: &CardDavProvider,
+    account: &AccountId,
+    book: &AddressBookId,
+    uid: &str,
+) -> ImportedContact {
+    let answers = importing
+        .contact_importer()
+        .expect("CardDAV imports cards")
+        .import_contacts(
+            account,
+            &[ContactImport::new(RawVcard::new(three(uid)), book.clone())],
+        )
+        .await;
+    answers.into_iter().next().unwrap().expect("answered")
 }

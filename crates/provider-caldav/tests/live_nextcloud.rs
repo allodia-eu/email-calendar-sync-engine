@@ -418,6 +418,7 @@ async fn nextcloud_import_round_trip() {
         base: format!("http://{addr}"),
         user,
         pass,
+        refuses_second_uid: true,
     };
     common::import::import_round_trip(&provider, &account, &server).await;
 }
