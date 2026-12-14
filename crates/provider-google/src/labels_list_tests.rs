@@ -197,7 +197,7 @@ async fn a_recolour_patches_the_colour_and_none_clears_it() {
 }
 
 #[tokio::test]
-async fn a_delete_removes_the_label_and_those_beneath_it_and_the_mail_stays() {
+async fn a_delete_removes_the_label_alone_and_its_sublabels_stay() {
     let (provider, log) = provider(vec![
         ("GET /users/me/labels", Ok(list())),
         ("DELETE /users/me/labels/", Ok(serde_json::Value::Null)),
@@ -219,7 +219,7 @@ async fn a_delete_removes_the_label_and_those_beneath_it_and_the_mail_stays() {
         .iter()
         .map(|r| (r.method, r.url.rsplit('/').next().unwrap()))
         .collect();
-    assert_eq!(urls, [("DELETE", "Label_2"), ("DELETE", "Label_1")]);
+    assert_eq!(urls, [("DELETE", "Label_1")]);
 }
 
 #[tokio::test]
@@ -262,4 +262,85 @@ async fn a_change_the_account_cannot_hold_is_refused_before_anything_is_sent() {
         assert_eq!(err.class(), FailureClass::InvalidState);
     }
     assert_eq!(log.lock().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn a_create_of_a_name_a_system_label_has_conflicts_in_any_case() {
+    let (provider, log) = provider(vec![("GET /users/me/labels", Ok(list()))]);
+    for name in ["INBOX", "inbox"] {
+        let change = LabelChange::Create {
+            name: name.into(),
+            colour: None,
+        };
+        let err = provider
+            .change_label(&account(), &change)
+            .await
+            .unwrap_err();
+        assert_eq!(err.class(), FailureClass::Conflict, "{name}");
+    }
+    assert_eq!(writes(&log).len(), 0);
+}
+
+#[tokio::test]
+async fn a_create_that_differs_only_in_case_conflicts() {
+    let (provider, _) = provider(vec![("GET /users/me/labels", Ok(list()))]);
+    let change = LabelChange::Create {
+        name: "work".into(),
+        colour: Some(red()),
+    };
+    let err = provider
+        .change_label(&account(), &change)
+        .await
+        .unwrap_err();
+    assert_eq!(err.class(), FailureClass::Conflict);
+}
+
+#[tokio::test]
+async fn a_409_from_gmail_on_a_create_is_a_conflict() {
+    let (provider, _) = provider(vec![
+        ("GET /users/me/labels", Ok(list())),
+        (
+            "POST /users/me/labels",
+            Err((
+                409,
+                json!({ "error": { "code": 409, "message": "Label name exists or conflicts", "status": "ALREADY_EXISTS" } }),
+            )),
+        ),
+    ]);
+    let change = LabelChange::Create {
+        name: "New".into(),
+        colour: None,
+    };
+    let err = provider
+        .change_label(&account(), &change)
+        .await
+        .unwrap_err();
+    assert_eq!(err.class(), FailureClass::Conflict);
+}
+
+#[tokio::test]
+async fn the_text_colour_given_is_sent_when_gmail_allows_it_and_its_own_otherwise() {
+    let (provider, log) = provider(vec![
+        ("GET /users/me/labels", Ok(list())),
+        ("PATCH /users/me/labels/Label_3", Ok(json!({}))),
+    ]);
+    let background = Rgb::new(0xcc, 0x3a, 0x21);
+    let dark_text = LabelColour::new(background).with_text(Rgb::new(0, 0, 0));
+    let odd_text = LabelColour::new(background).with_text(Rgb::new(1, 2, 3));
+    let no_text = LabelColour::new(background);
+    for colour in [dark_text, odd_text, no_text] {
+        let change = LabelChange::Recolour {
+            target: label("Label_3"),
+            colour: Some(colour),
+        };
+        provider.change_label(&account(), &change).await.unwrap();
+    }
+    let texts: Vec<_> = writes(&log)
+        .iter()
+        .map(|r| r.body.as_ref().unwrap()["color"]["textColor"].clone())
+        .collect();
+    assert_eq!(
+        texts,
+        [json!("#000000"), json!("#ffffff"), json!("#ffffff")]
+    );
 }

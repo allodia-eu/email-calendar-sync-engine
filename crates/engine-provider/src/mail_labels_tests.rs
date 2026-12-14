@@ -96,3 +96,45 @@ fn an_account_that_keeps_colours_on_the_device_takes_any() {
     .check(&LabelSupport::keywords())
     .unwrap();
 }
+
+fn keyword(text: &str) -> LabelId {
+    LabelId::Keyword(engine_core::mail::Keyword::new(text).unwrap())
+}
+
+#[test]
+fn a_keyword_the_protocol_uses_itself_is_not_a_label() {
+    let support = LabelSupport::keywords();
+    for own in ["$seen", "$junk", "$forwarded", "junk"] {
+        let delete = LabelChange::Delete {
+            target: keyword(own),
+        };
+        assert_eq!(refusal(&delete, &support), FailureClass::InvalidState);
+    }
+    let created = LabelChange::Create {
+        name: "$junk".into(),
+        colour: None,
+    };
+    // `$` is not replaced when a name is minted, so this one mints `$junk` itself.
+    assert_eq!(refusal(&created, &support), FailureClass::InvalidState);
+    for allowed in ["work", "$label1", "$label5"] {
+        let delete = LabelChange::Delete {
+            target: keyword(allowed),
+        };
+        assert!(delete.check(&support).is_ok(), "{allowed}");
+    }
+}
+
+#[test]
+fn a_colour_matches_the_palette_by_its_background() {
+    let listed = LabelColour::new(Rgb::new(1, 2, 3)).with_text(Rgb::new(255, 255, 255));
+    let support = LabelSupport::listed(LabelAxis::Mailbox, LabelRename::InPlace, vec![listed]);
+    let other_text = LabelColour::new(Rgb::new(1, 2, 3)).with_text(Rgb::new(0, 0, 0));
+    let other_background = LabelColour::new(Rgb::new(9, 9, 9)).with_text(Rgb::new(255, 255, 255));
+    let target = LabelId::Mailbox("a".try_into().unwrap());
+    let recolour = |colour| LabelChange::Recolour {
+        target: target.clone(),
+        colour: Some(colour),
+    };
+    assert!(recolour(other_text).check(&support).is_ok());
+    assert!(recolour(other_background).check(&support).is_err());
+}

@@ -4,7 +4,7 @@
 //!
 //! A label is a mailbox id. Its name is the whole `/`-joined path, so a label nests under another
 //! only by name and a rename carries every label beneath it (`crate::labels_write`). A delete
-//! takes the label, and the labels beneath it, off every message; Gmail keeps the mail in All
+//! takes the label alone off every message; its sublabels stay, and Gmail keeps the mail in All
 //! Mail.
 //!
 //! The colours are the pairs Gmail's API takes (`color.backgroundColor` and `color.textColor`,
@@ -71,15 +71,29 @@ pub(crate) fn colour_of(entry: &Value) -> Option<LabelColour> {
     Some(LabelColour::new(part("backgroundColor")?).with_text(part("textColor")?))
 }
 
-/// What `labels.create` and `labels.patch` take for `colour`: a pair, or `null` to clear.
+/// What `labels.create` and `labels.patch` take for `colour`: the pair, or `null` to clear. The
+/// text colour is the one given when Gmail allows it, and the one that reads on the background
+/// otherwise; a background outside the list is refused.
 fn wire(colour: Option<&LabelColour>) -> ProviderResult<Value> {
     let Some(colour) = colour else {
         return Ok(Value::Null);
     };
+    if !allowed(colour.background) {
+        return Err(ProviderError::invalid_state(
+            "this account has no such label colour",
+        ));
+    }
     let text = colour
         .text
-        .ok_or_else(|| ProviderError::invalid_state("this account has no such label colour"))?;
+        .filter(|text| allowed(*text))
+        .unwrap_or_else(|| text_on(colour.background));
     Ok(json!({ "backgroundColor": colour.background.to_string(), "textColor": text.to_string() }))
+}
+
+fn allowed(colour: Rgb) -> bool {
+    BACKGROUNDS
+        .iter()
+        .any(|hex| hex.parse::<Rgb>().is_ok_and(|allowed| allowed == colour))
 }
 
 fn mailbox_of(target: &LabelId) -> ProviderResult<&MailboxId> {
@@ -101,10 +115,16 @@ async fn create(
     colour: Option<&LabelColour>,
 ) -> ProviderResult<LabelId> {
     let all = labels_write::labels(client).await?;
-    if let Some(existing) = all.iter().find(|label| label.name == name) {
-        // The label an earlier attempt of this create made has the colour asked for; one that
-        // has another is somebody else's.
-        if existing.colour.as_ref() != colour {
+    // Gmail compares names ignoring case, and a system label's name is taken in any case.
+    if let Some(existing) = all
+        .iter()
+        .find(|label| label.name.to_lowercase() == name.to_lowercase())
+    {
+        // The label an earlier attempt of this create made has the name and the colour asked
+        // for; anything else is somebody else's.
+        let same =
+            |a: &Option<LabelColour>| a.map(|c| c.background) == colour.map(|c| c.background);
+        if !existing.user || existing.name != name || !same(&existing.colour) {
             return Err(ProviderError::conflict("another label has that name"));
         }
         return id_of(&existing.id);
@@ -148,6 +168,21 @@ async fn recolour(
     }
 }
 
+/// Deletes the label alone: its sublabels stay, with their names, and the mail stays in All Mail.
+/// A label already gone is deleted.
+async fn delete(client: &GoogleClient, target: &MailboxId) -> ProviderResult<()> {
+    let all = labels_write::labels(client).await?;
+    let Some(label) = all.iter().find(|label| label.id == target.as_str()) else {
+        return Ok(());
+    };
+    if !label.user {
+        return Err(ProviderError::invalid_state(
+            "a system label cannot be changed",
+        ));
+    }
+    labels_write::remove_labels(client, &[label]).await
+}
+
 #[async_trait]
 impl MailLabels for GmailProvider {
     fn label_support(&self, _account: &AccountId) -> LabelSupport {
@@ -187,8 +222,7 @@ impl MailLabels for GmailProvider {
                 Ok(LabelReceipt::new(Some(target.clone())))
             }
             LabelChange::Delete { target } => {
-                let all = labels_write::labels(client).await?;
-                labels_write::delete(client, &all, mailbox_of(target)?).await?;
+                delete(client, mailbox_of(target)?).await?;
                 Ok(LabelReceipt::new(None))
             }
             _ => Err(ProviderError::invalid_state("an unknown label change")),

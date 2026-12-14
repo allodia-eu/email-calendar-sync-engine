@@ -4,9 +4,9 @@
 //! recolour one: a label is the keyword minted from its name
 //! ([`keyword_for_label`](engine_core::mail::keyword_for_label)), and names and colours stay on
 //! the device. A delete takes the keyword off every message carrying it: `Email/query` under
-//! `hasKeyword` (RFC 8621 §4.4.1) lists them, and `Email/set` patches `keywords/<kw>` to `null`
-//! in batches of the server's `maxObjectsInSet`. A message that has gone meanwhile counts as
-//! done, so a retry finishes a run that was cut short.
+//! `hasKeyword` (RFC 8621 §4.4.1), oldest first, lists them, and `Email/set` patches
+//! `keywords/<kw>` to `null` in batches of the server's `maxObjectsInSet`. A message that has gone
+//! meanwhile counts as done, so a retry finishes a run that was cut short.
 
 use async_trait::async_trait;
 use engine_core::{
@@ -34,7 +34,9 @@ fn keyword_of(target: &LabelId) -> ProviderResult<&Keyword> {
     }
 }
 
-/// The ids of every message carrying `keyword`, across all pages of `Email/query`.
+/// The ids of every message carrying `keyword`, across all pages of `Email/query`, oldest
+/// first. A server may answer fewer ids than the `limit` asked, so paging goes on until a page
+/// comes back empty.
 async fn carrying(
     executor: &dyn Executor,
     account: &str,
@@ -49,6 +51,7 @@ async fn carrying(
             json!({
                 "accountId": account,
                 "filter": { "hasKeyword": keyword.as_str() },
+                "sort": [{ "property": "receivedAt", "isAscending": true }],
                 "position": ids.len(),
                 "limit": page,
             }),
@@ -62,15 +65,17 @@ async fn carrying(
             .flatten()
             .filter_map(Value::as_str)
             .collect();
-        let short = found.len() < page;
-        ids.extend(found.into_iter().map(str::to_owned));
-        if short {
+        if found.is_empty() {
             return Ok(ids);
         }
+        ids.extend(found.into_iter().map(str::to_owned));
     }
 }
 
-/// Takes `keyword` off every message in `ids`, `batch` at a time. A message that is gone is done.
+/// Takes `keyword` off every message in `ids`, `batch` at a time, every batch whatever an earlier
+/// one answered. A message that is gone is done, and one the server will not let this account
+/// change (`forbidden`, as in a read-only shared mailbox) is left as it is; any other refusal
+/// fails the delete once every batch has run.
 async fn strip(
     executor: &dyn Executor,
     account: &str,
@@ -78,6 +83,7 @@ async fn strip(
     ids: &[String],
     batch: usize,
 ) -> Result<(), JmapError> {
+    let mut failure = None;
     for chunk in ids.chunks(batch.max(1)) {
         let mut update = serde_json::Map::new();
         for id in chunk {
@@ -95,13 +101,14 @@ async fn strip(
         let result = response.result(&call)?;
         for id in chunk {
             if let Some(refusal) = set_refusal(result, "notUpdated", id)
-                && set_error_type(refusal) != "notFound"
+                && !matches!(set_error_type(refusal), "notFound" | "forbidden")
+                && failure.is_none()
             {
-                return Err(JmapError::refused(id, refusal));
+                failure = Some(JmapError::refused(id, refusal));
             }
         }
     }
-    Ok(())
+    failure.map_or(Ok(()), Err)
 }
 
 #[async_trait]

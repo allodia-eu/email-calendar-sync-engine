@@ -1,22 +1,23 @@
 //! Gated live check of the label list as `MailLabels`: create a coloured label, list it, rename
 //! it, recolour it, put it on a probe message, delete it, and see the message still exists
 //! (in All Mail). The label is uniquely named (`zz-engine-test-…`) and removed at the end; the
-//! probe, sent to the test account itself, is deleted too. Skips unless `GOOGLE_ACCESS_TOKEN`:
+//! probe, sent to the test account itself (`GOOGLE_TEST_ADDRESS`), is deleted too, whatever else
+//! failed. Skips unless `GOOGLE_ACCESS_TOKEN` and `GOOGLE_TEST_ADDRESS` are set:
 //!
 //! ```sh
-//! GOOGLE_ACCESS_TOKEN="$(cargo run -q --manifest-path tools/google-oauth/Cargo.toml -- token)" \
+//! GOOGLE_TEST_ADDRESS=<the account's address> GOOGLE_ACCESS_TOKEN="$(cargo run -q --manifest-path tools/google-oauth/Cargo.toml -- token)" \
 //!   cargo test -p provider-google --test live_label_list -- --nocapture --test-threads=1
 //! ```
 
+use std::collections::BTreeSet;
+
 use engine_core::{
-    ids::{AccountId, MessageIdHeader},
+    ids::{AccountId, MessageIdHeader, ProviderKey},
     mail::{EmailAddress, LabelColour, LabelId},
     sync::SyncUpdate,
 };
 use engine_provider::{Draft, LabelChange, MailEdit, MailLabels, Provider};
 use provider_google::{GmailProvider, GoogleClient};
-
-const SELF_ADDRESS: &str = "allodia.e2e@gmail.com";
 
 fn account() -> AccountId {
     AccountId::try_from("live").unwrap()
@@ -33,11 +34,11 @@ async fn find(provider: &GmailProvider, id: &LabelId) -> Option<engine_core::mai
 
 #[tokio::test]
 async fn a_label_is_created_listed_changed_and_deleted_and_its_mail_stays() {
-    let Some(token) = std::env::var("GOOGLE_ACCESS_TOKEN")
-        .ok()
-        .filter(|t| !t.is_empty())
+    let (Some(token), Some(address)) = (env("GOOGLE_ACCESS_TOKEN"), env("GOOGLE_TEST_ADDRESS"))
     else {
-        eprintln!("skipping live Gmail label list test: GOOGLE_ACCESS_TOKEN unset");
+        eprintln!(
+            "skipping live Gmail label list test: GOOGLE_ACCESS_TOKEN or GOOGLE_TEST_ADDRESS unset"
+        );
         return;
     };
     let client = GoogleClient::connect(
@@ -53,7 +54,6 @@ async fn a_label_is_created_listed_changed_and_deleted_and_its_mail_stays() {
         .unwrap()
         .as_nanos();
     let name = format!("zz-engine-test-{marker}");
-    let renamed = format!("zz-engine-test-renamed-{marker}");
     let red = colour("#cc3a21", "#ffffff");
     let blue = colour("#285bac", "#ffffff");
 
@@ -69,103 +69,123 @@ async fn a_label_is_created_listed_changed_and_deleted_and_its_mail_stays() {
         .expect("create")
         .label
         .expect("a create names its label");
-    let created = find(&provider, &label).await;
+    let mut probe: Option<ProviderKey> = None;
 
-    let rename = provider
-        .change_label(
-            &account(),
-            &LabelChange::Rename {
-                target: label.clone(),
-                name: renamed.clone(),
-            },
-        )
-        .await;
-    let after_rename = find(&provider, &label).await;
-    let recolour = provider
-        .change_label(
-            &account(),
-            &LabelChange::Recolour {
-                target: label.clone(),
-                colour: Some(blue),
-            },
-        )
-        .await;
-    let after_recolour = find(&provider, &label).await;
-    let clear = provider
-        .change_label(
-            &account(),
-            &LabelChange::Recolour {
-                target: label.clone(),
-                colour: None,
-            },
-        )
-        .await;
-    let after_clear = find(&provider, &label).await;
+    // Everything that can fail runs here, so the label and the probe are removed below either way.
+    let outcome: Result<(), String> = async {
+        let created = find(&provider, &label).await.ok_or("not listed")?;
+        check(
+            created.name == name && created.colour == Some(red),
+            format!("{created:?}"),
+        )?;
 
-    let draft = Draft::new(
-        MessageIdHeader::new(format!("label-list-{marker}@example.test")).unwrap(),
-        EmailAddress::new(SELF_ADDRESS),
-        vec![EmailAddress::new(SELF_ADDRESS)],
-        format!("Live label list probe {marker}"),
-        "Label list probe body.",
-    );
-    let key = provider
-        .submit_email(
-            &account(),
-            &draft,
-            &engine_provider::HandOver::new(&engine_provider::Unrecorded),
-        )
-        .await
-        .expect("send the probe")
-        .email_key;
-    let add = [label.clone()].into_iter().collect();
-    for edit in MailEdit::set_labels(&key, &add, &std::collections::BTreeSet::default()) {
-        provider.edit_mail(&account(), &edit).await.expect("apply");
-    }
-    let deleted = provider
-        .change_label(
-            &account(),
+        let renamed = format!("zz-engine-test-renamed-{marker}");
+        let rename = LabelChange::Rename {
+            target: label.clone(),
+            name: renamed.clone(),
+        };
+        apply(&provider, &rename)
+            .await
+            .map_err(|e| format!("rename: {e}"))?;
+        let listed = find(&provider, &label)
+            .await
+            .ok_or("not listed after rename")?;
+        check(listed.name == renamed, format!("{listed:?}"))?;
+
+        for (colour, shown) in [(Some(blue), Some(blue)), (None, None)] {
+            let recolour = LabelChange::Recolour {
+                target: label.clone(),
+                colour,
+            };
+            apply(&provider, &recolour)
+                .await
+                .map_err(|e| format!("recolour: {e}"))?;
+            let listed = find(&provider, &label)
+                .await
+                .ok_or("not listed after recolour")?;
+            check(listed.colour == shown, format!("{listed:?}"))?;
+        }
+
+        let draft = Draft::new(
+            MessageIdHeader::new(format!("label-list-{marker}@example.test")).unwrap(),
+            EmailAddress::new(&address),
+            vec![EmailAddress::new(&address)],
+            format!("Live label list probe {marker}"),
+            "Label list probe body.",
+        );
+        let key = provider
+            .submit_email(
+                &account(),
+                &draft,
+                &engine_provider::HandOver::new(&engine_provider::Unrecorded),
+            )
+            .await
+            .map_err(|e| format!("send the probe: {e}"))?
+            .email_key;
+        probe = Some(key.clone());
+        let add = [label.clone()].into_iter().collect();
+        for edit in MailEdit::set_labels(&key, &add, &BTreeSet::default()) {
+            provider
+                .edit_mail(&account(), &edit)
+                .await
+                .map_err(|e| format!("apply: {e}"))?;
+        }
+        apply(
+            &provider,
             &LabelChange::Delete {
                 target: label.clone(),
             },
         )
-        .await;
-    let gone = find(&provider, &label).await;
-    // The probe is still in the account, now only in All Mail.
-    let SyncUpdate::Delta { changed, .. } = provider
-        .sync_email(&account(), None)
         .await
-        .expect("sync")
-        .update
-    else {
-        panic!("a cursorless sync is an additive backfill");
-    };
-    let survivor = changed.iter().find(|m| m.id.key() == &key).cloned();
+        .map_err(|e| format!("delete: {e}"))?;
+        check(
+            find(&provider, &label).await.is_none(),
+            "still listed".into(),
+        )?;
 
-    if let Err(err) = provider.edit_mail(&account(), &MailEdit::delete(key)).await {
+        // The probe is still in the account, now only in All Mail.
+        let SyncUpdate::Delta { changed, .. } = provider
+            .sync_email(&account(), None)
+            .await
+            .map_err(|e| format!("sync: {e}"))?
+            .update
+        else {
+            return Err("a cursorless sync is an additive backfill".into());
+        };
+        let survivor = changed.iter().find(|m| m.id.key() == &key);
+        let survivor = survivor.ok_or("the message outlives its label")?;
+        check(
+            survivor.mailboxes.iter().all(|m| m.as_str() != "TRASH"),
+            format!("{:?}", survivor.mailboxes),
+        )
+    }
+    .await;
+
+    if let Some(key) = probe
+        && let Err(err) = provider.edit_mail(&account(), &MailEdit::delete(key)).await
+    {
         eprintln!("cleanup delete gave up (leaving the probe): {err}");
     }
-    // Idempotent, and a cleanup if an earlier step failed.
+    // Idempotent: also removes the label when a step above failed before the delete.
     let again = provider
         .change_label(&account(), &LabelChange::Delete { target: label })
         .await;
 
-    let created = created.expect("listed after create");
-    assert_eq!(created.name, name);
-    assert_eq!(created.colour, Some(red));
-    rename.expect("rename");
-    assert_eq!(after_rename.expect("listed").name, renamed);
-    recolour.expect("recolour");
-    assert_eq!(after_recolour.expect("listed").colour, Some(blue));
-    clear.expect("clear the colour");
-    assert_eq!(after_clear.expect("listed").colour, None);
-    deleted.expect("delete");
-    assert!(gone.is_none(), "the label is gone from the list");
-    let survivor = survivor.expect("the message outlives its label");
-    assert!(
-        survivor.mailboxes.iter().all(|m| m.as_str() != "TRASH"),
-        "{:?}",
-        survivor.mailboxes
-    );
+    outcome.expect("the label's life");
     again.expect("a second delete is done");
+}
+
+async fn apply(
+    provider: &GmailProvider,
+    change: &LabelChange,
+) -> engine_provider::ProviderResult<engine_provider::LabelReceipt> {
+    provider.change_label(&account(), change).await
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+fn check(ok: bool, detail: String) -> Result<(), String> {
+    if ok { Ok(()) } else { Err(detail) }
 }

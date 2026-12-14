@@ -174,7 +174,8 @@ pub enum LabelRename {
 pub enum LabelColours {
     /// The account keeps no colour; a host that shows one keeps it itself (IMAP, JMAP).
     OnDevice,
-    /// Only these, or none (Gmail's pairs, Microsoft's presets).
+    /// Only these, or none (Gmail's, Microsoft's presets). A colour matches by its background
+    /// alone: Gmail takes any allowed text colour on an allowed background.
     Palette(Vec<LabelColour>),
 }
 
