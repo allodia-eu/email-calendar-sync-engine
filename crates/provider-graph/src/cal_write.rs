@@ -74,6 +74,17 @@ pub(crate) async fn patch_event(
         ));
     }
     edit.refuse_conference_on_occurrence()?;
+    // A series read in UTC for want of its zone ([`crate::cal_utc`]) would be given UTC times
+    // and rules in the user's own series.
+    if base.source_zone.is_some()
+        && (edit.patch.start_edit().is_some()
+            || edit.patch.end_edit().is_some()
+            || edit.patch.recurrence_edit().is_some())
+    {
+        return Err(ProviderError::invalid_state(
+            "a series read in UTC for want of its time zone cannot have its time or rule changed",
+        ));
+    }
     // An empty patch changes nothing; skip the round trip and report the current revision.
     if edit.patch.is_empty() {
         return Ok(EventWriteReceipt::new(
@@ -435,3 +446,7 @@ mod invite_tests;
 #[cfg(test)]
 #[path = "cal_conference_write_tests.rs"]
 mod conference_write_tests;
+
+#[cfg(test)]
+#[path = "cal_write_utc_tests.rs"]
+mod utc_tests;

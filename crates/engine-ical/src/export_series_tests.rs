@@ -169,3 +169,43 @@ fn a_series_that_runs_through_the_end_of_daylight_saving_lists_the_change() {
     );
     assert!(!definition.contains("RRULE"), "{definition}");
 }
+
+fn utc(local: &str) -> CalendarDateTime {
+    CalendarDateTime::Zoned {
+        local: at(local),
+        zone: TimeZoneId::utc(),
+    }
+}
+
+#[test]
+fn a_series_read_in_utc_is_written_in_utc_and_names_the_zone_it_left() {
+    let mut series = event(utc("2020-04-25T08:00:00"));
+    series.source_zone = Some(TimeZoneId::custom("tzone://Microsoft/Custom").unwrap());
+    let mut rule = RecurrenceRule::new(Frequency::Weekly);
+    rule.bound = RecurrenceBound::Until(at("2020-05-09T23:59:59"));
+    let mut recurrence = Recurrence::from_rule(rule);
+    recurrence
+        .overrides
+        .insert(at("2020-05-02T08:00:00"), RecurrenceOverride::Excluded);
+    recurrence.overrides.insert(
+        at("2020-05-09T08:00:00"),
+        OverrideBuilder::new().title("Renamed").build().unwrap(),
+    );
+    series.recurrence = Some(recurrence);
+
+    let written = serialize_event(&series, now()).unwrap();
+    assert_eq!(written.left_out, ["timeZone"]);
+    let text = written.ical.as_str();
+    assert!(text.contains("DTSTART:20200425T080000Z"), "{text}");
+    assert!(text.contains("RECURRENCE-ID:20200509T080000Z"), "{text}");
+    assert!(text.contains("EXDATE:20200502T080000Z"), "{text}");
+    assert!(text.contains("UNTIL=20200509T235959Z"), "{text}");
+    assert!(
+        !text.contains("VTIMEZONE") && !text.contains("TZID"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Microsoft"),
+        "the dropped zone's name is not written: {text}"
+    );
+}

@@ -10,7 +10,7 @@ use crate::{
     ids::{CalendarId, EventId, Uid},
     membership::Memberships,
     raw::{RawIcal, RawJsCalendar},
-    time::{CalendarDateTime, Duration, UtcDateTime},
+    time::{CalendarDateTime, Duration, TimeZoneId, UtcDateTime},
     version::RevisionTokens,
 };
 
@@ -119,6 +119,13 @@ pub struct Event {
     pub created: Option<UtcDateTime>,
     /// When the event was last modified.
     pub updated: Option<UtcDateTime>,
+    /// The zone the source authored the event in, when the engine could not place it. `start`,
+    /// the duration and the rules then state the first occurrence's instants in UTC, and the
+    /// series repeats at that UTC time of day: across a daylight-saving change of the zone it
+    /// left, a later occurrence is an hour off in local time, and one near midnight can land on
+    /// the previous or the next local day. `None` when the event keeps its own zone.
+    #[serde(default)]
+    pub source_zone: Option<TimeZoneId>,
     /// Per-object revision tokens, if the provider supplies any.
     pub revisions: RevisionTokens,
     /// The preserved raw iCalendar, if this event came from iCalendar/CalDAV.
@@ -165,6 +172,7 @@ impl Event {
             color: None,
             created: None,
             updated: None,
+            source_zone: None,
             revisions: RevisionTokens::none(),
             raw_ical: None,
             raw_jscalendar: None,
@@ -276,6 +284,14 @@ mod tests {
         // The provider object id and the cross-system uid are different things.
         assert_eq!(ev.id.as_str(), "evt-1");
         assert_eq!(ev.uid.as_str(), "uid-1");
+    }
+
+    #[test]
+    fn a_stored_event_without_a_source_zone_reads_with_none() {
+        let mut stored = serde_json::to_value(event()).unwrap();
+        stored.as_object_mut().unwrap().remove("source_zone");
+        let ev: Event = serde_json::from_value(stored).unwrap();
+        assert_eq!(ev.source_zone, None);
     }
 
     #[test]

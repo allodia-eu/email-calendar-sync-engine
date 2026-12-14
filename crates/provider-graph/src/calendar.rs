@@ -25,6 +25,7 @@ use engine_provider::{
 };
 
 use crate::{
+    cal_cursor,
     cal_fetch::{self, CalendarWindow, EventsPage},
     cal_override, cal_write,
     principal::MailboxPrincipal,
@@ -205,7 +206,14 @@ impl GraphCalendarProvider {
     ) -> ProviderResult<ScopeSync<Event>> {
         // Drain every `calendarView/delta` page into one update. A snapshot reconciles
         // (its `present` set tombstones absent rows); a delta carries explicit removals.
-        let mut cursor = cursor;
+        // A cursor an older reading took is not followed: the scope starts over.
+        let link = cursor.map(cal_cursor::link);
+        if link == Some(None) {
+            // A new cursor opens a window, which is bounded.
+            opens(window)?;
+        }
+        let taken = link.flatten().map(SyncState::new);
+        let mut cursor = taken.as_ref();
         let mut page_token: Option<PageToken> = None;
         let mut changed = Vec::new();
         let mut removed = Vec::new();
@@ -260,7 +268,10 @@ impl GraphCalendarProvider {
             SyncKind::Snapshot => SyncUpdate::snapshot(changed, present),
             SyncKind::Delta => SyncUpdate::delta(changed, removed),
         };
-        Ok(ScopeSync::new(update, next_cursor))
+        Ok(ScopeSync::new(
+            update,
+            cal_cursor::taken(next_cursor.as_str()),
+        ))
     }
 }
 

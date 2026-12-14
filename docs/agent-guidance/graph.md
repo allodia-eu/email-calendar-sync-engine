@@ -1052,17 +1052,30 @@ Layers: `cal_fetch` (calendar list + `calendarView/delta` paging), `cal_normaliz
   last day is 28 February a hundred years on. (Plain
   `calendarView`, which the adapter does not use, refuses more than 1,825 days with `400
   ErrorInvalidRequest`.)
-- **A series in a legacy custom zone is not expanded, and the sync report lists it.** Graph
+- **A series in a legacy custom zone is read in UTC, with its zone as `source_zone`.** Graph
   refuses `Prefer: outlook.timezone="tzone://Microsoft/Custom"` on the master re-read with `400
   TimeZoneNotSupportedException` (measured; `tzone://Microsoft/Utc` is accepted), which failed
   the calendar's whole pass. Such a series' recurrence pattern (`daysOfWeek`) and its occurrence
-  ids are in that zone, and nothing here can read them there, so reading it in the display zone
-  would put occurrences and overrides on the wrong days without a sign. The master is read in
-  UTC instead (its instants are exact) and its start and end keep the custom zone's name: the
-  expander refuses a zone it cannot place (`UnsupportedZone`), the series is stored with no
-  occurrences, and the sync report carries it in `unexpandable` (the contract's item-level
-  channel, `calendar-semantics.md`) while every other event of the calendar syncs. The iCalendar
-  writer refuses it for the same reason. `tzone://Microsoft/Utc` is UTC, not custom.
+  ids are in that zone, and nothing here can read them there. The master is read in UTC, where
+  its instants are exact (`/instances` in UTC agrees with the weekly rule at the master's UTC
+  time). When the first occurrence is on the same date in both (`range.startDate` against the UTC
+  start), its weekdays, last date and occurrence ids are the same days in UTC, so the series is
+  stored in UTC with the zone it was authored in as `Event::source_zone`; it expands. It repeats
+  at one UTC time of day, so across a daylight-saving change of that zone a later occurrence is
+  an hour off in local time, and one near midnight can land on the previous or the next local
+  day. When the date differs, the start and end keep the custom zone's name: the expander refuses
+  a zone it cannot place (`UnsupportedZone`), the series is stored with no occurrences, and the
+  sync report carries it in `unexpandable` (the contract's item-level channel,
+  `calendar-semantics.md`) while every other event of the calendar syncs. An all-day series
+  keeps its own dates and is never read in UTC. The iCalendar writer refuses the Custom form, and
+  writes the UTC one with `timeZone` in `left_out`. A time or rule edit of a series with a
+  `source_zone` is refused (`InvalidState`), since it would write UTC into the user's series;
+  other edits go through. `tzone://Microsoft/Utc` is UTC, not custom.
+- **A calendar cursor records its reading.** A `calendarView/delta` cursor starts with
+  `utc-series ` before Graph's link (`cal_cursor`), as a mail cursor records its detail. A
+  delta changes only some events, so a cursor taken by an older reading is not followed and the
+  scope starts over as a snapshot, which re-reads every series; no stored cursor of another
+  scope is touched.
 - **Which calendars are the account's own.** Provenance (`calendar-semantics.md`, "Calendar
   provenance") is decided from `isSharedWithMe`, `owner` and `canEdit`. Measured on a work tenant and a personal account:
   `/me/calendars` lists the user's own calendars with `owner` set to the user's own address and
