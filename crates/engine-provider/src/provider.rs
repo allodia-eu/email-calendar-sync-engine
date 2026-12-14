@@ -466,6 +466,12 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
         None
     }
 
+    /// This adapter as [`MailLabels`](crate::MailLabels), the account's labels, or `None` where
+    /// its accounts have none (the default).
+    fn mail_labels(&self) -> Option<&dyn crate::MailLabels> {
+        None
+    }
+
     /// This adapter as a [`RulesImporter`](crate::import::RulesImporter), importing mail rules and
     /// the out-of-office reply, or `None` where the account has no rules it can write (the
     /// default), as for [`mail_rules`](Self::mail_rules).
