@@ -935,6 +935,22 @@ sees:
     use before any meeting is wanted. The conversation is a regular one: an event carrying its
     link does not make it an event conversation, so Talk's event retention never removes it.
     `live_talk` runs against the Nextcloud harness, whose hook installs a pinned Talk.
+  - **Zoom** (`ZoomMeetings`, in `provider-zoom`) makes a meeting for the user the token
+    signed in as (`POST /v2/users/me/meetings`), named after the title, at the global API,
+    which serves every account whatever region serves it. A request that ends at
+    most a day after it starts is a scheduled meeting (`type` 2) at its start for its length in
+    whole minutes; one that ends later, a series or an event of several days, is a meeting with
+    no fixed time (`type` 3), because Zoom lets a scheduled meeting's ID lapse some weeks after
+    its time. Zoom keeps no key of the caller's, so a repeated request makes a second meeting.
+    Its answer becomes the join link with its passcode, the meeting ID, and each
+    `global_dial_in_numbers` entry once, carrying the meeting ID as its `access_code` and the
+    phone passcode (`pstn_password`); the host's `start_url` is never read. A delete takes the
+    ID from a link to `zoom.us` or one of its hosts (`/j/<id>`) and nowhere else; Zoom answers
+    404 for one that is gone. `signed_in_as` reads the user's address, for a host to name the
+    account meetings are made through. A refusal names its status and Zoom's `code`, never the
+    message, which can echo the title. The token needs `meeting:write:meeting`,
+    `meeting:delete:meeting` and `user:read:user`; `live_zoom_meetings` makes and deletes both
+    kinds against a real account.
 
 ## Free/busy
 
