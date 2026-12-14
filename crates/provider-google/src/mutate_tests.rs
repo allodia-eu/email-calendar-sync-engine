@@ -349,3 +349,46 @@ async fn a_move_leaves_a_label_standing_for_a_keyword_on_the_message() {
         serde_json::json!({ "addLabelIds": ["Label_1"], "removeLabelIds": ["INBOX"] })
     );
 }
+
+#[tokio::test]
+async fn a_label_change_files_in_and_out_of_exactly_those_labels() {
+    let (base, rx) = capturing_server("200 OK", r#"{"id":"message-1"}"#);
+    let client = GoogleClient::with_base("tok", base, tls(), &retry(), &user_agent()).unwrap();
+    let edit_labels = MailEdit::SetMailboxes {
+        target: key("message-1"),
+        add: BTreeSet::from([MailboxId::try_from("Label_1").unwrap()]),
+        remove: BTreeSet::from([MailboxId::try_from("Label_2").unwrap()]),
+    };
+    edit(&client, &edit_labels, &NamedLabels::default())
+        .await
+        .unwrap();
+    let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(
+        request.starts_with("POST /gmail/v1/users/me/messages/message-1/modify "),
+        "{request}"
+    );
+    let body = request.split("\r\n\r\n").nth(1).unwrap();
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({ "addLabelIds": ["Label_1"], "removeLabelIds": ["Label_2"] }),
+        "nothing else moves: the message stays wherever else it is filed"
+    );
+}
+
+#[tokio::test]
+async fn gmail_has_no_categories_to_write() {
+    let client = fake_client(vec![]);
+    let err = edit(
+        &client,
+        &MailEdit::SetCategories {
+            target: key("message-1"),
+            add: BTreeSet::from([engine_core::mail::Category::new("Blue").unwrap()]),
+            remove: BTreeSet::new(),
+        },
+        &NamedLabels::default(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.class(), FailureClass::InvalidState);
+}

@@ -22,7 +22,6 @@ use std::{
 use engine_core::{
     error::FailureClass,
     ids::{AccountId, ContactId, MessageId, ProviderKey},
-    mail::Keyword,
     people::{CanonicalEmail, PeopleSnapshot},
     recipient::{RecipientCoverage, RecipientObservation},
     search_index::{
@@ -45,11 +44,11 @@ use crate::{
 };
 
 mod contact;
-mod keyword_edits;
 mod lifecycle;
 mod list_order;
 mod outbox;
 mod read;
+mod state_edits;
 mod threading;
 mod write;
 
@@ -227,6 +226,14 @@ impl ScopeCell {
                     value: value.clone(),
                 }));
             }
+            if let Some(categories) = &row.categories {
+                memberships.retain(|m| m.kind != MembershipKind::Category);
+                memberships.extend(categories.iter().map(|value| MembershipRow {
+                    key: row.key.clone(),
+                    kind: MembershipKind::Category,
+                    value: value.clone(),
+                }));
+            }
         }
         for row in &derived.thread_assignments {
             if let Some(existing) = self.messages.get_mut(&row.key) {
@@ -268,7 +275,7 @@ struct OpCell {
     /// The token of the attempt that recorded handing the message over, while it matters.
     handed_over: Option<FenceToken>,
     /// When the op reached a terminal state, once it has; set by the sweep that applies its
-    /// keyword change ([`Inner::settle_keyword_edits`]).
+    /// state change ([`Inner::settle_state_edits`]).
     settled_at: Option<UtcDateTime>,
 }
 
@@ -288,9 +295,9 @@ struct Inner {
     /// Keyed by (account, contact, **resource**) — a card can carry several media
     /// resources and they must not share a cache entry.
     contact_photos: BTreeMap<(AccountId, ContactId, String), PhotoCell>,
-    /// The keywords the server last reported for a message with a queued change still unsettled
-    /// ([`KeywordEdit`](engine_core::write::KeywordEdit)).
-    server_keywords: HashMap<(AccountId, ProviderKey), BTreeSet<Keyword>>,
+    /// What the server last reported on one axis of a message with a queued change to it still
+    /// unsettled ([`StateEdit`](engine_core::write::StateEdit)).
+    server_sets: HashMap<state_edits::ServerSetKey, BTreeSet<String>>,
 }
 
 /// One cached photo entry: the bytes, or a stamped record that there are none.
@@ -361,7 +368,7 @@ impl<C: Clock> MemStore<C> {
                 recipient_coverage: BTreeMap::new(),
                 contact_availability: BTreeMap::new(),
                 contact_photos: BTreeMap::new(),
-                server_keywords: HashMap::new(),
+                server_sets: HashMap::new(),
             }),
         }
     }

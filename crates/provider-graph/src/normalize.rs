@@ -27,7 +27,7 @@ use serde_json::Value;
 use crate::{
     error::GraphError,
     json::{bool_field, datetime, opt_str, req_str, wrap_id},
-    normalize_state::{keywords_from_json, revisions},
+    normalize_state::{categories_from_json, keywords_from_json, revisions},
 };
 
 /// The `$expand` that carries attachment sizes alongside the metadata, so a size estimate costs
@@ -273,6 +273,7 @@ pub(crate) fn message_from_json(
         )?));
     }
     message.keywords = keywords_from_json(value, names);
+    message.categories = categories_from_json(value, names).unwrap_or_default();
     message.has_attachment = bool_field(value, "hasAttachments");
     message.size = estimated_size(value);
     message.received_at = datetime(value, "receivedDateTime")?;

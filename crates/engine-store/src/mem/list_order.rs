@@ -14,7 +14,7 @@ use engine_core::{
 
 use super::{
     Inner, ScopeCell,
-    read::{keywords_of, mailboxes_of},
+    read::{categories_of, keywords_of, mailboxes_of},
 };
 use crate::{
     list_order::{MailFilter, MailListScope, MailOrder, Ranked},
@@ -56,6 +56,7 @@ pub(super) fn list(
             account: found.scope.account().clone(),
             mailboxes: mailboxes_of(found.cell, found.key),
             keywords: keywords_of(found.cell, found.key),
+            categories: categories_of(found.cell, found.key),
             mail: found.mail.clone(),
         })
         .collect()

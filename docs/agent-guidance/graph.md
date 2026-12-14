@@ -317,8 +317,10 @@ advertise `sent_copy_keywords` (`crate::categories`).
   is **not** added to the master list (live-verified), so Outlook shows it without a colour.
 - **Read back through sync.** `categories` is in both `$select`s (`MESSAGE_SELECT` and
   `MESSAGE_STATE_SELECT`), and a category matching a registered name, ignoring case, is reported
-  as the keyword. Any other category is the person's own and reports nothing. A category change
-  arrives in the folder's `messages/delta` (live-verified).
+  as the keyword. Any other category is the person's own and is reported as a category
+  (`Message::categories`, `MailState::categories`): a state read without the `categories`
+  property says nothing about them (`None`). A category change arrives in the folder's
+  `messages/delta` (live-verified).
 - **Live-verified** (`tests/live_sent_copy_categories.rs`): the receipt keeps nothing, the edit
   on the placeholder answers retryable until the copy is filed and then resolves to its id, the
   Sent copy syncs back carrying the keyword, and a second adapter registering the names the other way
@@ -417,8 +419,8 @@ assumed (`tests/live_drafts.rs`). Graph advertises `mail_drafts`.
 `edit_mail` applies a neutral [`MailEdit`] to an already-synced message, keyed by its
 immutable id — so, like the IMAP adapter, one folder-bound provider can edit a message
 in **any** of the account's folders (the target's mailbox comes from its key, not the
-bound folder). Graph advertises `mail_writes`. The three neutral edits map onto three
-different Graph shapes (Graph models mail state as typed properties, not a keyword set):
+bound folder). Graph advertises `mail_writes`. The neutral edits map onto different Graph
+shapes (Graph models mail state as typed properties, not a keyword set):
 
 - **`SetKeywords` → `PATCH /messages/{id}` `{isRead, flag}`.** `$seen`→`isRead` (bool),
   `$flagged`→`flag.flagStatus` (`flagged`/`notFlagged`). These are the **only** two
@@ -428,6 +430,15 @@ different Graph shapes (Graph models mail state as typed properties, not a keywo
   filed copy, as categories"). Both sides empty is a no-op (no request). The edits are
   **unconditional** (no `If-Match`): the `MailEdit` shape carries no ETag guard, like
   IMAP `UID STORE` and JMAP `Email/set`.
+- **`SetCategories` → `GET ?$select=id,categories`, then `PATCH {categories}` under the read's
+  `If-Match` (`crate::categories_set`).** Graph writes the list whole, so the edit writes back what
+  the message carries with only the given names changed, matching ignoring case, keeping every
+  other category in place (a keyword's named category included) and sending nothing when nothing
+  changes. A `412` is retryable: the next attempt reads the list again rather than writing over
+  another client's change. A name set on a message is not added to the master list.
+  Live-verified (`tests/live_categories.rs`), `If-Match` with the message's `@odata.etag`
+  accepted.
+- **`SetMailboxes` is refused** (`InvalidState`): a Graph message is in one folder.
 - **`MoveTo` → `POST /messages/{id}/move` `{destinationId}`.** Immutable ids are stable
   across a move (live-verified: the `201` echo keeps the id, updates `parentFolderId`),
   so the receipt key is the **unchanged** target and the destination folder reconciles

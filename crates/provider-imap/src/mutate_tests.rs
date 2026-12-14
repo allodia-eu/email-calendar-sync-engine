@@ -239,3 +239,25 @@ async fn a_custom_keyword_passes_through_as_a_bare_atom() {
         written(&recorded)
     );
 }
+
+#[tokio::test]
+async fn a_change_of_mailboxes_or_categories_is_refused_before_anything_is_sent() {
+    let refused = [
+        MailEdit::SetMailboxes {
+            target: target(),
+            add: BTreeSet::from([MailboxId::try_from("Work").unwrap()]),
+            remove: BTreeSet::new(),
+        },
+        MailEdit::SetCategories {
+            target: target(),
+            add: BTreeSet::from([engine_core::mail::Category::new("Blue").unwrap()]),
+            remove: BTreeSet::new(),
+        },
+    ];
+    for edit in refused {
+        let (mut conn, recorded) = logged_in(script(&[GREETING, LOGIN_OK])).await;
+        let err = edit_mail(&mut conn, &edit).await.unwrap_err();
+        assert_eq!(err.class(), FailureClass::InvalidState, "{edit:?}");
+        assert!(!written(&recorded).contains("SELECT"), "{edit:?}");
+    }
+}

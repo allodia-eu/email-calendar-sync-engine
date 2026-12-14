@@ -164,7 +164,16 @@ async fn a_store_an_earlier_build_wrote_is_migrated() {
         &fixtures.join("dav_before_href_migration.db.blobs"),
         &dir.path().join("store.db.blobs"),
     );
-    let before = dump(&Connection::open(&path).expect("raw open"), not_dav);
+    let raw = Connection::open(&path).expect("raw open");
+    // At this build's normalizer, so opening it runs the schema steps and not the full re-read a
+    // normalizer change brings, which clears every account's cursors.
+    raw.execute(
+        "UPDATE meta SET value = ?1 WHERE key = 'normalizer_version'",
+        [engine_store::NORMALIZER_VERSION.to_string()],
+    )
+    .expect("normalizer");
+    let before = dump(&raw, not_dav);
+    drop(raw);
     assert!(!before.is_empty());
     drop(open(&path));
     assert_migrated(&path, &before);

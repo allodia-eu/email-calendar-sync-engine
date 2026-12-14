@@ -157,6 +157,13 @@ pub fn project_message(message: &Message) -> MailProjection {
             value: keyword.as_str().to_owned(),
         });
     }
+    for category in &message.categories {
+        memberships.push(MembershipRow {
+            key: key.clone(),
+            kind: MembershipKind::Category,
+            value: category.as_str().to_owned(),
+        });
+    }
 
     let sender = message.envelope.from.first();
     MailProjection {
@@ -324,6 +331,21 @@ mod tests {
         assert_eq!(p.row.preview.as_deref(), Some("see attached"));
         assert!(p.row.flags.flagged());
         assert!(p.row.flags.is_unread());
+    }
+
+    #[test]
+    fn categories_are_their_own_membership_kind() {
+        let mut msg = message();
+        msg.categories
+            .insert(crate::mail::Category::new("Rode categorie").unwrap());
+        let p = project_message(&msg);
+        let categories: Vec<_> = p
+            .memberships
+            .iter()
+            .filter(|row| row.kind == MembershipKind::Category)
+            .map(|row| row.value.as_str())
+            .collect();
+        assert_eq!(categories, ["Rode categorie"]);
     }
 
     #[test]

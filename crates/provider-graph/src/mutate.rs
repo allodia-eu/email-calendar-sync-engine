@@ -8,6 +8,9 @@
 //!   (`crate::categories`), which is also how a sent copy's keywords are kept. Any other keyword is
 //!   **rejected**, never silently dropped: `$draft` is read-only, and Graph keeps no free-form
 //!   keyword.
+//! - [`MailEdit::SetCategories`] → the message's `categories` read and written back with those
+//!   names changed (`crate::categories_set`), under the read's `If-Match`.
+//! - [`MailEdit::SetMailboxes`] is refused: a Graph message is in one folder.
 //! - [`MailEdit::MoveTo`] → `POST /messages/{id}/move { destinationId }`. Immutable ids are stable
 //!   across a move (live-verified — the moved copy keeps its id), so the receipt key is the
 //!   unchanged target and the next sync of the destination folder reconciles the new membership,
@@ -18,8 +21,8 @@
 //!   ErrorCannotDeleteObject` (the item is in Purges) propagates, left to the outbox's
 //!   `NeedsConfirmation` — the same shape as the calendar delete.
 //!
-//! Mail edits carry no ETag guard (the [`MailEdit`] shape has none), so — like IMAP
-//! `UID STORE` and JMAP `Email/set` — every write is unconditional (no `If-Match`).
+//! Mail edits carry no ETag guard (the [`MailEdit`] shape has none), so, like IMAP `UID STORE`
+//! and JMAP `Email/set`, every other write is unconditional (no `If-Match`).
 
 use std::collections::BTreeSet;
 
@@ -52,6 +55,12 @@ pub(crate) async fn edit_mail(
         MailEdit::SetKeywords { add, remove, .. } => {
             set_keywords(client, categories, target, add, remove).await
         }
+        MailEdit::SetCategories { add, remove, .. } => {
+            crate::categories_set::set_categories(client, target, add, remove).await
+        }
+        MailEdit::SetMailboxes { .. } => Err(ProviderError::invalid_state(
+            "a Graph message is in one folder; its labels are categories",
+        )),
         MailEdit::MoveTo { destination, .. } => move_to(client, target, destination).await,
         MailEdit::Delete { .. } => delete(client, target).await,
     }

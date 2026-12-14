@@ -128,8 +128,8 @@ fn seed_account_row(conn: &Connection, table: &str, account: &str) {
         "recipient_index_state" => {
             "INSERT INTO recipient_index_state (account, version) VALUES (?1, 1)"
         }
-        "server_keywords" => {
-            "INSERT INTO server_keywords (account, provider_key, keywords) VALUES (?1, 'k', '[]')"
+        "server_state" => {
+            "INSERT INTO server_state (account, provider_key, kind, vals) VALUES (?1, 'k', 'keyword', '[]')"
         }
         "source_attachment" => {
             "INSERT INTO source_attachment (account, provider_key, has_attachment)

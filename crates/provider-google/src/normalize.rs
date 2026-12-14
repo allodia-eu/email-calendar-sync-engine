@@ -29,8 +29,8 @@ use std::collections::{BTreeSet, HashMap};
 use engine_core::{
     ids::{MailboxId, MessageId, MessageIdHeader, ThreadId},
     mail::{
-        EmailAddress, Importance, ImportanceHeaders, Keyword, Mailbox, MailboxRole, Message,
-        SystemKeyword, ThreadRef,
+        EmailAddress, Importance, ImportanceHeaders, Keyword, Mailbox, MailboxKind, MailboxRole,
+        Message, SystemKeyword, ThreadRef,
     },
     membership::Memberships,
     time::UtcDateTime,
@@ -146,7 +146,12 @@ pub(crate) fn label_from_json(value: &Value) -> Result<Option<Mailbox>, GoogleEr
     mailbox.role = label_role(id);
     // A nested label is a user label named under its parent, and a user label's name cannot
     // start with a system label's, so only a user label holds another (`labels_write`).
-    mailbox.accepts_children = opt_str(value, "type") == Some("user");
+    let user = opt_str(value, "type") == Some("user");
+    mailbox.accepts_children = user;
+    // A user label is a tag beside the message's place; a system one (Inbox, Sent) is the place.
+    if user {
+        mailbox.kind = MailboxKind::Label;
+    }
     // `users.labels.list` returns no counts, so a listed label has none here;
     // `crate::label_counts` reads them off `users.labels.get` where it asks. Read where
     // present, so the parser stays right for either object.

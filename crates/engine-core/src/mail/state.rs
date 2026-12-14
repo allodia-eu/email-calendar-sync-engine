@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Keyword, ThreadRef};
+use super::{Category, Keyword, ThreadRef};
 use crate::{
     ids::{MailboxId, ProviderKey},
     membership::Memberships,
@@ -30,7 +30,7 @@ use crate::{
 /// [`StoredState`], where every axis is known because the store holds it.
 ///
 /// **Adding an axis is adding a field here**, not a new mechanism: Microsoft Graph's
-/// `categories` is the next one, and it needs this field plus a `membership` kind to store it.
+/// `categories` is one, stored as a `membership` kind of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailState {
     /// The keywords applied to the message — the RFC 8621 system ones (`$seen`, `$flagged`,
@@ -52,6 +52,14 @@ pub struct MailState {
     /// same kind of event (RFC 8621 makes `keywords` and `mailboxIds` the only mutable `Email`
     /// properties; a Gmail archive is the `INBOX` label being removed).
     pub mailboxes: Option<Memberships<MailboxId>>,
+    /// The categories the message carries ([`Category`]), when the provider keeps them.
+    ///
+    /// `None` is silence, as for [`mailboxes`](Self::mailboxes): a provider with no categories
+    /// (IMAP, JMAP, Gmail) has nothing to say about them, and the store leaves the axis alone.
+    /// `Some` is the **complete resulting** set, an empty one included: Graph reports
+    /// `categories` whole on every read of a message's state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<BTreeSet<Category>>,
     /// The revision tokens a conditional write quotes.
     ///
     /// State, not content: an IMAP `MODSEQ` bumps on a *flag* change and a Graph `ChangeKey`
@@ -83,6 +91,14 @@ impl MailState {
         self
     }
 
+    /// Attaches the complete set of categories the message carries, for a provider that keeps
+    /// them.
+    #[must_use]
+    pub fn with_categories(mut self, categories: BTreeSet<Category>) -> Self {
+        self.categories = Some(categories);
+        self
+    }
+
     /// Attaches the revision tokens and modification time the provider reported with this state.
     #[must_use]
     pub fn revised(
@@ -111,6 +127,8 @@ pub struct StoredState {
     pub mailboxes: Memberships<MailboxId>,
     /// Every keyword on the message.
     pub keywords: BTreeSet<Keyword>,
+    /// Every category on the message; empty where the provider keeps none.
+    pub categories: BTreeSet<Category>,
     /// The thread the **engine derived** for this message, if it derived one. A
     /// provider-assigned thread rides the payload instead, and wins.
     pub thread: Option<ThreadRef>,
@@ -197,5 +215,23 @@ mod tests {
         let moved = MailState::with_keywords(BTreeSet::new())
             .filed_in(Memberships::of_one(MailboxId::try_from("Archive").unwrap()));
         assert!(moved.mailboxes.is_some());
+    }
+
+    #[test]
+    fn categories_are_silent_until_a_provider_that_keeps_them_reports_the_whole_set() {
+        let silent = MailState::with_keywords(BTreeSet::new());
+        assert!(silent.categories.is_none());
+        let json = serde_json::to_value(&silent).unwrap();
+        assert!(
+            json.get("categories").is_none(),
+            "absent, so older readers are unaffected"
+        );
+
+        let cleared = silent.with_categories(BTreeSet::new());
+        assert_eq!(cleared.categories, Some(BTreeSet::new()));
+        let tagged = MailState::default()
+            .with_categories([Category::new("Groen").unwrap()].into_iter().collect());
+        let json = serde_json::to_string(&tagged).unwrap();
+        assert_eq!(serde_json::from_str::<MailState>(&json).unwrap(), tagged);
     }
 }

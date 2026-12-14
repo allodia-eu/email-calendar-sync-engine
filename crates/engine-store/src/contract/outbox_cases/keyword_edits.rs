@@ -1,6 +1,6 @@
 //! A queued keyword change is shown from the moment it is queued, survives what a sync reports
 //! while it waits, joins the server's word once accepted, and goes back only when it is refused
-//! for good or withdrawn ([`KeywordEdit`]).
+//! for good or withdrawn ([`StateEdit`]).
 
 use core::time::Duration;
 use std::collections::BTreeSet;
@@ -13,7 +13,7 @@ use engine_core::{
     sync::{SyncState, SyncUpdate},
     time::UtcDateTime,
     version::RevisionTokens,
-    write::{KeywordEdit, PendingOpId, PendingOutcome},
+    write::{PendingOpId, PendingOutcome, StateEdit},
 };
 
 use super::super::{TestObject, acct, email_scope, lease_request, pending_op, pk};
@@ -32,13 +32,13 @@ fn set(keywords: &[SystemKeyword]) -> BTreeSet<Keyword> {
     keywords.iter().map(|&k| Keyword::system(k)).collect()
 }
 
-fn flag(key: &ProviderKey, on: bool) -> KeywordEdit {
+fn flag(key: &ProviderKey, on: bool) -> StateEdit {
     let (add, remove) = if on {
         (set(&[FLAGGED]), BTreeSet::new())
     } else {
         (BTreeSet::new(), set(&[FLAGGED]))
     };
-    KeywordEdit::new(key.clone(), add, remove)
+    StateEdit::keywords(key.clone(), &add, &remove)
 }
 
 /// Stores message `key` with `keywords`, as a first sync would.
@@ -119,19 +119,18 @@ async fn server_reports<S: Store>(
     store.release_sync_scope(claim.lease).await.unwrap();
 }
 
-async fn queue<S: Store>(
+pub(super) async fn queue<S: Store>(
     store: &S,
     account: &AccountId,
     idempotency: &str,
-    edit: KeywordEdit,
+    edit: StateEdit,
 ) -> PendingOpId {
-    let op =
-        pending_op(idempotency, &format!("mail:{}", edit.key.as_str())).with_keyword_edit(edit);
+    let op = pending_op(idempotency, &format!("mail:{}", edit.key.as_str())).with_state_edit(edit);
     store.enqueue_pending_op(account.clone(), op).await.unwrap()
 }
 
 /// Claims op `op` and records `outcome` for it, as a driver would.
-async fn settle<S: Store>(
+pub(super) async fn settle<S: Store>(
     store: &S,
     account: &AccountId,
     op: PendingOpId,
@@ -147,14 +146,14 @@ async fn settle<S: Store>(
     store.mark_pending_op(&leased.lease, outcome).await.unwrap();
 }
 
-fn refused(class: FailureClass) -> PendingOutcome {
+pub(super) fn refused(class: FailureClass) -> PendingOutcome {
     PendingOutcome::Failed {
         class,
         retry_after: None,
     }
 }
 
-fn accepted(key: &ProviderKey) -> PendingOutcome {
+pub(super) fn accepted(key: &ProviderKey) -> PendingOutcome {
     PendingOutcome::Succeeded {
         provider_key: key.clone(),
     }
@@ -336,7 +335,7 @@ pub(in crate::contract) async fn queued_changes_compose_and_one_can_drop_out<
         store,
         &account,
         "read",
-        KeywordEdit::new(key.clone(), set(&[SEEN]), BTreeSet::new()),
+        StateEdit::keywords(key.clone(), &set(&[SEEN]), &BTreeSet::new()),
     )
     .await;
     assert_eq!(shown(store, &account).await, (true, false));

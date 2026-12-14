@@ -9,7 +9,7 @@ use std::{
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey, ThreadId},
-    mail::Keyword,
+    mail::{Category, Keyword},
     search_index::{MailRow, MembershipKind},
     sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
@@ -164,6 +164,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
                         account: scope.account().clone(),
                         mailboxes: mailboxes_of(cell, key),
                         keywords: keywords_of(cell, key),
+                        categories: categories_of(cell, key),
                         mail: mail.clone(),
                     },
                 ));
@@ -392,7 +393,7 @@ fn selects(
     }
 }
 
-/// One message's mailbox membership, out of the junction rows that hold every axis.
+/// One message's keywords, out of the junction rows that hold every axis.
 pub(super) fn keywords_of(cell: &ScopeCell, key: &ProviderKey) -> Vec<Keyword> {
     cell.memberships
         .get(key)
@@ -400,6 +401,17 @@ pub(super) fn keywords_of(cell: &ScopeCell, key: &ProviderKey) -> Vec<Keyword> {
         .flatten()
         .filter(|row| row.kind == MembershipKind::Keyword)
         .filter_map(|row| Keyword::new(row.value.as_str()).ok())
+        .collect()
+}
+
+/// One message's categories, out of the same junction rows.
+pub(super) fn categories_of(cell: &ScopeCell, key: &ProviderKey) -> Vec<Category> {
+    cell.memberships
+        .get(key)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.kind == MembershipKind::Category)
+        .filter_map(|row| Category::new(row.value.as_str()).ok())
         .collect()
 }
 

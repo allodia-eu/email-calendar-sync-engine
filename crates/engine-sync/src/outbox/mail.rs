@@ -10,8 +10,8 @@ use core::time::Duration;
 use engine_core::{
     ids::{AccountId, ProviderKey},
     write::{
-        IdempotencyKey, KeywordEdit, PendingOp, PendingOpId, PendingOpKind, PendingOutcome,
-        ResourceKey,
+        IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, PendingOutcome, ResourceKey,
+        StateEdit,
     },
 };
 use engine_provider::{MailEdit, MessageReport, Provider};
@@ -55,8 +55,9 @@ pub enum MailEditSent {
 /// `idempotency` must be **unique per edit intent**: the store dedups by `(account, key)` across
 /// every op state, so a key derived only from the target would wrongly collapse two distinct
 /// edits of one message (mark-read then mark-unread) into one op. The op's `resource_key` is the
-/// target message, so edits to one message run one at a time. A keyword change carries its
-/// [`KeywordEdit`], which the store shows from the moment the op is queued.
+/// target message, so edits to one message run one at a time. A change of keywords, label
+/// mailboxes or categories carries its [`StateEdit`], which the store shows from the moment the
+/// op is queued.
 ///
 /// # Errors
 ///
@@ -74,11 +75,17 @@ pub fn mail_edit_op(idempotency: &str, edit: &MailEdit) -> Result<PendingOp, Syn
             target,
             add,
             remove,
-        } => op.with_keyword_edit(KeywordEdit::new(
-            target.clone(),
-            add.clone(),
-            remove.clone(),
-        )),
+        } => op.with_state_edit(StateEdit::keywords(target.clone(), add, remove)),
+        MailEdit::SetMailboxes {
+            target,
+            add,
+            remove,
+        } => op.with_state_edit(StateEdit::mailboxes(target.clone(), add, remove)),
+        MailEdit::SetCategories {
+            target,
+            add,
+            remove,
+        } => op.with_state_edit(StateEdit::categories(target.clone(), add, remove)),
         MailEdit::MoveTo { .. } | MailEdit::Delete { .. } => op,
     })
 }

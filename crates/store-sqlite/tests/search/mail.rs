@@ -259,8 +259,8 @@ async fn to_cc_label_and_keyword_filters() {
     )
     .await;
 
-    // `label:` queries the same membership kind as `mailbox:`; `keyword:` is
-    // case-folded to the stored canonical form.
+    // `label:` with a bare value is a mailbox id, as `mailbox:` is; `keyword:` is case-folded
+    // to the stored canonical form.
     for query in [
         "to:bob@example.com",
         "cc:carol@example.com",

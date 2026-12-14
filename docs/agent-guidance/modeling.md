@@ -53,9 +53,10 @@ Capture any provider-specific assumption in tests or fixtures. If a provider beh
   the revision tokens and `last_modified` that bump when state changes. That half lives in the
   `message` row and the `membership` junction, and a `Message` read back out of storage is
   completed from there (`store-and-sync.md`). A second copy in the payload could only ever be a
-  copy that disagrees. A new state axis — Graph's `categories` next — is a field on `MailState`,
-  not a new mechanism. Until then a category reaches the model only as a keyword a host named
-  (`KeywordName`), on the keyword axis; the person's own categories are not modelled.
+  copy that disagrees. A new state axis is a field on `MailState`, not a new mechanism: Graph's
+  `categories` is one (`MailState::categories`, stored as `category` membership rows), `None` when
+  the provider has no categories, and the complete set when Graph reports them. A category a host
+  named after a keyword (`KeywordName`) reads as that keyword and never as a category.
 - A **partial** report is silent, never negative. `MailState::mailboxes` is `Option` because
   `None` means "this protocol cannot move a message under a stable key", not "no mailboxes"; a
   `RevisionTokens` field left `None` on a partial means "not reported", not "gone", and
@@ -77,6 +78,7 @@ Capture any provider-specific assumption in tests or fixtures. If a provider beh
   - Unknown reads as `owner()`, never as "no rights" — a server with no ACLs has nothing to restrict with, and hiding mail the caller can see is the worse error. The field is `#[serde(default)]` for the same reason, and `NORMALIZER_VERSION` 6 re-snapshots stored mailboxes so none keeps the default in place of the server's answer.
 - A mail collection says whether it can be opened at all (`Mailbox::selectable`). `false` is a level of the hierarchy that holds no messages: IMAP `\Noselect` / `\NonExistent`, a JMAP mailbox without `myRights.mayReadItems`. Graph folders and Gmail labels always hold messages. It stays in the folder list, because its children hang from it; a host draws it but neither opens nor syncs it. A stored row without the field loads as selectable.
 - User-set tags differ from provider-assigned classifications: user categories/keywords (which may span mail and calendar and reference a per-account registry of name and color) versus classifications the user does not set directly (focused/other, inbox tabs).
+- **A label is one verb over three axes, not one storage axis.** What a person calls a label, tag or category lives where its provider keeps it: a keyword on IMAP and JMAP, a mailbox the message is filed in beside its folder on Gmail (a user label, `MailboxKind::Label`), a category on Graph. `LabelId` names one (`keyword:x`, `mailbox:x`, `category:x`, a stable text form a host may store); `LabelMailboxes::labels_of` reads a message's labels off its three axes, and `MailEdit::set_labels` splits a change of labels into one edit per axis (`SetKeywords`, `SetMailboxes`, `SetCategories`). A keyword is a label unless it is the protocol's own (`$` prefixed, bar `$label1` to `$label5`) or a junk verdict. A Gmail user label is both a label and a folder: the same mailbox, two ways of showing it. Every queued change of a label is shown at once, like a flag (`store-and-sync.md`).
 - `Message-ID` is a threading/reconciliation hint, not hard identity.
 - A message carries its importance (`Envelope::importance`): content, not state, so it is in the
   payload, and in the `message` row because a list row draws it. One rule reads it on every

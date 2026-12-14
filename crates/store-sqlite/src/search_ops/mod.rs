@@ -31,6 +31,7 @@ use crate::convert;
 
 mod address;
 mod body;
+mod label;
 
 use address::address_filter;
 use body::body_candidates;
@@ -180,9 +181,8 @@ fn mail_filter(query: &MailQuery) -> Filter {
     address_filter(&mut filter, "from", &query.from);
     address_filter(&mut filter, "to", &query.to);
     address_filter(&mut filter, "cc", &query.cc);
-    // The model unifies mailbox and label as one membership kind; both AND in.
     membership_filter(&mut filter, "mailbox", &query.mailbox, false);
-    membership_filter(&mut filter, "mailbox", &query.label, false);
+    label::label_filter(&mut filter, &query.label);
     membership_filter(&mut filter, "keyword", &query.keyword, true);
     filter
 }

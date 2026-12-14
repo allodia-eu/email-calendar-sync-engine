@@ -6,7 +6,7 @@
 
 use engine_core::{
     time::UtcDateTime,
-    write::{IdempotencyKey, KeywordEdit, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
+    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey, StateEdit},
 };
 use engine_store::{PendingOpState, Result, StoreError};
 use rusqlite::{Connection, OptionalExtension, Transaction};
@@ -33,7 +33,7 @@ pub(super) struct LoadedOp {
     /// The account the op belongs to.
     pub(super) account: String,
     /// The keyword change the store shows while the op is unsettled.
-    pub(super) keyword_edit: Option<KeywordEdit>,
+    pub(super) keyword_edit: Option<StateEdit>,
 }
 
 impl LoadedOp {
@@ -50,7 +50,7 @@ impl LoadedOp {
             depends_on: self.depends_on.clone(),
             resource_key: ResourceKey::new(self.resource_key.clone()).map_err(convert::backend)?,
             payload: load_payload(conn, self.id)?,
-            keyword_edit: self.keyword_edit.clone(),
+            state_edit: self.keyword_edit.clone(),
         })
     }
 }

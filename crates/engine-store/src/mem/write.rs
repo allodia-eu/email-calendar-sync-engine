@@ -4,6 +4,7 @@
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, ProviderKey},
+    search_index::MembershipKind,
     sync::{ObjectKind, SyncObject, SyncScope, SyncState, SyncUpdate},
     time::ExpansionWindow,
     write::{PendingOp, PendingOpId, PendingOutcome},
@@ -163,24 +164,17 @@ impl<C: Clock> Store for MemStore<C> {
             );
         }
 
-        // The server's word on these messages' keywords is in; a change still queued goes back
-        // on top of it.
-        let written: Vec<ProviderKey> = batch
+        // The server's word on these messages' state is in; a change still queued goes back on
+        // top of it.
+        let written: Vec<(ProviderKey, Vec<MembershipKind>)> = batch
             .derived
-            .messages
-            .iter()
-            .map(|row| row.key.clone())
-            .chain(
-                batch
-                    .derived
-                    .state_changes
-                    .iter()
-                    .map(|row| row.key.clone()),
-            )
+            .state_written()
+            .into_iter()
+            .map(|(key, axes)| (key.clone(), axes))
             .collect();
         let scope = lease.scope().clone();
-        inner.keyword_edits_synced(scope.account(), &scope, &written, batch.observed_from);
-        inner.settle_keyword_edits(now);
+        inner.state_edits_synced(scope.account(), &scope, &written, batch.observed_from);
+        inner.settle_state_edits(now);
         Ok(applied)
     }
 
@@ -276,10 +270,10 @@ impl<C: Clock> Store for MemStore<C> {
         if let Some(edit) = inner
             .ops
             .get(&id)
-            .and_then(|cell| cell.op.keyword_edit.clone())
+            .and_then(|cell| cell.op.state_edit.clone())
         {
             let account = inner.ops[&id].account.clone();
-            inner.keyword_edit_queued(&account, &edit);
+            inner.state_edit_queued(&account, &edit);
         }
         Ok(id)
     }

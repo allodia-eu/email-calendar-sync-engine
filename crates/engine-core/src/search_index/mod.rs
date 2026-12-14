@@ -99,6 +99,8 @@ pub enum MembershipKind {
     Mailbox,
     /// A message keyword (`$flagged`, `$seen`, or a user keyword).
     Keyword,
+    /// A message category, by name ([`crate::mail::Category`]).
+    Category,
     /// A calendar.
     Calendar,
 }

@@ -30,7 +30,7 @@ pub(super) const MAIL_TABLES: &[&str] = &[
     "message_body",
     "recipient_coverage",
     "recipient_index_state",
-    "server_keywords",
+    "server_state",
     "source_attachment",
 ];
 

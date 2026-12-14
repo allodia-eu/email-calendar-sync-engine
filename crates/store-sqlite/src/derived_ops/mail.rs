@@ -192,6 +192,15 @@ pub(super) fn apply_state_change(
             mailboxes,
         )?;
     }
+    if let Some(categories) = &row.categories {
+        replace_kind(
+            tx,
+            scope_key,
+            row.key.as_str(),
+            MembershipKind::Category,
+            categories,
+        )?;
+    }
     Ok(())
 }
 

@@ -1043,6 +1043,8 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   keywords, custom keywords) → a bare IMAP keyword atom. `.SILENT` suppresses the
   per-message `FETCH` echo, so no response parsing is needed.
 - **`MoveTo`** → `UID MOVE <uid> "<dest>"` (RFC 6851), an atomic server-side move.
+- **`SetMailboxes`** and **`SetCategories`** are refused (`InvalidState`) before anything is
+  sent: an IMAP message is in one folder, and its labels are keywords (`SetKeywords`).
 - **`Delete`** (permanent, not a Trash move) → `UID STORE +FLAGS.SILENT (\Deleted)`
   then `UID EXPUNGE <uid>` (UIDPLUS, RFC 4315 — only the named UID is expunged, so a
   concurrent `\Deleted` elsewhere is not collaterally removed).

@@ -2,6 +2,7 @@
 //! maintenance, and release.
 
 mod apply;
+mod categories;
 mod collection_tag;
 mod fetch_window;
 mod forget;
@@ -22,6 +23,7 @@ pub(super) use self::{
         reconciliation_skips_regressed_op, replay_is_idempotent, snapshot_tombstones_only_absent,
         streaming_page_keeps_cursor,
     },
+    categories::categories_are_kept_until_a_change_carries_them,
     collection_tag::collection_tag_travels_with_the_cursor,
     fetch_window::fetch_window_travels_with_the_cursor,
     forget::{

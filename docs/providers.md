@@ -75,6 +75,7 @@ the inputs — the `connect()` future, its result, the `FailureClass`, the
 | submission | yes | optional SMTP | — | yes | yes |
 | iMIP submission | — | with SMTP | — | yes | yes |
 | keywords on the Sent copy | yes | with SMTP, where the folder allows new keywords | — | named ones, as categories | named ones, as labels |
+| labels on a message (`LabelId`) | keywords | keywords, where the folder allows new keywords | — | categories | user labels (mailboxes) |
 | push | EventSource | IDLE | — | — | — |
 | calendar read/write | yes | — | yes | yes | yes |
 | calendar write guard | absent | — | enforced ETag or schedule tag | enforced ETag | enforced ETag |

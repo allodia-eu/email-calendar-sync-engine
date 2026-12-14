@@ -1,12 +1,15 @@
 //! Applying a [`MailEdit`] to a Gmail message via `messages.modify`/`trash`/`delete`.
 //!
 //! Gmail's mutation surface is **label deltas** (`addLabelIds`/`removeLabelIds`), so the
-//! three neutral edits map as:
+//! neutral edits map as:
 //!
 //! - [`MailEdit::SetKeywords`] → a label delta, with the keyword axis translated to Gmail's state
 //!   labels: `$seen` is the **absence** of `UNREAD` (so setting `$seen` *removes* `UNREAD`, and
 //!   clearing it *adds* `UNREAD` — an inversion), and `$flagged` is `STARRED`. Keywords Gmail has
 //!   no label for are skipped.
+//! - [`MailEdit::SetMailboxes`] → the label delta itself: the message is filed in and taken out of
+//!   exactly those labels and stays wherever else it is. How a label is applied and removed.
+//! - [`MailEdit::SetCategories`] is refused: Gmail has no categories.
 //! - [`MailEdit::MoveTo`] → the neutral "ends up in exactly the destination" contract (matching
 //!   JMAP's `mailboxIds` replacement). Because Gmail is multi-membership and `modify` takes deltas,
 //!   the current place labels are fetched and all of them (bar the destination, the keyword-state
@@ -59,6 +62,14 @@ pub(crate) async fn edit(
         MailEdit::SetKeywords { add, remove, .. } => {
             let (add_labels, remove_labels) = keyword_label_delta(add, remove)?;
             modify(client, key, &add_labels, &remove_labels).await?;
+        }
+        MailEdit::SetMailboxes { add, remove, .. } => {
+            modify(client, key, &label_ids(add), &label_ids(remove)).await?;
+        }
+        MailEdit::SetCategories { .. } => {
+            return Err(ProviderError::invalid_state(
+                "Gmail has no categories; a label is a mailbox the message is filed in",
+            ));
         }
         MailEdit::MoveTo { destination, .. } => move_to(client, key, destination, named).await?,
         MailEdit::Delete { .. } => {
@@ -186,6 +197,11 @@ fn unwritable(keyword: &Keyword, system: Option<SystemKeyword>) -> ProviderError
         "Gmail can write only the $seen and $flagged keywords; got {}{hint}",
         keyword.as_str()
     ))
+}
+
+/// The label ids of `mailboxes`, as `messages.modify` takes them.
+fn label_ids(mailboxes: &BTreeSet<MailboxId>) -> Vec<&str> {
+    mailboxes.iter().map(MailboxId::as_str).collect()
 }
 
 /// The message resource path for `key` (`/gmail/v1/users/me/messages/{id}`).

@@ -111,6 +111,7 @@ impl FixtureMessage {
             StoredState {
                 mailboxes: self.mailboxes.clone(),
                 keywords: self.keywords.clone(),
+                categories: BTreeSet::new(),
                 thread: None,
                 revisions: RevisionTokens::none(),
                 last_modified: None,

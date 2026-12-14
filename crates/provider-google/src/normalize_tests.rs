@@ -349,6 +349,22 @@ fn the_nearest_existing_ancestor_is_the_parent() {
 }
 
 #[test]
+fn only_a_user_label_is_a_label_and_every_other_is_a_place() {
+    let mut all = labels();
+    all.push(all_mail_mailbox());
+    for label in &all {
+        let user = label.id.as_str().starts_with("Label_");
+        let kind = if user {
+            MailboxKind::Label
+        } else {
+            MailboxKind::Folder
+        };
+        assert_eq!(label.kind, kind, "{}", label.id.as_str());
+    }
+    assert!(all.iter().any(|label| label.kind == MailboxKind::Label));
+}
+
+#[test]
 fn only_a_user_label_accepts_a_label_inside_it() {
     // Gmail holds a nested label as a user label whose name carries its parent's, and a system
     // label's name is not one a user label can start with: `INBOX/Receipts` is refused.
