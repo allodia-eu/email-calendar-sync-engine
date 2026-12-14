@@ -344,3 +344,28 @@ async fn the_text_colour_given_is_sent_when_gmail_allows_it_and_its_own_otherwis
         [json!("#000000"), json!("#ffffff"), json!("#ffffff")]
     );
 }
+
+#[tokio::test]
+async fn a_captured_list_reads_as_user_labels_with_their_colour_pair() {
+    let captured: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/mail/labels_coloured.json")).unwrap();
+    let (provider, _) = provider(vec![("GET /users/me/labels", Ok(captured))]);
+    let labels = provider.list_labels(&account()).await.unwrap();
+    let coloured = labels
+        .iter()
+        .find(|label| label.name == "zz-engine-test-fixture")
+        .expect("the test label is listed");
+    assert_eq!(
+        coloured.colour,
+        Some(LabelColour::new("#16a765".parse().unwrap()).with_text("#ffffff".parse().unwrap()))
+    );
+    assert!(
+        labels.iter().all(|label| label.name != "INBOX"),
+        "system labels are no labels"
+    );
+    let nested = labels
+        .iter()
+        .find(|label| label.name == "Fixture Label/Nested")
+        .expect("a nested label keeps its whole name");
+    assert_eq!(nested.colour, None);
+}
