@@ -6,10 +6,13 @@ use engine_core::{
     ids::AccountId,
     mail::{Category, Keyword, Label, LabelColour, LabelId},
 };
-use engine_store::{Result, StoreError};
+use engine_store::{LabelRewrite, Result};
 use rusqlite::Connection;
 
-use crate::{convert::backend, sql};
+use crate::{
+    convert::{self, backend},
+    sql,
+};
 
 /// Replaces `account`'s rows with `labels`, in order, in one transaction.
 pub(crate) fn replace(conn: &mut Connection, account: &AccountId, labels: &[Label]) -> Result<()> {
@@ -68,27 +71,95 @@ pub(crate) fn listed(conn: &Connection, account: &AccountId) -> Result<Vec<Label
         .collect()
 }
 
-/// The label keywords and categories the account's stored messages carry, read per scope from the
-/// membership index (`membership_lookup` covers it), never from a message.
-pub(crate) fn in_use(conn: &Connection, account: &AccountId) -> Result<BTreeSet<LabelId>> {
-    let scopes = sql::query_all(
+/// Renames or removes one label on every message of `account`: its membership rows, and the
+/// server baselines (`server_state`) kept for messages with a queued change.
+pub(crate) fn rewrite(
+    conn: &mut Connection,
+    account: &AccountId,
+    rewrite: &LabelRewrite,
+) -> Result<()> {
+    let kind = convert::membership_kind_text(rewrite.kind());
+    let tx = conn.transaction().map_err(backend)?;
+    let scopes = scope_keys(&tx, account)?;
+    for scope in &scopes {
+        for value in distinct_values(&tx, scope, kind)? {
+            let Some(change) = rewrite.apply(&value) else {
+                continue;
+            };
+            if let Some(new) = change {
+                // A message that already carries the new label keeps its one row.
+                sql::execute(
+                    &tx,
+                    "UPDATE OR IGNORE membership SET value = ?4
+                     WHERE scope_key = ?1 AND kind = ?2 AND value = ?3",
+                    (scope.as_str(), kind, &value, new),
+                )?;
+            }
+            sql::execute(
+                &tx,
+                "DELETE FROM membership WHERE scope_key = ?1 AND kind = ?2 AND value = ?3",
+                (scope.as_str(), kind, &value),
+            )?;
+        }
+    }
+    let baselines = sql::query_all(
+        &tx,
+        "SELECT provider_key, vals FROM server_state WHERE account = ?1 AND kind = ?2",
+        (account.as_str(), kind),
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    for (key, vals) in baselines {
+        let values: Vec<String> = serde_json::from_str(&vals).map_err(backend)?;
+        let mut rewritten: BTreeSet<String> = BTreeSet::new();
+        for value in values {
+            match rewrite.apply(&value) {
+                None => rewritten.insert(value),
+                Some(Some(new)) => rewritten.insert(new.to_owned()),
+                Some(None) => false,
+            };
+        }
+        sql::execute(
+            &tx,
+            "UPDATE server_state SET vals = ?4
+             WHERE account = ?1 AND provider_key = ?2 AND kind = ?3",
+            (
+                account.as_str(),
+                key,
+                kind,
+                serde_json::to_string(&rewritten).map_err(backend)?,
+            ),
+        )?;
+    }
+    tx.commit().map_err(backend)
+}
+
+fn scope_keys(conn: &Connection, account: &AccountId) -> Result<Vec<String>> {
+    sql::query_all(
         conn,
         "SELECT scope_key FROM sync_scope WHERE account = ?1",
         [account.as_str()],
         |row| row.get::<_, String>(0),
-    )?;
+    )
+}
+
+/// The label keywords and categories the account's stored messages carry, read per scope from the
+/// membership index (`membership_lookup` covers it), never from a message.
+pub(crate) fn in_use(conn: &Connection, account: &AccountId) -> Result<BTreeSet<LabelId>> {
+    let scopes = scope_keys(conn, account)?;
     let mut labels = BTreeSet::new();
+    // A stored value the id types reject is skipped, as the in-memory store does.
     for scope in &scopes {
         for value in distinct_values(conn, scope, "keyword")? {
-            let keyword = Keyword::new(value.as_str()).map_err(corrupt)?;
-            if LabelId::is_label_keyword(&keyword) {
+            if let Ok(keyword) = Keyword::new(value)
+                && LabelId::is_label_keyword(&keyword)
+            {
                 labels.insert(LabelId::Keyword(keyword));
             }
         }
         for value in distinct_values(conn, scope, "category")? {
-            labels.insert(LabelId::Category(
-                Category::new(value.as_str()).map_err(corrupt)?,
-            ));
+            if let Ok(category) = Category::new(value) {
+                labels.insert(LabelId::Category(category));
+            }
         }
     }
     Ok(labels)
@@ -101,8 +172,4 @@ fn distinct_values(conn: &Connection, scope: &str, kind: &str) -> Result<Vec<Str
         (scope, kind),
         |row| row.get::<_, String>(0),
     )
-}
-
-fn corrupt(err: impl core::fmt::Display) -> StoreError {
-    StoreError::Backend(format!("corrupt stored label: {err}"))
 }

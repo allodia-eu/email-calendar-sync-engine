@@ -46,17 +46,26 @@ impl MailLabels for FakeProvider {
         _account: &AccountId,
         change: &LabelChange,
     ) -> ProviderResult<engine_api::LabelReceipt> {
-        let LabelChange::Create { name, colour } = change else {
-            panic!("only creates are asked of this fake");
-        };
-        let id = category(name);
-        self.listed_labels
-            .as_ref()
-            .unwrap()
-            .lock()
-            .unwrap()
-            .push(Label::new(id.clone(), name.clone()).with_colour(*colour));
-        Ok(engine_api::LabelReceipt::new(Some(id)))
+        let mut listed = self.listed_labels.as_ref().unwrap().lock().unwrap();
+        Ok(match change {
+            LabelChange::Create { name, colour } => {
+                let id = category(name);
+                listed.push(Label::new(id.clone(), name.clone()).with_colour(*colour));
+                engine_api::LabelReceipt::new(Some(id))
+            }
+            LabelChange::Rename { target, name } => {
+                let id = category(name);
+                let label = listed.iter_mut().find(|l| &l.id == target).unwrap();
+                label.id = id.clone();
+                label.name.clone_from(name);
+                engine_api::LabelReceipt::new(Some(id))
+            }
+            LabelChange::Delete { target } => {
+                listed.retain(|l| &l.id != target);
+                engine_api::LabelReceipt::new(None)
+            }
+            _ => panic!("not asked of this fake"),
+        })
     }
 }
 
@@ -100,6 +109,77 @@ async fn the_list_comes_first_and_labels_in_use_that_it_lacks_follow() {
     assert_eq!(labels[1].name, "project");
     assert_eq!(labels[1].colour, None);
     assert_eq!(labels[2].name, "Errands");
+}
+
+#[tokio::test]
+async fn one_unlisted_category_is_one_label_whatever_its_capitalisation() {
+    let engine = Engine::open_in_memory().unwrap();
+    let provider = FakeProvider {
+        messages: vec![
+            with(message("m1", "a", "one"), &[], &["Errands"]),
+            with(message("m2", "a", "two"), &[], &["errands"]),
+        ],
+        listed_labels: Some(std::sync::Mutex::new(vec![])),
+        ..FakeProvider::new()
+    };
+    engine
+        .sync_mail(
+            core::slice::from_ref(&provider),
+            &account(),
+            plain(),
+            &quiet(),
+        )
+        .await;
+    assert_eq!(engine.labels(&account()).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_renamed_or_deleted_label_is_gone_from_the_messages_when_the_call_returns() {
+    let engine = Engine::open_in_memory().unwrap();
+    let provider = provider();
+    engine
+        .sync_mail(
+            core::slice::from_ref(&provider),
+            &account(),
+            plain(),
+            &quiet(),
+        )
+        .await;
+
+    let renamed = engine
+        .edit_label(
+            &provider,
+            &account(),
+            "rename",
+            &LabelChange::Rename {
+                target: category("Work"),
+                name: "Clients".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(renamed.labels_refreshed);
+    assert_eq!(
+        ids(&engine).await,
+        [category("Clients"), keyword("project"), category("Errands")],
+        "the messages that carried Work carry Clients"
+    );
+
+    engine
+        .edit_label(
+            &provider,
+            &account(),
+            "delete",
+            &LabelChange::Delete {
+                target: category("Errands"),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&engine).await,
+        [category("Clients"), keyword("project")]
+    );
 }
 
 #[tokio::test]
@@ -151,4 +231,14 @@ async fn a_provider_without_labels_has_no_support_and_refuses_a_change() {
         .await
         .expect_err("no labels");
     assert!(matches!(err, engine_api::ApiError::Sync(_)));
+}
+
+async fn ids(engine: &Engine) -> Vec<LabelId> {
+    engine
+        .labels(&account())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|label| label.id)
+        .collect()
 }

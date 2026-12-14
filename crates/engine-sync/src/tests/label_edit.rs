@@ -180,6 +180,7 @@ async fn a_new_label_is_made_and_the_stored_list_shows_it_at_once() {
         .unwrap();
 
     assert_eq!(outcome.label, Some(category("Home")));
+    assert!(outcome.labels_refreshed);
     assert_eq!(
         store.pending_op_state(outcome.op).await.unwrap(),
         Some(PendingOpState::Succeeded)
@@ -301,6 +302,10 @@ async fn a_list_that_cannot_be_read_after_a_change_does_not_undo_the_change() {
         store.pending_op_state(outcome.op).await.unwrap(),
         Some(PendingOpState::Succeeded)
     );
+    assert!(
+        !outcome.labels_refreshed,
+        "the outcome says the store was not brought up to date"
+    );
     assert_eq!(store.account_labels(&account()).await.unwrap(), vec![]);
 }
 
@@ -335,9 +340,11 @@ async fn every_mail_pass_refreshes_the_stored_list() {
     // A list that cannot be read leaves the stored one and the pass alike.
     provider.list_works.store(false, Ordering::SeqCst);
     provider.listed.lock().unwrap().clear();
+    let report = pass().await;
+    assert!(report.account_steps.is_ok());
     assert!(
-        pass().await.account_steps.is_ok(),
-        "the pass does not fail on the list"
+        report.labels.is_err() && !report.is_ok(),
+        "the report says the list could not be read"
     );
     assert_eq!(store.account_labels(&account()).await.unwrap().len(), 2);
 }
@@ -362,17 +369,105 @@ async fn an_account_that_keeps_no_list_stores_none() {
 }
 
 #[test]
-fn a_change_to_one_label_serialises_on_that_label() {
-    // Two changes to "Work" share a resource and so run one after the other; a create does not
-    // collide with them.
+fn every_change_to_an_accounts_labels_serialises_on_one_resource() {
     let key = |change: &LabelChange| super::super::outbox::label_resource(change);
     let rename = LabelChange::Rename {
         target: category("Work"),
         name: "Clients".into(),
     };
     let delete = LabelChange::Delete {
-        target: category("Work"),
+        target: category("Clients"),
     };
     assert_eq!(key(&rename), key(&delete));
-    assert_ne!(key(&rename), key(&create("Home")));
+    assert_eq!(key(&rename), key(&create("Home")));
+}
+
+fn refused_as_conflict(result: Result<crate::LabelEditOutcome, crate::SyncError>) {
+    let err = result.expect_err("refused");
+    assert!(
+        matches!(err, crate::SyncError::Provider(ref e) if e.class() == FailureClass::Conflict),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_create_onto_a_taken_name_is_refused_before_it_is_queued() {
+    let provider = Categories::new();
+    let store = SqliteStore::open_in_memory(clock()).unwrap();
+    change(&provider, &store, "seed", &create("Home"))
+        .await
+        .unwrap();
+
+    // The stored list has "Home" and "Work"; names compare ignoring case.
+    refused_as_conflict(change(&provider, &store, "again", &create("home")).await);
+    refused_as_conflict(change(&provider, &store, "work", &create("WORK")).await);
+    assert_eq!(provider.sent().len(), 1, "nothing more reached the account");
+    assert_eq!(store.list_pending_ops(account()).await.unwrap(), []);
+
+    // A fresh name goes through.
+    change(&provider, &store, "fresh", &create("Travel"))
+        .await
+        .unwrap();
+    assert_eq!(provider.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn a_rename_onto_a_taken_name_is_refused_and_onto_its_own_is_not() {
+    let provider = Categories::new();
+    let store = SqliteStore::open_in_memory(clock()).unwrap();
+    change(&provider, &store, "seed", &create("Home"))
+        .await
+        .unwrap();
+    let rename = |target: &str, name: &str| LabelChange::Rename {
+        target: category(target),
+        name: name.into(),
+    };
+
+    refused_as_conflict(change(&provider, &store, "r1", &rename("Work", "home")).await);
+    // The label being renamed is not another label: only its case changes.
+    change(&provider, &store, "r2", &rename("Work", "WORK"))
+        .await
+        .unwrap();
+    assert_eq!(provider.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn a_name_a_message_carries_is_taken_though_the_list_lacks_it() {
+    let provider = Categories::new();
+    let store = SqliteStore::open_in_memory(clock()).unwrap();
+    store_a_message_with_category(&store, "Errands").await;
+    refused_as_conflict(change(&provider, &store, "c", &create("errands")).await);
+}
+
+async fn store_a_message_with_category(store: &SqliteStore<ManualClock>, name: &str) {
+    use engine_core::search_index::{MembershipKind, MembershipRow};
+    use engine_store::{ApplyBatch, DerivedWrite};
+    let scope = SyncScope::JmapType {
+        account: account(),
+        data_type: JmapDataType::Email,
+    };
+    let claim = store
+        .claim_sync_scope(
+            account(),
+            &scope,
+            LeaseRequest::new(WorkerId::new("seed"), Duration::from_mins(1)),
+        )
+        .await
+        .unwrap();
+    let key = ProviderKey::new("m1").unwrap();
+    let mut derived = DerivedWrite::empty();
+    derived.memberships = vec![MembershipRow {
+        key: key.clone(),
+        kind: MembershipKind::Category,
+        value: name.to_owned(),
+    }];
+    let update = SyncUpdate::delta(vec![message("m1", "inbox", "s")], Vec::<ProviderKey>::new());
+    store
+        .apply_sync_update(
+            &claim.lease,
+            ApplyBatch::new(&update, &derived, &[], &SyncState::new("c")),
+        )
+        .await
+        .unwrap();
+    store.release_sync_scope(claim.lease).await.unwrap();
 }

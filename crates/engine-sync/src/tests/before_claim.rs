@@ -166,6 +166,14 @@ impl<S: Store + StoreRead> Store for BeforeClaim<S> {
             .await
     }
 
+    async fn rewrite_account_label(
+        &self,
+        account: &AccountId,
+        rewrite: &engine_store::LabelRewrite,
+    ) -> Result<()> {
+        self.inner.rewrite_account_label(account, rewrite).await
+    }
+
     async fn replace_account_labels(
         &self,
         account: &AccountId,

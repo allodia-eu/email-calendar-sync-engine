@@ -234,6 +234,17 @@ impl<C: Clock> Store for SqliteStore<C> {
             .await
     }
 
+    async fn rewrite_account_label(
+        &self,
+        account: &AccountId,
+        rewrite: &engine_store::LabelRewrite,
+    ) -> Result<()> {
+        let account = account.clone();
+        let rewrite = rewrite.clone();
+        self.call(move |conn| label_ops::rewrite(conn, &account, &rewrite))
+            .await
+    }
+
     async fn replace_account_labels(&self, account: &AccountId, labels: &[Label]) -> Result<()> {
         let account = account.clone();
         let labels = labels.to_vec();

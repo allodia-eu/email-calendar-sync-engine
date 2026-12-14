@@ -12,6 +12,7 @@ use super::{
     state_change::seeded_row,
 };
 use crate::{
+    LabelRewrite,
     apply::{ApplyBatch, DerivedWrite},
     lease::ManualClock,
     read::StoreRead,
@@ -151,4 +152,98 @@ pub(in crate::contract) async fn labels_in_use_come_from_the_messages_membership
         "each label once; no system keyword, no verdict, nothing of the other account"
     );
     assert_eq!(store.labels_in_use(&two).await.unwrap().len(), 2);
+}
+
+/// A stored value the id types reject is no label, and does not fail the read.
+pub(in crate::contract) async fn a_stored_value_that_is_no_label_is_skipped<
+    S: Store + StoreRead,
+>(
+    store: &S,
+    _clock: &ManualClock,
+) {
+    let account = acct("acct-odd-values");
+    store_message(store, &account, "m1", &["", "fine"], &["   ", "Ok"]).await;
+    assert_eq!(
+        store
+            .labels_in_use(&account)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [keyword_label("fine"), category_label("Ok")]
+    );
+}
+
+/// Renaming a label rewrites it on every message of the account and no other, a category
+/// matching ignoring case; removing it strips it; a message that has the new name too keeps one.
+pub(in crate::contract) async fn rewriting_a_label_changes_every_message_of_the_account<
+    S: Store + StoreRead,
+>(
+    store: &S,
+    _clock: &ManualClock,
+) {
+    let (one, two) = (acct("acct-rewrite-1"), acct("acct-rewrite-2"));
+    store_message(store, &one, "m1", &["project"], &["Work", "Clients"]).await;
+    store_message(store, &one, "m2", &["project", "other"], &["work"]).await;
+    store_message(store, &two, "m1", &["project"], &["Work"]).await;
+
+    let rename =
+        LabelRewrite::new(&category_label("Work"), Some(&category_label("Clients"))).unwrap();
+    store.rewrite_account_label(&one, &rename).await.unwrap();
+    assert_eq!(
+        store
+            .labels_in_use(&one)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [
+            keyword_label("other"),
+            keyword_label("project"),
+            category_label("Clients")
+        ]
+    );
+    let rows = store
+        .list_mail(
+            core::slice::from_ref(&one),
+            crate::read::MailSelector::Newest,
+            usize::MAX,
+        )
+        .await
+        .unwrap();
+    assert!(
+        rows.iter().all(|row| row.categories.len() == 1),
+        "a message that held both names keeps one"
+    );
+
+    let strip = LabelRewrite::new(&keyword_label("project"), None).unwrap();
+    store.rewrite_account_label(&one, &strip).await.unwrap();
+    assert_eq!(
+        store
+            .labels_in_use(&one)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [keyword_label("other"), category_label("Clients")]
+    );
+
+    assert_eq!(
+        store
+            .labels_in_use(&two)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [keyword_label("project"), category_label("Work")],
+        "another account keeps its own"
+    );
+    assert!(
+        LabelRewrite::new(
+            &LabelId::Mailbox(engine_core::ids::MailboxId::try_from("label-1").unwrap()),
+            None
+        )
+        .is_none(),
+        "a mailbox label is left to the sync"
+    );
 }

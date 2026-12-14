@@ -377,4 +377,21 @@ pub trait Store: Send + Sync {
     ///
     /// Returns `StoreError::Backend` on a backend failure.
     async fn replace_account_labels(&self, account: &AccountId, labels: &[Label]) -> Result<()>;
+
+    /// Renames or removes one label on every stored message of `account`, as `rewrite` says: the
+    /// membership rows that hold it, and the server baselines kept for messages with a queued
+    /// change. The `flags` bitfield is untouched, since a label keyword is never a system one.
+    ///
+    /// What a host runs after the account renamed or deleted a label, so a read of the messages
+    /// does not show the old one until the next sync. No lease: it is the same cache refresh as
+    /// [`replace_account_labels`](Self::replace_account_labels).
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn rewrite_account_label(
+        &self,
+        account: &AccountId,
+        rewrite: &crate::LabelRewrite,
+    ) -> Result<()>;
 }

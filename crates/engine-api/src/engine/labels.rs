@@ -40,7 +40,19 @@ impl Engine {
             .into_iter()
             .filter(|id| !listed.contains(id))
             .filter(|id| !same_category_listed(id, &labels));
+        let mut seen_categories: Vec<String> = Vec::new();
         let extra: Vec<Label> = unlisted
+            .filter(|id| match id {
+                // One label per category name, whatever its capitalisation on the messages.
+                LabelId::Category(category) => {
+                    let new = !seen_categories.iter().any(|seen| category.same_name(seen));
+                    if new {
+                        seen_categories.push(category.as_str().to_owned());
+                    }
+                    new
+                }
+                _ => true,
+            })
             .map(|id| {
                 let name = match &id {
                     LabelId::Keyword(keyword) => keyword.as_str().to_owned(),
@@ -70,7 +82,13 @@ impl Engine {
     }
 
     /// Changes one account's list of labels through the durable outbox. On success the stored
-    /// list is read again, so [`labels`](Self::labels) shows the result at once.
+    /// list is read again, and a renamed or deleted keyword or category is rewritten on the
+    /// stored messages, so [`labels`](Self::labels) shows the result at once
+    /// ([`LabelEditOutcome::labels_refreshed`] says whether that worked; if not, the next sync
+    /// does it). A Gmail label (a mailbox) is left to the next sync on the messages.
+    ///
+    /// A create or rename onto a name another label already has, ignoring case, is refused as a
+    /// conflict before anything is queued, on an account that lists its labels.
     ///
     /// A change the account cannot hold ([`LabelSupport`]: another axis, a blank or too long
     /// name, a colour outside its palette) is refused before anything is queued. A retryable

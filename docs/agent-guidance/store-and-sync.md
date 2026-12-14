@@ -1209,12 +1209,24 @@ one event never race on either provider.
   - `engine_sync::edit_label` stores a `LabelChange` as a `PendingOpKind::LabelEdit`. It refuses,
     before queueing, an account with no `mail_labels()` and a change `LabelChange::check` rejects
     for the account's `LabelSupport`; the drainer runs the same check again. A change to one
-    label serialises on `label:<LabelId>`, creates on `labels`. A success reads the list again
-    (`list_labels`, only where `LabelSupport::listed`) into the store, so a host sees it at
-    once; a list that cannot be read then does not undo the change, and the next pass reads it.
+    account's labels serialises on one resource, `labels`: a rename makes a new label, and a
+    create racing a rename onto the same name must wait for it. A create or rename onto a name
+    another label has, ignoring case (the stored list, and for categories the ones messages
+    carry), is refused as a `Conflict` before queueing on an account that lists its labels; the
+    label being renamed is not another label.
+  - A success brings the store up to date: `list_labels` again (only where
+    `LabelSupport::listed`), and for a renamed or deleted keyword or category
+    `Store::rewrite_account_label` (`LabelRewrite`) renames or strips it on the account's stored
+    messages: membership rows (a category matched ignoring case, a message that holds both
+    names keeps one) and the `server_state` baselines; `flags` is untouched, since a label
+    keyword is never a system one. A Gmail label (a mailbox) is left to the sync. A store
+    failure there does not undo the change: `LabelEditOutcome::labels_refreshed` is `false` and
+    the next pass fixes it. A store failure recording the outcome is `SyncError::Unrecorded`
+    (the account has the change). A pass that read the list before an edit and writes it after
+    puts the old list back until the next pass; no lock, it heals.
   - `sync_mail` refreshes the list once per pass, after the folder list, from the first
-    provider. A failure is skipped, not reported: the stored list stays and the next pass asks
-    again. `refresh_folders` does no account-level work and so does not.
+    provider. A failure does not stop the pass: it is `MailSyncReport::labels` (counted by `is_ok`
+    and `first_error`), the stored list stays and the next pass asks again. `refresh_folders` does no account-level work and so does not.
 - **A folder the list no longer holds takes its mail with it.** Where message sync is per
   folder (IMAP, Graph) a folder's mail is its own scope, and on IMAP a rename is a new path,
   so the old path's scope would otherwise keep a full copy of the mail that every search

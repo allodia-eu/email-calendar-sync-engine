@@ -218,6 +218,10 @@ where
     let (store, clock) = make();
     scope_cases::labels_in_use_come_from_the_messages_memberships(&store, &clock).await;
     let (store, clock) = make();
+    scope_cases::a_stored_value_that_is_no_label_is_skipped(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::rewriting_a_label_changes_every_message_of_the_account(&store, &clock).await;
+    let (store, clock) = make();
     scope_cases::scope_occurrences_reads_the_overlapping_window(&store, &clock).await;
     let (store, clock) = make();
     scope_cases::scope_occurrences_keep_overrides_and_drop_with_the_event(&store, &clock).await;

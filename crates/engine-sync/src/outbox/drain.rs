@@ -330,9 +330,9 @@ where
                 return Ok(Ran::bare(undecodable("label change")));
             };
             match super::label::run(provider, store, account, leased, &change).await? {
-                Ok(label) => Ok(Ran {
+                Ok(applied) => Ok(Ran {
                     outcome: DrainOutcome::Succeeded,
-                    key: label.map(|id| {
+                    key: applied.label.map(|id| {
                         ProviderKey::new(id.to_string()).expect("a label id's text is never empty")
                     }),
                 }),

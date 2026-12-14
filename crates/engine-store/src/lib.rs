@@ -16,6 +16,7 @@ mod apply;
 mod contact;
 pub mod contract;
 mod error;
+mod label_rewrite;
 mod lease;
 mod list_order;
 pub mod mem;
@@ -35,6 +36,7 @@ pub use contact::{
     ContactSourceSnapshot, ContactStore, PhotoCacheTtl,
 };
 pub use error::{Result, StoreError};
+pub use label_rewrite::LabelRewrite;
 pub use lease::{
     Clock, FenceToken, LeaseRequest, ManualClock, OpLease, SyncClaim, SyncLease, WorkerId,
 };
