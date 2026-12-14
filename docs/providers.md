@@ -492,6 +492,8 @@ The `engine_provider::Capabilities` bitset tells the engine what a connected acc
 
 A read-only JMAP mail account, for example, advertises `mail` but not `mail_writes`. A no-SMTP IMAP account advertises `mail` but not `submission`. An IMAP server without `IDLE` is fully functional on poll.
 
+A capability a host reaches through a trait rather than a flag is an accessor on `Provider` that answers `Some` or `None` (`mail_importer`, `vacation`, `message_rebuilder`). `message_rebuilder` puts a message's source together from its fields where the server cannot give it back whole (Graph, for a message Exchange cannot convert); it is never reached through `fetch_message_source`, so a host that shows a source is not handed a reconstruction.
+
 ## Examples and live tests
 
 Each provider crate ships an `examples/` binary that connects to a real server:

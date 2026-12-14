@@ -477,3 +477,6 @@ async fn box_dyn_provider_delegates_the_transport_facts_not_just_capabilities() 
         Some(HttpVersion::Http2)
     );
 }
+
+#[path = "rebuild_tests.rs"]
+mod rebuild_tests;

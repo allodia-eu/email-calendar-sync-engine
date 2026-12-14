@@ -46,7 +46,7 @@ fn a_body_without_a_code_leaves_the_status() {
 }
 
 #[test]
-fn a_throttle_and_an_unavailable_item_carry_theirs_too() {
+fn a_throttle_and_an_unconvertible_source_carry_theirs_too() {
     let throttled: ProviderError =
         GraphError::status(429, r#"{"error":{"code":"ApplicationThrottled"}}"#).into();
     assert_eq!(
@@ -58,7 +58,7 @@ fn a_throttle_and_an_unavailable_item_carry_theirs_too() {
         r#"{"error":{"code":"ErrorMimeContentConversionFailed"}}"#,
     )
     .into();
-    assert!(unavailable.is_item_unavailable());
+    assert!(unavailable.is_unconvertible_source());
     assert_eq!(
         unavailable.cause().map(ToString::to_string).as_deref(),
         Some("HTTP 500 ErrorMimeContentConversionFailed")

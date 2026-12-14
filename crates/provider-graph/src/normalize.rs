@@ -304,12 +304,12 @@ fn snippet(text: &str) -> String {
 }
 
 /// One `{ emailAddress: { name, address } }` object as a 0-or-1 address list.
-fn single_address(value: &Value, key: &str) -> Vec<EmailAddress> {
+pub(crate) fn single_address(value: &Value, key: &str) -> Vec<EmailAddress> {
     value.get(key).and_then(email_address).into_iter().collect()
 }
 
 /// An array of `{ emailAddress: { name, address } }` recipients.
-fn recipients(value: &Value, key: &str) -> Vec<EmailAddress> {
+pub(crate) fn recipients(value: &Value, key: &str) -> Vec<EmailAddress> {
     value
         .get(key)
         .and_then(Value::as_array)
@@ -332,7 +332,7 @@ fn email_address(recipient: &Value) -> Option<EmailAddress> {
 }
 
 /// The bracket-stripped `internetMessageId`, or `None` when absent/empty.
-fn message_id_header(value: &Value) -> Result<Option<MessageIdHeader>, GraphError> {
+pub(crate) fn message_id_header(value: &Value) -> Result<Option<MessageIdHeader>, GraphError> {
     let Some(raw) = opt_str(value, "internetMessageId") else {
         return Ok(None);
     };

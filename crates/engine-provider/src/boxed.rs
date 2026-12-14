@@ -150,6 +150,10 @@ impl<P: Provider + ?Sized> Provider for Box<P> {
         (**self).fetch_message_sources(account, messages)
     }
 
+    fn message_rebuilder(&self) -> Option<&dyn crate::MessageRebuilder> {
+        (**self).message_rebuilder()
+    }
+
     async fn report_message(
         &self,
         account: &AccountId,

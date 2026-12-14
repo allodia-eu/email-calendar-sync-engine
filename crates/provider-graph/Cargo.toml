@@ -18,6 +18,8 @@ engine-provider = { workspace = true, features = ["http"] }
 # The shared RFC 5322 / MIME assembler + base64 codec, for `sendMail` in MIME format
 # (submission preserves the caller's Message-ID and threading — see `submit`).
 engine-rfc5322 = { workspace = true }
+# `html_to_text`, the text alternative of a rebuilt message whose body is HTML (`rebuild`).
+engine-mime = { workspace = true }
 # The vCard properties an Outlook field with no JSContact property is kept as (`contact_details`).
 engine-vcard = { workspace = true }
 # One shared TLS trust policy across every provider (`docs/agent-guidance/tls.md`);

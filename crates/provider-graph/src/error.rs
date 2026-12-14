@@ -193,9 +193,10 @@ impl GraphError {
         }
     }
 
-    /// Whether this is Exchange answering for a message it stored without converting it on
-    /// arrival (a meeting message whose MIME and iCalendar methods disagree is one): its MIME
-    /// can never be produced, so asking again only repeats the answer.
+    /// Whether this is Exchange answering for a message it has not converted to MIME. Some
+    /// convert on a later request; one that does not (a meeting message whose MIME and
+    /// iCalendar methods disagree is one) answers the same every time, which only the host's
+    /// own count of attempts can tell apart.
     fn is_unconvertible_message(&self) -> bool {
         matches!(
             self,
@@ -209,7 +210,6 @@ impl GraphError {
     pub fn failure_class(&self) -> FailureClass {
         match self {
             Self::Transport(e) => transport_class(e),
-            _ if self.is_unconvertible_message() => FailureClass::Permanent,
             Self::Status { status, .. } => status_class(*status),
             // Malformed JSON or a structurally invalid response is a protocol-level
             // incompatibility, and a malformed address is the caller's input: retrying the
@@ -306,7 +306,7 @@ impl From<GraphError> for ProviderError {
         let error = if class == FailureClass::RateLimited {
             ProviderError::rate_limited(detail, err.retry_after().map(Into::into))
         } else if err.is_unconvertible_message() {
-            ProviderError::item_unavailable(detail)
+            ProviderError::unconvertible_source(detail)
         } else {
             ProviderError::new(class, detail)
         };
@@ -362,11 +362,14 @@ mod tests {
         include_str!("../tests/fixtures/error/mime_content_conversion_failed.json");
 
     #[test]
-    fn only_a_message_exchange_cannot_convert_is_an_unavailable_item() {
+    fn only_a_message_exchange_cannot_convert_is_an_unconvertible_source() {
         use engine_provider::ProviderError;
 
-        let unavailable: ProviderError = GraphError::status(500, MIME_CONVERSION_FAILED).into();
-        assert!(unavailable.is_item_unavailable());
+        let unconvertible: ProviderError = GraphError::status(500, MIME_CONVERSION_FAILED).into();
+        assert!(unconvertible.is_unconvertible_source());
+        // Exchange answers the same for a message it has not converted yet, so it is not
+        // given up on.
+        assert!(!unconvertible.is_item_unavailable());
         // Account-wide refusals are permanent too, but say nothing about one message.
         for other in [
             GraphError::status(403, r#"{"error":{"code":"ErrorAccessDenied"}}"#),
@@ -375,15 +378,16 @@ mod tests {
         ] {
             let neutral: ProviderError = other.into();
             assert!(!neutral.is_item_unavailable(), "{neutral}");
+            assert!(!neutral.is_unconvertible_source(), "{neutral}");
         }
     }
 
     #[test]
-    fn a_message_exchange_cannot_convert_to_mime_is_a_permanent_failure_and_other_500s_are_not() {
-        // Captured from `$value` on a message Exchange stored without converting it on arrival:
-        // every later request for its MIME answers the same, so a retry only repeats it.
+    fn a_message_exchange_cannot_convert_to_mime_is_retried_like_other_500s() {
+        // Captured from `$value`. Some messages answer it once and succeed minutes later, so it
+        // is retried; one that never converts is the host's to give up on after its own count.
         let unconvertible = GraphError::status(500, MIME_CONVERSION_FAILED);
-        assert_eq!(unconvertible.failure_class(), FailureClass::Permanent);
+        assert_eq!(unconvertible.failure_class(), FailureClass::Retryable);
         let other = GraphError::status(500, r#"{"error":{"code":"generalException"}}"#);
         assert_eq!(other.failure_class(), FailureClass::Retryable);
     }

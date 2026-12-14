@@ -311,14 +311,18 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
     ///
     /// A transport that can carry several sources in one request overrides this and reports
     /// how many in [`ConnectionInfo::sources_per_request`]. The default fetches them one after
-    /// another through [`fetch_message_source`](Self::fetch_message_source), so a caller may
-    /// use this whatever the adapter.
+    /// another through [`fetch_message_source`](Self::fetch_message_source).
     fn fetch_message_sources<'a>(
         &'a self,
         account: &'a AccountId,
         messages: &'a [Message],
     ) -> SourceStream<'a> {
         crate::sources::one_at_a_time(self, account, messages)
+    }
+
+    /// This adapter as a [`MessageRebuilder`](crate::MessageRebuilder), or `None` (the default).
+    fn message_rebuilder(&self) -> Option<&dyn crate::MessageRebuilder> {
+        None
     }
 
     /// Reports `report.target` to the provider as junk, not junk, or phishing.
@@ -426,10 +430,9 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
     /// cannot import (the default).
     ///
     /// An adapter that implements `MailImporter` answers `Some(self)`, so a host holding a
-    /// `Box<dyn Provider>` reaches import through it without knowing the concrete adapter. A
-    /// capability is reached this way, through an accessor that defaults to `None`, rather than
-    /// through a flag beside a method that rejects: the answer and the means to act on it are
-    /// one value.
+    /// `Box<dyn Provider>` reaches import without knowing the adapter. A capability is reached
+    /// through an accessor that defaults to `None`, not a flag beside a method that rejects:
+    /// the answer and the means to act on it are one value.
     #[cfg(feature = "import")]
     fn mail_importer(&self) -> Option<&dyn crate::import::MailImporter> {
         None

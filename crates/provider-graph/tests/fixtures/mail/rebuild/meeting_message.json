@@ -1,0 +1,25 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('user%40example.com')/messages(internetMessageId,subject,from,toRecipients,ccRecipients,bccRecipients,sentDateTime,receivedDateTime,body,uniqueBody,importance,internetMessageHeaders)/$entity",
+  "@odata.etag": "W/\"EXAMPLEETAG\"",
+  "id": "MSG-1",
+  "receivedDateTime": "2026-03-02T09:15:08Z",
+  "sentDateTime": "2026-03-02T09:15:00Z",
+  "internetMessageId": "<meeting-1@example.net>",
+  "subject": "Planning meeting",
+  "importance": "high",
+  "body": { "contentType": "html", "content": "" },
+  "uniqueBody": { "contentType": "html", "content": "<html><body></body></html>" },
+  "from": { "emailAddress": { "name": "Organizer", "address": "organizer@example.net" } },
+  "toRecipients": [ { "emailAddress": { "name": "Attendee", "address": "attendee@example.com" } } ],
+  "ccRecipients": [ { "emailAddress": { "name": "", "address": "copy@example.com" } } ],
+  "bccRecipients": [],
+  "internetMessageHeaders": [
+    { "name": "Received", "value": "from mail.example.net by mx.example.com; Mon, 2 Mar 2026 09:15:05 +0000" },
+    { "name": "Message-ID", "value": "<meeting-1@example.net>" },
+    { "name": "In-Reply-To", "value": "<earlier-2@example.net>" },
+    { "name": "References", "value": "<earlier-1@example.net> <earlier-2@example.net>" },
+    { "name": "Content-Type", "value": "multipart/alternative" },
+    { "name": "Mime-Version", "value": "1.0" },
+    { "name": "Method", "value": "REQUEST" }
+  ]
+}

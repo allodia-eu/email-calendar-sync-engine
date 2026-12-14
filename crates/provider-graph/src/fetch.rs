@@ -182,6 +182,22 @@ pub(crate) async fn message_source(
     Ok(RawMime::new(bytes))
 }
 
+/// Whether a `$value` answer is a vCard or iCalendar object, not a message: Exchange lists a
+/// contact or a calendar item among a mail folder's messages, with no `Message-ID`, and answers
+/// the object. A leading UTF-8 byte order mark is skipped and the keywords match in any case
+/// (RFC 6350 §3.3, RFC 5545 §3.1). No mail starts `BEGIN:VCARD` or `BEGIN:VCALENDAR`.
+pub(crate) fn is_not_mail(source: &[u8]) -> bool {
+    let source = source.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(source);
+    let source = source.trim_ascii_start();
+    [&b"BEGIN:VCARD"[..], b"BEGIN:VCALENDAR"]
+        .iter()
+        .any(|keyword| {
+            source
+                .get(..keyword.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(keyword))
+        })
+}
+
 /// Reads one message's **state** through the narrow `$select` — what an etag-less delta
 /// entry costs to resolve, in place of [`message`]'s whole object.
 async fn message_state(
