@@ -396,8 +396,13 @@ is `AddLabels` of `LabelId`s: a Graph category is `LabelId::Category`, a Gmail u
 `LabelId::Keyword`. A target holds the labels of one axis, which its vocabulary names
 (`RuleVocabulary::with_label_axis`); a rule that applies a label of another axis is not held
 there (an import never translates a label between axes), and the labels of one action count as
-folders where a vocabulary limits those (`OneFolderPerRule`). `AddKeywords` keeps the system
-keywords, and a named keyword written as before, where a rule already holds one. `Native` holds the provider's own
+folders where a vocabulary limits those (`OneFolderPerRule`). A keyword is a label only where
+`LabelId::is_applicable` says so (no system keyword, no junk verdict, no protocol keyword such
+as `$forwarded`). `AddKeywords` is for the protocols' own keywords (`$seen`, `$flagged`); a host
+builds `AddLabels` for labels. An `AddKeywords` of a named keyword is still written, and reads back
+as the label it is (`AddLabels` of a keyword on Sieve, of a category on Graph). Gmail's reader
+reads an archive beside a label as a move, so its vocabulary holds no archive with a label
+(`NoArchiveWithLabel`): a host expresses the pair as a move. `Native` holds the provider's own
 JSON fragment and its kind, so a host can show "a condition this app cannot display" and the
 engine can carry it to the same kind of provider; it never crosses kinds.
 

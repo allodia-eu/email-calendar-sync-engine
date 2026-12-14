@@ -76,12 +76,14 @@ fn two_redirects_alike_and_two_keyword_actions_read_back_as_one() {
     let keywords = |name: &str| Action::AddKeywords([Keyword::new(name).unwrap()].into());
     let back = read_back(&rule(
         Match::all(vec![subject("a")]),
-        vec![keywords("$one"), keywords("$two")],
+        vec![keywords("one"), keywords("two")],
     ))
     .unwrap();
     let both: BTreeSet<Keyword> =
-        [Keyword::new("$one").unwrap(), Keyword::new("$two").unwrap()].into();
-    assert_eq!(actions(&back), [Action::AddKeywords(both)]);
+        [Keyword::new("one").unwrap(), Keyword::new("two").unwrap()].into();
+    // Keywords that are labels read back as labels: a host builds `AddLabels` for those.
+    let labels = both.into_iter().map(LabelId::Keyword).collect();
+    assert_eq!(actions(&back), [Action::AddLabels(labels)]);
 }
 
 #[test]

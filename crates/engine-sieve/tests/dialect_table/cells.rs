@@ -41,6 +41,8 @@ pub(crate) struct Cell {
     pub(crate) stalwart: Kept,
     pub(crate) dovecot: Kept,
     pub(crate) approximated: bool,
+    /// What the rule reads back as, where that is another typing of the same thing.
+    pub(crate) reads_as: Option<MailRule>,
 }
 
 fn cell(what: &'static str, rule: MailRule, stalwart: Kept, dovecot: Kept) -> Cell {
@@ -50,6 +52,14 @@ fn cell(what: &'static str, rule: MailRule, stalwart: Kept, dovecot: Kept) -> Ce
         stalwart,
         dovecot,
         approximated: false,
+        reads_as: None,
+    }
+}
+
+fn retyped(what: &'static str, rule: MailRule, reads_as: MailRule) -> Cell {
+    Cell {
+        reads_as: Some(reads_as),
+        ..cell(what, rule, Kept::Whole, Kept::Whole)
     }
 }
 
@@ -323,6 +333,15 @@ pub(crate) fn table() -> Vec<Cell> {
             Whole,
             Whole,
         ),
+        retyped(
+            "a named keyword reads back as a label",
+            doing(Action::AddKeywords(keywords(&[
+                Keyword::new("$label1").unwrap()
+            ]))),
+            doing(Action::AddLabels(
+                [LabelId::Keyword(Keyword::new("$label1").unwrap())].into(),
+            )),
+        ),
         cell(
             "a keyword that is not a label",
             doing(Action::AddKeywords(keywords(&[
@@ -330,6 +349,30 @@ pub(crate) fn table() -> Vec<Cell> {
             ]))),
             Whole,
             Whole,
+        ),
+        cell(
+            "a label that is a junk verdict",
+            doing(Action::AddLabels(
+                [LabelId::Keyword(Keyword::new("junk").unwrap())].into(),
+            )),
+            NotKept,
+            NotKept,
+        ),
+        cell(
+            "a label that is another protocol keyword",
+            doing(Action::AddLabels(
+                [LabelId::Keyword(Keyword::new("$forwarded").unwrap())].into(),
+            )),
+            NotKept,
+            NotKept,
+        ),
+        cell(
+            "a label that is a system keyword",
+            doing(Action::AddLabels(
+                [LabelId::Keyword(Keyword::system(SystemKeyword::Seen))].into(),
+            )),
+            NotKept,
+            NotKept,
         ),
         cell(
             "a label on the keyword axis",

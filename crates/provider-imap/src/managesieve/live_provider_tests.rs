@@ -17,7 +17,7 @@ use std::{
 use engine_core::{
     error::FailureClass,
     ids::{AccountId, MailboxId},
-    mail::Importance,
+    mail::{Importance, Keyword, LabelId},
     rules::{
         Action, Condition, HeaderField, Kept, MailRule, MailboxPath, Match, RuleMailbox, RuleName,
         RuleSet, RulesStored, TextOp, TextTest,
@@ -162,10 +162,14 @@ async fn run(label: &str, imap: &str, sieve: &str, user: &str, password: &str) {
     let archive = RuleMailbox::Path(MailboxPath::new("Archive").unwrap());
     let filed = subject_rule(
         &marker,
-        vec![Action::FileInto {
-            mailbox: archive,
-            copy: false,
-        }],
+        vec![
+            // A label of the keyword axis (`addflag`) reads back as the same label.
+            Action::AddLabels([LabelId::Keyword(Keyword::new("rulelabel").unwrap())].into()),
+            Action::FileInto {
+                mailbox: archive,
+                copy: false,
+            },
+        ],
     );
     let written = rules
         .replace_rules(&id, &empty, std::slice::from_ref(&filed))

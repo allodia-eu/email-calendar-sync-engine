@@ -4,8 +4,8 @@ use super::{
     Action, Condition, Kept, Loss, LossReason, MailRule, MatchMode, RuleBody, RuleFeature,
     RuleLimit, RuleMailbox, RuleOutcome, RulePart, RuleVocabulary, Support, TypedRule,
     plan_support::{
-        action_kind, action_support, both, condition_support, folders_named, sends_out,
-        spans_lines, test_kind,
+        action_kind, action_support, archive_beside_label, both, condition_support, folders_named,
+        sends_out, spans_lines, test_kind,
     },
 };
 
@@ -378,6 +378,8 @@ impl Planned {
                     && action_kind(action).is_some_and(|kind| {
                         kept.iter().any(|k| action_kind(k).as_ref() == Some(&kind))
                     })
+                    || target.has_limit(RuleLimit::NoArchiveWithLabel)
+                        && archive_beside_label(&kept, action)
                     || target.has_limit(RuleLimit::OneFolderPerRule)
                         && kept
                             .iter()

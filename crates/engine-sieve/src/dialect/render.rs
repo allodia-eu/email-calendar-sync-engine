@@ -285,7 +285,7 @@ fn action_commands(action: &Action, needs: &mut Extensions) -> Result<Vec<String
             let flags = labels
                 .iter()
                 .map(|label| match label {
-                    LabelId::Keyword(keyword) => Ok(keyword.to_flag()),
+                    LabelId::Keyword(keyword) if label.is_applicable() => Ok(keyword.to_flag()),
                     _ => Err(Unrenderable),
                 })
                 .collect::<Result<Vec<String>, _>>()?;

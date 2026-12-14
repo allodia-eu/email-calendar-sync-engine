@@ -105,7 +105,7 @@ fn add_flags(actions: &mut Vec<Action>, flags: BTreeSet<Keyword>) {
     }
     let (labels, keywords): (BTreeSet<Keyword>, BTreeSet<Keyword>) = all
         .into_iter()
-        .partition(|keyword| keyword.as_system().is_none() && LabelId::is_label_keyword(keyword));
+        .partition(|keyword| LabelId::Keyword(keyword.clone()).is_applicable());
     if !keywords.is_empty() {
         actions.push(Action::AddKeywords(keywords));
     }

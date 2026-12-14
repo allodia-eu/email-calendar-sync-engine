@@ -126,6 +126,37 @@ pub(super) fn folders_named(action: &Action) -> usize {
     }
 }
 
+/// Whether `action` archives the message (files it into the archive role).
+fn archives(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::FileInto {
+            mailbox: RuleMailbox::Role(MailboxRole::Archive),
+            ..
+        }
+    )
+}
+
+/// Whether `action` applies a label while the message stays where it was: labels, or a copy filed
+/// into a folder by id.
+fn applies_label(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::AddLabels(_)
+            | Action::FileInto {
+                mailbox: RuleMailbox::Id(_),
+                copy: true
+            }
+    )
+}
+
+/// Whether `action` and one of `kept` are an archive and a label applied, for
+/// [`RuleLimit::NoArchiveWithLabel`].
+pub(super) fn archive_beside_label(kept: &[Action], action: &Action) -> bool {
+    (archives(action) && kept.iter().any(applies_label))
+        || (applies_label(action) && kept.iter().any(archives))
+}
+
 /// The text test `condition` holds, if any.
 fn text_test(condition: &Condition) -> Option<&super::TextTest> {
     match condition {
@@ -226,7 +257,7 @@ pub(super) fn action_support(action: &Action, target: &RuleVocabulary) -> Option
         // A label is held on the axis the target keeps its labels on, and on no other.
         Action::AddLabels(labels) => labels
             .iter()
-            .all(|label| Some(label.axis()) == target.label_axis())
+            .all(|label| label.is_applicable() && Some(label.axis()) == target.label_axis())
             .then(|| worst(target, &[RuleFeature::AddLabels]))
             .flatten(),
         Action::Redirect { copy: false, .. } => worst(target, &[RuleFeature::Redirect]),

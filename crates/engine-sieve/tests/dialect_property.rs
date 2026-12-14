@@ -123,7 +123,13 @@ fn action(rng: &mut Rng) -> Action {
         ),
         6 => Action::AddKeywords([Keyword::system(SystemKeyword::Flagged)].into()),
         10 => Action::AddLabels(
-            [LabelId::Keyword(Keyword::new("work").unwrap())][..=rng.below(1)]
+            // A name that is no label ("junk", a protocol keyword) is not held by the plan.
+            [
+                LabelId::Keyword(Keyword::new("work").unwrap()),
+                LabelId::Keyword(Keyword::new("junk").unwrap()),
+                LabelId::Keyword(Keyword::new("$forwarded").unwrap()),
+                LabelId::Keyword(Keyword::system(SystemKeyword::Seen)),
+            ][..=rng.below(4)]
                 .iter()
                 .cloned()
                 .collect(),

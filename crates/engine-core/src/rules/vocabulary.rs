@@ -109,6 +109,10 @@ pub enum RuleLimit {
     /// keeps both as one kind of label and a rule adds at most one (Gmail). A role's folder is
     /// not counted.
     OneFolderPerRule,
+    /// No archive move beside a label applied: the target reads an archive (the inbox removed)
+    /// beside a label added as a move into that label, so the pair would not read back as it was
+    /// written (Gmail). A host expresses the pair as a move.
+    NoArchiveWithLabel,
     /// A rule tests something: one with neither conditions nor exceptions, which matches every
     /// message, is not held (Gmail stores no filter without a criterion).
     SomeTest,

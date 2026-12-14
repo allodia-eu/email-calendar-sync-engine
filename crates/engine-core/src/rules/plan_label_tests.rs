@@ -92,3 +92,12 @@ fn an_import_does_not_translate_a_label_to_another_axis() {
 }
 
 const IMPORT_MODE: PlanMode = super::plan_tests::IMPORT;
+
+#[test]
+fn a_keyword_that_is_no_label_is_not_applied_as_one() {
+    let target = RuleVocabulary::new().with_label_axis(LabelAxis::Keyword);
+    for name in ["junk", "nonjunk", "$forwarded", "$seen"] {
+        assert_eq!(kept([keyword(name)], &target), Kept::NotKept, "{name}");
+    }
+    assert_eq!(kept([keyword("$label1")], &target), Kept::Whole);
+}

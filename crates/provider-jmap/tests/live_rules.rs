@@ -26,7 +26,7 @@ use std::panic::{AssertUnwindSafe, resume_unwind};
 use engine_core::{
     error::FailureClass,
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole},
+    mail::{Importance, Keyword, LabelId, MailboxRole},
     rules::{
         Action, Condition, HeaderField, Kept, MailRule, MailboxPath, Match, RuleBody, RuleFeature,
         RuleMailbox, RuleName, RulesActivation, RulesStored, SizeBound, TextOp, TextTest,
@@ -88,6 +88,13 @@ fn every_extension(marker: &str) -> Vec<MailRule> {
                 mailbox: RuleMailbox::Path(MailboxPath::new("INBOX").unwrap()),
                 copy: false,
             }],
+        ),
+        // A label of the keyword axis: written as `addflag`, read back as the same label.
+        MailRule::typed(
+            Match::all(vec![subject(TextOp::Contains, marker)]),
+            vec![Action::AddLabels(
+                [LabelId::Keyword(Keyword::new("rulelabel").unwrap())].into(),
+            )],
         ),
     ]
 }

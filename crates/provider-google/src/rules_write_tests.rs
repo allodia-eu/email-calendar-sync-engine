@@ -322,3 +322,22 @@ fn what_gmail_cannot_hold_as_said_names_its_part() {
     let opaque = MailRule::opaque(RawRule::new(RuleSyntax::Sieve, "keep;"));
     assert_eq!(filter(&opaque, &labels()), Err(RulePart::Rule));
 }
+
+#[test]
+fn a_label_is_written_only_where_it_is_a_users_own_and_no_keyword_s() {
+    let applied = |id: &str| {
+        MailRule::typed(
+            Match::all(vec![from(&["a"])]),
+            vec![Action::AddLabels(
+                [LabelId::Mailbox(MailboxId::try_from(id).unwrap())].into(),
+            )],
+        )
+    };
+    assert_eq!(
+        write(&applied("Label_5"))["action"],
+        json!({"addLabelIds": ["Label_5"]})
+    );
+    // Gmail's own label, and the one standing for a keyword, are no label a rule applies.
+    assert!(filter(&applied("STARRED"), &labels()).is_err());
+    assert!(filter(&applied("Label_77"), &labels()).is_err());
+}

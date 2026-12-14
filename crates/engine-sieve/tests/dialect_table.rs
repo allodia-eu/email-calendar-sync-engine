@@ -145,7 +145,12 @@ fn every_rule_a_server_keeps_is_written_and_reads_back_as_it_was() {
             // Written as what the server can say: a forward reads back as a redirect it keeps.
             continue;
         }
-        assert_eq!(back, row.rule, "{}: {script:?}", row.what);
+        assert_eq!(
+            back,
+            row.reads_as.clone().unwrap_or(row.rule),
+            "{}: {script:?}",
+            row.what
+        );
     }
 }
 

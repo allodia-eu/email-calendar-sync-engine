@@ -321,3 +321,33 @@ fn only_a_forward_counts_against_the_one_forward_a_filter_holds() {
     let unknown = read(json!({"somethingNew": {"x": 1}, "forward": "f@example.net"}));
     assert_eq!(plan(unknown).kept, Kept::Whole);
 }
+
+#[test]
+fn an_archive_is_not_held_beside_a_label_applied() {
+    let mailbox = LabelId::Mailbox(engine_core::ids::MailboxId::try_from("Label_1").unwrap());
+    let archive = Action::FileInto {
+        mailbox: RuleMailbox::Role(MailboxRole::Archive),
+        copy: false,
+    };
+    let lost = |actions: Vec<Action>| {
+        let rule = MailRule::typed(Match::all(vec![from(&["a"])]), actions);
+        plan_rules(&[rule], &vocabulary(&work()), PlanMode::Edit)
+            .outcomes
+            .remove(0)
+    };
+    let labelled = Action::AddLabels([mailbox].into());
+    for actions in [
+        vec![labelled.clone(), archive.clone()],
+        vec![archive.clone(), labelled.clone()],
+    ] {
+        let outcome = lost(actions);
+        assert_eq!(outcome.kept, Kept::Reduced);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|l| l.reason == LossReason::NotExpressible)
+        );
+    }
+    assert_eq!(lost(vec![archive]).kept, Kept::Whole);
+}

@@ -23,7 +23,10 @@ use engine_core::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::rules_query::{Term, render_values};
+use crate::{
+    rules_query::{Term, render_values},
+    rules_read::is_user_label,
+};
 
 /// `rule` as a Gmail filter body (`criteria` and `action`), with `label` the id of the label a
 /// keyword is kept under.
@@ -214,10 +217,15 @@ impl Labels {
                 }
             }
             Action::AddLabels(labels) if !labels.is_empty() => {
-                for label in labels {
-                    let LabelId::Mailbox(id) = label else {
+                for wanted in labels {
+                    // A user label, and not one that stands for a keyword: that one is the
+                    // keyword's, whatever name a host gives it.
+                    let LabelId::Mailbox(id) = wanted else {
                         return None;
                     };
+                    if !is_user_label(id.as_str()) || label.values().any(|l| l == id.as_str()) {
+                        return None;
+                    }
                     Self::push(&mut self.add, id.as_str());
                 }
             }

@@ -783,7 +783,9 @@ column of `docs/design/filters-and-out-of-office.md` §5; what follows is what t
 - **Categories are labels.** `assignCategories` reads as `Action::AddLabels` of
   `LabelId::Category`, every category by its name as written, and `AddLabels` of categories writes
   `assignCategories` (the vocabulary's label axis is Category). A label of another axis is not
-  held. `AddKeywords` of a named keyword is still written as a category of its name.
+  held. `AddKeywords` of a named keyword is still written as a category of its name and reads back
+  as `AddLabels`: hosts build `AddLabels` for labels, and `AddKeywords` is for the protocols' own
+  keywords. A category named twice in one rule (a keyword and a label, any case) is written once.
 - **What Graph holds** is a constant vocabulary with `RuleLimit`s, so `plan_rules` sees every
   limit before anything is written: one test per kind among the conditions (Graph's predicates are
   keys of one object, any-of within a key) and, among the exceptions, one only of a kind with a

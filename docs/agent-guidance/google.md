@@ -697,7 +697,9 @@ scope, known only by asking. The mapping is the Gmail column of
 - **Labels.** A user label (`Label_n`) a filter adds, where it leaves `INBOX` alone, reads as
   `Action::AddLabels` of `LabelId::Mailbox` (the vocabulary's label axis is Mailbox); with `INBOX`
   removed it reads as a move (`FileInto`). A written `FileInto { Id, copy: true }` is held and
-  written as the same `addLabelIds`, and reads back as `AddLabels`.
+  written as the same `addLabelIds`, and reads back as `AddLabels`. The writer refuses a label that is not a user's own, or that stands for a
+  keyword (`NamedLabels`). An archive beside a label would read back as a move, so the vocabulary
+  holds none (`NoArchiveWithLabel`): a host writes the pair as a move.
 - **Written back**: a subject that *contains* a value is approximated as a word search, which
   matches less, so it is held as a condition only, never as an exception (`ExactExceptions`); an
   address alone, the recipients, a subject that *is* a value, a body and a domain are not held,

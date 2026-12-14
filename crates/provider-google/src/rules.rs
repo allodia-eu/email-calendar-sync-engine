@@ -80,6 +80,7 @@ pub(crate) fn vocabulary(keywords: &BTreeSet<Keyword>) -> RuleVocabulary {
         RuleLimit::NoOtherSystemKeyword,
         RuleLimit::RealFoldersOnly,
         RuleLimit::OneFolderPerRule,
+        RuleLimit::NoArchiveWithLabel,
         RuleLimit::SomeTest,
         RuleLimit::ExactExceptions,
         RuleLimit::ImportanceHighOrLow,
