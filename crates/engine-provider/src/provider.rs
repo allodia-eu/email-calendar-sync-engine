@@ -383,12 +383,10 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
     ///
     /// # Errors
     ///
-    /// Returns a classified [`ProviderError`].
-    /// [`FailureClass::Permanent`](engine_core::error::FailureClass::Permanent) when the
-    /// server refuses the change outright — a JMAP server that does not implement
-    /// `Identity/set`, or a token without the scope the settings API needs. Neither is
-    /// visible in the capability, which says which door exists and never that it opens
-    /// (`crate::identity`).
+    /// [`FailureClass::Permanent`](engine_core::error::FailureClass::Permanent) when the server
+    /// refuses the change outright: a JMAP server without `Identity/set`, or a token without the
+    /// scope the settings API needs. Neither shows in the capability, which says which door
+    /// exists and never that it opens (`crate::identity`).
     async fn set_sender_name(
         &self,
         account: &AccountId,
@@ -429,26 +427,23 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
     /// This adapter as a [`MailImporter`](crate::import::MailImporter), or `None` where it
     /// cannot import (the default).
     ///
-    /// An adapter that implements `MailImporter` answers `Some(self)`, so a host holding a
-    /// `Box<dyn Provider>` reaches import without knowing the adapter. A capability is reached
-    /// through an accessor that defaults to `None`, not a flag beside a method that rejects:
-    /// the answer and the means to act on it are one value.
+    /// An adapter that implements it answers `Some(self)`: a capability is an accessor that
+    /// defaults to `None`, not a flag beside a method that rejects, so the answer and the means
+    /// to act on it are one value.
     #[cfg(feature = "import")]
     fn mail_importer(&self) -> Option<&dyn crate::import::MailImporter> {
         None
     }
 
-    /// This adapter as a [`Vacation`](crate::Vacation), the account's out-of-office reply, or
-    /// `None` where the account has none the adapter can reach (the default), as for
-    /// [`mail_importer`](Self::mail_importer). `Some` says the transport has the setting, not
-    /// that the credential may use it: [`Vacation`](crate::Vacation) says what a call then
-    /// refuses with.
+    /// This adapter as a [`Vacation`](crate::Vacation), the out-of-office reply, or `None` where
+    /// the adapter cannot reach one (the default). `Some` says the transport has the setting,
+    /// not that the credential may use it: [`Vacation`](crate::Vacation) says what is refused.
     fn vacation(&self) -> Option<&dyn crate::Vacation> {
         None
     }
 
-    /// This adapter as a [`FreeBusy`](crate::FreeBusy), asking when other people are busy, or
-    /// `None` where it cannot ask (the default), as for [`vacation`](Self::vacation).
+    /// This adapter as a [`FreeBusy`](crate::FreeBusy), or `None` where it cannot ask (the
+    /// default).
     fn free_busy(&self) -> Option<&dyn crate::FreeBusy> {
         None
     }
@@ -466,8 +461,7 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
         None
     }
 
-    /// This adapter as [`MailLabels`](crate::MailLabels), the account's labels, or `None` where
-    /// its accounts have none (the default).
+    /// This adapter as [`MailLabels`](crate::MailLabels), or `None` without labels (the default).
     fn mail_labels(&self) -> Option<&dyn crate::MailLabels> {
         None
     }
