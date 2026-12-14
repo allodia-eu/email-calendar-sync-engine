@@ -1,0 +1,40 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('00000000feedface')/outlook/masterCategories",
+  "value": [
+    {
+      "color": "preset0",
+      "displayName": "Red category",
+      "id": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "color": "preset1",
+      "displayName": "Orange category",
+      "id": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "color": "preset3",
+      "displayName": "Yellow category",
+      "id": "00000000-0000-4000-8000-000000000003"
+    },
+    {
+      "color": "preset4",
+      "displayName": "Green category",
+      "id": "00000000-0000-4000-8000-000000000004"
+    },
+    {
+      "color": "preset7",
+      "displayName": "Blue category",
+      "id": "00000000-0000-4000-8000-000000000005"
+    },
+    {
+      "color": "preset8",
+      "displayName": "Purple category",
+      "id": "00000000-0000-4000-8000-000000000006"
+    },
+    {
+      "color": "preset7",
+      "displayName": "zz-engine-test-0000",
+      "id": "00000000-0000-4000-8000-000000000007"
+    }
+  ]
+}

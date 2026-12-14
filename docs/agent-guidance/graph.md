@@ -327,6 +327,45 @@ advertise `sent_copy_keywords` (`crate::categories`).
   round tags its copy with the category the first created. The copy delivered to the Inbox
   carries none.
 
+### Labels (`MailLabels`)
+
+`GraphProvider::mail_labels` answers from the mailbox's master category list,
+`{root}/outlook/masterCategories`, `{root}` the client's principal: the signed-in user's own list,
+or a shared mailbox's own (live-verified: create, recolour and delete there change that list and no
+other). A label is a category **name**; the list gives it a colour (`color`: `preset0` to
+`preset24`, or `none`; `crate::labels_palette` maps each to the swatch Outlook draws, and the
+palette is those 25). Names match ignoring case. No name length is limited: Graph documents none.
+
+- **Rename never sends `displayName`.** `PATCH` of it answers `200` and changes nothing
+  (`GRAPH-LABELS-TBD` in `spec-deviations.md`). A rename creates the new name in the old colour,
+  re-tags every item carrying the old one, then deletes the old entry; a delete strips the name
+  from every item, then deletes the entry. A name still carried by an item but not in the list is
+  drawn uncoloured, which is why the items are stripped first.
+- **Items are messages (all folders), events (every calendar) and contacts (the default folder and
+  every contact folder, children included).** Each collection is asked
+  `$filter=categories/any(c:c eq '…')&$select=id,categories` (a quote in the name doubled), read to
+  its end, then each item is written back with only that name changed under its `@odata.etag`
+  (`412` reads the item again, three times at most; `404` is an item gone). The filter works on all
+  three kinds (live).
+- **Resumable.** Nothing is remembered: a retry re-queries and finds only the items still carrying
+  the old name, a create that meets the same name in the same colour is the label it made, and an
+  entry already gone is deleted. A rename onto a name another label has in another colour is
+  `Conflict`; in the **same** colour the adapter cannot tell it from its own half-made rename and
+  merges the items into that label, so a host refuses a rename onto an existing name before it
+  queues one. A change of case alone (`A` to `a`) is refused as `InvalidState`: Microsoft keeps
+  names ignoring case, so it is the same label.
+- **Where it stops.** The new entry exists before the sweep starts, so a rename that fails midway
+  leaves both names in the list until a retry; a delete strips first, so a failed delete leaves the
+  entry as it was. An item that keeps changing is `Retryable` after three reads. A listing of
+  calendars or contact folders answered `403` or `404` is skipped: the account cannot reach those
+  items, so it can change none. An item answered without an `@odata.etag` is read again, and never
+  written without one.
+- **Not swept:** a recurring event's exception tagged on its own (not queried
+  separately) and To Do tasks, which carry their own `categories`. Either keeps the
+  old name, drawn uncoloured.
+- **The shared mailbox's items need `Mail.ReadWrite.Shared` (and the calendar and contact
+  equivalents)**; a rename or delete there fails as the server answers if one is missing.
+
 ## Drafts
 
 `put_draft` stores a draft with `POST /me/messages` carrying the **same base64 MIME**

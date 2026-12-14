@@ -35,6 +35,10 @@ pub enum LabelChange {
     /// Gives a label a new name, as [`LabelSupport::rename`] says: in place, or by re-tagging
     /// every item carrying it, after which it is a new label
     /// ([`LabelReceipt::label`]). Nothing is sent on an account that keeps names on the device.
+    ///
+    /// An adapter cannot tell a rename onto a name another label already has from a rename it is
+    /// resuming, so it merges the items into that label (on Microsoft, where it has the old label's
+    /// colour). A host refuses such a rename before it queues one.
     Rename {
         /// The label.
         target: LabelId,

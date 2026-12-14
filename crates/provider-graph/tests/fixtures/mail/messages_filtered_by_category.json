@@ -1,0 +1,13 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('00000000feedface')/messages(id,categories)",
+  "value": [
+    {
+      "@odata.etag": "W/\"etag-1\"",
+      "categories": [
+        "zz-engine-test-0000",
+        "zz-engine-test-other"
+      ],
+      "id": "message-1"
+    }
+  ]
+}
