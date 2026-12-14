@@ -239,3 +239,7 @@ impl MailLabels for GraphProvider {
 #[cfg(test)]
 #[path = "labels_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "labels_retry_tests.rs"]
+mod retry_tests;
