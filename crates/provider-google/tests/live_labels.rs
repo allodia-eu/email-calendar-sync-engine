@@ -1,5 +1,6 @@
 //! Gated live check that a label is applied to a message and removed from it while the message
-//! stays where else it is filed, and that a user label syncs as a label rather than a folder.
+//! stays where else it is filed, that archiving it out of the Inbox keeps the label, and that a
+//! user label syncs as a label rather than a folder.
 //!
 //! The label is uniquely named and deleted at the end, and the probe message, sent to the test
 //! account itself, is deleted too. Skips unless `GOOGLE_ACCESS_TOKEN` is set:
@@ -136,6 +137,17 @@ async fn a_label_is_applied_and_removed_while_the_message_stays_filed() {
         .await
         .expect("apply the label");
     let labelled = labels(&provider, &key).await;
+    // Archived out of the Inbox, as Gmail's own move does it: the label stays.
+    let inbox = MailboxId::try_from("INBOX").unwrap();
+    let archive = MailboxId::try_from("ALL_MAIL").unwrap();
+    provider
+        .edit_mail(
+            &account(),
+            &MailEdit::move_from(key.clone(), inbox, archive),
+        )
+        .await
+        .expect("archive it");
+    let archived = labels(&provider, &key).await;
     provider
         .edit_mail(&account(), &edit(false))
         .await
@@ -164,11 +176,17 @@ async fn a_label_is_applied_and_removed_while_the_message_stays_filed() {
     for place in &before {
         assert!(labelled.contains(place), "{place} kept: {labelled:?}");
     }
+    assert!(before.contains(&"INBOX".to_owned()), "{before:?}");
+    assert!(
+        archived.contains(&label.as_str().to_owned()),
+        "archiving keeps the label: {archived:?}"
+    );
+    assert!(!archived.contains(&"INBOX".to_owned()), "{archived:?}");
     assert!(
         !unlabelled.contains(&label.as_str().to_owned()),
         "{unlabelled:?}"
     );
-    for place in &before {
+    for place in before.iter().filter(|place| *place != "INBOX") {
         assert!(unlabelled.contains(place), "{place} kept: {unlabelled:?}");
     }
 }

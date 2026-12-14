@@ -392,3 +392,58 @@ async fn gmail_has_no_categories_to_write() {
     .unwrap_err();
     assert_eq!(err.class(), FailureClass::InvalidState);
 }
+
+/// The `messages.modify` body a move out of `source` into `destination` sends.
+async fn moved_from(source: &str, destination: &str) -> serde_json::Value {
+    let (base, rx) = capturing_server("200 OK", r#"{"id":"message-1"}"#);
+    let client = GoogleClient::with_base("tok", base, tls(), &retry(), &user_agent()).unwrap();
+    let moved = MailEdit::move_from(
+        key("message-1"),
+        MailboxId::try_from(source).unwrap(),
+        MailboxId::try_from(destination).unwrap(),
+    );
+    edit(&client, &moved, &NamedLabels::default())
+        .await
+        .unwrap();
+    let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(
+        request.starts_with("POST /gmail/v1/users/me/messages/message-1/modify "),
+        "a move that names its source needs no read first: {request}"
+    );
+    serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn a_move_out_of_a_folder_takes_off_that_label_alone() {
+    assert_eq!(
+        moved_from("Label_3", "Label_5").await,
+        serde_json::json!({ "addLabelIds": ["Label_5"], "removeLabelIds": ["Label_3"] }),
+        "every other label stays, as Gmail's own move keeps them"
+    );
+}
+
+#[tokio::test]
+async fn archiving_from_a_label_takes_the_message_out_of_it_and_the_inbox() {
+    assert_eq!(
+        moved_from("Label_3", ALL_MAIL_ID).await,
+        serde_json::json!({ "addLabelIds": [], "removeLabelIds": ["Label_3", "INBOX"] }),
+    );
+    assert_eq!(
+        moved_from("INBOX", ALL_MAIL_ID).await,
+        serde_json::json!({ "addLabelIds": [], "removeLabelIds": ["INBOX"] }),
+    );
+}
+
+#[tokio::test]
+async fn a_move_out_of_a_place_gmail_keeps_for_itself_only_adds() {
+    assert_eq!(
+        moved_from("SENT", "Label_5").await,
+        serde_json::json!({ "addLabelIds": ["Label_5"], "removeLabelIds": [] }),
+        "SENT cannot be taken off"
+    );
+    assert_eq!(
+        moved_from(ALL_MAIL_ID, "Label_5").await,
+        serde_json::json!({ "addLabelIds": ["Label_5"], "removeLabelIds": [] }),
+        "the archive is no label to take off"
+    );
+}

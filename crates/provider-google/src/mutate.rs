@@ -10,13 +10,16 @@
 //! - [`MailEdit::SetMailboxes`] → the label delta itself: the message is filed in and taken out of
 //!   exactly those labels and stays wherever else it is. How a label is applied and removed.
 //! - [`MailEdit::SetCategories`] is refused: Gmail has no categories.
-//! - [`MailEdit::MoveTo`] → the neutral "ends up in exactly the destination" contract (matching
-//!   JMAP's `mailboxIds` replacement). Because Gmail is multi-membership and `modify` takes deltas,
-//!   the current place labels are fetched and all of them (bar the destination, the keyword-state
-//!   labels, the unfiled labels such as an inbox category, and the system labels `modify` cannot
-//!   touch) are removed while the destination is added. A move to `TRASH` uses the dedicated
-//!   `messages.trash` (the idiomatic, single-call trash), and a move to the synthetic archive id is
-//!   the **archive** — Gmail has no Archive label, so it removes the place labels and adds none.
+//! - [`MailEdit::MoveTo`] naming its source → Gmail's own move: that label off (and `INBOX` when
+//!   archiving), the destination on, every other label kept.
+//! - [`MailEdit::MoveTo`] without one → the neutral "ends up in exactly the destination" contract
+//!   (matching JMAP's `mailboxIds` replacement). Because Gmail is multi-membership and `modify`
+//!   takes deltas, the current place labels are fetched and all of them (bar the destination, the
+//!   keyword-state labels, the unfiled labels such as an inbox category, and the system labels
+//!   `modify` cannot touch) are removed while the destination is added. A move to `TRASH` uses the
+//!   dedicated `messages.trash` (the idiomatic, single-call trash), and a move to the synthetic
+//!   archive id is the **archive** — Gmail has no Archive label, so it removes the place labels and
+//!   adds none.
 //! - [`MailEdit::Delete`] → `messages.delete`, a **permanent** delete past Trash, which the full
 //!   `mail.google.com` scope enables.
 
@@ -38,6 +41,9 @@ use crate::{
 
 /// The Gmail system label id for the Trash place — a `MoveTo` here uses `messages.trash`.
 const TRASH_LABEL: &str = "TRASH";
+
+/// The Gmail system label id for the Inbox, which archiving takes off.
+const INBOX_LABEL: &str = "INBOX";
 
 /// System labels `messages.modify` refuses to add/remove (they are system-managed), plus
 /// the keyword-state labels a *move* must preserve (read/flag state, not a place). Kept
@@ -71,6 +77,11 @@ pub(crate) async fn edit(
                 "Gmail has no categories; a label is a mailbox the message is filed in",
             ));
         }
+        MailEdit::MoveTo {
+            destination,
+            source: Some(source),
+            ..
+        } => move_out_of(client, key, source, destination).await?,
         MailEdit::MoveTo { destination, .. } => move_to(client, key, destination, named).await?,
         MailEdit::Delete { .. } => {
             // Permanent delete (past Trash), enabled by the full mail.google.com scope.
@@ -100,14 +111,7 @@ async fn move_to(
     named: &NamedLabels,
 ) -> Result<(), GoogleError> {
     if destination.as_str() == TRASH_LABEL {
-        client
-            .post(
-                &client.url(&format!("{}/trash", messages_path(key))),
-                "application/json",
-                b"{}".to_vec(),
-            )
-            .await?;
-        return Ok(());
+        return trash(client, key).await;
     }
     let label = destination.as_str();
     let current = fetch::message_labels(client, key).await?;
@@ -127,6 +131,51 @@ async fn move_to(
         std::slice::from_ref(&label)
     };
     modify(client, key, add, &remove_refs).await
+}
+
+/// Moves `key` out of `source` into `destination`, as Gmail's own move does: the source label
+/// comes off (and `INBOX` too when the destination is the archive), the destination goes on,
+/// and every other label stays. No read first: the delta names what changes. A move to `TRASH`
+/// is `messages.trash`, which keeps the labels as well.
+async fn move_out_of(
+    client: &GoogleClient,
+    key: &ProviderKey,
+    source: &MailboxId,
+    destination: &MailboxId,
+) -> Result<(), GoogleError> {
+    if destination.as_str() == TRASH_LABEL {
+        return trash(client, key).await;
+    }
+    let archive = destination.as_str() == ALL_MAIL_ID;
+    let mut remove: Vec<&str> = Vec::new();
+    let source = source.as_str();
+    if source != destination.as_str()
+        && source != ALL_MAIL_ID
+        && !UNTOUCHABLE_ON_MOVE.contains(&source)
+    {
+        remove.push(source);
+    }
+    if archive && source != INBOX_LABEL {
+        remove.push(INBOX_LABEL);
+    }
+    let add: Vec<&str> = if archive {
+        Vec::new()
+    } else {
+        vec![destination.as_str()]
+    };
+    modify(client, key, &add, &remove).await
+}
+
+/// `POST`s `messages.trash`: the message goes to Trash and keeps its labels.
+async fn trash(client: &GoogleClient, key: &ProviderKey) -> Result<(), GoogleError> {
+    client
+        .post(
+            &client.url(&format!("{}/trash", messages_path(key))),
+            "application/json",
+            b"{}".to_vec(),
+        )
+        .await?;
+    Ok(())
 }
 
 /// `POST`s `messages.modify` with the given label deltas (a no-op when both are empty).

@@ -322,7 +322,12 @@ per user per minute, about 270 messages a minute, and IMAP bills nothing per mes
 
 - **`edit_mail`** → `messages.modify` (label deltas), `messages.trash`, `messages.delete`.
   `SetKeywords` translates the keyword axis to state labels (the `$seen`↔`UNREAD`
-  inversion; `$flagged`→`STARRED`); keywords Gmail has no label for are skipped. `MoveTo`
+  inversion; `$flagged`→`STARRED`); keywords Gmail has no label for are skipped. A `MoveTo`
+  that names its `source` (`MailEdit::move_from`) is Gmail's own move: one `modify` taking off
+  the source label (and `INBOX` when the destination is the archive), adding the destination,
+  and keeping every other label, a person's labels included; no read first. `SENT`/`DRAFT`/`CHAT`
+  and the archive are no label to take off. Live-verified (`tests/live_labels.rs`: archiving out
+  of the Inbox keeps the label). A `MoveTo` without a source
   honours the neutral "ends up in exactly the destination" contract (matching JMAP's
   `mailboxIds` replacement): because Gmail is multi-membership and `modify` takes deltas,
   the current place labels are fetched (`format=minimal`) and all bar the destination, the

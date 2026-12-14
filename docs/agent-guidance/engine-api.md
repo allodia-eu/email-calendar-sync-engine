@@ -277,7 +277,8 @@ Step 6 lands in small, tested slices. Order and status:
    ambiguous send). `Engine::edit_mail` rides the same outbox for mail mutations —
    it takes a caller-minted idempotency key and a `MailEdit` (mark-read/flag, labels, move,
    or permanent delete; `MailEdit::set_labels` gives the edits for a change of labels, one
-   per axis, each queued under its own key) and returns a `MailEditSent`: `Applied(MailEditOutcome)`
+   per axis, each queued under its own key; `MailEdit::move_from` names the folder a message is
+   moved out of, so a Gmail move keeps its labels) and returns a `MailEditSent`: `Applied(MailEditOutcome)`
    (resolved key + op id), or `Queued` when the server refused for now and the outbox
    will retry. Only a refusal that settles the op (e.g. a stale-target `Conflict`, or the
    last attempt) surfaces as `ApiError::Sync`. It is `Engine::queue_mail_edit` then

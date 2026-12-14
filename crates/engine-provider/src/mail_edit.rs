@@ -72,11 +72,18 @@ pub enum MailEdit {
     /// Move a message to another mailbox — a folder change, and the mechanism behind
     /// "move to Trash" (the caller resolves the Trash mailbox). IMAP `UID MOVE`; JMAP
     /// `Email/set` `mailboxIds` patch.
+    ///
+    /// Without a `source` the message ends up in exactly the destination. With one, a provider
+    /// that files a message in several mailboxes at once (Gmail) takes it out of the source alone
+    /// and keeps every other mailbox it is in, its labels included, as Gmail's own move does.
     MoveTo {
         /// The message to move.
         target: ProviderKey,
         /// The destination mailbox.
         destination: MailboxId,
+        /// The mailbox the message is moved out of: the folder it was shown in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<MailboxId>,
     },
     /// **Permanently** delete a message — irreversible, not a Trash move. IMAP
     /// `UID STORE +FLAGS (\Deleted)` then `UID EXPUNGE`; JMAP `Email/set` `destroy`.
@@ -165,12 +172,24 @@ impl MailEdit {
         edits
     }
 
-    /// Moves a message to `destination`.
+    /// Moves a message to `destination`, leaving it in no other mailbox.
     #[must_use]
     pub fn move_to(target: ProviderKey, destination: MailboxId) -> Self {
         Self::MoveTo {
             target,
             destination,
+            source: None,
+        }
+    }
+
+    /// Moves a message out of `source` into `destination`, keeping it wherever else it is
+    /// filed (see [`MoveTo`](Self::MoveTo)).
+    #[must_use]
+    pub fn move_from(target: ProviderKey, source: MailboxId, destination: MailboxId) -> Self {
+        Self::MoveTo {
+            target,
+            destination,
+            source: Some(source),
         }
     }
 
@@ -319,6 +338,20 @@ mod tests {
             MailEdit::set_labels(&target(), &BTreeSet::new(), &BTreeSet::new()),
             Vec::<MailEdit>::new()
         );
+    }
+
+    #[test]
+    fn a_move_stored_without_a_source_reads_back_as_a_plain_move() {
+        let stored = serde_json::json!({
+            "MoveTo": { "target": "imap:v1:u42@INBOX", "destination": "Archive" }
+        });
+        let edit: MailEdit = serde_json::from_value(stored).unwrap();
+        let archive = MailboxId::try_from("Archive").unwrap();
+        assert_eq!(edit, MailEdit::move_to(target(), archive.clone()));
+        let from = MailEdit::move_from(target(), MailboxId::try_from("INBOX").unwrap(), archive);
+        let json = serde_json::to_value(&from).unwrap();
+        assert_eq!(json["MoveTo"]["source"], "INBOX");
+        assert_eq!(serde_json::from_value::<MailEdit>(json).unwrap(), from);
     }
 
     #[test]
