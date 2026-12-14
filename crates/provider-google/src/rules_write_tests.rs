@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, Condition, HeaderField, MailRule, Match, NativeAction, NativeCondition, NativeKind,
         RawRule, RuleAddress, RuleMailbox, RulePart, RuleSyntax, SizeBound, TextOp, TextTest,
@@ -104,10 +104,9 @@ fn every_typed_part_is_read_back_as_it_was_written() {
                 Condition::Size(SizeBound::Under(9)),
             ]),
             vec![
-                Action::FileInto {
-                    mailbox: RuleMailbox::Id(MailboxId::try_from("Label_2").unwrap()),
-                    copy: true,
-                },
+                Action::AddLabels(
+                    [LabelId::Mailbox(MailboxId::try_from("Label_2").unwrap())].into(),
+                ),
                 Action::MarkImportance(Importance::High),
             ],
         ),

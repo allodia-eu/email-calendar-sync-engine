@@ -10,9 +10,10 @@
 //!
 //! The actions are label changes and a forward:
 //!
-//! - **A user's label added** files the message there: moved where the filter also removes `INBOX`,
-//!   copied where it does not. `TRASH` and `SPAM` added move it to Trash and Junk. `INBOX` removed
-//!   with nothing else to file into archives it (the Archive role).
+//! - **A user's label added** files the message there where the filter also removes `INBOX` (a
+//!   move), and otherwise applies the label (`AddLabels` of mailbox ids), the message staying in
+//!   the inbox. `TRASH` and `SPAM` added move it to Trash and Junk. `INBOX` removed with nothing
+//!   else to file into archives it (the Archive role).
 //! - **A label standing for a keyword** (`crate::named_labels`) adds that keyword; `STARRED` added
 //!   flags it, and `UNREAD` removed marks it read.
 //! - **`IMPORTANT`** added marks it important (high), removed marks it not (low): Gmail's own
@@ -30,7 +31,7 @@ use std::collections::BTreeSet;
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, Condition, MailRule, Match, NativeAction, NativeCondition, NativeKind, RuleAddress,
         RuleMailbox, RuleOrigin,
@@ -221,6 +222,7 @@ fn actions(action: &Map<String, Value>, named: &NamedLabels) -> Vec<Action> {
     let archive = removed.contains(&"INBOX");
     let mut out = Vec::new();
     let mut keywords = BTreeSet::new();
+    let mut labels = BTreeSet::new();
     for id in &added {
         if let Some(keyword) = named.keyword(id) {
             keywords.insert(keyword.clone());
@@ -229,12 +231,19 @@ fn actions(action: &Map<String, Value>, named: &NamedLabels) -> Vec<Action> {
             .then(|| MailboxId::try_from(*id).ok())
             .flatten()
         {
-            out.push(Action::FileInto {
-                mailbox: RuleMailbox::Id(mailbox),
-                copy: !archive,
-            });
+            if archive {
+                out.push(Action::FileInto {
+                    mailbox: RuleMailbox::Id(mailbox),
+                    copy: false,
+                });
+            } else {
+                labels.insert(LabelId::Mailbox(mailbox));
+            }
             used.insert((true, id));
         }
+    }
+    if !labels.is_empty() {
+        out.push(Action::AddLabels(labels));
     }
     for (id, role) in [("TRASH", MailboxRole::Trash), ("SPAM", MailboxRole::Junk)] {
         if added.contains(&id) {

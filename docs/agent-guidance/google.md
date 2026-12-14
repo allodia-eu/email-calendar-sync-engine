@@ -694,6 +694,10 @@ scope, known only by asking. The mapping is the Gmail column of
   other term or operator. A `negatedQuery` of terms joined by ` OR ` is the rule's exceptions; one
   whose terms must all hold stays native. A `query` of terms joined by ` OR ` beside no other
   criterion is an any-of rule.
+- **Labels.** A user label (`Label_n`) a filter adds, where it leaves `INBOX` alone, reads as
+  `Action::AddLabels` of `LabelId::Mailbox` (the vocabulary's label axis is Mailbox); with `INBOX`
+  removed it reads as a move (`FileInto`). A written `FileInto { Id, copy: true }` is held and
+  written as the same `addLabelIds`, and reads back as `AddLabels`.
 - **Written back**: a subject that *contains* a value is approximated as a word search, which
   matches less, so it is held as a condition only, never as an exception (`ExactExceptions`); an
   address alone, the recipients, a subject that *is* a value, a body and a domain are not held,

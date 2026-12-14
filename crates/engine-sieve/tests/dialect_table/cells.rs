@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Category, Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, AddressField, AddressPart, Condition, HeaderField, Kept, MailRule, MailboxPath,
         Match, MeField, NativeAction, NativeCondition, NativeKind, RuleAddress, RuleMailbox,
@@ -324,12 +324,28 @@ pub(crate) fn table() -> Vec<Cell> {
             Whole,
         ),
         cell(
-            "a named keyword",
+            "a keyword that is not a label",
             doing(Action::AddKeywords(keywords(&[
-                Keyword::new("$label1").unwrap()
+                Keyword::new("$forwarded").unwrap()
             ]))),
             Whole,
             Whole,
+        ),
+        cell(
+            "a label on the keyword axis",
+            doing(Action::AddLabels(
+                [LabelId::Keyword(Keyword::new("$label1").unwrap())].into(),
+            )),
+            Whole,
+            Whole,
+        ),
+        cell(
+            "a label on another axis",
+            doing(Action::AddLabels(
+                [LabelId::Category(Category::new("Red").unwrap())].into(),
+            )),
+            NotKept,
+            NotKept,
         ),
         approximated(
             "mark importance (editheader)",

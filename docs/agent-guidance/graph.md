@@ -775,11 +775,15 @@ column of `docs/design/filters-and-out-of-office.md` §5; what follows is what t
 - **Reading.** The listing is followed through `@odata.nextLink` and sorted by `sequence`, ties
   by id; `$top` is ignored on it (asked for two, got nine, no next link). Each predicate and
   action the model types is read typed; every other one (an Exchange message class,
-  `headerContains`, `bodyOrSubjectContains`, `withinSizeRange`, a category list that is not
-  lowercase keywords, `forwardAsAttachmentTo`) is one `Native` part holding that key alone, so it
+  `headerContains`, `bodyOrSubjectContains`, `withinSizeRange`, a category list with a blank or
+  padded name, `forwardAsAttachmentTo`) is one `Native` part holding that key alone, so it
   goes back as it came. `hasError` and `isReadOnly` are `MailRule::in_error` and `read_only`; the
   rule's id stays in the raw listing and its origin is `RuleOrigin::Listed`, its index there. No
   `fromAddresses` entry of the mailbox read was an X.500 address (checked, 0 of 4).
+- **Categories are labels.** `assignCategories` reads as `Action::AddLabels` of
+  `LabelId::Category`, every category by its name as written, and `AddLabels` of categories writes
+  `assignCategories` (the vocabulary's label axis is Category). A label of another axis is not
+  held. `AddKeywords` of a named keyword is still written as a category of its name.
 - **What Graph holds** is a constant vocabulary with `RuleLimit`s, so `plan_rules` sees every
   limit before anything is written: one test per kind among the conditions (Graph's predicates are
   keys of one object, any-of within a key) and, among the exceptions, one only of a kind with a

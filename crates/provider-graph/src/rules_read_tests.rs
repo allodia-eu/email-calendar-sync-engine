@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Category, Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, AddressField, AddressPart, Condition, ForwardingRules, HeaderField, Kept, MailRule,
         MeField, NativeKind, PlanMode, RuleBody, RuleFeature, RuleMailbox, RuleName, RuleOrigin,
@@ -220,12 +220,17 @@ fn what_the_model_has_no_type_for_is_carried_native_one_predicate_each() {
 }
 
 #[test]
-fn categories_read_as_keywords_only_where_each_is_one_as_written() {
-    // The capture's category holds a space and capitals: native, and it sends no mail.
+fn categories_read_as_labels_of_the_category_axis() {
+    // The capture's category holds a space and capitals, which a category keeps as written.
     let captured = listed(CAPTURED);
     let ninth = typed(&captured[8]);
+    assert!(ninth.actions.iter().any(|a| matches!(
+        a,
+        Action::AddLabels(labels)
+            if labels.iter().all(|l| matches!(l, LabelId::Category(_)))
+    )));
     assert!(
-        ninth
+        !ninth
             .actions
             .iter()
             .any(|a| matches!(a, Action::Native(n) if !n.sends_mail))
@@ -235,9 +240,9 @@ fn categories_read_as_keywords_only_where_each_is_one_as_written() {
     assert!(!third.enabled && !body.stop);
     assert_eq!(body.when.conditions.len(), 0);
     assert!(body.actions.contains(&Action::Discard));
-    assert!(body.actions.contains(&Action::AddKeywords(BTreeSet::from([
-        Keyword::new("alpha").unwrap(),
-        Keyword::new("beta").unwrap()
+    assert!(body.actions.contains(&Action::AddLabels(BTreeSet::from([
+        LabelId::Category(Category::new("alpha").unwrap()),
+        LabelId::Category(Category::new("beta").unwrap())
     ]))));
 }
 

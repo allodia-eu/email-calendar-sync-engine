@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 use async_trait::async_trait;
 use engine_core::{
     ids::AccountId,
-    mail::Keyword,
+    mail::{Keyword, LabelAxis},
     raw::RawRules,
     rules::{
         MailRule, NativeKind, RuleFeature, RuleLimit, RuleSet, RuleVocabulary, RulesReceipt,
@@ -109,6 +109,7 @@ pub(crate) fn vocabulary(keywords: &BTreeSet<Keyword>) -> RuleVocabulary {
             RuleFeature::Flag,
         ])
         .with_max_redirects(1)
+        .with_label_axis(LabelAxis::Mailbox)
         .with_native(NativeKind::Gmail)
         .with_keywords(keywords.iter().cloned());
     let vocabulary = limits

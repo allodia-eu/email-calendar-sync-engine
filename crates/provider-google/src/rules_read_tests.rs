@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, AddressField, AddressPart, Condition, HeaderField, MailRule, Match, MatchMode,
         NativeKind, RuleAddress, RuleBody, RuleMailbox, RuleOrigin, SizeBound, TextOp, TextTest,
@@ -68,6 +68,14 @@ fn label(id: &str, copy: bool) -> Action {
         mailbox: RuleMailbox::Id(MailboxId::try_from(id).unwrap()),
         copy,
     }
+}
+
+fn applied(ids: &[&str]) -> Action {
+    Action::AddLabels(
+        ids.iter()
+            .map(|id| LabelId::Mailbox(MailboxId::try_from(*id).unwrap()))
+            .collect(),
+    )
 }
 
 fn role(role: MailboxRole) -> Action {
@@ -213,7 +221,7 @@ fn a_criterion_not_as_documented_stays_whole_and_one_asking_nothing_is_left_out(
 }
 
 #[test]
-fn a_label_added_files_the_message_moved_where_the_inbox_is_removed() {
+fn a_label_added_is_applied_and_a_move_where_the_inbox_is_removed() {
     let moved = read(&json!({
         "criteria": { "from": "a" },
         "action": { "addLabelIds": ["Label_1", "Label_2"], "removeLabelIds": ["INBOX"] },
@@ -222,11 +230,11 @@ fn a_label_added_files_the_message_moved_where_the_inbox_is_removed() {
         typed(&moved).1,
         [label("Label_1", false), label("Label_2", false)]
     );
-    let copied = read(&json!({
+    let applied_only = read(&json!({
         "criteria": { "from": "a" },
-        "action": { "addLabelIds": ["Label_1"] },
+        "action": { "addLabelIds": ["Label_1", "Label_2"] },
     }));
-    assert_eq!(typed(&copied).1, [label("Label_1", true)]);
+    assert_eq!(typed(&applied_only).1, [applied(&["Label_1", "Label_2"])]);
 }
 
 #[test]

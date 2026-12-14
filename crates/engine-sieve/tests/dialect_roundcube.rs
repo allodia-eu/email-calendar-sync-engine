@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use engine_core::{
-    mail::{Keyword, MailboxRole},
+    mail::{Keyword, LabelId, MailboxRole},
     rules::{
         Action, AddressField, AddressPart, Condition, HeaderField, MailRule, MailboxPath, Match,
         MatchMode, RuleAddress, RuleBody, RuleMailbox, RuleName, RuleOrigin, SizeBound, TextOp,
@@ -79,10 +79,11 @@ fn the_plugin_s_rules_read_typed_and_what_the_dialect_does_not_write_is_carried_
             Some("Everything")
         ]
     );
-    let flags: BTreeSet<Keyword> = ["\\Flagged", "\\Seen", "$label1"]
+    let flags: BTreeSet<Keyword> = ["\\Flagged", "\\Seen"]
         .into_iter()
         .map(|flag| Keyword::from_flag(flag).unwrap())
         .collect();
+    let labels = BTreeSet::from([LabelId::Keyword(Keyword::new("$label1").unwrap())]);
     let expected = [
         MailRule::typed(
             Match::any(vec![
@@ -96,7 +97,7 @@ fn the_plugin_s_rules_read_typed_and_what_the_dialect_does_not_write_is_carried_
                     test: test(TextOp::Is, &["example.org"]),
                 },
             ]),
-            vec![Action::AddKeywords(flags)],
+            vec![Action::AddKeywords(flags), Action::AddLabels(labels)],
         )
         .named(RuleName::new("Any of two").unwrap()),
         MailRule::typed(

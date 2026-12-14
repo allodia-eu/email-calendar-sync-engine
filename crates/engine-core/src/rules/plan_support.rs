@@ -121,6 +121,7 @@ pub(super) fn folders_named(action: &Action) -> usize {
             .iter()
             .filter(|keyword| keyword.as_system().is_none())
             .count(),
+        Action::AddLabels(labels) => labels.len(),
         _ => 0,
     }
 }
@@ -221,6 +222,13 @@ pub(super) fn action_support(action: &Action, target: &RuleVocabulary) -> Option
         // Sending on to nobody, or adding no keyword, is no action any transport writes.
         Action::Redirect { to, .. } | Action::Forward { to } if to.is_empty() => None,
         Action::AddKeywords(keywords) if keywords.is_empty() => None,
+        Action::AddLabels(labels) if labels.is_empty() => None,
+        // A label is held on the axis the target keeps its labels on, and on no other.
+        Action::AddLabels(labels) => labels
+            .iter()
+            .all(|label| Some(label.axis()) == target.label_axis())
+            .then(|| worst(target, &[RuleFeature::AddLabels]))
+            .flatten(),
         Action::Redirect { copy: false, .. } => worst(target, &[RuleFeature::Redirect]),
         // Sending on while keeping it is a feature of its own: Graph's `redirectTo` always keeps
         // the message, so it holds this and not a redirect that does not.

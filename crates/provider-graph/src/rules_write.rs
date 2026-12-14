@@ -18,7 +18,7 @@
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Keyword, MailboxRole, SystemKeyword},
+    mail::{Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, AddressField, AddressPart, Condition, HeaderField, MailRule, MatchMode, MeField,
         NativeKind, RuleAddress, RuleBody, RuleMailbox, RulePart, TextOp, TextTest,
@@ -313,6 +313,15 @@ fn act(
         Action::AddKeywords(keywords) if !keywords.is_empty() => {
             for keyword in keywords {
                 keyword_action(map, keyword)?;
+            }
+            Some(())
+        }
+        Action::AddLabels(labels) if !labels.is_empty() => {
+            for label in labels {
+                let LabelId::Category(category) = label else {
+                    return None;
+                };
+                put(map, "assignCategories", json!([category.as_str()]), true)?;
             }
             Some(())
         }

@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use engine_core::{
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{Action, Condition, MailRule, MatchMode, NativeKind, RuleBody, RuleMailbox, RulePart},
 };
 use serde_json::{Map, Value, json};
@@ -211,6 +211,14 @@ impl Labels {
                         Some(_) => return None,
                         None => Self::push(&mut self.add, label.get(keyword)?),
                     }
+                }
+            }
+            Action::AddLabels(labels) if !labels.is_empty() => {
+                for label in labels {
+                    let LabelId::Mailbox(id) = label else {
+                        return None;
+                    };
+                    Self::push(&mut self.add, id.as_str());
                 }
             }
             Action::MarkImportance(Importance::High) => Self::push(&mut self.add, "IMPORTANT"),
