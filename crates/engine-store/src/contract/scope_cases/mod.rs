@@ -6,6 +6,7 @@ mod categories;
 mod collection_tag;
 mod fetch_window;
 mod forget;
+mod labels;
 mod lease;
 mod list_ordered;
 mod mail;
@@ -28,6 +29,10 @@ pub(super) use self::{
     fetch_window::fetch_window_travels_with_the_cursor,
     forget::{
         forget_scope_drops_objects_rows_and_cursor, forget_scope_under_a_stale_lease_is_rejected,
+    },
+    labels::{
+        labels_in_use_come_from_the_messages_memberships,
+        replacing_an_accounts_labels_replaces_the_whole_list,
     },
     lease::{
         a_renewed_scope_lease_keeps_a_long_pass_its_own,

@@ -4,19 +4,18 @@
 //! for a host to render what the store already holds. The writer/lease/outbox half is
 //! [`Store`](crate::Store), in `store.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey, ThreadId},
-    mail::{Category, Keyword, LabelId, LabelMailboxes},
+    mail::{Category, Keyword, Label, LabelId, LabelMailboxes},
     search_index::MailRow,
     sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
     version::CollectionTag,
     write::PendingOpId,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
@@ -24,6 +23,7 @@ use crate::{
     error::Result,
     list_order::{MailFilter, MailListScope, MailOrder},
     outbox::{PendingOpRow, PendingOpState},
+    schema_status::SchemaStatus,
 };
 
 /// Counts of the derived index rows an object holds, one field per derived kind.
@@ -116,48 +116,6 @@ impl MailListRow {
     #[must_use]
     pub fn labels(&self, label_mailboxes: &LabelMailboxes) -> Vec<LabelId> {
         label_mailboxes.labels_of(&self.keywords, &self.mailboxes, &self.categories)
-    }
-}
-
-/// Where a store's schema stands — what the data is at, what this build expects, and whether
-/// opening it moved.
-///
-/// A support answer, deliberately in the neutral layer rather than in one backend: "which schema
-/// is this user's store on, and did this launch upgrade it" is the same question whether the rows
-/// live in SQLite, in Postgres, or nowhere at all. A backend with no persistent schema reports
-/// `version == expected` and never migrates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SchemaStatus {
-    /// The schema version the stored data is at now.
-    pub version: u32,
-    /// The version this build of the engine expects.
-    ///
-    /// Equal to [`version`](SchemaStatus::version) on a store this build can use. A store left
-    /// *ahead* of it — written by a newer build — is refused at open rather than reported here,
-    /// because reading it could misinterpret a shape this build does not know.
-    pub expected: u32,
-    /// The version the store was at when this process opened it, if opening upgraded it.
-    ///
-    /// `None` when nothing moved: an already-current store, or a freshly created one. A host logs
-    /// this once at startup, which is what turns "it broke after the update" into a version pair.
-    pub migrated_from: Option<u32>,
-}
-
-impl SchemaStatus {
-    /// A store that is at the version this build expects and did not migrate on open.
-    #[must_use]
-    pub fn current(version: u32) -> Self {
-        Self {
-            version,
-            expected: version,
-            migrated_from: None,
-        }
-    }
-
-    /// Whether opening this store upgraded it.
-    #[must_use]
-    pub fn migrated(&self) -> bool {
-        self.migrated_from.is_some()
     }
 }
 
@@ -497,4 +455,26 @@ pub trait StoreRead: Send + Sync {
         scope: &SyncScope,
         key: &ProviderKey,
     ) -> Result<IndexRowCounts>;
+
+    /// The labels the account listed at its last refresh
+    /// ([`Store::replace_account_labels`](crate::Store::replace_account_labels)), in the order
+    /// it listed them. Empty for an account that keeps no list and for one never refreshed.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn account_labels(&self, account: &AccountId) -> Result<Vec<Label>>;
+
+    /// The labels the account's stored messages carry, whether or not the account lists them:
+    /// every distinct keyword that [`LabelId::is_label_keyword`] accepts (never a protocol's own
+    /// or a junk verdict) and every distinct category.
+    ///
+    /// Labels that are mailboxes (Gmail) are **not** read from the messages: a message's
+    /// mailbox memberships mix folders and labels, and which mailbox is a label is the
+    /// mailbox list's to say, so those come from the registry.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn labels_in_use(&self, account: &AccountId) -> Result<BTreeSet<LabelId>>;
 }

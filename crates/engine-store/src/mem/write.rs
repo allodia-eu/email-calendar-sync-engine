@@ -4,6 +4,7 @@
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, ProviderKey},
+    mail::Label,
     search_index::MembershipKind,
     sync::{ObjectKind, SyncObject, SyncScope, SyncState, SyncUpdate},
     time::ExpansionWindow,
@@ -335,5 +336,10 @@ impl<C: Clock> Store for MemStore<C> {
         confirmation: Confirmation,
     ) -> Result<Option<OpRejection>> {
         self.confirm(&account, op, confirmation)
+    }
+
+    async fn replace_account_labels(&self, account: &AccountId, labels: &[Label]) -> Result<()> {
+        self.lock().labels.insert(account.clone(), labels.to_vec());
+        Ok(())
     }
 }

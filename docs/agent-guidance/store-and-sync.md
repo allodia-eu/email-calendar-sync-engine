@@ -1197,6 +1197,24 @@ one event never race on either provider.
   `MailboxNameError` as the error's source. It is a policy, not a transport limit, so the
   adapters do not apply it: each refuses only what its own transport cannot carry
   (`providers.md`).
+- **An account's labels are a cache the store keeps, changed through the outbox.**
+  `Store::replace_account_labels` replaces the account's list whole (`account_label`, one row
+  per label in the order the account listed them, the colour as JSON); `StoreRead::account_labels`
+  reads it back, and `labels_in_use` reads the label keywords (`LabelId::is_label_keyword`) and
+  categories the stored messages carry, from the membership index per scope. Label-kind
+  mailboxes (Gmail) are not read from messages: a message's mailbox memberships do not say
+  which are labels, so those come from the list. The write takes no lease (a refresh is a
+  cache; the latest wins) and forgetting an account or its mail drops it with the other
+  account-keyed mail tables.
+  - `engine_sync::edit_label` stores a `LabelChange` as a `PendingOpKind::LabelEdit`. It refuses,
+    before queueing, an account with no `mail_labels()` and a change `LabelChange::check` rejects
+    for the account's `LabelSupport`; the drainer runs the same check again. A change to one
+    label serialises on `label:<LabelId>`, creates on `labels`. A success reads the list again
+    (`list_labels`, only where `LabelSupport::listed`) into the store, so a host sees it at
+    once; a list that cannot be read then does not undo the change, and the next pass reads it.
+  - `sync_mail` refreshes the list once per pass, after the folder list, from the first
+    provider. A failure is skipped, not reported: the stored list stays and the next pass asks
+    again. `refresh_folders` does no account-level work and so does not.
 - **A folder the list no longer holds takes its mail with it.** Where message sync is per
   folder (IMAP, Graph) a folder's mail is its own scope, and on IMAP a rename is a new path,
   so the old path's scope would otherwise keep a full copy of the mail that every search

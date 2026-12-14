@@ -26,6 +26,7 @@ use futures_util::{StreamExt, stream};
 
 use crate::{
     MailboxScope, StreamTuning, SyncError, SyncObserver,
+    labels::refresh_labels,
     mail_report::{FolderSync, MailSyncReport, SyncTiming},
     recipients, run_scope,
     stream::{FolderPass, folder_of, stream_email},
@@ -114,6 +115,10 @@ where
             .map(|_| ()),
         Err(_) => Ok(()),
     };
+
+    // The account's list of labels, once per pass. A failure must not fail the pass: the stored
+    // list stays as it was and the next pass asks again.
+    let _ = refresh_labels(first, store, account).await;
 
     // Once per account, not once per folder. Both read and write the whole account's recipient
     // state, so running them per folder had every folder redo the same work concurrently.

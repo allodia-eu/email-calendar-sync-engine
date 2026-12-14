@@ -9,7 +9,7 @@ use std::{
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey, ThreadId},
-    mail::{Category, Keyword},
+    mail::{Category, Keyword, Label, LabelId},
     search_index::{MailRow, MembershipKind},
     sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
@@ -25,7 +25,8 @@ use crate::{
     lease::Clock,
     list_order::{MailFilter, MailListScope, MailOrder},
     outbox::{PendingOpRow, PendingOpState},
-    read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, SchemaStatus, StoreRead},
+    read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, StoreRead},
+    schema_status::SchemaStatus,
     settle::stays_listed,
 };
 
@@ -359,6 +360,31 @@ impl<C: Clock> StoreRead for MemStore<C> {
             event_index: usize::from(cell.event_index.contains_key(key)),
             participants: cell.participants.get(key).map_or(0, Vec::len),
         })
+    }
+
+    async fn account_labels(&self, account: &AccountId) -> Result<Vec<Label>> {
+        Ok(self.lock().labels.get(account).cloned().unwrap_or_default())
+    }
+
+    async fn labels_in_use(&self, account: &AccountId) -> Result<BTreeSet<LabelId>> {
+        let inner = self.lock();
+        let mut in_use = BTreeSet::new();
+        for (_, cell) in inner
+            .scopes
+            .iter()
+            .filter(|(scope, _)| scope.account() == account)
+        {
+            for key in cell.messages.keys() {
+                in_use.extend(
+                    keywords_of(cell, key)
+                        .into_iter()
+                        .filter(LabelId::is_label_keyword)
+                        .map(LabelId::Keyword),
+                );
+                in_use.extend(categories_of(cell, key).into_iter().map(LabelId::Category));
+            }
+        }
+        Ok(in_use)
     }
 }
 

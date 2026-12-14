@@ -298,6 +298,9 @@ struct Inner {
     /// What the server last reported on one axis of a message with a queued change to it still
     /// unsettled ([`StateEdit`](engine_core::write::StateEdit)).
     server_sets: HashMap<state_edits::ServerSetKey, BTreeSet<String>>,
+    /// Each account's cached list of labels
+    /// ([`Store::replace_account_labels`](crate::Store::replace_account_labels)).
+    labels: BTreeMap<AccountId, Vec<engine_core::mail::Label>>,
 }
 
 /// One cached photo entry: the bytes, or a stamped record that there are none.
@@ -369,6 +372,7 @@ impl<C: Clock> MemStore<C> {
                 contact_availability: BTreeMap::new(),
                 contact_photos: BTreeMap::new(),
                 server_sets: HashMap::new(),
+                labels: BTreeMap::new(),
             }),
         }
     }

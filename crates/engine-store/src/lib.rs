@@ -21,6 +21,7 @@ mod list_order;
 pub mod mem;
 mod outbox;
 mod read;
+mod schema_status;
 mod settle;
 mod source;
 mod store;
@@ -45,7 +46,8 @@ pub use outbox::{
     ClaimRejection, Confirmation, LeasedPendingOp, MAX_ATTEMPTS, OpRejection, PendingOpClaim,
     PendingOpRow, PendingOpState, retry_delay,
 };
-pub use read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, SchemaStatus, StoreRead};
+pub use read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, StoreRead};
+pub use schema_status::SchemaStatus;
 pub use settle::{
     Recorded, interrupted_outcome, record_outcome, settles_on_attempts, stays_listed,
 };

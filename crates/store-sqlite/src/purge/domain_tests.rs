@@ -128,6 +128,10 @@ fn seed_account_row(conn: &Connection, table: &str, account: &str) {
         "recipient_index_state" => {
             "INSERT INTO recipient_index_state (account, version) VALUES (?1, 1)"
         }
+        "account_label" => {
+            "INSERT INTO account_label (account, position, label_id, name)
+             VALUES (?1, 0, 'category:Work', 'Work')"
+        }
         "server_state" => {
             "INSERT INTO server_state (account, provider_key, kind, vals) VALUES (?1, 'k', 'keyword', '[]')"
         }
@@ -217,7 +221,7 @@ fn assert_b_untouched(conn: &Connection) {
             "SELECT count(*) FROM pending_op WHERE account = 'b'",
             []
         ),
-        15
+        16
     );
 }
 
@@ -231,7 +235,7 @@ fn forgetting_the_calendar_leaves_mail_and_contacts_as_they_were() {
     assert_eq!(ops(&conn, "a", SearchDomain::Calendar), 0);
     assert_eq!(scope_rows(&conn, "a", "mail"), 3);
     assert_eq!(scope_rows(&conn, "a", "contacts"), 3);
-    assert_eq!(ops(&conn, "a", SearchDomain::Mail), 6);
+    assert_eq!(ops(&conn, "a", SearchDomain::Mail), 7);
     assert_eq!(ops(&conn, "a", SearchDomain::Contacts), 3);
     assert_eq!(account_rows(&conn, MAIL_TABLES, "a"), seeded(MAIL_TABLES));
     assert_eq!(account_rows(&conn, CONTACT_TABLES, "a"), 1);

@@ -31,6 +31,7 @@ pub(super) const MAIL_TABLES: &[&str] = &[
     "recipient_coverage",
     "recipient_index_state",
     "server_state",
+    "account_label",
     "source_attachment",
 ];
 

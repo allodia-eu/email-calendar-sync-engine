@@ -28,6 +28,7 @@ mod contact_reads;
 mod contacts;
 mod forget;
 mod identities;
+mod labels;
 mod mail_depth;
 mod mailbox_reads;
 mod mailbox_writes;
