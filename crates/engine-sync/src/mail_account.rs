@@ -26,6 +26,7 @@ use futures_util::{StreamExt, stream};
 
 use crate::{
     MailboxScope, StreamTuning, SyncError, SyncObserver,
+    labels::refresh_labels,
     mail_report::{FolderSync, MailSyncReport, SyncTiming},
     recipients, run_scope,
     stream::{FolderPass, folder_of, stream_email},
@@ -95,6 +96,7 @@ where
         observer.account_sync_finished(account);
         return MailSyncReport {
             account_steps: Ok(()),
+            labels: Ok(()),
             mailboxes: None,
             folders: Vec::new(),
             elapsed: started.elapsed(),
@@ -115,16 +117,36 @@ where
         Err(_) => Ok(()),
     };
 
+    // The account's list of labels, once per pass. A failure does not stop the pass: it is
+    // reported, the stored list stays as it was and the next pass asks again.
+    let labels = refresh_labels(first, store, account).await;
+
     // Once per account, not once per folder. Both read and write the whole account's recipient
     // state, so running them per folder had every folder redo the same work concurrently.
     let sent = match recipients::sent_mailboxes(store, account).await {
         Ok(sent) => sent,
-        Err(err) => return fail_early(observer, account, repaired, mailboxes, err, started),
+        Err(err) => {
+            return fail_early(
+                observer,
+                account,
+                (repaired, labels),
+                mailboxes,
+                err,
+                started,
+            );
+        }
     };
     if !sent.is_empty()
         && let Err(err) = recipients::backfill(store, account, &sent).await
     {
-        return fail_early(observer, account, repaired, mailboxes, err, started);
+        return fail_early(
+            observer,
+            account,
+            (repaired, labels),
+            mailboxes,
+            err,
+            started,
+        );
     }
 
     let folders = run_folders(providers, store, account, &req, &tuning, observer, &sent).await;
@@ -145,6 +167,7 @@ where
 
     MailSyncReport {
         account_steps,
+        labels,
         mailboxes: Some(mailboxes),
         folders,
         elapsed: started.elapsed(),
@@ -199,6 +222,7 @@ where
             observer.account_sync_finished(account);
             return MailSyncReport {
                 account_steps: Err(err),
+                labels: Ok(()),
                 mailboxes: None,
                 folders: Vec::new(),
                 elapsed: started.elapsed(),
@@ -210,6 +234,7 @@ where
 
     MailSyncReport {
         account_steps: Ok(()),
+        labels: Ok(()),
         mailboxes: None,
         folders,
         elapsed: started.elapsed(),
@@ -279,7 +304,7 @@ where
 fn fail_early<O: SyncObserver>(
     observer: &O,
     account: &AccountId,
-    repaired: Result<(), SyncError>,
+    (repaired, labels): (Result<(), SyncError>, Result<(), SyncError>),
     mailboxes: Result<SyncApplied, SyncError>,
     err: SyncError,
     started: Instant,
@@ -288,6 +313,7 @@ fn fail_early<O: SyncObserver>(
     observer.account_sync_finished(account);
     MailSyncReport {
         account_steps: repaired.and(Err(err)),
+        labels,
         mailboxes: Some(mailboxes),
         folders: Vec::new(),
         elapsed: started.elapsed(),

@@ -214,6 +214,14 @@ where
     let (store, clock) = make();
     scope_cases::categories_are_kept_until_a_change_carries_them(&store, &clock).await;
     let (store, clock) = make();
+    scope_cases::replacing_an_accounts_labels_replaces_the_whole_list(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::labels_in_use_come_from_the_messages_memberships(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::a_stored_value_that_is_no_label_is_skipped(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::rewriting_a_label_changes_every_message_of_the_account(&store, &clock).await;
+    let (store, clock) = make();
     scope_cases::scope_occurrences_reads_the_overlapping_window(&store, &clock).await;
     let (store, clock) = make();
     scope_cases::scope_occurrences_keep_overrides_and_drop_with_the_event(&store, &clock).await;

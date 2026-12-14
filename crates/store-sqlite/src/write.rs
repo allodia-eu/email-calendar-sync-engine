@@ -7,6 +7,7 @@
 use async_trait::async_trait;
 use engine_core::{
     ids::AccountId,
+    mail::Label,
     sync::{ObjectKind, SyncObject, SyncScope, SyncState},
     time::ExpansionWindow,
     write::{PendingOp, PendingOpId, PendingOutcome},
@@ -18,7 +19,7 @@ use engine_store::{
 use serde::Serialize;
 
 use crate::{
-    Clock, SqliteStore, convert::expiry_after, outbox_ops, purge, scope_key, scope_ops,
+    Clock, SqliteStore, convert::expiry_after, label_ops, outbox_ops, purge, scope_key, scope_ops,
     scope_ops::OwnedUpdate, scope_renew, window_ops, window_ops::CursorRecord,
 };
 
@@ -230,6 +231,24 @@ impl<C: Clock> Store for SqliteStore<C> {
     ) -> Result<Option<OpRejection>> {
         let now = self.clock.now();
         self.call(move |conn| outbox_ops::confirm(conn, &account, op, now, confirmation))
+            .await
+    }
+
+    async fn rewrite_account_label(
+        &self,
+        account: &AccountId,
+        rewrite: &engine_store::LabelRewrite,
+    ) -> Result<()> {
+        let account = account.clone();
+        let rewrite = rewrite.clone();
+        self.call(move |conn| label_ops::rewrite(conn, &account, &rewrite))
+            .await
+    }
+
+    async fn replace_account_labels(&self, account: &AccountId, labels: &[Label]) -> Result<()> {
+        let account = account.clone();
+        let labels = labels.to_vec();
+        self.call(move |conn| label_ops::replace(conn, &account, &labels))
             .await
     }
 }

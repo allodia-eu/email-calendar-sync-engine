@@ -41,6 +41,7 @@ mod convert;
 mod dav_rekey;
 mod derived_ops;
 mod join;
+mod label_ops;
 mod mail_ops;
 mod migrations;
 mod object_ops;

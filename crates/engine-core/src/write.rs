@@ -138,6 +138,8 @@ pub enum PendingOpKind {
     /// Changing an account's folder tree: creating, renaming, moving, trashing or deleting
     /// a folder.
     MailboxEdit,
+    /// Changing an account's list of labels: creating, renaming, recolouring or deleting one.
+    LabelEdit,
     /// Creating an event.
     CalendarCreate,
     /// Applying an edit to a stored event.
@@ -163,13 +165,14 @@ impl PendingOpKind {
     /// a new variant impossible to forget: adding one there is a compile error, and the
     /// round-trip test over this list is what then catches a missing decode arm, which no
     /// compiler sees because decoding matches strings.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::MailSubmit,
         Self::MailEdit,
         Self::MailReport,
         Self::MailDraftPut,
         Self::MailDraftDelete,
         Self::MailboxEdit,
+        Self::LabelEdit,
         Self::CalendarCreate,
         Self::CalendarPatch,
         Self::CalendarDocument,
@@ -190,7 +193,8 @@ impl PendingOpKind {
             | Self::MailReport
             | Self::MailDraftPut
             | Self::MailDraftDelete
-            | Self::MailboxEdit => SearchDomain::Mail,
+            | Self::MailboxEdit
+            | Self::LabelEdit => SearchDomain::Mail,
             Self::CalendarCreate
             | Self::CalendarPatch
             | Self::CalendarDocument

@@ -272,3 +272,22 @@ SELECT account, provider_key, 'keyword', keywords FROM server_keywords;
 
 DROP TABLE server_keywords;
 ";
+
+/// Migration v28: `account_label`, the labels an account lists, kept so a host reads them offline.
+///
+/// One row per label in the order the account listed them (`position`); a refresh replaces the
+/// account's rows whole. `label_id` is the label's text form and `colour` the JSON of its
+/// [`LabelColour`](engine_core::mail::LabelColour), `NULL` for none. The list is re-fetched from
+/// the account, so there is nothing to move forward.
+///
+/// Safe to run again over a store that already has it.
+pub(crate) const V28: &str = "\
+CREATE TABLE IF NOT EXISTS account_label (
+    account  TEXT    NOT NULL,
+    position INTEGER NOT NULL,
+    label_id TEXT    NOT NULL,
+    name     TEXT    NOT NULL,
+    colour   TEXT,
+    PRIMARY KEY (account, position)
+) STRICT, WITHOUT ROWID;
+";

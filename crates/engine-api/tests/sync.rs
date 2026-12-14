@@ -41,6 +41,8 @@ mod expansion;
 mod folder_scopes;
 #[path = "sync/interrupted.rs"]
 mod interrupted;
+#[path = "sync/labels.rs"]
+mod labels;
 #[path = "sync/mail_list_ordered.rs"]
 mod mail_list_ordered;
 #[path = "sync/mailbox_counts.rs"]
@@ -81,6 +83,8 @@ struct FakeProvider {
     /// Whether a snapshot holds only what the window admits, as a server's own filter would;
     /// otherwise it holds every message, so a test can see the engine take it as it is.
     windowed: bool,
+    /// The labels the account lists, where it keeps a list (`sync/labels.rs`).
+    listed_labels: Option<std::sync::Mutex<Vec<engine_core::mail::Label>>>,
 }
 
 impl FakeProvider {
@@ -102,6 +106,7 @@ impl FakeProvider {
             added_on_resync: Vec::new(),
             state_on_resync: Vec::new(),
             windowed: false,
+            listed_labels: None,
         }
     }
 
@@ -150,6 +155,10 @@ impl FakeProvider {
 impl Provider for FakeProvider {
     fn connection_info(&self) -> ConnectionInfo {
         ConnectionInfo::new(self.caps)
+    }
+
+    fn mail_labels(&self) -> Option<&dyn engine_provider::MailLabels> {
+        self.listed_labels.as_ref().map(|_| self as _)
     }
 
     fn mailbox_scope(&self, account: &AccountId) -> SyncScope {

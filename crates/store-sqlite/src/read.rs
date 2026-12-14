@@ -4,11 +4,12 @@
 //! Split from the writer/lease/outbox half in `write.rs`,
 //! mirroring how the in-memory reference store separates `mem/read.rs` from `mem/write.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
+    mail::{Label, LabelId},
     sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
     version::CollectionTag,
@@ -21,8 +22,8 @@ use engine_store::{
 use serde_json::Value;
 
 use crate::{
-    SqliteStore, convert::scope_key, derived_ops, mail_ops, mail_ops::ordered, object_ops,
-    outbox_ops, scope_ops,
+    SqliteStore, convert::scope_key, derived_ops, label_ops, mail_ops, mail_ops::ordered,
+    object_ops, outbox_ops, scope_ops,
 };
 
 #[async_trait]
@@ -198,6 +199,18 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
         let scope = scope_key(scope);
         let provider_key = key.as_str().to_owned();
         self.read(move |conn| derived_ops::index_row_counts(conn, &scope, &provider_key))
+            .await
+    }
+
+    async fn account_labels(&self, account: &AccountId) -> Result<Vec<Label>> {
+        let account = account.clone();
+        self.read(move |conn| label_ops::listed(conn, &account))
+            .await
+    }
+
+    async fn labels_in_use(&self, account: &AccountId) -> Result<BTreeSet<LabelId>> {
+        let account = account.clone();
+        self.read(move |conn| label_ops::in_use(conn, &account))
             .await
     }
 }

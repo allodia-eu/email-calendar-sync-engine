@@ -165,6 +165,22 @@ impl<S: Store + StoreRead> Store for BeforeClaim<S> {
             .confirm_pending_op(account, op, confirmation)
             .await
     }
+
+    async fn rewrite_account_label(
+        &self,
+        account: &AccountId,
+        rewrite: &engine_store::LabelRewrite,
+    ) -> Result<()> {
+        self.inner.rewrite_account_label(account, rewrite).await
+    }
+
+    async fn replace_account_labels(
+        &self,
+        account: &AccountId,
+        labels: &[engine_core::mail::Label],
+    ) -> Result<()> {
+        self.inner.replace_account_labels(account, labels).await
+    }
 }
 
 #[async_trait]
@@ -287,5 +303,16 @@ impl<S: StoreRead> StoreRead for BeforeClaim<S> {
         key: &ProviderKey,
     ) -> Result<IndexRowCounts> {
         self.inner.index_row_counts(scope, key).await
+    }
+
+    async fn account_labels(&self, account: &AccountId) -> Result<Vec<engine_core::mail::Label>> {
+        self.inner.account_labels(account).await
+    }
+
+    async fn labels_in_use(
+        &self,
+        account: &AccountId,
+    ) -> Result<std::collections::BTreeSet<engine_core::mail::LabelId>> {
+        self.inner.labels_in_use(account).await
     }
 }

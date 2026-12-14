@@ -144,6 +144,22 @@ impl<S: Store> Store for Unrecordable<S> {
     ) -> Result<Option<OpRejection>> {
         self.0.confirm_pending_op(account, op, confirmation).await
     }
+
+    async fn rewrite_account_label(
+        &self,
+        account: &AccountId,
+        rewrite: &engine_store::LabelRewrite,
+    ) -> Result<()> {
+        self.0.rewrite_account_label(account, rewrite).await
+    }
+
+    async fn replace_account_labels(
+        &self,
+        account: &AccountId,
+        labels: &[engine_core::mail::Label],
+    ) -> Result<()> {
+        self.0.replace_account_labels(account, labels).await
+    }
 }
 
 fn store() -> Unrecordable<SqliteStore<ManualClock>> {

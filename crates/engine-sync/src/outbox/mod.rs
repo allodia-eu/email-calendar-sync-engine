@@ -22,6 +22,7 @@ mod contact;
 mod drafts;
 mod drain;
 mod drain_report;
+mod label;
 mod mail;
 mod mailbox;
 mod mailbox_plan;
@@ -45,6 +46,9 @@ use engine_store::{
     ClaimRejection, LeaseRequest, LeasedPendingOp, OpLease, PendingOpClaim, Store, StoreError,
     WorkerId,
 };
+#[cfg(test)]
+pub(crate) use label::resource_of as label_resource;
+pub use label::{LabelEditOutcome, edit_label};
 pub use mail::{
     MailEditOutcome, MailEditSent, ReportOutcome, edit_mail, mail_edit_op, queue_mail_edit,
     report_message, send_mail_edit,

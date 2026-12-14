@@ -4,6 +4,7 @@
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, ProviderKey},
+    mail::Label,
     search_index::MembershipKind,
     sync::{ObjectKind, SyncObject, SyncScope, SyncState, SyncUpdate},
     time::ExpansionWindow,
@@ -335,5 +336,54 @@ impl<C: Clock> Store for MemStore<C> {
         confirmation: Confirmation,
     ) -> Result<Option<OpRejection>> {
         self.confirm(&account, op, confirmation)
+    }
+
+    async fn rewrite_account_label(
+        &self,
+        account: &AccountId,
+        rewrite: &crate::LabelRewrite,
+    ) -> Result<()> {
+        let mut inner = self.lock();
+        let kind = rewrite.kind();
+        for (_, cell) in inner
+            .scopes
+            .iter_mut()
+            .filter(|(scope, _)| scope.account() == account)
+        {
+            for rows in cell.memberships.values_mut() {
+                let mut seen = std::collections::BTreeSet::new();
+                let mut kept = Vec::with_capacity(rows.len());
+                for mut row in rows.drain(..) {
+                    if row.kind == kind
+                        && let Some(change) = rewrite.apply(&row.value)
+                    {
+                        let Some(new) = change else { continue };
+                        new.clone_into(&mut row.value);
+                    }
+                    if row.kind != kind || seen.insert(row.value.clone()) {
+                        kept.push(row);
+                    }
+                }
+                *rows = kept;
+            }
+        }
+        for ((owner, _, axis), values) in &mut inner.server_sets {
+            if owner != account || *axis != kind {
+                continue;
+            }
+            *values = values
+                .iter()
+                .filter_map(|value| match rewrite.apply(value) {
+                    None => Some(value.clone()),
+                    Some(change) => change.map(str::to_owned),
+                })
+                .collect();
+        }
+        Ok(())
+    }
+
+    async fn replace_account_labels(&self, account: &AccountId, labels: &[Label]) -> Result<()> {
+        self.lock().labels.insert(account.clone(), labels.to_vec());
+        Ok(())
     }
 }

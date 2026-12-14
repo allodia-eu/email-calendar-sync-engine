@@ -104,9 +104,10 @@ pub use engine_core::{
     // depending on `engine-core`.
     mail::{
         AttachmentPartId, Category, CategoryError, EmailAddress, Importance, InlinePart, Keyword,
-        LabelId, LabelIdError, LabelMailboxes, Mailbox, MailboxAccess, MailboxKind, MailboxRole,
-        Message, MessageAttachment, MessageAttachmentContent, MessageBody, MessageMetadata,
-        SystemKeyword, ThreadProvenance, ThreadRef,
+        Label, LabelAxis, LabelColour, LabelColours, LabelId, LabelIdError, LabelMailboxes,
+        LabelRename, LabelSupport, Mailbox, MailboxAccess, MailboxKind, MailboxRole, Message,
+        MessageAttachment, MessageAttachmentContent, MessageBody, MessageMetadata, Rgb, RgbError,
+        SystemKeyword, ThreadProvenance, ThreadRef, keyword_for_label,
     },
     // The set-of-containers type an `Event`'s `calendars` and a `Message`'s mailbox memberships
     // are expressed in.
@@ -199,14 +200,15 @@ pub use engine_provider::{
     EventDraft, EventEdit, EventPatch, EventRsvp, EventWrite, EventWriteReceipt, FreeBusy,
     FreeBusyEntry, FreeBusyQuery, FreeBusyQueryError, FreeBusyReport, FreeBusyReportBuilder,
     IdentityControls, InvitationError, Invitee, InviteePatch, InviteeRole, JitsiMeetings,
-    JitsiServerError, KeywordName, MailEdit, MailEditReceipt, MailRules, MailboxEdit,
-    MailboxEditReceipt, MailboxWrites, MeetingDraft, MeetingKey, MeetingKeyError, MeetingRequest,
-    MeetingService, MessageReport, NewConference, Occurrence, OverrideSurvival, PatchTarget,
-    PersonBusy, Provider, ProviderError, ProviderResult, RecurrenceEdit, ReplyDelivery,
-    ReportControls, ReportEvidence, ReportReceipt, ReportVerdict, ReportVerdicts, Room,
-    RoomCoverage, RoomList, Rooms, RsvpControls, RsvpResponse, SchedulingIdentity, SenderIdentity,
-    SenderIdentityId, SentCopy, SharedAccount, SharedAccounts, SourceStream, StoreDomains,
-    SubmissionReceipt, TextEdit, Vacation, VacationPrecondition, WriteGuard, WritePrecondition,
+    JitsiServerError, KeywordName, LabelChange, LabelReceipt, MailEdit, MailEditReceipt,
+    MailLabels, MailRules, MailboxEdit, MailboxEditReceipt, MailboxWrites, MeetingDraft,
+    MeetingKey, MeetingKeyError, MeetingRequest, MeetingService, MessageReport, NewConference,
+    Occurrence, OverrideSurvival, PatchTarget, PersonBusy, Provider, ProviderError, ProviderResult,
+    RecurrenceEdit, ReplyDelivery, ReportControls, ReportEvidence, ReportReceipt, ReportVerdict,
+    ReportVerdicts, Room, RoomCoverage, RoomList, Rooms, RsvpControls, RsvpResponse,
+    SchedulingIdentity, SenderIdentity, SenderIdentityId, SentCopy, SharedAccount, SharedAccounts,
+    SourceStream, StoreDomains, SubmissionReceipt, TextEdit, Vacation, VacationPrecondition,
+    WriteGuard, WritePrecondition,
 };
 pub use engine_recurrence::{
     ExpandError, Horizon, available_zones, day_bounds_utc, is_supported_zone, primary_zone,
@@ -225,11 +227,11 @@ pub use engine_sync::{
     AccountProgress, CalendarReach, CalendarSyncReport, CalendarWriteOutcome,
     ContactReconcileReport, ContactSourceReport, ContactSyncReport, ContactWriteOutcome, DraftPut,
     DrainOutcome, DrainReport, DrainedOp, EventScopePass, EventScopeReach, EventScopeSync,
-    EventSyncReport, FolderSync, HorizonExpansion, IgnoreCommits, MailEditOutcome, MailEditSent,
-    MailSyncReport, MailboxChange, MailboxEditOutcome, MailboxNameError, MailboxPlace,
-    PeopleRebuildReport, ProgressSnapshot, PutDraftOutcome, ReportOutcome, ScopeReach,
-    StreamTuning, SubmitOutcome, SyncCommit, SyncError, SyncObserver, SyncTiming,
-    ThreadRebuildReport, UnexpandableEvent, validate_mailbox_name,
+    EventSyncReport, FolderSync, HorizonExpansion, IgnoreCommits, LabelEditOutcome,
+    MailEditOutcome, MailEditSent, MailSyncReport, MailboxChange, MailboxEditOutcome,
+    MailboxNameError, MailboxPlace, PeopleRebuildReport, ProgressSnapshot, PutDraftOutcome,
+    ReportOutcome, ScopeReach, StreamTuning, SubmitOutcome, SyncCommit, SyncError, SyncObserver,
+    SyncTiming, ThreadRebuildReport, UnexpandableEvent, validate_mailbox_name,
 };
 pub use scheduling::InboundScheduling;
 

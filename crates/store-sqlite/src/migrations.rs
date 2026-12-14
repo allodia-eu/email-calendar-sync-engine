@@ -85,6 +85,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(schema::V25),
     Migration::filled(schema::V26, dav_rekey::dav_hrefs),
     Migration::sql(schema::V27),
+    Migration::sql(schema::V28),
 ];
 
 /// Brings `conn` up to the latest schema version.
@@ -143,6 +144,8 @@ fn run(conn: &mut Connection, migrations: &[Migration]) -> Result<SchemaStatus> 
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_account_label;
 #[cfg(test)]
 mod tests_expansion_tzdata;
 #[cfg(test)]
