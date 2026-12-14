@@ -1,0 +1,1 @@
+{ "@odata.type": "#microsoft.graph.fileAttachment", "id": "ATT-IMG", "name": "logo.png", "contentType": "image/png", "isInline": true, "contentId": "logo@example.net", "contentBytes": "iVBORw0K" }

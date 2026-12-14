@@ -20,6 +20,17 @@ use crate::cause::FailureCause;
 /// still reachable through [`std::error::Error::source`].
 type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
+/// What a failure says of the one item asked for, where it says anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ItemFault {
+    /// Never to be had ([`ProviderError::item_unavailable`]).
+    Unavailable,
+    /// Not converted this time ([`ProviderError::unconvertible_source`]).
+    Unconvertible,
+    /// Not mail ([`ProviderError::not_a_message`]).
+    NotAMessage,
+}
+
 /// A classified provider failure.
 ///
 /// Construct one through a class-named constructor ([`ProviderError::authentication`],
@@ -31,7 +42,7 @@ pub struct ProviderError {
     detail: String,
     retry_after: Option<Duration>,
     confirmation_needed: bool,
-    item_unavailable: bool,
+    item_fault: Option<ItemFault>,
     target_refusal: Option<TargetRefusal>,
     credential_failure: Option<CredentialFailureKind>,
     cause: Option<FailureCause>,
@@ -49,7 +60,7 @@ impl ProviderError {
             detail: detail.into(),
             retry_after: None,
             confirmation_needed: false,
-            item_unavailable: false,
+            item_fault: None,
             target_refusal: None,
             credential_failure: None,
             cause: None,
@@ -118,7 +129,33 @@ impl ProviderError {
     #[must_use]
     pub fn item_unavailable(detail: impl Into<String>) -> Self {
         Self {
-            item_unavailable: true,
+            item_fault: Some(ItemFault::Unavailable),
+            ..Self::new(FailureClass::Permanent, detail)
+        }
+    }
+
+    /// The server stored a message but could not produce its source this time
+    /// ([`FailureClass::Retryable`]): Exchange answers so while it has not finished converting
+    /// the message, and for a message it never can. Asking again may succeed, so a host retries
+    /// first; one that keeps failing is a candidate for
+    /// [`MessageRebuilder`](crate::MessageRebuilder), where the adapter has one. Not
+    /// [`item_unavailable`](Self::item_unavailable): that says no retry will help.
+    #[must_use]
+    pub fn unconvertible_source(detail: impl Into<String>) -> Self {
+        Self {
+            item_fault: Some(ItemFault::Unconvertible),
+            ..Self::new(FailureClass::Retryable, detail)
+        }
+    }
+
+    /// The item a mail listing named is not a message ([`FailureClass::Permanent`]): a contact
+    /// or other item Exchange keeps in a mail folder, whose source is not RFC 5322 mail. It is
+    /// no mail to copy, whatever a target would say; a host skips it. Not
+    /// [`item_unavailable`](Self::item_unavailable), which is about mail that cannot be had.
+    #[must_use]
+    pub fn not_a_message(detail: impl Into<String>) -> Self {
+        Self {
+            item_fault: Some(ItemFault::NotAMessage),
             ..Self::new(FailureClass::Permanent, detail)
         }
     }
@@ -264,7 +301,7 @@ impl ProviderError {
             detail: detail.into(),
             retry_after: self.retry_after,
             confirmation_needed: self.confirmation_needed,
-            item_unavailable: self.item_unavailable,
+            item_fault: self.item_fault,
             target_refusal: self.target_refusal,
             credential_failure: self.credential_failure,
             cause: self.cause.clone(),
@@ -283,7 +320,7 @@ impl ProviderError {
     pub(crate) fn of_credential(self, kind: CredentialFailureKind) -> Self {
         Self {
             confirmation_needed: false,
-            item_unavailable: false,
+            item_fault: None,
             target_refusal: None,
             credential_failure: Some(kind),
             ..self
@@ -373,7 +410,20 @@ impl ProviderError {
     /// ([`item_unavailable`](Self::item_unavailable)).
     #[must_use]
     pub fn is_item_unavailable(&self) -> bool {
-        self.item_unavailable
+        self.item_fault == Some(ItemFault::Unavailable)
+    }
+
+    /// Whether the item is not a message at all ([`not_a_message`](Self::not_a_message)).
+    #[must_use]
+    pub fn is_not_a_message(&self) -> bool {
+        self.item_fault == Some(ItemFault::NotAMessage)
+    }
+
+    /// Whether the server could not produce a stored message's source
+    /// ([`unconvertible_source`](Self::unconvertible_source)).
+    #[must_use]
+    pub fn is_unconvertible_source(&self) -> bool {
+        self.item_fault == Some(ItemFault::Unconvertible)
     }
 }
 

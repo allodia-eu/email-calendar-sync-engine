@@ -72,6 +72,7 @@ mod meeting;
 mod message_detail;
 mod page;
 mod provider;
+mod rebuild;
 #[cfg(feature = "http")]
 mod redirect;
 mod refusal;
@@ -138,6 +139,7 @@ pub use meeting::{
 pub use message_detail::MessageDetail;
 pub use page::{PageToken, SyncKind, SyncPage};
 pub use provider::Provider;
+pub use rebuild::{LeftOut, MessageRebuilder, RebuiltSource};
 #[cfg(feature = "http")]
 pub use redirect::{redirect_off_tls, redirect_refused, redirect_target};
 pub use report::{

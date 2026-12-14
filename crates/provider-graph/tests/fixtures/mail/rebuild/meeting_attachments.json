@@ -1,0 +1,7 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('user%40example.com')/messages('MSG-1')/attachments(id,name,contentType,isInline)",
+  "value": [
+    { "@odata.type": "#microsoft.graph.fileAttachment", "@odata.mediaContentType": "text/calendar", "id": "ATT-ICS", "name": "invite.ics", "contentType": "text/calendar", "isInline": false },
+    { "@odata.type": "#microsoft.graph.fileAttachment", "@odata.mediaContentType": "application/octet-stream", "id": "ATT-LOG", "name": "notes.log", "contentType": "application/octet-stream", "isInline": false }
+  ]
+}

@@ -355,6 +355,10 @@ impl Provider for GraphProvider {
         })
     }
 
+    fn message_rebuilder(&self) -> Option<&dyn engine_provider::MessageRebuilder> {
+        Some(self)
+    }
+
     async fn fetch_message_source(
         &self,
         _account: &AccountId,
@@ -363,7 +367,13 @@ impl Provider for GraphProvider {
         // Graph streams a message's full RFC 822 MIME from `/messages/{id}/$value`;
         // the message's provider key is that immutable id. One credential (the bound
         // client's token) backs the fetch, like every other call on this provider.
-        Ok(fetch::message_source(&self.client, message.id.key()).await?)
+        let raw = fetch::message_source(&self.client, message.id.key()).await?;
+        if fetch::is_not_mail(raw.as_bytes()) {
+            return Err(engine_provider::ProviderError::not_a_message(
+                "the item's source is a vCard or iCalendar object, not a message",
+            ));
+        }
+        Ok(raw)
     }
 
     /// Sends `draft` via `POST /me/sendMail` in MIME format (`submit`), so the caller's

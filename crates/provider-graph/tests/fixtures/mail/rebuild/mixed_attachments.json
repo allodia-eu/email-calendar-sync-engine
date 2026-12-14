@@ -1,0 +1,7 @@
+{
+  "value": [
+    { "@odata.type": "#microsoft.graph.fileAttachment", "id": "ATT-IMG", "name": "logo.png", "contentType": "image/png", "isInline": true },
+    { "@odata.type": "#microsoft.graph.itemAttachment", "id": "ATT-ITEM", "name": "Forwarded", "contentType": "message/rfc822", "isInline": false },
+    { "@odata.type": "#microsoft.graph.referenceAttachment", "id": "ATT-REF", "name": "Shared file", "contentType": "text/html", "isInline": false }
+  ]
+}

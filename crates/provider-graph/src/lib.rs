@@ -73,6 +73,7 @@ mod normalize_state;
 mod paging;
 mod principal;
 mod provider;
+mod rebuild;
 mod report;
 mod rooms;
 mod rules;

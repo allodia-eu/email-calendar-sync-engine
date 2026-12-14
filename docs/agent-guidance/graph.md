@@ -875,10 +875,25 @@ proven too; sending it as a `PATCH` instead is a follow-up.
   read of the same message and its attachments works. Seen on two meeting cancellations whose
   MIME `method=` said `REQUEST` while the iCalendar said `CANCEL`, which RFC 6047 §2.4 forbids
   ("The value MUST be the same (ignoring case) as the value of the "METHOD" property"); Exchange's
-  attachment read "Inbound Mime method and ICAL method mismatch". The error is permanent for that
-  message, and the only Graph error that is an item the provider can never serve
-  (`ProviderError::item_unavailable`, `error.rs`), so a host stops asking for its body instead
-  of retrying it on every pass.
+  attachment read "Inbound Mime method and ICAL method mismatch". Other messages answered it
+  once during a run and fetched normally minutes later, so the engine classes it retryable (`ProviderError::unconvertible_source`, `error.rs`), never as an
+  item the provider can never serve. A host that has asked again and still gets it may ask for a
+  rebuild (`Provider::message_rebuilder`, `rebuild.rs`): the addressing, subject, `Message-ID`,
+  threading headers and date, the body (or `uniqueBody` where Graph answers an empty one), the file
+  attachments and the iCalendar object as the message's calendar part, with the `METHOD` the object
+  declares, assembled by `engine-rfc5322`. Transport headers are not rebuilt, and a message
+  attachment or a link attachment is left out; `RebuiltSource::left_out` says which. A `$select` on
+  `attachments` naming `contentId`, and an `$expand` with its own `$select`, answer `400`, so the
+  rebuild lists attachments by their base properties and reads an inline one's `contentId` from the
+  attachment itself.
+- **A contact or calendar item among a folder's messages.** A deleted contact or calendar item
+  stays in Deleted Items, listed among its messages, with no `internetMessageId`; `$value`
+  answers `200` with its vCard or iCalendar object. `fetch_message_source` answers
+  `ProviderError::not_a_message` for a source that starts with `BEGIN:VCARD` or
+  `BEGIN:VCALENDAR`, in any case and after an optional byte order mark: no mail starts so. Delta lists such an
+  item with `@odata.type` `#microsoft.graph.message` like any other, and a plain `/messages`
+  listing leaves it out, so the listing cannot tell it; the bytes do. Only Graph has this
+  failure; Gmail, IMAP and JMAP list mail only.
 - **Editing one occurrence: the same derived id, and Graph flips its `type` to `exception`.** `PATCH /me/events/OID.<seriesMasterId>.<date>` applies to that occurrence alone — measured: `200`, and the series keeps its own subject. The `ETag` the caller read is the *series'*, so it is not sent; the occurrence's own revision is not something a base of the series carries.
 
   ⚠️ **The patch makes `id` opaque, but `occurrenceId` keeps the derived form.** Once an

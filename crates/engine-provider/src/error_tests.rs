@@ -198,3 +198,23 @@ fn a_cause_rides_with_the_failure_and_is_kept_when_it_is_reworded() {
         None
     );
 }
+
+#[test]
+fn an_unconvertible_source_is_retryable_and_not_an_unavailable_item() {
+    let err = ProviderError::unconvertible_source("not converted yet");
+    assert!(err.is_unconvertible_source());
+    assert!(err.is_retryable());
+    assert!(!err.is_item_unavailable());
+    assert!(err.reworded("again").is_unconvertible_source());
+    assert!(!ProviderError::retryable("503").is_unconvertible_source());
+    assert!(!ProviderError::item_unavailable("big").is_unconvertible_source());
+}
+
+#[test]
+fn an_item_that_is_not_a_message_is_permanent_and_not_an_unavailable_item() {
+    let err = ProviderError::not_a_message("a vCard");
+    assert!(err.is_not_a_message());
+    assert!(!err.is_item_unavailable() && !err.is_retryable());
+    assert!(err.reworded("again").is_not_a_message());
+    assert!(!ProviderError::item_unavailable("big").is_not_a_message());
+}
