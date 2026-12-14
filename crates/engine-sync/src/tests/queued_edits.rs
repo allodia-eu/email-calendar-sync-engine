@@ -192,3 +192,18 @@ async fn a_queued_label_change_shows_at_once_on_its_own_axis() {
         "the flags are untouched"
     );
 }
+
+#[tokio::test]
+async fn a_label_change_that_adds_and_removes_one_label_is_refused_before_it_is_queued() {
+    let store = SqliteStore::open_in_memory(clock()).unwrap();
+    let blue = |name: &str| engine_core::mail::Category::new(name).unwrap();
+    let edit = MailEdit::SetCategories {
+        target: key("m1"),
+        add: [blue("Blue")].into_iter().collect(),
+        remove: [blue("BLUE")].into_iter().collect(),
+    };
+    let err = queue_mail_edit(&store, &account(), "label:overlap", &edit)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, crate::SyncError::Outbox(_)), "{err:?}");
+}

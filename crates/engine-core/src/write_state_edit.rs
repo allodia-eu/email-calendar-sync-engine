@@ -93,8 +93,24 @@ impl StateEdit {
         }
     }
 
-    /// Applies the change to `values`.
+    /// Applies the change to `values`. Categories match ignoring case, as Graph matches them:
+    /// removing `red` takes off `Red`, and adding `RED` to a message carrying `Red` changes
+    /// nothing.
     pub fn apply_to(&self, values: &mut BTreeSet<String>) {
+        if self.kind == MembershipKind::Category {
+            values.retain(|held| {
+                !self
+                    .remove
+                    .iter()
+                    .any(|gone| Category::names_match(gone, held))
+            });
+            for added in &self.add {
+                if !values.iter().any(|held| Category::names_match(added, held)) {
+                    values.insert(added.clone());
+                }
+            }
+            return;
+        }
         for value in &self.remove {
             values.remove(value);
         }

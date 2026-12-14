@@ -40,8 +40,8 @@ pub enum MailEditSent {
     Applied(MailEditOutcome),
     /// Not this time, and still queued: the server refused for now (offline, rate limited, a
     /// timeout), another write to the same message held it, or an earlier failure's backoff has
-    /// not elapsed. [`drain_outbox`](super::drain_outbox) sends it later; a keyword change stays
-    /// shown meanwhile.
+    /// not elapsed. [`drain_outbox`](super::drain_outbox) sends it later; a change of
+    /// keywords or labels stays shown meanwhile.
     Queued {
         /// The durable op that will be sent.
         op: PendingOpId,
@@ -61,8 +61,22 @@ pub enum MailEditSent {
 ///
 /// # Errors
 ///
-/// Returns [`SyncError::Outbox`] if the edit cannot be encoded.
+/// Returns [`SyncError::Outbox`] if the edit cannot be encoded, or if a change of mailboxes or
+/// categories both adds and removes one value: providers settle that each their own way, so it
+/// is refused before it is queued.
 pub fn mail_edit_op(idempotency: &str, edit: &MailEdit) -> Result<PendingOp, SyncError> {
+    let overlaps = match edit {
+        MailEdit::SetMailboxes { add, remove, .. } => !add.is_disjoint(remove),
+        MailEdit::SetCategories { add, remove, .. } => add
+            .iter()
+            .any(|added| remove.iter().any(|gone| gone.same_name(added.as_str()))),
+        _ => false,
+    };
+    if overlaps {
+        return Err(SyncError::Outbox(
+            "a label change both adds and removes one label".to_owned(),
+        ));
+    }
     let payload = serde_json::to_value(edit)
         .map_err(|e| SyncError::Outbox(format!("encode mail edit: {e}")))?;
     let idempotency_key =
@@ -93,8 +107,8 @@ pub fn mail_edit_op(idempotency: &str, edit: &MailEdit) -> Result<PendingOp, Syn
 /// Queues `edit` durably and returns its op, without reaching the server.
 ///
 /// The first half of [`edit_mail`], for a caller that shows the edit before it is sent: a
-/// keyword change is in the store, and in every read of it, when this returns. Needs no
-/// connection, so an edit made offline is queued the same way and goes out with the next
+/// change of keywords or labels is in the store, and in every read of it, when this returns. Needs
+/// no connection, so an edit made offline is queued the same way and goes out with the next
 /// [`drain_outbox`](super::drain_outbox). See [`mail_edit_op`] for `idempotency`.
 ///
 /// # Errors

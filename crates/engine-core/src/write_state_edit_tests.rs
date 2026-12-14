@@ -73,3 +73,19 @@ fn a_change_queued_before_axes_existed_reads_as_a_keyword_change() {
     let json = serde_json::to_string(&edit).unwrap();
     assert_eq!(serde_json::from_str::<StateEdit>(&json).unwrap(), edit);
 }
+
+#[test]
+fn a_category_change_matches_names_ignoring_case() {
+    let names = |list: &[&str]| -> BTreeSet<Category> {
+        list.iter()
+            .map(|name| Category::new(*name).unwrap())
+            .collect()
+    };
+    let held: BTreeSet<String> = ["Red".to_owned(), "Green".to_owned()].into();
+    let edit = StateEdit::categories(key(), &names(&["GREEN", "Blue"]), &names(&["red"]));
+    assert_eq!(
+        StateEdit::shown(&held, [&edit]),
+        ["Blue".to_owned(), "Green".to_owned()].into(),
+        "`red` takes off `Red`, and `GREEN` is already there as `Green`"
+    );
+}

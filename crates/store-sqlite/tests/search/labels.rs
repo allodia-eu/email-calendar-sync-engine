@@ -71,6 +71,11 @@ async fn a_label_is_found_on_each_axis_by_its_id() {
         .await,
         ["categorised"]
     );
+    // A category matches ignoring case, as Graph matches it.
+    assert_eq!(
+        found(&store, &scope, "label:\"category:RODE CATEGORIE\"").await,
+        ["categorised"]
+    );
     // Two labels are alternatives, as two values of any operator are.
     assert_eq!(
         found(

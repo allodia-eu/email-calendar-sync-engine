@@ -15,12 +15,20 @@ fn membership_of(value: &str) -> (&'static str, String) {
     }
 }
 
-/// `EXISTS` on the membership junction for a message (alias `mi`) carrying any of `values`.
+/// `EXISTS` on the membership junction for a message (alias `mi`) carrying any of `values`. A
+/// category matches ignoring case, as Graph matches categories; SQLite folds ASCII case only.
 pub(super) fn label_filter(filter: &mut Filter, values: &[String]) {
     if values.is_empty() {
         return;
     }
-    let either = vec!["(m.kind = ? AND m.value = ?)"; values.len()].join(" OR ");
+    let either = values
+        .iter()
+        .map(|value| match membership_of(value).0 {
+            "category" => "(m.kind = ? AND m.value = ? COLLATE NOCASE)",
+            _ => "(m.kind = ? AND m.value = ?)",
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ");
     let clause = format!(
         "EXISTS (SELECT 1 FROM membership m WHERE m.scope_key = mi.scope_key \
          AND m.provider_key = mi.provider_key AND ({either}))"

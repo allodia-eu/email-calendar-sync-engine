@@ -32,7 +32,8 @@ pub(super) struct LoadedOp {
     pub(super) handed_over: Option<u64>,
     /// The account the op belongs to.
     pub(super) account: String,
-    /// The keyword change the store shows while the op is unsettled.
+    /// The state change the store shows while the op is unsettled (`pending_op.keyword_edit`, a
+    /// column named before changes had axes).
     pub(super) keyword_edit: Option<StateEdit>,
 }
 

@@ -58,7 +58,14 @@ impl Category {
     /// message's categories against the master list.
     #[must_use]
     pub fn same_name(&self, other: &str) -> bool {
-        self.0.to_lowercase() == other.trim().to_lowercase()
+        Self::names_match(&self.0, other)
+    }
+
+    /// Whether two category names name the same category, ignoring case (see
+    /// [`same_name`](Self::same_name)), for a caller holding the names as text.
+    #[must_use]
+    pub fn names_match(one: &str, other: &str) -> bool {
+        one.trim().to_lowercase() == other.trim().to_lowercase()
     }
 }
 

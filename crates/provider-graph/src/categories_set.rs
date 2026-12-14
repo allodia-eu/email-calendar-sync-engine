@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use crate::{categories::held_categories, error::GraphError, transport::GraphClient};
 
 /// Adds `add` to the categories `target` carries and removes `remove`, leaving every other
-/// category where it is. Sends nothing when the list would not change.
+/// category where it is. Sends nothing when the list would not change. Graph answers every message
+/// read with an `@odata.etag`; a read without one would leave the write unguarded.
 ///
 /// # Errors
 ///
