@@ -1059,6 +1059,21 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   caller re-syncs, then retries) rather than a blind write against the wrong message.
   An unparseable target key is `InvalidState` (rejected before any command).
 
+## Labels (`MailLabels`)
+
+`ImapProvider::mail_labels` (`keyword_labels`) is the keyword account, as for JMAP
+(`LabelSupport::keywords()`, no list, create answers the minted keyword, rename and recolour send
+nothing). **Delete walks the store's selectable folders** (the `LIST` of `sync_mailboxes`, so a
+shared store stays inside its own): `SELECT`, then `UID SEARCH KEYWORD <kw>` and `UID STORE <set>
+-FLAGS.SILENT (<kw>)` in batches of 500 UIDs (lowered to `MESSAGELIMIT`), repeated until the search
+finds none, so a search a server cuts off is asked again; a round that changed nothing is an error.
+A folder is left as it is when its `SELECT` answers `NO`, a store answers `NO [READ-ONLY]`,
+`[NOPERM]` or `[AUTHORIZATIONFAILED]`, or its name cannot be sent. Every other refusal, `NO [LIMIT]`
+included (it can mean too many keywords), fails the delete; a retry finds only what still carries
+the keyword. A keyword the protocol uses itself (`\Seen`, `$junk`, ...) is no label:
+`LabelChange::check` refuses it. Live: `tests/live_imap_keyword_labels.rs` (a probe in Drafts and one in Trash
+lose the keyword, a control keeps its own, all stay).
+
 ## Folder writes
 
 `edit_mailbox` applies a neutral `MailboxEdit` over the provider's one session

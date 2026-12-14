@@ -320,6 +320,11 @@ impl Provider for JmapProvider {
         crate::rules::reachable(self.executor.session()).then_some(self)
     }
 
+    /// The account's labels (`crate::keyword_labels`): the keywords its messages carry.
+    fn mail_labels(&self) -> Option<&dyn engine_provider::MailLabels> {
+        Some(self)
+    }
+
     /// Mail rules and the reply imported (`crate::import::rules`) where the account has rules:
     /// the reply's half answers for itself where it has none.
     #[cfg(feature = "import")]

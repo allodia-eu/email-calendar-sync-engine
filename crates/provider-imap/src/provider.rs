@@ -208,6 +208,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> Provider for Ima
             .map(crate::managesieve::Sieve::importer)
     }
 
+    /// The account's labels (`crate::keyword_labels`): the keywords its messages carry.
+    fn mail_labels(&self) -> Option<&dyn engine_provider::MailLabels> {
+        Some(self)
+    }
+
     /// The negotiated facts, and as many overlapping body fetches as the account has worker
     /// connections for right now: each fetch borrows its own from the pool, so the width is the
     /// pool's, less the connections its watches hold. Read per call, because it moves as
@@ -372,12 +377,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> Provider for Ima
         connection.settle(result)
     }
 
-    /// Applies a [`MailEdit`] to the bound mailbox: mark-read/flag (`UID STORE`),
-    /// move (`UID MOVE`), or permanent delete (`UID STORE \Deleted` + `UID EXPUNGE`).
-    ///
-    /// A thin borrow-and-call: the mutation logic (key parse, the SELECT + UIDVALIDITY
-    /// guard, command dispatch) lives in the `mutate` module so it stays
-    /// stream-generic and unit-testable. A stale UID (its mailbox's `UIDVALIDITY`
+    /// Applies a [`MailEdit`] (`crate::mutate`). A stale UID (its mailbox's `UIDVALIDITY`
     /// changed) is a [`ProviderError::conflict`](engine_provider::ProviderError::conflict).
     async fn edit_mail(
         &self,

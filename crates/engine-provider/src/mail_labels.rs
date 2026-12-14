@@ -10,7 +10,7 @@
 use async_trait::async_trait;
 use engine_core::{
     ids::AccountId,
-    mail::{Label, LabelColour, LabelColours, LabelId, LabelSupport},
+    mail::{Label, LabelAxis, LabelColour, LabelColours, LabelId, LabelSupport, keyword_for_label},
 };
 use serde::{Deserialize, Serialize};
 
@@ -54,7 +54,8 @@ pub enum LabelChange {
         colour: Option<LabelColour>,
     },
     /// Deletes a label and takes it off every item carrying it. **The items stay**: a Gmail
-    /// message filed under the label and nowhere else is then in the archive.
+    /// message filed under the label and nowhere else is then in the archive. On Gmail its
+    /// sublabels stay, with their names.
     Delete {
         /// The label.
         target: LabelId,
@@ -88,6 +89,19 @@ impl LabelChange {
                 "this account keeps its labels on another axis",
             ));
         }
+        if support.axis == LabelAxis::Keyword {
+            let minted = match self {
+                Self::Create { name, .. } => Some(keyword_for_label(name).map_err(|_| refused())?),
+                _ => None,
+            };
+            let named = self.target().into_iter().filter_map(|target| match target {
+                LabelId::Keyword(keyword) => Some(keyword),
+                _ => None,
+            });
+            if !minted.iter().chain(named).all(LabelId::is_label_keyword) {
+                return Err(refused());
+            }
+        }
         if let Self::Create { name, .. } | Self::Rename { name, .. } = self {
             if name.trim().is_empty() || name.trim() != name {
                 return Err(ProviderError::invalid_state(
@@ -112,7 +126,9 @@ impl LabelChange {
             ..
         } = self
             && let LabelColours::Palette(palette) = &support.colours
-            && !palette.contains(colour)
+            && !palette
+                .iter()
+                .any(|allowed| allowed.background == colour.background)
         {
             return Err(ProviderError::invalid_state(
                 "this account has no such label colour",
@@ -120,6 +136,10 @@ impl LabelChange {
         }
         Ok(())
     }
+}
+
+fn refused() -> ProviderError {
+    ProviderError::invalid_state("a label's keyword must not be one the protocol uses itself")
 }
 
 /// What a [`LabelChange`] came to.
