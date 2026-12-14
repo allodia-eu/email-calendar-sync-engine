@@ -8,9 +8,9 @@
 //! Names match ignoring case ([`Category::names_match`]).
 //!
 //! - **Rename is never `PATCH displayName`.** Graph answers it `200` and changes nothing
-//!   (`MICROSOFT-3`). A rename creates the new name with the old colour, re-tags every
-//!   message, event and contact carrying the old one (`crate::labels_items`), then deletes the old
-//!   entry. Each step finds its own work done, so a retry after a cut-short run finishes it.
+//!   (`MICROSOFT-3`). A rename creates the new name with the old colour, re-tags every message,
+//!   event and contact carrying the old one (`crate::labels_items`), then deletes the old entry.
+//!   Each step finds its own work done, so a retry after a cut-short run finishes it.
 //! - **Delete strips the name from every item first**, so nothing is left drawn uncoloured, and
 //!   treats an entry that is already gone as deleted.
 //! - **A create meets its own earlier attempt:** a name already in the list in the colour asked for
