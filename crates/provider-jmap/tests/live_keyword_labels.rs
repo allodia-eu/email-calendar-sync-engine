@@ -4,9 +4,9 @@
 //! Two probe drafts carry a unique `zz-engine-test-…` keyword, one left in Drafts and one moved to
 //! Trash; a third carries another keyword. After the delete the first two lack the keyword, the
 //! third keeps its own, and all three are still there. A second delete is done. The probes are
-//! deleted at the end. Skips with no `STALWART_HTTP_ADDR`. Run it under the harness lock:
-//! `~/.local/share/allodia-tools/harness-run.sh <lane> cargo test -p provider-jmap --test
-//! live_keyword_labels`.
+//! deleted at the end. Skips with no `STALWART_HTTP_ADDR`. Run it against the
+//! Stalwart harness (`docs/agent-guidance/stalwart-harness.md`): `cargo test -p provider-jmap
+//! --test live_keyword_labels`.
 
 use std::collections::BTreeSet;
 
