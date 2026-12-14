@@ -90,7 +90,7 @@ pub(crate) fn cancel(
         )
         .map_err(convert::backend)?;
         if let Some(edit) = &op.keyword_edit {
-            crate::keyword_edits::settled(tx, &op.account, edit, PendingOpState::Cancelled)?;
+            crate::state_edits::settled(tx, &op.account, edit, PendingOpState::Cancelled)?;
         }
         Ok(None)
     };

@@ -57,6 +57,7 @@ pub(crate) fn membership_kind_text(kind: MembershipKind) -> &'static str {
     match kind {
         MembershipKind::Mailbox => "mailbox",
         MembershipKind::Keyword => "keyword",
+        MembershipKind::Category => "category",
         MembershipKind::Calendar => "calendar",
     }
 }
@@ -276,6 +277,7 @@ mod tests {
         assert_eq!(address_field_text(AddressField::Cc), "cc");
         assert_eq!(membership_kind_text(MembershipKind::Mailbox), "mailbox");
         assert_eq!(membership_kind_text(MembershipKind::Keyword), "keyword");
+        assert_eq!(membership_kind_text(MembershipKind::Category), "category");
         assert_eq!(membership_kind_text(MembershipKind::Calendar), "calendar");
         assert_eq!(
             participant_field_text(ParticipantField::Attendee),

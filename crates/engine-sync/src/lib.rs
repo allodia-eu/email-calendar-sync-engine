@@ -353,7 +353,7 @@ pub(crate) fn derive_messages(messages: &[Message]) -> DerivedWrite {
 }
 
 /// Marks `batch` as read by the pass holding `lease`, claimed under `req`, so the store keeps
-/// showing a queued keyword change the server accepted after the pass began reading.
+/// showing a queued state change the server accepted after the pass began reading.
 ///
 /// The pass start is read off the lease rather than a clock of this crate's: a lease's expiry is
 /// the store's clock at the claim plus the TTL asked for, and the handle keeps that expiry however

@@ -71,6 +71,7 @@ impl<'a> From<&'a Message> for MailContent<'a> {
             thread,
             // Mutable state whose home is the message row and the membership junction.
             keywords: _,
+            categories: _,
             mailboxes: _,
             size,
             received_at,
@@ -178,6 +179,7 @@ impl Message {
         let StoredState {
             mailboxes,
             keywords,
+            categories,
             thread: derived_thread,
             revisions,
             last_modified,
@@ -188,6 +190,7 @@ impl Message {
             thread: thread.or(derived_thread),
             mailboxes,
             keywords,
+            categories,
             size,
             received_at,
             sent_at,
@@ -228,13 +231,16 @@ mod tests {
         message
             .keywords
             .insert(Keyword::system(SystemKeyword::Seen));
+        message
+            .categories
+            .insert(crate::mail::Category::new("Groen").unwrap());
         message.thread = Some(ThreadRef::derived(ThreadId::try_from("t1").unwrap()));
 
         let payload = serde_json::to_value(MailContent::from(&message)).unwrap();
         let keys: Vec<&String> = payload.as_object().unwrap().keys().collect();
         assert!(
-            !keys.iter().any(|k| *k == "keywords"),
-            "keywords live in the message row and the membership junction, got: {keys:?}"
+            !keys.iter().any(|k| *k == "keywords" || *k == "categories"),
+            "keywords and categories live in the membership junction, got: {keys:?}"
         );
         assert!(
             !keys.iter().any(|k| *k == "thread"),
@@ -316,6 +322,8 @@ mod tests {
         // that stops being carried by *either* half stops surviving this.
         let mut msg = message("m1", "inbox");
         msg.keywords.insert(Keyword::system(SystemKeyword::Flagged));
+        msg.categories
+            .insert(crate::mail::Category::new("Groen").unwrap());
         msg.thread = Some(ThreadRef::derived(ThreadId::try_from("t1").unwrap()));
         msg.size = Some(2048);
         msg.received_at = Some("2021-01-01T12:00:00Z".parse().unwrap());
@@ -329,6 +337,7 @@ mod tests {
             StoredState {
                 mailboxes: msg.mailboxes.clone(),
                 keywords: msg.keywords.clone(),
+                categories: msg.categories.clone(),
                 thread: msg.thread.clone(),
                 revisions: msg.revisions.clone(),
                 last_modified: msg.last_modified,

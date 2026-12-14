@@ -119,6 +119,8 @@ Four `SyncScope` variants (`engine-core/src/sync/scope.rs`) mirror the shape:
 Gmail labels drive all three of the message's independent axes (`modeling.md`):
 
 - **Membership** = a message's `labelIds`, minus the keyword-only and the unfiled labels.
+  A **user** label (`type: user`) is a `MailboxKind::Label`: it files the message like a folder
+  and is also what a person calls a label (`modeling.md`). System labels are `Folder`.
   Gmail is **multi-membership** (a message is in `INBOX` *and* `SENT` *and* a custom label at
   once), exactly the shape `engine-core` was built for. A message with no place label (an
   archived message) falls back to a **synthetic `ALL_MAIL` mailbox** so the non-empty
@@ -320,7 +322,12 @@ per user per minute, about 270 messages a minute, and IMAP bills nothing per mes
 
 - **`edit_mail`** → `messages.modify` (label deltas), `messages.trash`, `messages.delete`.
   `SetKeywords` translates the keyword axis to state labels (the `$seen`↔`UNREAD`
-  inversion; `$flagged`→`STARRED`); keywords Gmail has no label for are skipped. `MoveTo`
+  inversion; `$flagged`→`STARRED`); keywords Gmail has no label for are skipped. A `MoveTo`
+  that names its `source` (`MailEdit::move_from`) is Gmail's own move: one `modify` taking off
+  the source label (and `INBOX` when the destination is the archive), adding the destination,
+  and keeping every other label, a person's labels included; no read first. `SENT`/`DRAFT`/`CHAT`
+  and the archive are no label to take off. Live-verified (`tests/live_labels.rs`: archiving out
+  of the Inbox keeps the label). A `MoveTo` without a source
   honours the neutral "ends up in exactly the destination" contract (matching JMAP's
   `mailboxIds` replacement): because Gmail is multi-membership and `modify` takes deltas,
   the current place labels are fetched (`format=minimal`) and all bar the destination, the
@@ -335,6 +342,10 @@ per user per minute, about 270 messages a minute, and IMAP bills nothing per mes
   (`mutate_tests`) **and** a live round-trip (`live_archive_to_all_mail_…`).
   `Delete` is a **permanent** delete past Trash — enabled by the full `mail.google.com`
   scope. A `412` is a `Conflict` the outbox resolves by refetch-and-retry.
+  `SetMailboxes` is the label delta itself: `addLabelIds`/`removeLabelIds` naming exactly the
+  given labels, so the message keeps every other label and stays where it is filed. That is how
+  a label is applied and removed (live-verified, `tests/live_labels.rs`). `SetCategories` is
+  refused (`InvalidState`): Gmail has no categories.
 - **A `messages.send` that loses its answer needs confirming.** It goes through
   `GoogleClient::submit`, which waits the `submission` bound for the reply. Once the request
   may have reached Gmail, a failure (a timeout or a dropped connection) is

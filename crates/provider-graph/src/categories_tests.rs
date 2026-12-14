@@ -1,7 +1,7 @@
 use engine_core::{
     error::FailureClass,
     ids::ProviderKey,
-    mail::{Keyword, SystemKeyword},
+    mail::{Category, Keyword, SystemKeyword},
 };
 use engine_provider::{KeywordName, MailEdit};
 use serde_json::{Value, json};
@@ -256,7 +256,7 @@ async fn a_keyword_without_a_name_is_refused_and_costs_no_request() {
 }
 
 #[test]
-fn a_named_category_reads_back_as_its_keyword_and_any_other_as_nothing() {
+fn a_named_category_reads_back_as_its_keyword_and_any_other_as_a_category() {
     let message = json!({
         "id": "m1",
         "parentFolderId": "f1",
@@ -270,11 +270,45 @@ fn a_named_category_reads_back_as_its_keyword_and_any_other_as_nothing() {
         "Blue is the person's, not a keyword"
     );
 
+    assert_eq!(
+        read.categories,
+        [Category::new("Blue").unwrap()].into_iter().collect(),
+        "Blue is the person's own category"
+    );
+
     let state = state_from_json(&message, &names()).unwrap();
     assert!(state.keywords.contains(&keyword()));
+    assert_eq!(
+        state.categories,
+        Some([Category::new("Blue").unwrap()].into_iter().collect())
+    );
 
     let unnamed = message_from_json(&message, &[]).unwrap();
     assert!(unnamed.keywords.is_empty());
+    assert_eq!(
+        unnamed.categories.len(),
+        2,
+        "with no names, every category is the person's"
+    );
+}
+
+#[test]
+fn a_state_without_the_categories_property_says_nothing_about_them() {
+    let entry = json!({ "id": "m1", "isRead": true });
+    assert_eq!(state_from_json(&entry, &names()).unwrap().categories, None);
+    assert!(
+        message_from_json(&json!({ "id": "m1", "parentFolderId": "f1" }), &[])
+            .unwrap()
+            .categories
+            .is_empty()
+    );
+
+    let cleared = json!({ "id": "m1", "categories": [] });
+    assert_eq!(
+        state_from_json(&cleared, &names()).unwrap().categories,
+        Some(std::collections::BTreeSet::new()),
+        "an empty list is every category taken off"
+    );
 }
 
 #[tokio::test]

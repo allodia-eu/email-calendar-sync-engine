@@ -212,6 +212,8 @@ where
     let (store, clock) = make();
     scope_cases::state_change_keeps_the_tokens_it_did_not_carry(&store, &clock).await;
     let (store, clock) = make();
+    scope_cases::categories_are_kept_until_a_change_carries_them(&store, &clock).await;
+    let (store, clock) = make();
     scope_cases::scope_occurrences_reads_the_overlapping_window(&store, &clock).await;
     let (store, clock) = make();
     scope_cases::scope_occurrences_keep_overrides_and_drop_with_the_event(&store, &clock).await;
@@ -299,6 +301,8 @@ where
         .await;
     let (store, clock) = make();
     outbox_cases::queued_changes_compose_and_one_can_drop_out(&store, &clock).await;
+    outbox_cases::a_queued_label_change_shows_on_its_own_axis(&store, &clock).await;
+    outbox_cases::a_queued_change_never_leaves_a_message_in_no_mailbox(&store, &clock).await;
     let (store, clock) = make();
     outbox_cases::a_change_to_a_message_not_yet_held_shows_when_it_arrives(&store, &clock).await;
 }

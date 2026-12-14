@@ -90,6 +90,9 @@ pub struct Mailbox {
     /// so its children stay under it, and neither opens nor syncs it.
     #[serde(default = "selectable_unless_stated")]
     pub selectable: bool,
+    /// Whether filing a message here moves it or labels it ([`MailboxKind`]).
+    #[serde(default)]
+    pub kind: MailboxKind,
     /// Per-object revision tokens, if the provider supplies any.
     pub revisions: RevisionTokens,
     /// Preserved provider-defined extended properties.
@@ -114,10 +117,27 @@ impl Mailbox {
             access: MailboxAccess::owner(),
             accepts_children: true,
             selectable: true,
+            kind: MailboxKind::Folder,
             revisions: RevisionTokens::none(),
             extended: ExtendedProperties::new(),
         }
     }
+}
+
+/// What a message's membership of a mailbox means.
+///
+/// A host offers the two differently: a message is **moved** into a folder, out of wherever it
+/// was, and is **given** a label, staying where it is ([`LabelId`](super::LabelId)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailboxKind {
+    /// A place: a message filed here is usually filed nowhere else. Every IMAP and Graph
+    /// folder, every JMAP mailbox, and Gmail's system labels (Inbox, Sent, Trash, …).
+    #[default]
+    Folder,
+    /// A tag the person created: a message carries any number of them beside its place. A Gmail
+    /// user label (`type: user`).
+    Label,
 }
 
 const fn accepts_children_unless_told() -> bool {
@@ -145,6 +165,7 @@ mod tests {
         assert!(mailbox.role.is_none());
         assert!(mailbox.subscribed);
         assert!(mailbox.selectable);
+        assert_eq!(mailbox.kind, MailboxKind::Folder);
         // Absent, not zero: a mailbox nobody has counted yet is not an empty one.
         assert!(mailbox.unread_count.is_none());
         assert!(mailbox.total_count.is_none());
@@ -253,5 +274,22 @@ mod tests {
         child.role = Some(MailboxRole::Archive);
         let json = serde_json::to_string(&child).unwrap();
         assert_eq!(serde_json::from_str::<Mailbox>(&json).unwrap(), child);
+    }
+
+    #[test]
+    fn a_label_mailbox_roundtrips_and_one_stored_before_kinds_is_a_folder() {
+        let mut label = Mailbox::new(id("Label_17"), "Project X");
+        label.kind = MailboxKind::Label;
+        let json = serde_json::to_value(&label).unwrap();
+        assert_eq!(json["kind"], "label");
+        assert_eq!(
+            serde_json::from_value::<Mailbox>(json.clone()).unwrap(),
+            label
+        );
+
+        let mut stored_earlier = json;
+        stored_earlier.as_object_mut().unwrap().remove("kind");
+        let loaded: Mailbox = serde_json::from_value(stored_earlier).unwrap();
+        assert_eq!(loaded.kind, MailboxKind::Folder);
     }
 }

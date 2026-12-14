@@ -146,3 +146,64 @@ async fn a_flag_queued_offline_goes_out_with_the_drain() {
     );
     assert_eq!(shown(&store).await, (false, true), "accepted, so it stays");
 }
+
+/// A change of labels is queued as one edit per axis, and each shows at once beside the flags.
+#[tokio::test]
+async fn a_queued_label_change_shows_at_once_on_its_own_axis() {
+    let provider = inbox_with_one();
+    let store = SqliteStore::open_in_memory(clock()).unwrap();
+    sync(&provider, &store).await;
+
+    let label = |text: &str| text.parse::<engine_core::mail::LabelId>().unwrap();
+    let add = [label("category:Blue"), label("mailbox:b")]
+        .into_iter()
+        .collect();
+    let edits = MailEdit::set_labels(&key("m1"), &add, &std::collections::BTreeSet::default());
+    assert_eq!(edits.len(), 2, "{edits:?}");
+    for (n, edit) in edits.iter().enumerate() {
+        queue_mail_edit(&store, &account(), &format!("label:m1:{n}"), edit)
+            .await
+            .unwrap();
+    }
+
+    let rows = store
+        .list_mail(
+            &[account()],
+            engine_store::MailSelector::Keys(&[key("m1")]),
+            usize::MAX,
+        )
+        .await
+        .unwrap();
+    let categories: Vec<&str> = rows[0]
+        .categories
+        .iter()
+        .map(engine_core::mail::Category::as_str)
+        .collect();
+    let mailboxes: Vec<&str> = rows[0]
+        .mailboxes
+        .iter()
+        .map(engine_core::ids::MailboxId::as_str)
+        .collect();
+    assert_eq!(categories, ["Blue"]);
+    assert_eq!(mailboxes, ["a", "b"]);
+    assert_eq!(
+        shown(&store).await,
+        (false, false),
+        "the flags are untouched"
+    );
+}
+
+#[tokio::test]
+async fn a_label_change_that_adds_and_removes_one_label_is_refused_before_it_is_queued() {
+    let store = SqliteStore::open_in_memory(clock()).unwrap();
+    let blue = |name: &str| engine_core::mail::Category::new(name).unwrap();
+    let edit = MailEdit::SetCategories {
+        target: key("m1"),
+        add: [blue("Blue")].into_iter().collect(),
+        remove: [blue("BLUE")].into_iter().collect(),
+    };
+    let err = queue_mail_edit(&store, &account(), "label:overlap", &edit)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, crate::SyncError::Outbox(_)), "{err:?}");
+}

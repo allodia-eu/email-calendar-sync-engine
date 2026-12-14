@@ -7,6 +7,10 @@
 //! - [`MailEdit::SetKeywords`] → a `keywords/<kw>` [PatchObject](https://www.rfc-editor.org/rfc/rfc8620#section-5.3)
 //!   (`true` to set a keyword, `null` to clear it) — mark read/unread (`$seen`), flag/unflag
 //!   (`$flagged`), or any user keyword.
+//! - [`MailEdit::SetMailboxes`] → `mailboxIds/<id>` patches (`true` to file the message in a
+//!   mailbox, `null` to take it out), leaving its other mailboxes.
+//! - [`MailEdit::SetCategories`] is refused before sending: JMAP has no categories, its labels are
+//!   keywords.
 //! - [`MailEdit::MoveTo`] → a `mailboxIds` **replacement** so the message ends up in exactly the
 //!   destination (the neutral meaning of a move, and the single-membership common case).
 //! - [`MailEdit::Delete`] → a `destroy`.
@@ -44,15 +48,15 @@ pub(crate) async fn edit_mail(
 ) -> Result<MailEditReceipt, JmapError> {
     let target = edit.target().as_str();
     let mut req = Request::new([capability::CORE, capability::MAIL]);
-    let call = req.invoke("Email/set", set_arguments(mail_account, edit, target));
+    let call = req.invoke("Email/set", set_arguments(mail_account, edit, target)?);
     let resp = executor.execute(&req).await?;
     check_set_result(resp.result(&call)?, edit, target)?;
     Ok(MailEditReceipt::new(edit.target().clone()))
 }
 
 /// Builds the `Email/set` arguments for one edit.
-fn set_arguments(mail_account: &str, edit: &MailEdit, target: &str) -> Value {
-    match edit {
+fn set_arguments(mail_account: &str, edit: &MailEdit, target: &str) -> Result<Value, JmapError> {
+    Ok(match edit {
         MailEdit::SetKeywords { add, remove, .. } => {
             let mut patch = Map::new();
             for keyword in add {
@@ -63,6 +67,21 @@ fn set_arguments(mail_account: &str, edit: &MailEdit, target: &str) -> Value {
             }
             update_args(mail_account, target, Value::Object(patch))
         }
+        MailEdit::SetMailboxes { add, remove, .. } => {
+            let mut patch = Map::new();
+            for mailbox in add {
+                patch.insert(mailbox_pointer(mailbox.as_str()), Value::Bool(true));
+            }
+            for mailbox in remove {
+                patch.insert(mailbox_pointer(mailbox.as_str()), Value::Null);
+            }
+            update_args(mail_account, target, Value::Object(patch))
+        }
+        MailEdit::SetCategories { .. } => {
+            return Err(JmapError::Refused(
+                "JMAP has no categories; its labels are keywords".to_owned(),
+            ));
+        }
         MailEdit::MoveTo { destination, .. } => {
             // Replace the whole membership set: the message ends up in exactly the
             // destination. This is the neutral meaning of `MoveTo` and the
@@ -71,7 +90,7 @@ fn set_arguments(mail_account: &str, edit: &MailEdit, target: &str) -> Value {
             update_args(mail_account, target, json!({ "mailboxIds": mailbox_ids }))
         }
         MailEdit::Delete { .. } => json!({ "accountId": mail_account, "destroy": [target] }),
-    }
+    })
 }
 
 /// Wraps a per-object patch in `{ accountId, update: { <target>: <patch> } }`.
@@ -87,6 +106,15 @@ pub(crate) fn update_args(mail_account: &str, target: &str, patch: Value) -> Val
 /// ambiguous.
 pub(crate) fn keyword_pointer(keyword: &str) -> String {
     format!("keywords/{}", keyword.replace('~', "~0").replace('/', "~1"))
+}
+
+/// The PatchObject key for membership of a mailbox, escaped as [`keyword_pointer`] escapes a
+/// keyword (a JMAP id is `[A-Za-z0-9_-]`, so the escape changes nothing a conforming server sends).
+fn mailbox_pointer(mailbox: &str) -> String {
+    format!(
+        "mailboxIds/{}",
+        mailbox.replace('~', "~0").replace('/', "~1")
+    )
 }
 
 /// Verifies the `Email/set` acted on `target`, mapping a `notUpdated`/`notDestroyed`
@@ -166,7 +194,7 @@ mod tests {
             &[Keyword::system(SystemKeyword::Seen)],
             &[Keyword::system(SystemKeyword::Flagged)],
         );
-        let args = set_arguments("c", &edit, "eaaaaab");
+        let args = set_arguments("c", &edit, "eaaaaab").unwrap();
         assert_eq!(args["accountId"], "c");
         let patch = &args["update"]["eaaaaab"];
         // Add → `true`, remove → `null`.
@@ -179,7 +207,7 @@ mod tests {
         // A keyword may contain `/` and `~`; both must be escaped in the pointer so the
         // server does not read them as pointer separators.
         let edit = keywords(&[Keyword::new("a/b~c").unwrap()], &[]);
-        let args = set_arguments("c", &edit, "eaaaaab");
+        let args = set_arguments("c", &edit, "eaaaaab").unwrap();
         let patch = args["update"]["eaaaaab"].as_object().unwrap();
         assert!(patch.contains_key("keywords/a~1b~0c"));
     }
@@ -187,7 +215,7 @@ mod tests {
     #[test]
     fn move_replaces_the_whole_mailbox_membership() {
         let edit = MailEdit::move_to(target(), MailboxId::try_from("dest").unwrap());
-        let args = set_arguments("c", &edit, "eaaaaab");
+        let args = set_arguments("c", &edit, "eaaaaab").unwrap();
         let mailbox_ids = &args["update"]["eaaaaab"]["mailboxIds"];
         assert_eq!(mailbox_ids["dest"], json!(true));
         // Exactly one membership — the destination.
@@ -195,9 +223,38 @@ mod tests {
     }
 
     #[test]
+    fn a_mailbox_change_patches_only_the_mailboxes_it_names() {
+        let edit = MailEdit::SetMailboxes {
+            target: target(),
+            add: [MailboxId::try_from("m-in").unwrap()].into_iter().collect(),
+            remove: [MailboxId::try_from("m-out").unwrap()]
+                .into_iter()
+                .collect(),
+        };
+        let args = set_arguments("c", &edit, "eaaaaab").unwrap();
+        assert_eq!(
+            args["update"]["eaaaaab"],
+            json!({ "mailboxIds/m-in": true, "mailboxIds/m-out": null })
+        );
+    }
+
+    #[test]
+    fn categories_are_refused_before_sending() {
+        let edit = MailEdit::SetCategories {
+            target: target(),
+            add: [engine_core::mail::Category::new("Blue").unwrap()]
+                .into_iter()
+                .collect(),
+            remove: BTreeSet::new(),
+        };
+        let err = set_arguments("c", &edit, "eaaaaab").unwrap_err();
+        assert!(!err.failure_class().is_retryable());
+    }
+
+    #[test]
     fn delete_destroys_the_target() {
         let edit = MailEdit::delete(target());
-        let args = set_arguments("c", &edit, "eaaaaab");
+        let args = set_arguments("c", &edit, "eaaaaab").unwrap();
         assert_eq!(args["destroy"], json!(["eaaaaab"]));
         assert!(args.get("update").is_none());
     }

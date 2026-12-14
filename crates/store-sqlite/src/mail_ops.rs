@@ -26,7 +26,7 @@
 
 use engine_core::{
     ids::{AccountId, MailboxId, MessageIdHeader, ProviderKey, ThreadId},
-    mail::{Importance, Keyword, MailFlags},
+    mail::{Category, Importance, Keyword, MailFlags},
     search_index::MailRow,
     time::UtcDateTime,
     version::{ChangeKey, ETag, ModSeq, RevisionTokens},
@@ -37,8 +37,8 @@ use rusqlite::{Connection, Row, types::Value};
 use crate::{convert, sql};
 
 /// The columns of one list row, plus the correlated memberships that say which folders it is in
-/// and which keywords it carries. Both subqueries run per **emitted** row, so they cost the page,
-/// not the table.
+/// and which keywords and categories it carries. Both subqueries run per **emitted** row, so they
+/// cost the page, not the table.
 ///
 /// The keywords are read even though a list paints only the four system flags (already in
 /// `m.flags`): this read is the message's whole mutable state, because the stored payload
@@ -51,7 +51,9 @@ m.last_modified, m.etag, m.change_key, m.mod_seq, \
    WHERE b.scope_key = m.scope_key AND b.provider_key = m.provider_key AND b.kind = 'mailbox'), \
 (SELECT group_concat(k.value, char(10)) FROM membership k \
    WHERE k.scope_key = m.scope_key AND k.provider_key = m.provider_key AND k.kind = 'keyword'), \
-m.size_octets, m.importance";
+m.size_octets, m.importance, \
+(SELECT group_concat(c.value, char(10)) FROM membership c \
+   WHERE c.scope_key = m.scope_key AND c.provider_key = m.provider_key AND c.kind = 'category')";
 
 /// Newest first, undated last, ties broken on the row's own identity — the key order of
 /// `message_date`, so no sort runs.
@@ -283,6 +285,7 @@ struct RawRow {
     keywords: Option<String>,
     size_octets: Option<i64>,
     importance: String,
+    categories: Option<String>,
 }
 
 fn read_row(row: &Row<'_>) -> rusqlite::Result<RawRow> {
@@ -306,6 +309,7 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<RawRow> {
         keywords: row.get(16)?,
         size_octets: row.get(17)?,
         importance: row.get(18)?,
+        categories: row.get(19)?,
     })
 }
 
@@ -317,6 +321,7 @@ impl TryFrom<RawRow> for MailListRow {
             account: AccountId::try_from(raw.account.as_str()).map_err(convert::backend)?,
             mailboxes: mailboxes(raw.mailboxes.as_deref()),
             keywords: keywords(raw.keywords.as_deref()),
+            categories: categories(raw.categories.as_deref()),
             mail: MailRow {
                 key: ProviderKey::new(raw.key).map_err(convert::backend)?,
                 thread_id: raw
@@ -378,6 +383,16 @@ fn keywords(joined: Option<&str>) -> Vec<Keyword> {
         .split('\n')
         .filter(|value| !value.is_empty())
         .filter_map(|value| Keyword::new(value).ok())
+        .collect()
+}
+
+/// A category's name holds no control character ([`Category::new`]), so the newline that joins
+/// them cannot occur inside one.
+fn categories(joined: Option<&str>) -> Vec<Category> {
+    joined
+        .unwrap_or_default()
+        .split('\n')
+        .filter_map(|value| Category::new(value).ok())
         .collect()
 }
 

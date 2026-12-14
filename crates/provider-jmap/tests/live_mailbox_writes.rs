@@ -284,3 +284,55 @@ async fn a_name_the_server_refuses_is_a_refusal_of_the_name() {
     );
     delete(&provider, &ordinary).await;
 }
+
+/// A mailbox change files a message in a mailbox beside the one it is in and takes it out of
+/// one, leaving the rest: the message is in both, then in the second alone. Deleting both
+/// mailboxes at the end takes the message with them.
+#[tokio::test]
+async fn a_message_is_filed_in_a_second_mailbox_and_out_of_the_first() {
+    let Some(harness) = Harness::from_env() else {
+        return;
+    };
+    harness.wait_until_ready(Duration::from_secs(30)).unwrap();
+    let provider = connect(&harness).await;
+    let first = create(&provider, &unique("filed-first"), None).await;
+    let second = create(&provider, &unique("filed-second"), None).await;
+    let key = file_message(&provider, &first, &unique("filed")).await;
+    let filed_in = |mail: Vec<Message>| {
+        let mut ids: Vec<MailboxId> = mail
+            .into_iter()
+            .find(|m| m.id.key() == &key)
+            .expect("the message")
+            .mailboxes
+            .iter()
+            .cloned()
+            .collect();
+        ids.sort();
+        ids
+    };
+
+    let file = |add: &MailboxId, remove: Option<&MailboxId>| MailEdit::SetMailboxes {
+        target: key.clone(),
+        add: [add.clone()].into_iter().collect(),
+        remove: remove.into_iter().cloned().collect(),
+    };
+    provider
+        .edit_mail(&account(), &file(&second, None))
+        .await
+        .expect("file it in the second mailbox");
+    let mut both = vec![first.clone(), second.clone()];
+    both.sort();
+    assert_eq!(filed_in(messages(&provider).await), both);
+
+    provider
+        .edit_mail(&account(), &file(&second, Some(&first)))
+        .await
+        .expect("take it out of the first");
+    assert_eq!(
+        filed_in(messages(&provider).await),
+        core::slice::from_ref(&second)
+    );
+
+    delete(&provider, &first).await;
+    delete(&provider, &second).await;
+}

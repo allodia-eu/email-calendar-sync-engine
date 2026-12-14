@@ -349,7 +349,7 @@ kind**, so every `(account, id)` table is rewritten for a DAV account and left a
 | `object`, `fts_doc`, `event_index`, `event_participant`, `embedding`, `membership`, `event_occurrence` | `scope_key`, `provider_key` or `event` | `dav_scope`; `respell` where the scope is DAV |
 | `membership` | `value` where `kind = 'calendar'` | `respell` |
 | `contact_photo`, `person_source` | `(account, contact)` | `respell` for a DAV account |
-| `mail_index`, `mail_address`, `message`, `msgid_ref`, `message_source`, `message_body`, `server_keywords`, `source_attachment`, `recipient_*` | mail | untouched (asserted) |
+| `mail_index`, `mail_address`, `message`, `msgid_ref`, `message_source`, `message_body`, `server_state`, `source_attachment`, `recipient_*` | mail | untouched (asserted) |
 | `pending_op` | `resource_key` | the `contact:<id>` and `contact-create:<book>` prefixes; `event:<uid>`, `mail:`, `draft:` hold no href |
 | `pending_op` | `idempotency_key`, `depends_on` | untouched: caller-minted tokens. **A host must not derive an idempotency key from an href**, or the migration would leave it naming nothing |
 | `pending_op_payload`, `object.payload`, **`person.payload`** (`Person.sources`) | JSON | typed rewrite, below |

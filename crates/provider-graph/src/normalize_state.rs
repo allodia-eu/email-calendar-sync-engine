@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use engine_core::{
-    mail::{Keyword, MailState, SystemKeyword},
+    mail::{Category, Keyword, MailState, SystemKeyword},
     version::{ChangeKey, ETag, RevisionTokens},
 };
 use engine_provider::{KeywordName, keyword_named};
@@ -64,7 +64,7 @@ pub(crate) fn names_only_state(entry: &Value) -> bool {
 /// The keywords a message's state properties imply. Graph models read/draft/flag as its
 /// own booleans, not a keyword set, and keeps no free-form keyword at all: a category the
 /// host registered a name for (`names`) stands in for one ([`KeywordName`]). Any other
-/// category is the person's own and reports nothing.
+/// category is the person's own, and [`categories_from_json`] reports it.
 pub(crate) fn keywords_from_json(value: &Value, names: &[KeywordName]) -> BTreeSet<Keyword> {
     let mut keywords = BTreeSet::new();
     if bool_field(value, "isRead") {
@@ -85,6 +85,25 @@ pub(crate) fn keywords_from_json(value: &Value, names: &[KeywordName]) -> BTreeS
     keywords
 }
 
+/// The person's own categories on a message: every name in `categories` that no registered
+/// [`KeywordName`] claims ([`keywords_from_json`] reports those). `None` when the entry does not
+/// carry the property at all (a delta entry that did not change it), which is silence rather
+/// than "none".
+pub(crate) fn categories_from_json(
+    value: &Value,
+    names: &[KeywordName],
+) -> Option<BTreeSet<Category>> {
+    let categories = value.get("categories")?.as_array()?;
+    Some(
+        categories
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| keyword_named(names, name).is_none())
+            .filter_map(|name| Category::new(name).ok())
+            .collect(),
+    )
+}
+
 /// The complete mutable state of one message, read through [`MESSAGE_STATE_SELECT`].
 ///
 /// It carries the revision tokens deliberately: a state change replaces the row's, and a
@@ -98,8 +117,12 @@ pub(crate) fn state_from_json(
     value: &Value,
     names: &[KeywordName],
 ) -> Result<MailState, GraphError> {
-    Ok(MailState::with_keywords(keywords_from_json(value, names))
-        .revised(revisions(value), datetime(value, "lastModifiedDateTime")?))
+    let state = MailState::with_keywords(keywords_from_json(value, names))
+        .revised(revisions(value), datetime(value, "lastModifiedDateTime")?);
+    Ok(match categories_from_json(value, names) {
+        Some(categories) => state.with_categories(categories),
+        None => state,
+    })
 }
 
 /// The revision tokens Graph supplies: the `@odata.etag` and the `changeKey` (both

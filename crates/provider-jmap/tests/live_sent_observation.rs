@@ -116,13 +116,7 @@ async fn a_message_moved_into_sent_is_observed_without_ever_being_re_fetched() {
         .key()
         .clone();
     provider
-        .edit_mail(
-            &account,
-            &MailEdit::MoveTo {
-                target: key.clone(),
-                destination: home.clone(),
-            },
-        )
+        .edit_mail(&account, &MailEdit::move_to(key.clone(), home.clone()))
         .await
         .expect("put it back in its home mailbox");
 
@@ -159,13 +153,7 @@ async fn a_message_moved_into_sent_is_observed_without_ever_being_re_fetched() {
 
     // ---- The send: the message moves into Sent under the same id. ----
     provider
-        .edit_mail(
-            &account,
-            &MailEdit::MoveTo {
-                target: key.clone(),
-                destination: sent,
-            },
-        )
+        .edit_mail(&account, &MailEdit::move_to(key.clone(), sent))
         .await
         .expect("move it into Sent");
 
@@ -207,13 +195,7 @@ async fn a_message_moved_into_sent_is_observed_without_ever_being_re_fetched() {
 
     // ---- Put it back, so a re-run starts where this one did. ----
     provider
-        .edit_mail(
-            &account,
-            &MailEdit::MoveTo {
-                target: key,
-                destination: home,
-            },
-        )
+        .edit_mail(&account, &MailEdit::move_to(key, home))
         .await
         .expect("move it back out of Sent");
 }

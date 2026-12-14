@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use super::{EmailBodyPart, Envelope, Keyword, MessageMetadata, SystemKeyword, ThreadRef};
+use super::{
+    Category, EmailBodyPart, Envelope, Keyword, MessageMetadata, SystemKeyword, ThreadRef,
+};
 use crate::{
     attachment::Attachment,
     extended::ExtendedProperties,
@@ -61,6 +63,12 @@ pub struct Message {
     /// re-sending the object, and their home is the message row plus the membership junction.
     #[serde(default)]
     pub keywords: BTreeSet<Keyword>,
+    /// The categories the message carries; empty where the provider keeps none.
+    ///
+    /// **Not carried by the stored payload**, for the same reason as
+    /// [`keywords`](Message::keywords): its home is the membership junction.
+    #[serde(default)]
+    pub categories: BTreeSet<Category>,
     /// The size of the raw message in octets, if known.
     pub size: Option<u64>,
     /// The delivery/internal date (IMAP internal date, JMAP `receivedAt`).
@@ -111,6 +119,7 @@ impl Message {
             thread: None,
             mailboxes,
             keywords: BTreeSet::new(),
+            categories: BTreeSet::new(),
             size: None,
             received_at: None,
             sent_at: None,

@@ -1,5 +1,5 @@
-//! The mail row and the message-id graph: schema steps v8 through v10, v17 and v21; and v18, the
-//! instants every table stores.
+//! The mail row and the message-id graph: schema steps v8 through v10, v17, v21 and v27; and v18,
+//! the instants every table stores.
 //!
 //! Split from [`super`], which holds the base store, the search layer and the calendar steps.
 //! These are one story — a message's mutable half becoming a table, the graph its conversation
@@ -129,12 +129,13 @@ CREATE INDEX msgid_ref_lookup ON msgid_ref (account, msgid);
 
 /// Migration v17: the keywords a message shows while a change to them is queued.
 ///
-/// A queued op carries the [`KeywordEdit`](engine_core::write::KeywordEdit) it makes
-/// (`pending_op.keyword_edit`, JSON), which the store applies to the message the moment the op is
-/// queued. `server_keywords` holds, for a message with such an op still unsettled, the keyword set
-/// the server last reported: a sync replaces it, an accepted change joins it, and the message row
-/// shows it with every unsettled change applied. `pending_op.settled_at` records when an op
-/// settled, so a sync pass that began before an accepted change landed cannot undo it on screen.
+/// A queued op carries the keyword change it makes (`pending_op.keyword_edit`, JSON; since v27 any
+/// [`StateEdit`](engine_core::write::StateEdit)), which the store applies to the message the moment
+/// the op is queued. `server_keywords` holds, for a message with such an op still unsettled, the
+/// keyword set the server last reported: a sync replaces it, an accepted change joins it, and the
+/// message row shows it with every unsettled change applied. `pending_op.settled_at` records when
+/// an op settled, so a sync pass that began before an accepted change landed cannot undo it on
+/// screen.
 ///
 /// Nothing to fill: no op queued before v17 carries a change, and so no message has a server set
 /// to keep.
@@ -238,4 +239,36 @@ BEGIN
     UPDATE membership SET date_utc = NEW.date_utc
      WHERE scope_key = NEW.scope_key AND provider_key = NEW.provider_key;
 END;
+";
+
+/// Migration v27: what the server last reported on **each axis** of a message with a queued change
+/// to it, where v17 kept keywords alone.
+///
+/// A queued change names its axis ([`StateEdit`](engine_core::write::StateEdit)): its keywords,
+/// the mailboxes it is filed in, or its categories, so a label added on Gmail or Outlook shows at
+/// once as a flag does. `server_state` is `server_keywords` with the axis in its key and the same
+/// JSON array of membership values; the keyword sets already held move across under `keyword`.
+///
+/// Safe to run again over a store it already moved (a store rewound to an earlier version re-runs
+/// every later step): the old table is put back empty first, so the copy finds nothing to add.
+pub(crate) const V27: &str = "\
+CREATE TABLE IF NOT EXISTS server_keywords (
+    account      TEXT NOT NULL,
+    provider_key TEXT NOT NULL,
+    keywords     TEXT NOT NULL,
+    PRIMARY KEY (account, provider_key)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS server_state (
+    account      TEXT NOT NULL,
+    provider_key TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    vals         TEXT NOT NULL,
+    PRIMARY KEY (account, provider_key, kind)
+) STRICT, WITHOUT ROWID;
+
+INSERT OR IGNORE INTO server_state (account, provider_key, kind, vals)
+SELECT account, provider_key, 'keyword', keywords FROM server_keywords;
+
+DROP TABLE server_keywords;
 ";

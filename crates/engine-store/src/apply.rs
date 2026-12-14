@@ -26,7 +26,7 @@ use engine_core::{
     recipient::RecipientObservation,
     search_index::{
         EventIndexRow, EventParticipantRow, EventProjection, MailAddressRow, MailProjection,
-        MailRefRow, MailRow, MailStateRow, MailThreadRow, MembershipRow,
+        MailRefRow, MailRow, MailStateRow, MailThreadRow, MembershipKind, MembershipRow,
     },
     sync::{SyncObject, SyncState, SyncUpdate},
     time::{Horizon, UtcDateTime},
@@ -167,6 +167,33 @@ impl DerivedWrite {
         self.state_changes.push(row);
     }
 
+    /// The messages whose state this write reports, each with the axes of it the server spoke
+    /// for: every axis of a message written whole, and of a state change its keywords plus the
+    /// mailboxes and categories it carries. A queued change to an axis the server did not speak
+    /// for stays as it was shown ([`StateEdit`](engine_core::write::StateEdit)).
+    #[must_use]
+    pub fn state_written(&self) -> Vec<(&ProviderKey, Vec<MembershipKind>)> {
+        let whole = self.messages.iter().map(|row| {
+            let axes = vec![
+                MembershipKind::Keyword,
+                MembershipKind::Mailbox,
+                MembershipKind::Category,
+            ];
+            (&row.key, axes)
+        });
+        let changed = self.state_changes.iter().map(|row| {
+            let mut axes = vec![MembershipKind::Keyword];
+            if row.mailboxes.is_some() {
+                axes.push(MembershipKind::Mailbox);
+            }
+            if row.categories.is_some() {
+                axes.push(MembershipKind::Category);
+            }
+            (&row.key, axes)
+        });
+        whole.chain(changed).collect()
+    }
+
     /// Adds the rows of an event projection ([`engine_core::search_index::project_event`]):
     /// its full-text document, scalar row, participant junctions, and memberships.
     /// Occurrence rows are added separately (they come from recurrence expansion).
@@ -295,9 +322,9 @@ pub struct ApplyBatch<'a, T: SyncObject> {
     /// When the pass that read these objects began reading the server, or `None` for "as of
     /// now".
     ///
-    /// A queued keyword change the server accepted after this instant may be missing from what
+    /// A queued state change the server accepted after this instant may be missing from what
     /// the pass read, so the store keeps showing it over the page
-    /// ([`KeywordEdit`](engine_core::write::KeywordEdit)). Without it, a pass that read a message
+    /// ([`StateEdit`](engine_core::write::StateEdit)). Without it, a pass that read a message
     /// just before the change landed would undo it on screen until the next pass.
     pub observed_from: Option<UtcDateTime>,
     /// The collection's [`CollectionTag`] as the listing read it **before** this pass fetched

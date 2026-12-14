@@ -275,13 +275,16 @@ Step 6 lands in small, tested slices. Order and status:
    outbox never blind-retries. `Engine::pending_op_state` exposes
    `StoreRead::pending_op_state` for polling an op's lifecycle (e.g. confirming an
    ambiguous send). `Engine::edit_mail` rides the same outbox for mail mutations —
-   it takes a caller-minted idempotency key and a `MailEdit` (mark-read/flag, move,
-   or permanent delete) and returns a `MailEditSent`: `Applied(MailEditOutcome)`
+   it takes a caller-minted idempotency key and a `MailEdit` (mark-read/flag, labels, move,
+   or permanent delete; `MailEdit::set_labels` gives the edits for a change of labels, one
+   per axis, each queued under its own key; `MailEdit::move_from` names the folder a message is
+   moved out of, so a Gmail move keeps its labels) and returns a `MailEditSent`: `Applied(MailEditOutcome)`
    (resolved key + op id), or `Queued` when the server refused for now and the outbox
    will retry. Only a refusal that settles the op (e.g. a stale-target `Conflict`, or the
    last attempt) surfaces as `ApiError::Sync`. It is `Engine::queue_mail_edit` then
    `Engine::send_mail_edit`, which a host calls separately to show the edit first: a
-   keyword change is in every read of the message from the moment it is queued, and is
+   change of keywords, label mailboxes or categories is in every read of the message from
+   the moment it is queued, and is
    taken back only when refused for good (`store-and-sync.md`). `Engine::create_calendar_event` / `patch_calendar_event` /
    `delete_calendar_event` ride the same outbox for calendar mutations — a caller-minted
    idempotency key plus an `EventDraft` (the event you want), or the event **as you read

@@ -99,10 +99,14 @@ pub use engine_core::{
         AccountId, AddressBookId, CalendarId, ContactId, EventId, MailboxId, MessageIdHeader,
         OrganizationId, PersonId, ProviderKey, SharedAccountId, ThreadId, Uid,
     },
+    // `LabelId` names a label on whichever axis its provider keeps it (`MailEdit::set_labels`
+    // takes them, `MailListRow::labels` returns them), so a host builds and reads labels without
+    // depending on `engine-core`.
     mail::{
-        AttachmentPartId, EmailAddress, Importance, InlinePart, Keyword, Mailbox, MailboxAccess,
-        MailboxRole, Message, MessageAttachment, MessageAttachmentContent, MessageBody,
-        MessageMetadata, SystemKeyword, ThreadProvenance, ThreadRef,
+        AttachmentPartId, Category, CategoryError, EmailAddress, Importance, InlinePart, Keyword,
+        LabelId, LabelIdError, LabelMailboxes, Mailbox, MailboxAccess, MailboxKind, MailboxRole,
+        Message, MessageAttachment, MessageAttachmentContent, MessageBody, MessageMetadata,
+        SystemKeyword, ThreadProvenance, ThreadRef,
     },
     // The set-of-containers type an `Event`'s `calendars` and a `Message`'s mailbox memberships
     // are expressed in.

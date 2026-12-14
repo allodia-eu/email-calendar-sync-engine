@@ -228,6 +228,7 @@ async fn live_smtp_sends_a_processable_imip_reply() {
         StoredState {
             mailboxes: Memberships::of_one(MailboxId::try_from(sent.as_str()).unwrap()),
             keywords: BTreeSet::new(),
+            categories: BTreeSet::new(),
             thread: None,
             revisions: RevisionTokens::none(),
             last_modified: None,

@@ -54,7 +54,7 @@ into the V2 schema (`store-sqlite::schema::V2`). The mapping:
 | Filter | Table / column |
 |---|---|
 | `from: to: cc:` / `attendee: organizer:` | `mail_address(field, addr)` / `event_participant(role, addr)` junctions |
-| `mailbox: label: keyword:` / `calendar:` | `membership(kind, value)` junction |
+| `mailbox: label: keyword:` / `calendar:` | `membership(kind, value)` junction (`category` rows for a Graph category) |
 | `before: after:` (mail) | `message.date_utc` |
 | `before: after:` (calendar) | `event_occurrence` time range |
 | `subject:`/`location:` + free text | FTS5 external-content (`fts_doc` → `fts_index`) |
@@ -65,11 +65,13 @@ Projection decisions (settled with the user):
 
 - **`message.date_utc` = `received_at` ?? `sent_at`** (JMAP `Email/query`
   convention); `NULL` excludes a message from date filters.
-- **Mailbox and label are one membership kind.** The model unifies folders and
-  labels (`modeling.md`), so projection emits `kind = mailbox`, and the executor
-  treats `mailbox:` and `label:` as synonyms over it. `membership.value` is the
-  collection **id** (not a display name); name→id resolution is a host concern.
-  `keyword:` membership values are lowercased to match the canonical keyword form.
+- **`label:` takes a label's id** (`LabelId`, `modeling.md`): `label:keyword:x`,
+  `label:mailbox:x` or `label:category:x`, matching the `keyword`, `mailbox` or
+  `category` membership row of that value. Any other value is a mailbox id, so
+  `label:x` still means `mailbox:x`. A Graph category is matched by its name
+  ignoring ASCII case, as Graph matches it. `membership.value` for a mailbox is the collection **id**
+  (not a display name); name→id resolution is a host concern. `keyword:`
+  membership values are lowercased to match the canonical keyword form.
 - **`rsvp:` is "how *I* responded".** `project_event` takes the account's own
   addresses (`OwnerAddresses`) and records the matching participant's status as
   `event_index.my_partstat`. Identity is per account, so a single instance with

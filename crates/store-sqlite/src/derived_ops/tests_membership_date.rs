@@ -8,7 +8,7 @@ use engine_core::{
     mail::{Importance, Keyword, MailFlags, SystemKeyword},
     search_index::{MailRow, MailStateRow, MembershipKind},
     version::RevisionTokens,
-    write::KeywordEdit,
+    write::StateEdit,
 };
 use rusqlite::Connection;
 
@@ -90,6 +90,7 @@ fn every_write_path_leaves_the_dates_in_agreement() {
         flags: MailFlags::default(),
         keywords: vec!["$seen".to_owned()],
         mailboxes: Some(mailboxes.to_vec()),
+        categories: None,
         revisions: RevisionTokens::default(),
         last_modified: None,
     };
@@ -109,12 +110,12 @@ fn every_write_path_leaves_the_dates_in_agreement() {
     assert_eq!(disagreeing(&tx), 0);
 
     // An outbox keyword edit shown at once.
-    let edit = KeywordEdit::new(
+    let edit = StateEdit::keywords(
         ProviderKey::new("m1").unwrap(),
-        BTreeSet::from([Keyword::system(SystemKeyword::Flagged)]),
-        BTreeSet::new(),
+        &BTreeSet::from([Keyword::system(SystemKeyword::Flagged)]),
+        &BTreeSet::new(),
     );
-    crate::keyword_edits::queued(&tx, "a", &edit).unwrap();
+    crate::state_edits::queued(&tx, "a", &edit).unwrap();
     assert_eq!(disagreeing(&tx), 0);
 
     // A tombstone.

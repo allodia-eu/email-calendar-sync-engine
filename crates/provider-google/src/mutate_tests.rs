@@ -349,3 +349,101 @@ async fn a_move_leaves_a_label_standing_for_a_keyword_on_the_message() {
         serde_json::json!({ "addLabelIds": ["Label_1"], "removeLabelIds": ["INBOX"] })
     );
 }
+
+#[tokio::test]
+async fn a_label_change_files_in_and_out_of_exactly_those_labels() {
+    let (base, rx) = capturing_server("200 OK", r#"{"id":"message-1"}"#);
+    let client = GoogleClient::with_base("tok", base, tls(), &retry(), &user_agent()).unwrap();
+    let edit_labels = MailEdit::SetMailboxes {
+        target: key("message-1"),
+        add: BTreeSet::from([MailboxId::try_from("Label_1").unwrap()]),
+        remove: BTreeSet::from([MailboxId::try_from("Label_2").unwrap()]),
+    };
+    edit(&client, &edit_labels, &NamedLabels::default())
+        .await
+        .unwrap();
+    let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(
+        request.starts_with("POST /gmail/v1/users/me/messages/message-1/modify "),
+        "{request}"
+    );
+    let body = request.split("\r\n\r\n").nth(1).unwrap();
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({ "addLabelIds": ["Label_1"], "removeLabelIds": ["Label_2"] }),
+        "nothing else moves: the message stays wherever else it is filed"
+    );
+}
+
+#[tokio::test]
+async fn gmail_has_no_categories_to_write() {
+    let client = fake_client(vec![]);
+    let err = edit(
+        &client,
+        &MailEdit::SetCategories {
+            target: key("message-1"),
+            add: BTreeSet::from([engine_core::mail::Category::new("Blue").unwrap()]),
+            remove: BTreeSet::new(),
+        },
+        &NamedLabels::default(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.class(), FailureClass::InvalidState);
+}
+
+/// The `messages.modify` body a move out of `source` into `destination` sends.
+async fn moved_from(source: &str, destination: &str) -> serde_json::Value {
+    let (base, rx) = capturing_server("200 OK", r#"{"id":"message-1"}"#);
+    let client = GoogleClient::with_base("tok", base, tls(), &retry(), &user_agent()).unwrap();
+    let moved = MailEdit::move_from(
+        key("message-1"),
+        MailboxId::try_from(source).unwrap(),
+        MailboxId::try_from(destination).unwrap(),
+    );
+    edit(&client, &moved, &NamedLabels::default())
+        .await
+        .unwrap();
+    let request = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    assert!(
+        request.starts_with("POST /gmail/v1/users/me/messages/message-1/modify "),
+        "a move that names its source needs no read first: {request}"
+    );
+    serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn a_move_out_of_a_folder_takes_off_that_label_alone() {
+    assert_eq!(
+        moved_from("Label_3", "Label_5").await,
+        serde_json::json!({ "addLabelIds": ["Label_5"], "removeLabelIds": ["Label_3"] }),
+        "every other label stays, as Gmail's own move keeps them"
+    );
+}
+
+#[tokio::test]
+async fn archiving_from_a_label_takes_the_message_out_of_it_and_the_inbox() {
+    assert_eq!(
+        moved_from("Label_3", ALL_MAIL_ID).await,
+        serde_json::json!({ "addLabelIds": [], "removeLabelIds": ["Label_3", "INBOX"] }),
+    );
+    assert_eq!(
+        moved_from("INBOX", ALL_MAIL_ID).await,
+        serde_json::json!({ "addLabelIds": [], "removeLabelIds": ["INBOX"] }),
+    );
+}
+
+#[tokio::test]
+async fn a_move_out_of_a_place_gmail_keeps_for_itself_only_adds() {
+    assert_eq!(
+        moved_from("SENT", "Label_5").await,
+        serde_json::json!({ "addLabelIds": ["Label_5"], "removeLabelIds": [] }),
+        "SENT cannot be taken off"
+    );
+    assert_eq!(
+        moved_from(ALL_MAIL_ID, "Label_5").await,
+        serde_json::json!({ "addLabelIds": ["Label_5"], "removeLabelIds": [] }),
+        "the archive is no label to take off"
+    );
+}

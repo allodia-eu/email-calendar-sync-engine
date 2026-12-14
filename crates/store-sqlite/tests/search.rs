@@ -27,6 +27,8 @@ mod attachment_flag;
 mod body;
 #[path = "search/calendar.rs"]
 mod calendar;
+#[path = "search/labels.rs"]
+mod labels;
 #[path = "search/mail.rs"]
 mod mail;
 

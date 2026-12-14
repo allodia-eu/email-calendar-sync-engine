@@ -170,7 +170,7 @@ impl<C: Clock> MemStore<C> {
                 recovered += 1;
             }
         }
-        inner.settle_keyword_edits(now);
+        inner.settle_state_edits(now);
         Ok(recovered)
     }
 
@@ -185,7 +185,7 @@ impl<C: Clock> MemStore<C> {
         let expiry = expiry_after(now, req)?;
         let mut inner = self.lock();
         recover_dead(&mut inner.ops, account, now)?;
-        inner.settle_keyword_edits(now);
+        inner.settle_state_edits(now);
         let ops = &mut inner.ops;
 
         // Resources held by an op in flight cannot be leased this round.
@@ -225,7 +225,7 @@ impl<C: Clock> MemStore<C> {
         let expiry = expiry_after(now, req)?;
         let mut inner = self.lock();
         recover_dead(&mut inner.ops, account, now)?;
-        inner.settle_keyword_edits(now);
+        inner.settle_state_edits(now);
         let ops = &mut inner.ops;
         let Some(cell) = ops.get(&id).filter(|o| o.account == *account) else {
             return Ok(PendingOpClaim::Refused(ClaimRejection::Unknown));
@@ -271,7 +271,7 @@ impl<C: Clock> MemStore<C> {
             return Err(StoreError::StaleLease);
         }
         cell.record(outcome, now)?;
-        inner.settle_keyword_edits(now);
+        inner.settle_state_edits(now);
         Ok(())
     }
 
@@ -320,7 +320,7 @@ impl<C: Clock> MemStore<C> {
             cell.recover(now)?;
         }
         let refused = act(cell);
-        inner.settle_keyword_edits(now);
+        inner.settle_state_edits(now);
         Ok(refused)
     }
 

@@ -168,4 +168,10 @@ pub use store::Store;
 ///   as the same instants, when the bundled tzdb places that zone, rather than in the zone the sync
 ///   read it in. A stored non-recurring event keeps the display zone's name until the re-snapshot
 ///   re-reads it.
-pub const NORMALIZER_VERSION: u32 = 22;
+/// - `23`: a Graph message carries the person's own categories
+///   ([`Message::categories`](engine_core::mail::Message::categories)), where only a category a
+///   host registered a name for was read, as a keyword. A stored message has none until the
+///   re-snapshot re-reads it. A Gmail user label is a
+///   [`MailboxKind::Label`](engine_core::mail::MailboxKind::Label) mailbox; a stored mailbox is a
+///   folder until then.
+pub const NORMALIZER_VERSION: u32 = 23;

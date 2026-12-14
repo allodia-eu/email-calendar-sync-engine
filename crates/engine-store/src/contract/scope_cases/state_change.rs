@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// A fully-populated row, so a write that blanks a column it was not asked to touch shows up.
-fn seeded_row(key: &str) -> MailRow {
+pub(super) fn seeded_row(key: &str) -> MailRow {
     MailRow {
         key: pk(key),
         thread_id: None,

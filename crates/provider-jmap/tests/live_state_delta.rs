@@ -132,13 +132,7 @@ async fn a_jmap_update_moves_state_and_never_rewrites_the_message() {
         .await
         .expect("clear any residue flag");
     provider
-        .edit_mail(
-            &account,
-            &MailEdit::MoveTo {
-                target: key.clone(),
-                destination: home.clone(),
-            },
-        )
+        .edit_mail(&account, &MailEdit::move_to(key.clone(), home.clone()))
         .await
         .expect("put it back in its home mailbox");
     sync_mail(
@@ -215,13 +209,7 @@ async fn a_jmap_update_moves_state_and_never_rewrites_the_message() {
     // The axis a keyword-only state change would lose. JMAP moves a message under a stable id,
     // so this arrives as an update of the same object, not as a create plus a destroy.
     provider
-        .edit_mail(
-            &account,
-            &MailEdit::MoveTo {
-                target: key.clone(),
-                destination: archive.clone(),
-            },
-        )
+        .edit_mail(&account, &MailEdit::move_to(key.clone(), archive.clone()))
         .await
         .expect("move the message");
 
@@ -272,13 +260,7 @@ async fn a_jmap_update_moves_state_and_never_rewrites_the_message() {
 
     // ---- Put it back, so a re-run starts where this one did. ----
     provider
-        .edit_mail(
-            &account,
-            &MailEdit::MoveTo {
-                target: key.clone(),
-                destination: home,
-            },
-        )
+        .edit_mail(&account, &MailEdit::move_to(key.clone(), home))
         .await
         .expect("move it back");
     provider

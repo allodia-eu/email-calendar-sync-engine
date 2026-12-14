@@ -2,9 +2,11 @@
 //!
 //! The free function [`edit_mail`] drives a `&mut Connection<S>` so it is generic
 //! over the stream (the offline tests replay it over a mock) and the `Provider` impl
-//! stays a thin lock-and-call. It maps the three provider-neutral edits onto IMAP:
+//! stays a thin lock-and-call. It maps the provider-neutral edits onto IMAP:
 //! `SetKeywords` → `UID STORE ±FLAGS.SILENT`, `MoveTo` → `UID MOVE` (RFC 6851),
 //! `Delete` → `UID STORE +FLAGS (\Deleted)` then `UID EXPUNGE` (UIDPLUS, RFC 4315).
+//! `SetMailboxes` and `SetCategories` are refused before anything is sent: a message is in one
+//! folder, and its labels are keywords.
 //! The target mailbox comes from the message key, not the provider's bound mailbox,
 //! so one connected provider can edit a message in any of the account's folders.
 //!
@@ -14,7 +16,7 @@
 //! stale, so the edit is a [`ProviderError::conflict`] (the caller re-syncs, then
 //! retries) rather than a blind write against the wrong message.
 
-use engine_provider::{MailEdit, MailEditReceipt, ProviderResult};
+use engine_provider::{MailEdit, MailEditReceipt, ProviderError, ProviderResult};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
@@ -43,6 +45,11 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let key = edit.target();
+    if let MailEdit::SetMailboxes { .. } | MailEdit::SetCategories { .. } = edit {
+        return Err(ProviderError::invalid_state(
+            "IMAP files a message in one folder and keeps its labels as keywords",
+        ));
+    }
     // Resolve + SELECT the key's own mailbox (a move's source, a delete's home,
     // read-write since this mutates) and guard `UIDVALIDITY` — shared with the read
     // path so the stale-key and CR/LF-injection guards cannot drift apart.
@@ -64,6 +71,7 @@ where
             // Both sides empty is a no-op (no STORE issued); the receipt still
             // resolves the pending op.
         }
+        MailEdit::SetMailboxes { .. } | MailEdit::SetCategories { .. } => {}
         MailEdit::MoveTo { destination, .. } => {
             reject_control_chars(destination.as_str())?;
             connection.uid_move(&set, destination.as_str()).await?;

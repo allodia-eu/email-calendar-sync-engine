@@ -162,8 +162,7 @@ impl Engine {
         }
         let mut messages = Vec::with_capacity(content.len());
         for content in content {
-            // `remove`, not `get`: a second payload for a key already composed is the same
-            // message read out of the other scope holding it (see above).
+            // `remove`, not `get`: a later payload for the key is that message in another scope.
             let Some(row) = rows.remove(content.id.key()) else {
                 continue;
             };
@@ -177,6 +176,7 @@ impl Engine {
                 StoredState {
                     mailboxes,
                     keywords: row.keywords.into_iter().collect(),
+                    categories: row.categories.into_iter().collect(),
                     // The row's thread id can only be the engine's own — a provider-assigned one
                     // rides the payload, and `from_parts` prefers it.
                     thread: row.mail.thread_id.map(ThreadRef::derived),

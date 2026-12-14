@@ -19,7 +19,7 @@ const UNTOUCHED: &[(&str, &str)] = &[
     ("recipient_coverage", "mail"),
     ("recipient_index_state", "mail"),
     ("recipient_observation", "mail"),
-    ("server_keywords", "mail"),
+    ("server_state", "mail"),
     ("source_attachment", "mail"),
 ];
 
@@ -57,7 +57,7 @@ const NOT_HREFS: &[(&str, &str, &str)] = &[
     ("msgid_ref", "msgid", "mail"),
     ("message_source", "provider_key", "mail"),
     ("message_body", "provider_key", "mail"),
-    ("server_keywords", "provider_key", "mail"),
+    ("server_state", "provider_key", "mail"),
     ("source_attachment", "provider_key", "mail"),
     ("recipient_observation", "source_message", "mail"),
 ];

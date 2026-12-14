@@ -107,7 +107,7 @@ fn enqueue_in(conn: &mut Connection, account: &AccountId, op: &PendingOp) -> Res
     let depends_on = serde_json::to_string(&op.depends_on).map_err(convert::backend)?;
     let payload = serde_json::to_string(&op.payload).map_err(convert::backend)?;
     let keyword_edit = op
-        .keyword_edit
+        .state_edit
         .as_ref()
         .map(serde_json::to_string)
         .transpose()
@@ -137,8 +137,8 @@ fn enqueue_in(conn: &mut Connection, account: &AccountId, op: &PendingOp) -> Res
     .map_err(convert::backend)?;
     // In the same transaction as the op, so a change is never shown without the op that makes
     // it, nor queued without being shown.
-    if let Some(edit) = &op.keyword_edit {
-        crate::keyword_edits::queued(&tx, account.as_str(), edit)?;
+    if let Some(edit) = &op.state_edit {
+        crate::state_edits::queued(&tx, account.as_str(), edit)?;
     }
     tx.commit().map_err(convert::backend)?;
     convert::op_id_from_i64(id)

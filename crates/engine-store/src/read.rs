@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey, ThreadId},
-    mail::Keyword,
+    mail::{Category, Keyword, LabelId, LabelMailboxes},
     search_index::MailRow,
     sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
@@ -86,6 +86,8 @@ pub struct MailListRow {
     /// `Message` from storage gets the complete set here rather than from a second read that
     /// could be forgotten.
     pub keywords: Vec<Keyword>,
+    /// Every category on the message; empty where the provider keeps none.
+    pub categories: Vec<Category>,
     /// The stored row.
     pub mail: MailRow,
 }
@@ -104,8 +106,16 @@ impl MailListRow {
             account: account.clone(),
             mailboxes: message.mailboxes.iter().cloned().collect(),
             keywords: message.keywords.iter().cloned().collect(),
+            categories: message.categories.iter().cloned().collect(),
             mail: engine_core::search_index::project_message(message).row,
         }
+    }
+
+    /// The message's labels, on whichever axis its provider keeps them ([`LabelId`]).
+    /// `label_mailboxes` is its account's, from the account's mailbox list.
+    #[must_use]
+    pub fn labels(&self, label_mailboxes: &LabelMailboxes) -> Vec<LabelId> {
+        label_mailboxes.labels_of(&self.keywords, &self.mailboxes, &self.categories)
     }
 }
 

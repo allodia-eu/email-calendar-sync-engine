@@ -83,7 +83,7 @@ pub(super) fn record(
     if recorded.state.is_terminal()
         && let Some(edit) = &op.keyword_edit
     {
-        crate::keyword_edits::settled(tx, &op.account, edit, recorded.state)?;
+        crate::state_edits::settled(tx, &op.account, edit, recorded.state)?;
     }
     Ok(())
 }
