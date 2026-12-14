@@ -20,9 +20,10 @@
 //! - **Nothing of the mailbox is printed**, on success or failure: comparisons report counts,
 //!   classes and the engine's redacted `Debug`, never a value.
 //!
-//! It proves the engine's writes by position (a rotation of three), a list sent shorter (by hand,
-//! to ask whether a `PATCH` replaces it, and by the engine, written anew), a rename in place, and a
-//! stale base refused once the listing has settled.
+//! It proves a rule applying a label (a category) round trips, and the engine's writes by position
+//! (a rotation of three), a list sent shorter (by hand, to ask whether a `PATCH` replaces it, and
+//! by the engine, written anew), a rename in place, and a stale base refused once the listing has
+//! settled.
 
 mod live_writes_support;
 
@@ -30,7 +31,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use engine_core::{
     error::FailureClass,
-    mail::{Keyword, SystemKeyword},
+    mail::{Category, Keyword, LabelId, SystemKeyword},
     rules::{
         Action, AddressField, AddressPart, Condition, HeaderField, MailRule, Match, RuleBody,
         RuleName, TextOp, TextTest,
@@ -124,6 +125,11 @@ fn subject_rule(marker: &str, tag: &str, actions: Vec<Action>) -> MailRule {
 
 fn mark_read() -> Action {
     Action::AddKeywords([Keyword::system(SystemKeyword::Seen)].into())
+}
+
+fn apply_label(marker: &str) -> Action {
+    let category = Category::new(format!("{marker} label")).unwrap();
+    Action::AddLabels([LabelId::Category(category)].into())
 }
 
 fn subject_holds(rule: &MailRule, marker: &str) -> bool {
@@ -267,7 +273,8 @@ async fn rule_cycle(token: String, marker: String, count: usize) {
     written.extend([
         subject_rule(&marker, "a", vec![mark_read()]),
         subject_rule(&marker, "b", vec![mark_read()]),
-        subject_rule(&marker, "c", vec![mark_read()]),
+        // A rule that applies a label: Graph's `assignCategories`, read back as the label.
+        subject_rule(&marker, "c", vec![mark_read(), apply_label(&marker)]),
         with_senders("d", &two),
         with_senders("e", &two),
     ]);
