@@ -350,10 +350,21 @@ palette is those 25). Names match ignoring case. No name length is limited: Grap
 - **Resumable.** Nothing is remembered: a retry re-queries and finds only the items still carrying
   the old name, a create that meets the same name in the same colour is the label it made, and an
   entry already gone is deleted. A rename onto a name another label has in another colour is
-  `Conflict`.
+  `Conflict`; in the **same** colour the adapter cannot tell it from its own half-made rename and
+  merges the items into that label, so a host refuses a rename onto an existing name before it
+  queues one. A change of case alone (`A` to `a`) is refused as `InvalidState`: Microsoft keeps
+  names ignoring case, so it is the same label.
+- **Where it stops.** The new entry exists before the sweep starts, so a rename that fails midway
+  leaves both names in the list until a retry; a delete strips first, so a failed delete leaves the
+  entry as it was. An item that keeps changing is `Retryable` after three reads. A listing of
+  calendars or contact folders answered `403` or `404` is skipped: the account cannot reach those
+  items, so it can change none. An item answered without an `@odata.etag` is read again, and never
+  written without one.
+- **Not swept:** a recurring event's exception tagged on its own (not queried
+  separately) and To Do tasks, which carry their own `categories`. Either keeps the
+  old name, drawn uncoloured.
 - **The shared mailbox's items need `Mail.ReadWrite.Shared` (and the calendar and contact
-  equivalents)**; a rename or delete there fails as the server answers if one is missing, and the
-  master list is left as it was where the sweep failed first.
+  equivalents)**; a rename or delete there fails as the server answers if one is missing.
 
 ## Drafts
 

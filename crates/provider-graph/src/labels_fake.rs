@@ -33,6 +33,14 @@ pub(crate) struct State {
     /// Item ids whose next `PATCH` is answered `412`, after changing the item as another client
     /// would.
     pub stale_once: Vec<String>,
+    /// Item ids whose `PATCH` is answered `404`.
+    pub vanished: Vec<String>,
+    /// Answers `409` to every create, whatever the list holds.
+    pub refuse_create: bool,
+    /// Leaves the `@odata.etag` out of every item answer.
+    pub no_etag: bool,
+    /// Collection lists answer this status.
+    pub list_status: Option<u16>,
     pub log: Vec<(&'static str, String, Option<Value>)>,
 }
 
@@ -158,10 +166,11 @@ impl Fake {
             ("POST", "/outlook/masterCategories") => {
                 let body = parsed.unwrap();
                 let name = body["displayName"].as_str().unwrap().to_owned();
-                if state
-                    .master
-                    .iter()
-                    .any(|(_, held, _)| held.eq_ignore_ascii_case(&name))
+                if state.refuse_create
+                    || state
+                        .master
+                        .iter()
+                        .any(|(_, held, _)| held.eq_ignore_ascii_case(&name))
                 {
                     return Err(status(409));
                 }
@@ -171,6 +180,9 @@ impl Fake {
                 Ok(Some(
                     json!({ "id": id, "displayName": name, "color": color }),
                 ))
+            }
+            ("GET", "/calendars" | "/contactFolders") if state.list_status.is_some() => {
+                Err(status(state.list_status.unwrap()))
             }
             ("GET", "/calendars") => Ok(Some(json!({ "value": [{ "id": "cal1" }] }))),
             ("GET", "/contactFolders") => Ok(Some(json!({ "value": [{ "id": "f1" }] }))),
@@ -190,6 +202,7 @@ impl Fake {
         parsed: Option<Value>,
         if_match: Option<&str>,
     ) -> Result<Option<Value>, GraphError> {
+        let no_etag = state.no_etag;
         if let Some(id) = path.strip_prefix("/outlook/masterCategories/") {
             let at = state
                 .master
@@ -236,9 +249,12 @@ impl Fake {
                             .any(|c| c.eq_ignore_ascii_case(&name))
                     })
                     .collect();
-                let page: Vec<Value> = matching.iter().skip(skip).take(PAGE).map(|item| {
-                    json!({ "id": item.id, "@odata.etag": format!("W/\"{}\"", item.etag), "categories": item.categories })
-                }).collect();
+                let page: Vec<Value> = matching
+                    .iter()
+                    .skip(skip)
+                    .take(PAGE)
+                    .map(|item| wire(item, no_etag))
+                    .collect();
                 let mut doc = json!({ "value": page });
                 if skip + PAGE < matching.len() {
                     doc["@odata.nextLink"] = json!(format!(
@@ -253,6 +269,9 @@ impl Fake {
                 Ok(Some(doc))
             }
             (Some(id), Some(_)) => {
+                if method == "PATCH" && state.vanished.iter().any(|v| v == id) {
+                    return Err(status(404));
+                }
                 let injected = state.stale_once.iter().position(|s| s == id);
                 let at = state
                     .items
@@ -261,9 +280,7 @@ impl Fake {
                     .ok_or_else(|| status(404))?;
                 if method == "GET" {
                     let item = &state.items[at];
-                    return Ok(Some(
-                        json!({ "id": item.id, "@odata.etag": format!("W/\"{}\"", item.etag), "categories": item.categories }),
-                    ));
+                    return Ok(Some(wire(item, no_etag)));
                 }
                 if let Some(injected) = injected {
                     state.stale_once.remove(injected);
@@ -323,4 +340,12 @@ impl GraphTransport for Fake {
     async fn delete(&self, url: &str, _: Option<&str>) -> Result<(), GraphError> {
         self.answer("DELETE", url, &[], None).map(|_| ())
     }
+}
+
+fn wire(item: &Item, no_etag: bool) -> Value {
+    let mut doc = json!({ "id": item.id, "categories": item.categories });
+    if !no_etag {
+        doc["@odata.etag"] = json!(format!("W/\"{}\"", item.etag));
+    }
+    doc
 }

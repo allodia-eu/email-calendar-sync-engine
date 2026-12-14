@@ -105,6 +105,49 @@ fn capture(name: &str, doc: &Value) {
     }
 }
 
+/// Percent-encodes a query value, leaving what OData reads as written.
+fn enc(value: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/()':".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// Removes `path`, reporting a failure instead of hiding it. A draft goes by `permanentDelete`,
+/// so none is left in Deleted Items.
+async fn remove(token: &str, path: &str) {
+    let (method, path) = if path.contains("/messages/") {
+        (reqwest::Method::POST, format!("{path}/permanentDelete"))
+    } else {
+        (reqwest::Method::DELETE, path.to_owned())
+    };
+    let sent = http()
+        .request(method, format!("{GRAPH}{path}"))
+        .bearer_auth(token)
+        .header("Content-Length", "0")
+        .send()
+        .await;
+    match sent {
+        Ok(response) if response.status().is_success() => {}
+        Ok(response) => eprintln!("cleanup of {path} failed: {}", response.status()),
+        Err(err) => eprintln!("cleanup of {path} failed: {err}"),
+    }
+}
+
+async fn probe(token: &str, collection: &str, body: Value) -> String {
+    let id = call(token, reqwest::Method::POST, collection, Some(body)).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    format!("{collection}/{id}")
+}
+
 #[tokio::test]
 async fn live_labels_rename_and_delete_carry_messages_events_and_contacts() {
     let Some(token) = var("GRAPH_ACCESS_TOKEN") else {
@@ -114,116 +157,113 @@ async fn live_labels_rename_and_delete_carry_messages_events_and_contacts() {
     let graph = provider(&token, MailboxPrincipal::Me);
     let labels = graph.mail_labels().expect("offered");
     let account = account();
-    let old = format!("zz-engine-test-{}", unique());
-    let new = format!("{old}-renamed");
-    let preset3 = labels.label_support(&account).colours.clone();
-    let palette = match preset3 {
-        engine_core::mail::LabelColours::Palette(palette) => palette,
-        engine_core::mail::LabelColours::OnDevice => panic!("a palette was expected"),
+    // A space, an apostrophe and a non-ASCII letter, so the real query carries them.
+    let old = format!("zz-engine-test-{} caf\u{e9} 'x'", unique());
+    let new = format!("{old} renamed");
+    let engine_core::mail::LabelColours::Palette(palette) = labels.label_support(&account).colours
+    else {
+        panic!("a palette was expected");
     };
     let (yellow, blue): (LabelColour, LabelColour) = (palette[3], palette[7]);
-
-    labels
-        .change_label(
-            &account,
-            &LabelChange::Create {
-                name: old.clone(),
-                colour: Some(yellow),
-            },
-        )
-        .await
-        .expect("create");
-    // The same create again meets the label it made.
-    labels
-        .change_label(
-            &account,
-            &LabelChange::Create {
-                name: old.clone(),
-                colour: Some(yellow),
-            },
-        )
-        .await
-        .expect("a retried create");
-    labels
-        .change_label(
-            &account,
-            &LabelChange::Recolour {
-                target: label(&old),
-                colour: Some(blue),
-            },
-        )
-        .await
-        .expect("recolour");
-    let listed = labels.list_labels(&account).await.expect("list");
-    let entry = listed
-        .iter()
-        .find(|entry| entry.name == old)
-        .expect("listed");
-    assert_eq!(entry.colour, Some(blue));
-    capture(
-        "master_categories.json",
-        &call(
-            &token,
-            reqwest::Method::GET,
-            "/me/outlook/masterCategories",
-            None,
-        )
-        .await,
-    );
-
-    // One probe of each kind carrying the name, beside another category that must survive.
-    let message = call(
-        &token,
-        reqwest::Method::POST,
-        "/me/messages",
-        Some(json!({
-            "subject": "labels probe", "categories": [old, "zz-engine-test-other"]
-        })),
-    )
-    .await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let event = call(
-        &token,
-        reqwest::Method::POST,
-        "/me/events",
-        Some(json!({
-            "subject": "labels probe", "categories": [old],
-            "start": { "dateTime": "2031-01-01T10:00:00", "timeZone": "UTC" },
-            "end": { "dateTime": "2031-01-01T11:00:00", "timeZone": "UTC" },
-        })),
-    )
-    .await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let contact = call(
-        &token,
-        reqwest::Method::POST,
-        "/me/contacts",
-        Some(json!({
-            "givenName": "Labels probe", "categories": [old]
-        })),
-    )
-    .await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let paths = [
-        format!("/me/messages/{message}"),
-        format!("/me/events/{event}"),
-        format!("/me/contacts/{contact}"),
-    ];
-
-    let filter =
-        format!("/me/messages?$filter=categories/any(c:c%20eq%20'{old}')&$select=id,categories");
-    capture(
-        "messages_filtered_by_category.json",
-        &call(&token, reqwest::Method::GET, &filter, None).await,
-    );
+    let other = "zz-engine-test-other";
+    let paths = std::sync::Mutex::new(Vec::<String>::new());
+    let keep = |path: String| {
+        paths.lock().unwrap().push(path.clone());
+        path
+    };
 
     let outcome = std::panic::AssertUnwindSafe(async {
+        let create = LabelChange::Create {
+            name: old.clone(),
+            colour: Some(yellow),
+        };
+        labels
+            .change_label(&account, &create)
+            .await
+            .expect("create");
+        // The same create again meets the label it made.
+        labels
+            .change_label(&account, &create)
+            .await
+            .expect("a retried create");
+        labels
+            .change_label(
+                &account,
+                &LabelChange::Recolour {
+                    target: label(&old),
+                    colour: Some(blue),
+                },
+            )
+            .await
+            .expect("recolour");
+        let listed = labels.list_labels(&account).await.expect("list");
+        let entry = listed
+            .iter()
+            .find(|entry| entry.name == old)
+            .expect("listed");
+        assert_eq!(entry.colour, Some(blue));
+        capture(
+            "master_categories.json",
+            &call(
+                &token,
+                reqwest::Method::GET,
+                "/me/outlook/masterCategories",
+                None,
+            )
+            .await,
+        );
+
+        // One probe of each kind, and a second message spelling the name in upper case.
+        let message = keep(
+            probe(
+                &token,
+                "/me/messages",
+                json!({ "subject": "labels probe", "categories": [old, other] }),
+            )
+            .await,
+        );
+        let upper = keep(
+            probe(
+                &token,
+                "/me/messages",
+                json!({ "subject": "labels probe", "categories": [old.to_uppercase()] }),
+            )
+            .await,
+        );
+        let event = keep(
+            probe(
+                &token,
+                "/me/events",
+                json!({
+                    "subject": "labels probe", "categories": [old],
+                    "start": { "dateTime": "2031-01-01T10:00:00", "timeZone": "UTC" },
+                    "end": { "dateTime": "2031-01-01T11:00:00", "timeZone": "UTC" },
+                }),
+            )
+            .await,
+        );
+        let contact = keep(
+            probe(
+                &token,
+                "/me/contacts",
+                json!({ "givenName": "Labels probe", "categories": [old] }),
+            )
+            .await,
+        );
+        let filter = format!(
+            "/me/messages?$filter={}&$select=id,categories",
+            enc(&format!(
+                "categories/any(c:c eq '{}')",
+                old.replace('\'', "''")
+            ))
+        );
+        let found = call(&token, reqwest::Method::GET, &filter, None).await;
+        assert_eq!(
+            found["value"].as_array().unwrap().len(),
+            2,
+            "the query finds both spellings"
+        );
+
         let renamed = labels
             .change_label(
                 &account,
@@ -235,16 +275,18 @@ async fn live_labels_rename_and_delete_carry_messages_events_and_contacts() {
             .await
             .expect("rename");
         assert_eq!(renamed.label, Some(label(&new)));
-        for path in &paths {
+        for path in [&message, &upper, &event, &contact] {
             let held = categories_of(&token, path).await;
+            assert!(held.contains(&new), "{path}: {held:?}");
             assert!(
-                held.contains(&new) && !held.contains(&old),
+                held.iter()
+                    .all(|name| !name.eq_ignore_ascii_case(&old) && *name != old.to_uppercase()),
                 "{path}: {held:?}"
             );
         }
         assert_eq!(
-            categories_of(&token, &paths[0]).await,
-            [new.clone(), "zz-engine-test-other".to_owned()]
+            categories_of(&token, &message).await,
+            [new.clone(), other.to_owned()]
         );
         let listed = labels.list_labels(&account).await.expect("list");
         assert!(
@@ -268,6 +310,14 @@ async fn live_labels_rename_and_delete_carry_messages_events_and_contacts() {
             .await
             .expect("a retried rename");
 
+        // The delete reaches a different-case spelling too.
+        call(
+            &token,
+            reqwest::Method::PATCH,
+            &upper,
+            Some(json!({ "categories": [new.to_uppercase()] })),
+        )
+        .await;
         labels
             .change_label(
                 &account,
@@ -277,14 +327,14 @@ async fn live_labels_rename_and_delete_carry_messages_events_and_contacts() {
             )
             .await
             .expect("delete");
-        for path in &paths {
+        for path in [&message, &upper, &event, &contact] {
             let held = categories_of(&token, path).await;
-            assert!(!held.contains(&new), "{path}: {held:?}");
+            assert!(
+                held.iter().all(|name| !name.eq_ignore_ascii_case(&new)),
+                "{path}: {held:?}"
+            );
         }
-        assert_eq!(
-            categories_of(&token, &paths[0]).await,
-            ["zz-engine-test-other"]
-        );
+        assert_eq!(categories_of(&token, &message).await, [other]);
         let listed = labels.list_labels(&account).await.expect("list");
         assert!(
             listed
@@ -305,20 +355,23 @@ async fn live_labels_rename_and_delete_carry_messages_events_and_contacts() {
     .catch_unwind()
     .await;
 
-    for path in &paths {
-        call(&token, reqwest::Method::DELETE, path, None).await;
+    let made = paths.lock().unwrap().clone();
+    for path in &made {
+        remove(&token, path).await;
     }
     for name in [&old, &new] {
-        let _ = labels
+        if let Err(err) = labels
             .change_label(
                 &account,
                 &LabelChange::Delete {
                     target: label(name),
                 },
             )
-            .await;
+            .await
+        {
+            eprintln!("cleanup of a label failed: {:?}", err.class());
+        }
     }
-    // The probes are gone whether or not the checks held.
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
@@ -337,23 +390,23 @@ async fn live_shared_labels_create_recolour_list_and_delete_in_the_mailboxs_own_
     let own = provider(&token, MailboxPrincipal::Me);
     let (labels, own_labels) = (graph.mail_labels().unwrap(), own.mail_labels().unwrap());
     let account = account();
-    let name = format!("zz-allodia-test-{}", unique());
+    let name = format!("zz-engine-test-{}", unique());
     let engine_core::mail::LabelColours::Palette(palette) = labels.label_support(&account).colours
     else {
         panic!("a palette was expected");
     };
 
-    labels
-        .change_label(
-            &account,
-            &LabelChange::Create {
-                name: name.clone(),
-                colour: Some(palette[4]),
-            },
-        )
-        .await
-        .expect("create in the shared mailbox");
     let result = std::panic::AssertUnwindSafe(async {
+        labels
+            .change_label(
+                &account,
+                &LabelChange::Create {
+                    name: name.clone(),
+                    colour: Some(palette[4]),
+                },
+            )
+            .await
+            .expect("create in the shared mailbox");
         labels
             .change_label(
                 &account,
@@ -380,24 +433,22 @@ async fn live_shared_labels_create_recolour_list_and_delete_in_the_mailboxs_own_
     .await;
     // The labels' own delete would sweep the mailbox's messages for the name; the entry made here
     // carries none, but no message of the mailbox is to be read, so the entry goes by its id.
-    let doc = call(
-        &token,
-        reqwest::Method::GET,
-        &format!("/users/{shared}/outlook/masterCategories"),
-        None,
-    )
-    .await;
-    for entry in doc["value"].as_array().unwrap() {
-        if entry["displayName"] == name {
-            let id = entry["id"].as_str().unwrap();
-            call(
-                &token,
-                reqwest::Method::DELETE,
-                &format!("/users/{shared}/outlook/masterCategories/{id}"),
-                None,
-            )
-            .await;
+    let list = format!("/users/{shared}/outlook/masterCategories");
+    match http()
+        .get(format!("{GRAPH}{list}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+    {
+        Ok(response) => {
+            let doc: Value = response.json().await.unwrap_or(Value::Null);
+            for entry in doc["value"].as_array().into_iter().flatten() {
+                if entry["displayName"] == name {
+                    remove(&token, &format!("{list}/{}", entry["id"].as_str().unwrap())).await;
+                }
+            }
         }
+        Err(err) => eprintln!("cleanup could not read the shared list: {err}"),
     }
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);

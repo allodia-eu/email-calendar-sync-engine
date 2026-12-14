@@ -78,8 +78,16 @@ async fn collections(client: &GraphClient) -> Result<Vec<String>, GraphError> {
     Ok(found)
 }
 
+/// The ids of the collections at `url`; none where the account may not list them (`403`, `404`),
+/// since it can reach none of their items either.
 async fn ids(client: &GraphClient, url: &str) -> Result<Vec<String>, GraphError> {
-    let entries = client.all_values(url, "collection list").await?;
+    let entries = match client.all_values(url, "collection list").await {
+        Ok(entries) => entries,
+        Err(GraphError::Status {
+            status: 403 | 404, ..
+        }) => return Ok(Vec::new()),
+        Err(other) => return Err(other),
+    };
     Ok(entries
         .iter()
         .filter_map(|entry| opt_str(entry, "id").map(str::to_owned))
@@ -131,21 +139,30 @@ async fn write(
     let url = format!("{collection}/{}", encode_segment(id));
     let mut item = listed.clone();
     for _ in 0..ATTEMPTS {
+        // A write without the read's etag would be unguarded: read the item for one.
+        if opt_str(&item, "@odata.etag").is_none() {
+            item = match client.get(&format!("{url}?$select=id,categories")).await {
+                Ok(read) => read,
+                Err(GraphError::Status { status: 404, .. }) => return Ok(()),
+                Err(other) => return Err(other.into()),
+            };
+        }
         let Some(categories) = replaced(&held(&item), old, new) else {
             return Ok(());
         };
-        let etag = opt_str(&item, "@odata.etag");
+        let Some(etag) = opt_str(&item, "@odata.etag") else {
+            return Err(ProviderError::retryable(
+                "an item was read without its etag; read again",
+            ));
+        };
         let body = json!({ "categories": categories }).to_string().into_bytes();
-        match client.patch(&url, "application/json", etag, body).await {
+        match client
+            .patch(&url, "application/json", Some(etag), body)
+            .await
+        {
             // Written, or gone since it was listed: nothing left to change.
             Ok(_) | Err(GraphError::Status { status: 404, .. }) => return Ok(()),
-            Err(GraphError::Status { status: 412, .. }) => {
-                item = match client.get(&format!("{url}?$select=id,categories")).await {
-                    Ok(read) => read,
-                    Err(GraphError::Status { status: 404, .. }) => return Ok(()),
-                    Err(other) => return Err(other.into()),
-                };
-            }
+            Err(GraphError::Status { status: 412, .. }) => item = Value::Null,
             Err(other) => return Err(other.into()),
         }
     }

@@ -164,32 +164,21 @@ async fn rename(client: &GraphClient, old: &str, new: &str) -> ProviderResult<()
         return Ok(());
     }
     let list = read_master(client).await?;
-    let before = find(&list, old);
-    let after = find(&list, new);
-    let case_only = Category::names_match(old, new);
-    match (before, after) {
-        (None, None) if case_only => create(client, new, None).await?,
+    // A name already in the list in the old colour is taken to be the half-made result of an
+    // earlier attempt of this rename, and the items are merged into it; a host refuses a rename
+    // onto a name another label has before it queues one.
+    match (find(&list, old), find(&list, new)) {
         (None, None) => return Err(gone()),
         // A run cut short after its last step: the new name is there and the old one is not.
         (None, Some(_)) => return Ok(()),
-        // A change of case alone cannot be created beside the name it replaces: the items move
-        // first, then the entry.
-        (Some(_), Some(_)) if case_only => {}
-        (Some(before), Some(after)) => {
-            // Left by a run cut short after the create has the colour the old name has.
-            if before.colour != after.colour {
-                return Err(ProviderError::conflict("another label has that name"));
-            }
+        (Some(before), Some(after)) if before.colour != after.colour => {
+            return Err(ProviderError::conflict("another label has that name"));
         }
+        (Some(_), Some(_)) => {}
         (Some(before), None) => create(client, new, before.colour.as_ref()).await?,
     }
     labels_items::retag(client, old, Some(new)).await?;
-    remove_entry(client, old).await?;
-    if case_only {
-        let colour = before.and_then(|entry| entry.colour);
-        create(client, new, colour.as_ref()).await?;
-    }
-    Ok(())
+    remove_entry(client, old).await
 }
 
 #[async_trait]
@@ -227,7 +216,13 @@ impl MailLabels for GraphProvider {
                 Ok(LabelReceipt::new(Some(target.clone())))
             }
             LabelChange::Rename { target, name } => {
-                rename(client, name_of(target)?, name).await?;
+                let old = name_of(target)?;
+                if old != name && Category::names_match(old, name) {
+                    return Err(ProviderError::invalid_state(
+                        "Microsoft keeps category names ignoring case",
+                    ));
+                }
+                rename(client, old, name).await?;
                 Ok(LabelReceipt::new(Some(id_of(name)?)))
             }
             LabelChange::Delete { target } => {
