@@ -381,7 +381,8 @@ pub enum Action {
     Discard,                                       // gone, not to Trash
     Redirect { to: Vec<EmailAddress>, copy: bool }, // original sender kept
     Forward { to: Vec<EmailAddress> },             // resent as the account (Exchange forward)
-    AddKeywords(BTreeSet<Keyword>),                // $seen, $flagged, a named keyword (category)
+    AddKeywords(BTreeSet<Keyword>),                // $seen, $flagged, a named keyword
+    AddLabels(BTreeSet<LabelId>),                  // labels, each on its account's axis
     Native(NativeAction),                          // forward-as-attachment, mark importance, …
 }
 
@@ -389,8 +390,19 @@ pub enum RuleMailbox { Role(MailboxRole), Id(MailboxId) }
 ```
 
 `Trash` and `Junk` are `FileInto { Role(..) }`, which is how Graph's `delete` and Gmail's `TRASH`
-label read. Mark-read and flag are keywords, the axis the engine already uses for both. A Graph
-category is a named keyword, as `KeywordName` already treats it. `Native` holds the provider's own
+label read. Mark-read and flag are keywords, the axis the engine already uses for both. A label
+is `AddLabels` of `LabelId`s: a Graph category is `LabelId::Category`, a Gmail user label
+`LabelId::Mailbox`, and a Sieve flag a person sets as a tag (`LabelId::is_label_keyword`)
+`LabelId::Keyword`. A target holds the labels of one axis, which its vocabulary names
+(`RuleVocabulary::with_label_axis`); a rule that applies a label of another axis is not held
+there (an import never translates a label between axes), and the labels of one action count as
+folders where a vocabulary limits those (`OneFolderPerRule`). A keyword is a label only where
+`LabelId::is_applicable` says so (no system keyword, no junk verdict, no protocol keyword such
+as `$forwarded`). `AddKeywords` is for the protocols' own keywords (`$seen`, `$flagged`); a host
+builds `AddLabels` for labels. An `AddKeywords` of a named keyword is still written, and reads back
+as the label it is (`AddLabels` of a keyword on Sieve, of a category on Graph). Gmail's reader
+reads an archive beside a label as a move, so its vocabulary holds no archive with a label
+(`NoArchiveWithLabel`): a host expresses the pair as a move. `Native` holds the provider's own
 JSON fragment and its kind, so a host can show "a condition this app cannot display" and the
 engine can carry it to the same kind of provider; it never crosses kinds.
 
@@ -957,14 +969,15 @@ On Stalwart the same plan keeps rule 0 `Whole` (it has `editheader`, rendered as
 | Neutral | Sieve | Graph | Gmail |
 |---|---|---|---|
 | `FileInto` (move) | ✓ `fileinto`; by name, or `:mailboxid` (RFC 9042, survives a rename) where listed | ✓ `moveToFolder`, by id only: a Sieve rule names its folder by path, so a migration from Sieve to Graph maps each path to a folder id first, as it maps ids between accounts, or the rule's move is ✗; one move per rule (`RuleLimit::OneActionPerKind`) | ✓ add label + remove `INBOX` (one user label per filter) |
-| `FileInto { copy }` | ✓ `fileinto :copy` (ext `copy`, RFC 3894) | ✓ `copyToFolder` | ✓ add label, keep `INBOX` |
+| `FileInto { copy }` | ✓ `fileinto :copy` (ext `copy`, RFC 3894) | ✓ `copyToFolder` | ✓ add label, keep `INBOX`; read back as `AddLabels` |
 | `FileInto { Role(Trash / Junk) }` | ✓ `:specialuse "\\Trash" "Trash"` (RFC 8579), the attribute's name as the fallback folder, for every role but the inbox (`"INBOX"`); ✗ where `special-use` is not listed (no fallback to a name alone) | ✓ `delete` for Trash; the well-known folder's id for Junk, Archive, Sent, Drafts | ✓ `TRASH` / `SPAM`; Archive is `INBOX` removed; Sent, Drafts and a copy into a role ✗ (`TrashJunkArchiveOnly`) |
 | `FileInto { Role(ServerRecords / ChatHistory) }`, `Role(Other(_))` | ✗ | ✗ | ✗ (no transport files into these by role; `plan_rules` drops the action) |
 | `Discard` | ✓ `discard` | ✓ `permanentDelete` | ≈ `TRASH` (recoverable) |
 | `Redirect` | ✓ `redirect` (`:copy` keeps it), one per address; a rule's addresses together bounded by `maxNumberRedirects` (two rules that each fit can exceed it for one message; the server enforces that on delivery) | ✓ `redirectTo`, which keeps a copy (`RedirectCopy`); without the copy ✗ | ≈ `forward`: one verified address, original sender kept |
 | `Forward` (as the account) | ≈ `redirect :copy` (From differs) | ✓ `forwardTo` | ≈ `forward` |
 | `AddKeywords` `$seen` / `$flagged` | ✓ `addflag "\\Seen"` / `"\\Flagged"` (ext `imap4flags`, RFC 5232) | ✓ `markAsRead` / ✗ (no flag action) | ✓ remove `UNREAD` / add `STARRED` |
-| `AddKeywords` named | ✓ `addflag "name"` | ≈ `assignCategories`; a category reads typed only where it is a keyword as written (lowercase, no space), else `Native` | ≈ hidden named label, per keyword where the host named one for it (`KeywordName`, `RuleVocabulary::with_keywords`); else ✗; one user label per filter, a folder included (`OneFolderPerRule`) |
+| `AddLabels` | ✓ keyword labels (axis Keyword): `addflag "name"`; read back from every flag that is a label (`$label1`..`$label5`, a name without `$` that is no junk verdict) | ✓ categories (axis Category): `assignCategories`, every category read as a label; a list with a blank or padded name stays `Native` | ✓ user labels (axis Mailbox): `addLabelIds` of `Label_n`, read where the filter keeps `INBOX`; with `INBOX` removed it reads as a move; one per filter (`OneFolderPerRule`) |
+| `AddKeywords` named | ✓ `addflag "name"` (read back as a label where it is one) | ≈ `assignCategories` | ≈ hidden named label, per keyword where the host named one for it (`KeywordName`, `RuleVocabulary::with_keywords`); else ✗; one user label per filter, a folder included (`OneFolderPerRule`) |
 | Mark importance (`Action::MarkImportance`) | ≈ `addheader "Importance"` (ext `editheader`) | ✓ `markImportance` | ≈ high: add `IMPORTANT`; low: remove it ("never mark as important"); normal ✗ (`ImportanceHighOrLow`) |
 | `Native`: forward as attachment | ✗ | ✓ `forwardAsAttachmentTo` | ✗ |
 | `stop` | ✓ `stop` | ✓ `stopProcessingRules` | ✗ (every filter applies) |

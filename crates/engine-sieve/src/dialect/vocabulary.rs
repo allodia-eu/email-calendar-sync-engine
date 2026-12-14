@@ -1,6 +1,9 @@
 //! What a Sieve account can express, from the extensions its server lists.
 
-use engine_core::rules::{RuleFeature, RuleSyntax, RuleVocabulary, Support, TextOp};
+use engine_core::{
+    mail::LabelAxis,
+    rules::{RuleFeature, RuleSyntax, RuleVocabulary, Support, TextOp},
+};
 
 /// What the dialect can write for an account whose server lists `extensions` (JMAP Sieve's
 /// `sieveExtensions`, RFC 9661 §1.3; the ManageSieve `SIEVE` capability, RFC 5804 §1.7) and
@@ -11,11 +14,11 @@ use engine_core::rules::{RuleFeature, RuleSyntax, RuleVocabulary, Support, TextO
 /// `:matches`, combines them, excepts, sizes, redirects, discards and stops; `regex` adds
 /// `:regex`, `body` the body, `fileinto` filing, `copy` filing and redirecting a copy (and
 /// Exchange's forward, approximated as a `redirect :copy`), `special-use` and `mailboxid` filing
-/// by role and by id, `imap4flags` keywords, `editheader` an importance (approximated as an
-/// `Importance` header), and `mime` an attachment (approximated by a `Content-Disposition`
-/// test). A rule's name, a disabled rule and the order are the dialect's own and read back
-/// exactly. Whether the account's own addresses, a message's importance, or another provider's
-/// own parts can be tested is not expressed: the writer does not render them.
+/// by role and by id, `imap4flags` keywords (a label too, on the keyword axis), `editheader` an
+/// importance (approximated as an `Importance` header), and `mime` an attachment (approximated by a
+/// `Content-Disposition` test). A rule's name, a disabled rule and the order are the dialect's own
+/// and read back exactly. Whether the account's own addresses, a message's importance, or another
+/// provider's own parts can be tested is not expressed: the writer does not render them.
 pub fn vocabulary<'a>(
     extensions: impl IntoIterator<Item = &'a str>,
     max_redirects: Option<usize>,
@@ -82,6 +85,7 @@ pub fn vocabulary<'a>(
             RuleFeature::Flag,
             RuleFeature::NamedKeyword,
         ]);
+        vocabulary = vocabulary.with_label_axis(LabelAxis::Keyword);
     }
     if has("editheader") {
         vocabulary = vocabulary.with(RuleFeature::MarkImportance, Support::Approximated);

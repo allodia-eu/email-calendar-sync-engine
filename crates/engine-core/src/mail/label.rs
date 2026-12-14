@@ -54,6 +54,21 @@ impl LabelId {
     }
 }
 
+impl LabelId {
+    /// Whether this id names something a person applies as a label: a keyword must be one
+    /// [`is_label_keyword`](Self::is_label_keyword) says is a tag and no system keyword; a mailbox
+    /// or a category always is. A rule applies only such labels.
+    #[must_use]
+    pub fn is_applicable(&self) -> bool {
+        match self {
+            Self::Keyword(keyword) => {
+                keyword.as_system().is_none() && Self::is_label_keyword(keyword)
+            }
+            Self::Mailbox(_) | Self::Category(_) => true,
+        }
+    }
+}
+
 impl fmt::Display for LabelId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

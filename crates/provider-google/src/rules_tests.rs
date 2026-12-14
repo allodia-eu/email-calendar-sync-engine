@@ -1,5 +1,5 @@
 use engine_core::{
-    mail::{Keyword, MailboxRole},
+    mail::{Keyword, LabelId, MailboxRole},
     rules::{
         Action, AddressField, AddressPart, Condition, Kept, Loss, LossReason, Match, PlanMode,
         RuleMailbox, RuleName, RulePart, TextOp, TextTest, plan_rules,
@@ -254,6 +254,30 @@ fn one_label_of_the_users_per_filter_and_none_without_a_criterion() {
     assert_eq!(plan(every).kept, Kept::NotKept);
 }
 
+#[test]
+fn only_mailbox_labels_are_applied_and_still_one_per_filter() {
+    let plan = |labels: Vec<LabelId>| {
+        let rule = MailRule::typed(
+            Match::all(vec![from(&["a"])]),
+            vec![Action::AddLabels(labels.into_iter().collect())],
+        );
+        plan_rules(&[rule], &vocabulary(&work()), PlanMode::Edit)
+            .outcomes
+            .remove(0)
+            .kept
+    };
+    let mailbox = |id: &str| LabelId::Mailbox(engine_core::ids::MailboxId::try_from(id).unwrap());
+    assert_eq!(plan(vec![mailbox("Label_1")]), Kept::Whole);
+    assert_eq!(
+        plan(vec![mailbox("Label_1"), mailbox("Label_2")]),
+        Kept::NotKept
+    );
+    assert_eq!(
+        plan(vec![LabelId::Keyword(Keyword::new("work").unwrap())]),
+        Kept::NotKept
+    );
+}
+
 /// A subject that contains a value is written as a word search, which matches less: held as a
 /// condition (the rule does less), lost as an exception (it would veto less, so the rule would do
 /// more).
@@ -296,4 +320,34 @@ fn only_a_forward_counts_against_the_one_forward_a_filter_holds() {
     assert_eq!(plan(labelled).kept, Kept::Whole);
     let unknown = read(json!({"somethingNew": {"x": 1}, "forward": "f@example.net"}));
     assert_eq!(plan(unknown).kept, Kept::Whole);
+}
+
+#[test]
+fn an_archive_is_not_held_beside_a_label_applied() {
+    let mailbox = LabelId::Mailbox(engine_core::ids::MailboxId::try_from("Label_1").unwrap());
+    let archive = Action::FileInto {
+        mailbox: RuleMailbox::Role(MailboxRole::Archive),
+        copy: false,
+    };
+    let lost = |actions: Vec<Action>| {
+        let rule = MailRule::typed(Match::all(vec![from(&["a"])]), actions);
+        plan_rules(&[rule], &vocabulary(&work()), PlanMode::Edit)
+            .outcomes
+            .remove(0)
+    };
+    let labelled = Action::AddLabels([mailbox].into());
+    for actions in [
+        vec![labelled.clone(), archive.clone()],
+        vec![archive.clone(), labelled.clone()],
+    ] {
+        let outcome = lost(actions);
+        assert_eq!(outcome.kept, Kept::Reduced);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|l| l.reason == LossReason::NotExpressible)
+        );
+    }
+    assert_eq!(lost(vec![archive]).kept, Kept::Whole);
 }

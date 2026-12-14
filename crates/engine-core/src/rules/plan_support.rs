@@ -121,8 +121,40 @@ pub(super) fn folders_named(action: &Action) -> usize {
             .iter()
             .filter(|keyword| keyword.as_system().is_none())
             .count(),
+        Action::AddLabels(labels) => labels.len(),
         _ => 0,
     }
+}
+
+/// Whether `action` archives the message (files it into the archive role).
+fn archives(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::FileInto {
+            mailbox: RuleMailbox::Role(MailboxRole::Archive),
+            ..
+        }
+    )
+}
+
+/// Whether `action` applies a label while the message stays where it was: labels, or a copy filed
+/// into a folder by id.
+fn applies_label(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::AddLabels(_)
+            | Action::FileInto {
+                mailbox: RuleMailbox::Id(_),
+                copy: true
+            }
+    )
+}
+
+/// Whether `action` and one of `kept` are an archive and a label applied, for
+/// [`RuleLimit::NoArchiveWithLabel`].
+pub(super) fn archive_beside_label(kept: &[Action], action: &Action) -> bool {
+    (archives(action) && kept.iter().any(applies_label))
+        || (applies_label(action) && kept.iter().any(archives))
 }
 
 /// The text test `condition` holds, if any.
@@ -221,6 +253,13 @@ pub(super) fn action_support(action: &Action, target: &RuleVocabulary) -> Option
         // Sending on to nobody, or adding no keyword, is no action any transport writes.
         Action::Redirect { to, .. } | Action::Forward { to } if to.is_empty() => None,
         Action::AddKeywords(keywords) if keywords.is_empty() => None,
+        Action::AddLabels(labels) if labels.is_empty() => None,
+        // A label is held on the axis the target keeps its labels on, and on no other.
+        Action::AddLabels(labels) => labels
+            .iter()
+            .all(|label| label.is_applicable() && Some(label.axis()) == target.label_axis())
+            .then(|| worst(target, &[RuleFeature::AddLabels]))
+            .flatten(),
         Action::Redirect { copy: false, .. } => worst(target, &[RuleFeature::Redirect]),
         // Sending on while keeping it is a feature of its own: Graph's `redirectTo` always keeps
         // the message, so it holds this and not a redirect that does not.

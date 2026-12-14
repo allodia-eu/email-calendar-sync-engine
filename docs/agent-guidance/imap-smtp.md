@@ -948,6 +948,11 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
 
 - **Configured, not discovered.** `ImapConfig::with_managesieve(addr, server_name)`; no SRV lookup.
   `STARTTLS` is the protocol's one transport and is required.
+- **Labels are keyword flags.** The dialect's vocabulary (`engine_sieve::dialect::vocabulary`,
+  shared with JMAP Sieve) applies labels on the Keyword axis where `imap4flags` is listed: a
+  rule's `addflag` of a keyword that is a label (`LabelId::is_label_keyword`) reads as
+  `Action::AddLabels` of `LabelId::Keyword`, any other flag as `AddKeywords`. A label of another
+  axis (a category, a Gmail label) is not held, and an import does not translate it.
 - **Probed in the background once connected, optional to the account.** `ImapAccount::connect`
   returns as soon as the first IMAP connection is up; the ManageSieve service then reads the
   greeting and the capabilities over TLS (no credential) in a task of its own

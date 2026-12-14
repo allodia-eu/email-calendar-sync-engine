@@ -18,12 +18,15 @@
 use std::collections::BTreeMap;
 
 use engine_core::{
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{Action, Condition, MailRule, MatchMode, NativeKind, RuleBody, RuleMailbox, RulePart},
 };
 use serde_json::{Map, Value, json};
 
-use crate::rules_query::{Term, render_values};
+use crate::{
+    rules_query::{Term, render_values},
+    rules_read::is_user_label,
+};
 
 /// `rule` as a Gmail filter body (`criteria` and `action`), with `label` the id of the label a
 /// keyword is kept under.
@@ -211,6 +214,19 @@ impl Labels {
                         Some(_) => return None,
                         None => Self::push(&mut self.add, label.get(keyword)?),
                     }
+                }
+            }
+            Action::AddLabels(labels) if !labels.is_empty() => {
+                for wanted in labels {
+                    // A user label, and not one that stands for a keyword: that one is the
+                    // keyword's, whatever name a host gives it.
+                    let LabelId::Mailbox(id) = wanted else {
+                        return None;
+                    };
+                    if !is_user_label(id.as_str()) || label.values().any(|l| l == id.as_str()) {
+                        return None;
+                    }
+                    Self::push(&mut self.add, id.as_str());
                 }
             }
             Action::MarkImportance(Importance::High) => Self::push(&mut self.add, "IMPORTANT"),
