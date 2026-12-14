@@ -1,5 +1,5 @@
 //! Gated live integration: whether Stalwart keeps an Email's id after a later import merges two
-//! threads (STALWART-15), against the Stalwart harness.
+//! threads (STALWART-17), against the Stalwart harness.
 //!
 //! Three messages of one reply chain, `oldest` (no reply headers), `middle` (replies to the
 //! oldest) and `newest` (replies to the middle, and names no other). Imported newest, oldest,
@@ -24,6 +24,7 @@ use std::{
 
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
+    mail::Message,
     membership::Memberships,
     raw::RawMime,
     sync::SyncUpdate,
@@ -74,6 +75,41 @@ async fn folder(provider: &JmapProvider, name: String) -> MailboxId {
         .expect("the create names its folder")
 }
 
+/// The account's messages once the chain's ids hold still: the server may give a message its new
+/// id a moment after the import answered, so two listings a second apart must agree.
+async fn settled(provider: &JmapProvider, subject: &str) -> Vec<Message> {
+    let list = || async {
+        let SyncUpdate::Snapshot { objects, .. } = provider
+            .sync_email(&account(), None)
+            .await
+            .expect("a snapshot")
+            .update
+        else {
+            panic!("no cursor gives a snapshot");
+        };
+        objects
+    };
+    let keys = |objects: &[Message]| -> Vec<ProviderKey> {
+        let mut keys: Vec<_> = objects
+            .iter()
+            .filter(|m| m.envelope.subject.as_deref() == Some(subject))
+            .map(|m| m.id.key().clone())
+            .collect();
+        keys.sort();
+        keys
+    };
+    let mut before = list().await;
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let now = list().await;
+        if keys(&now).len() == 3 && keys(&now) == keys(&before) {
+            return now;
+        }
+        before = now;
+    }
+    panic!("the chain's listing did not settle in 20 s");
+}
+
 /// Imports the chain in `order` (each into the folder named beside it) and answers, per
 /// message, the key the import gave and the key the account lists it under afterwards.
 async fn import_in_order(
@@ -100,15 +136,8 @@ async fn import_in_order(
             .expect("imported");
         answered.insert((*name).to_owned(), answer.key.expect("JMAP names the key"));
     }
-    let SyncUpdate::Snapshot { objects, .. } = provider
-        .sync_email(&account(), None)
-        .await
-        .expect("a snapshot")
-        .update
-    else {
-        panic!("no cursor gives a snapshot");
-    };
     let subject = format!("chain {run}");
+    let objects = settled(provider, &subject).await;
     let listed: Vec<_> = objects
         .iter()
         .filter(|m| m.envelope.subject.as_deref() == Some(subject.as_str()))
@@ -177,7 +206,7 @@ async fn live_a_thread_merge_changes_an_imported_emails_id() {
         assert_eq!(
             changed,
             ["oldest"],
-            "STALWART-15: the merge re-ids a message"
+            "STALWART-17: the merge re-ids a message"
         );
     })
     .catch_unwind()
