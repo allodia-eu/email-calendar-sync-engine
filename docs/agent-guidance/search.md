@@ -128,8 +128,10 @@ text matches **two** FTS sources fused together: the scope-derived `fts_index`
 (subject + folded address text) and the lease-free **`message_body_fts`** over the
 on-demand-fetched body text (`store-and-sync.md`). The body source is mail-only,
 matches the *unscoped* terms (its single `plain` column has no `subject:`/`location:`
-qualifier); a body hit must still meet the query's scoped terms, checked against the
-message's own `fts_index` row, so `plan subject:quarterly` never lists a message whose
+qualifier). Each unscoped term may be met by the body or by the message's own `fts_index`
+row, and the body must meet at least one, so `office week` finds a message with *office* in
+its subject and *week* in its body. A body hit must still meet the query's scoped terms,
+checked against the same row, so `plan subject:quarterly` never lists a message whose
 subject lacks the word. It is joined to `message` (live, in-scope keys only) and
 `message_body.account` (IMAP keys can collide across accounts) — so a body row for a
 deleted message or another account never surfaces. A purely `subject:`-scoped query
