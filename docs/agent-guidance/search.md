@@ -128,7 +128,9 @@ text matches **two** FTS sources fused together: the scope-derived `fts_index`
 (subject + folded address text) and the lease-free **`message_body_fts`** over the
 on-demand-fetched body text (`store-and-sync.md`). The body source is mail-only,
 matches the *unscoped* terms (its single `plain` column has no `subject:`/`location:`
-qualifier), and is joined to `message` (live, in-scope keys only) and
+qualifier); a body hit must still meet the query's scoped terms, checked against the
+message's own `fts_index` row, so `plan subject:quarterly` never lists a message whose
+subject lacks the word. It is joined to `message` (live, in-scope keys only) and
 `message_body.account` (IMAP keys can collide across accounts) — so a body row for a
 deleted message or another account never surfaces. A purely `subject:`-scoped query
 does not search the body. Calendar has the single FTS source. A query with no text
