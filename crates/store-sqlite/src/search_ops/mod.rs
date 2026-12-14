@@ -30,8 +30,10 @@ use rusqlite::{Connection, ToSql, params_from_iter, types::ToSqlOutput};
 use crate::convert;
 
 mod address;
+mod body;
 
 use address::address_filter;
+use body::body_candidates;
 
 /// Converts ranked `(key, score)` rows into [`SearchResults`], assembling coverage
 /// from the searched scopes.
@@ -323,14 +325,19 @@ fn fts_match(text: &TextQuery) -> Option<String> {
         return None;
     }
     let mut parts: Vec<String> = text.unscoped.iter().map(|t| quote_term(t)).collect();
-    for scoped in &text.scoped {
+    parts.extend(scoped_terms(text));
+    Some(parts.join(" "))
+}
+
+/// The scoped terms alone, each with its column filter.
+fn scoped_terms(text: &TextQuery) -> impl Iterator<Item = String> + '_ {
+    text.scoped.iter().map(|scoped| {
         let column = match scoped.field {
             TextField::Subject => "subject",
             TextField::Location => "location",
         };
-        parts.push(format!("{column}:{}", quote_term(&scoped.text)));
-    }
-    Some(parts.join(" "))
+        format!("{column}:{}", quote_term(&scoped.text))
+    })
 }
 
 /// Wraps a term as an FTS5 prefix query: a quoted phrase (embedded quotes doubled)
@@ -374,56 +381,6 @@ fn fts_candidates(
     params.extend(filter.params.iter().cloned());
     params.push(Param::Int(limit_param(limit)));
     run(conn, &sql, &params)
-}
-
-/// Runs the lease-free body-text FTS, returning the candidate keys in rank order, or
-/// empty when the query has no free-text terms (a purely `subject:`-scoped query does
-/// not search the body). The body `message_body_fts` is joined to `message` (live,
-/// in-scope keys only) and filtered by `account`, and the same structured `filter`
-/// applies (it correlates to the joined `mi`).
-fn body_candidates(
-    conn: &Connection,
-    account: &str,
-    scope_keys: &[String],
-    filter: &Filter,
-    text: &TextQuery,
-    limit: usize,
-) -> Result<Vec<String>> {
-    let Some(match_text) = body_match(text) else {
-        return Ok(Vec::new());
-    };
-    let sql = format!(
-        "SELECT mb.provider_key, bm25(message_body_fts) AS rank \
-         FROM message_body mb \
-         JOIN message_body_fts ON message_body_fts.rowid = mb.rowid \
-         JOIN message mi ON mi.provider_key = mb.provider_key AND mi.scope_key IN ({}) \
-         WHERE mb.account = ? AND message_body_fts MATCH ?{} \
-         ORDER BY rank LIMIT ?",
-        in_list(scope_keys.len()),
-        filter.sql,
-    );
-    let mut params: Vec<Param> = scope_keys.iter().map(|s| Param::Text(s.clone())).collect();
-    params.push(Param::Text(account.to_owned()));
-    params.push(Param::Text(match_text));
-    params.extend(filter.params.iter().cloned());
-    params.push(Param::Int(limit_param(limit)));
-    run(conn, &sql, &params)
-}
-
-/// The FTS5 `MATCH` for the body source: the **unscoped** free-text terms only (the
-/// body has a single `plain` column; `subject:`/`location:` qualifiers do not apply),
-/// or `None` if there are none.
-fn body_match(text: &TextQuery) -> Option<String> {
-    if text.unscoped.is_empty() {
-        return None;
-    }
-    Some(
-        text.unscoped
-            .iter()
-            .map(|t| quote_term(t))
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
 }
 
 /// Fuses one or more rank-ordered candidate lists with RRF and truncates to `limit`
