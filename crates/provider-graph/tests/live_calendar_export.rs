@@ -13,70 +13,17 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use common::*;
-use engine_core::{
-    calendar::Event,
-    ids::{AccountId, CalendarId},
-    sync::SyncUpdate,
-    time::Horizon,
+use common::{
+    dav::{SCRATCH, Server, remove, servers, sweep},
+    *,
 };
+use engine_core::{calendar::Event, ids::AccountId, sync::SyncUpdate, time::Horizon};
 use engine_ical::{fidelity::differences, serialize_event};
 use engine_provider::{
     CalendarSync, NewCalendar, Provider,
     import::{EventImport, ImportedEvent},
 };
 use provider_caldav::{CalDavConfig, CalDavProvider, Credentials};
-
-const SCRATCH: &str = "Graph export (live suite)";
-
-struct Server {
-    name: &'static str,
-    base: String,
-    user: String,
-    pass: String,
-}
-
-fn servers() -> Vec<Server> {
-    let var =
-        |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_owned());
-    let mut servers = Vec::new();
-    for (name, gate, user, pass, user_default, pass_default) in [
-        (
-            "stalwart",
-            "STALWART_HTTP_ADDR",
-            "STALWART_ACCOUNT",
-            "STALWART_PASSWORD",
-            "alice@test.local",
-            "harness-alice-pw",
-        ),
-        (
-            "sabredav",
-            "SABREDAV_HTTP_ADDR",
-            "SABREDAV_USER",
-            "SABREDAV_PASS",
-            "alice@test.local",
-            "sabredav-alice-pw",
-        ),
-        (
-            "nextcloud",
-            "NEXTCLOUD_HTTP_ADDR",
-            "NEXTCLOUD_USER",
-            "NEXTCLOUD_PASS",
-            "alice",
-            "nextcloud-alice-pw",
-        ),
-    ] {
-        if let Ok(addr) = std::env::var(gate) {
-            servers.push(Server {
-                name,
-                base: format!("http://{addr}"),
-                user: var(user, user_default),
-                pass: var(pass, pass_default),
-            });
-        }
-    }
-    servers
-}
 
 fn window() -> Horizon {
     let date = |name: &str, default: &str| {
@@ -243,26 +190,4 @@ async fn round_trip(server: &Server, written: &[(&Event, engine_core::raw::RawIc
         stored.len()
     );
     differing + missing + refused.values().sum::<usize>()
-}
-
-async fn sweep(server: &Server, provider: &CalDavProvider, account: &AccountId) {
-    let listing = provider.sync_calendars(account, None).await.unwrap().sync;
-    let SyncUpdate::Snapshot { objects, .. } = listing.update else {
-        return;
-    };
-    for calendar in objects.into_iter().filter(|c| c.name == SCRATCH) {
-        remove(server, &calendar.id).await;
-    }
-}
-
-/// `DELETE` of the scratch calendar collection, which no engine verb does.
-async fn remove(server: &Server, calendar: &CalendarId) {
-    let url = format!("{}{}", server.base, calendar.as_str());
-    let answer = reqwest::Client::new()
-        .delete(url)
-        .basic_auth(&server.user, Some(&server.pass))
-        .send()
-        .await
-        .expect("DELETE the scratch calendar");
-    assert!(answer.status().is_success(), "{}", answer.status());
 }

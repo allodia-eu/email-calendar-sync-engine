@@ -35,8 +35,9 @@ use serde_json::Value;
 use crate::{
     cal_normalize::{calendar_from_json, event_from_json},
     cal_override::{self, PendingOverride},
+    cal_utc,
     error::GraphError,
-    json::{opt_str, req_str, wrap_id},
+    json::{bool_field, opt_str, req_str, wrap_id},
     transport::GraphClient,
 };
 
@@ -247,10 +248,11 @@ async fn read_master(
     // zone, so the header the rest of the pass uses stands. One authored in a zone with no name
     // a reader can place (a legacy `tzone://Microsoft/Custom`) cannot be asked for: Graph
     // refuses `Prefer` naming it (`400 TimeZoneNotSupportedException`, measured), which would
-    // fail the whole pass. Its recurrence pattern and its occurrence ids are in that zone and
-    // nothing here can read them there, so it is read in UTC (exact instants) and kept in its
-    // own zone's name: the expander refuses it (`UnsupportedZone`) and the sync report lists it
-    // as unexpandable, rather than the series being drawn on another zone's days.
+    // fail the whole pass. It is read in UTC, which Graph answers exactly, and is the series in
+    // UTC when its first occurrence is on the same date there ([`cal_utc`]), with the zone it
+    // was authored in as `source_zone`. Otherwise its pattern and occurrence ids, in a zone
+    // nothing here can read, would be drawn on the wrong days, so it keeps that zone's name: the
+    // expander refuses it (`UnsupportedZone`) and the sync report lists it as unexpandable.
     // Graph's own name for UTC is a placeable zone: the header takes it (measured).
     let own = opt_str(&entry, "originalStartTimeZone")
         .map(|zone| if zone == GRAPH_UTC { "UTC" } else { zone });
@@ -273,18 +275,28 @@ async fn read_master(
         )
         .await?;
 
+    // An all-day series has no zone to read in: its own dates stand, and a UTC midnight would
+    // be the day before east of UTC.
+    let all_day = bool_field(&entry, "isAllDay");
+    let in_utc = unplaceable.is_some() && !all_day && cal_utc::same_date_in_utc(&entry, &doc);
     for endpoint in ["start", "end"] {
+        if all_day && unplaceable.is_some() {
+            break;
+        }
         if let Some(value) = doc.get(endpoint) {
             entry[endpoint] = value.clone();
-            if let Some(own) = &unplaceable {
+            if let (Some(own), false) = (&unplaceable, in_utc) {
                 entry[endpoint]["timeZone"] = own.as_str().into();
             }
         }
     }
-    Ok((
-        event_from_json(&entry, calendar)?,
-        cal_override::cancellations(&key, &doc)?,
-    ))
+    let mut event = event_from_json(&entry, calendar)?;
+    if let (Some(own), true) = (&unplaceable, in_utc) {
+        event.source_zone = Some(
+            resolve_zone_name(own).map_err(|e| GraphError::protocol(format!("bad zone: {e}")))?,
+        );
+    }
+    Ok((event, cal_override::cancellations(&key, &doc)?))
 }
 
 /// The `Prefer` header value asking Graph for wall clocks in `zone`.

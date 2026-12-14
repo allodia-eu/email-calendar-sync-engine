@@ -3,7 +3,7 @@
 
 use engine_core::{
     calendar::RecurrenceOverride,
-    time::{CalendarDateTime, LocalDateTime},
+    time::{CalendarDateTime, LocalDateTime, TimeZoneId},
 };
 use engine_provider::SyncKind;
 use serde_json::json as sjson;
@@ -236,17 +236,19 @@ async fn a_master_without_an_authoring_zone_keeps_the_display_zone() {
     );
 }
 
-#[tokio::test]
-async fn a_master_in_a_zone_graph_will_not_name_stays_in_that_zone_and_is_not_expanded() {
+/// The delta and master routes for a series authored in a zone Graph will not name.
+async fn custom_master(first_date: &str) -> (Event, Vec<(String, Option<String>)>) {
     // Graph refuses `Prefer: outlook.timezone="tzone://Microsoft/Custom"` with `400
     // TimeZoneNotSupportedException` (measured), which would fail the whole calendar's pass.
-    // The series' pattern and occurrence ids are in that zone, which nothing here can read,
-    // so it keeps the zone's name (the expander then refuses it) over the display zone's days.
     let mut delta = json(DELTA);
     delta["value"][0]["originalStartTimeZone"] = "tzone://Microsoft/Custom".into();
+    delta["value"][0]["recurrence"]["range"]["startDate"] = first_date.into();
+    let mut master = json(MASTER);
+    master["start"] = sjson!({ "dateTime": "2026-08-03T09:00:00.0000000", "timeZone": "UTC" });
+    master["end"] = sjson!({ "dateTime": "2026-08-03T09:15:00.0000000", "timeZone": "UTC" });
     let (client, prefers) = fake_client_recording(vec![
         ("calendarView/delta", Ok(delta)),
-        ("$select=start,end,cancelledOccurrences", Ok(json(MASTER))),
+        ("$select=start,end,cancelledOccurrences", Ok(master)),
     ]);
     let EventsPage { page, .. } = events_page(
         &client,
@@ -258,23 +260,87 @@ async fn a_master_in_a_zone_graph_will_not_name_stays_in_that_zone_and_is_not_ex
     )
     .await
     .unwrap();
-
     let asked = prefers.lock().unwrap().clone();
+    let master = page.changed.into_iter().find(Event::is_recurring).unwrap();
+    (master, asked)
+}
+
+#[tokio::test]
+async fn a_master_in_a_zone_graph_will_not_name_is_read_in_utc_and_keeps_its_zone_as_source() {
+    let (master, asked) = custom_master("2026-08-03").await;
     let (_, master_prefer) = asked
         .iter()
         .find(|(url, _)| url.contains("cancelledOccurrences"))
         .expect("the master was re-read");
     assert_eq!(master_prefer.as_deref(), Some("outlook.timezone=\"UTC\""));
-    let master = page.changed.iter().find(|e| e.is_recurring()).unwrap();
+    assert_eq!(master.start.zone(), Some(&TimeZoneId::utc()));
+    assert_eq!(
+        master.source_zone.as_ref().map(TimeZoneId::as_str),
+        Some("tzone://Microsoft/Custom")
+    );
+    assert!(
+        engine_recurrence::resolve_instant(&master.start).is_ok(),
+        "in UTC the series is placed"
+    );
+}
+
+#[tokio::test]
+async fn a_master_whose_first_occurrence_is_on_another_date_in_utc_stays_in_its_zone() {
+    // Its weekdays and its occurrences' dates are in the zone Graph kept, so reading it in UTC
+    // would draw it on the wrong days: it keeps the zone's name, which the expander refuses.
+    let (master, _) = custom_master("2026-08-02").await;
     let CalendarDateTime::Zoned { zone, .. } = &master.start else {
         panic!("{:?}", master.start);
     };
     assert_eq!(zone.as_str(), "tzone://Microsoft/Custom");
-    assert!(!zone.is_iana());
-    assert!(
-        engine_recurrence::resolve_instant(&master.start).is_err(),
-        "a zone nobody can place is refused, not read as another's"
-    );
+    assert_eq!(master.source_zone, None);
+    assert!(engine_recurrence::resolve_instant(&master.start).is_err());
+}
+
+/// An all-day series in a zone Graph will not name: the delta's own date, and the UTC re-read of
+/// its cancellations, whose midnight is on another date east or west of UTC.
+async fn all_day_custom_master(utc_midnight: &str) -> Event {
+    let mut delta = json(DELTA);
+    let entry = &mut delta["value"][0];
+    entry["originalStartTimeZone"] = "tzone://Microsoft/Custom".into();
+    entry["isAllDay"] = true.into();
+    entry["start"] =
+        sjson!({ "dateTime": "2026-08-03T00:00:00.0000000", "timeZone": "Pacific/Auckland" });
+    entry["end"] =
+        sjson!({ "dateTime": "2026-08-04T00:00:00.0000000", "timeZone": "Pacific/Auckland" });
+    let mut master = json(MASTER);
+    master["start"] = sjson!({ "dateTime": utc_midnight, "timeZone": "UTC" });
+    master["end"] = sjson!({ "dateTime": utc_midnight, "timeZone": "UTC" });
+    let client = fake_client(vec![
+        ("calendarView/delta", delta),
+        ("$select=start,end,cancelledOccurrences", master),
+    ]);
+    let EventsPage { page, .. } = events_page(
+        &client,
+        &calendar_id(),
+        None,
+        None,
+        window(),
+        "Pacific/Auckland",
+    )
+    .await
+    .unwrap();
+    page.changed.into_iter().find(Event::is_recurring).unwrap()
+}
+
+#[tokio::test]
+async fn an_all_day_series_east_or_west_of_utc_keeps_its_own_date() {
+    // East of UTC the midnight is the day before in UTC; west of it, the same day. Neither
+    // moves the series, and neither is "read in UTC": an all-day start has no zone.
+    for utc_midnight in ["2026-08-02T12:00:00.0000000", "2026-08-03T05:00:00.0000000"] {
+        let master = all_day_custom_master(utc_midnight).await;
+        assert_eq!(
+            master.start,
+            CalendarDateTime::Date(CalendarDate::new(2026, 8, 3).unwrap()),
+            "{utc_midnight}"
+        );
+        assert_eq!(master.source_zone, None, "{utc_midnight}");
+    }
 }
 
 #[tokio::test]

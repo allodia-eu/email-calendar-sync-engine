@@ -511,10 +511,13 @@ states it (`format`, `scheduling_write`, `conference_write`, `format_rrule`):
   are listed one by one until the zone settles into rules that repeat each year, and from there
   each rule is written once with a yearly `RRULE`, so a series without an end is right however
   far it runs. A zone the tzdb does not hold (Graph's legacy `tzone://Microsoft/Custom`) cannot
-  be defined, and the write is refused.
+  be defined, and the write is refused. An event an adapter read in UTC for want of its zone
+  (`Event::source_zone`, Graph's series in a custom zone) is written in UTC and names `timeZone`
+  in `left_out`; across a daylight-saving change of the zone it left, a later occurrence is an
+  hour off in local time, and one near midnight can land on the previous or the next local day.
 
 What the projection holds and iCalendar does not is named in `EventIcal::left_out` as a path:
-`keywords`, `kind`, `useDefaultAlerts`, `excludedRecurrenceRules` (deprecated `EXRULE`), several
+`keywords`, `kind`, `timeZone`, `useDefaultAlerts`, `excludedRecurrenceRules` (deprecated `EXRULE`), several
 `locations` as several, a participant without an address, an alert that e-mails (iCalendar
 names its recipients) or has an unknown trigger, and an override path `Event::overridden` could
 not apply.

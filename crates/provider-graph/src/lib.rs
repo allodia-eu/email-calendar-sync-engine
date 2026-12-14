@@ -36,12 +36,14 @@
 mod affiliation;
 mod cal_conference;
 mod cal_conference_write;
+mod cal_cursor;
 mod cal_fetch;
 mod cal_invite;
 mod cal_normalize;
 mod cal_override;
 mod cal_recur;
 mod cal_recur_render;
+mod cal_utc;
 mod cal_write;
 mod cal_zone;
 mod calendar;

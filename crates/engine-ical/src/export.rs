@@ -73,8 +73,9 @@ pub fn ical_document(event: &Event, now: UtcDateTime) -> Result<EventIcal, IcalE
 ///
 /// # Errors
 ///
-/// [`IcalError`] for an event in a zone the bundled tzdb does not hold (a Graph
-/// `tzone://Microsoft/Custom`), which no `VTIMEZONE` can be written for, and for a rule
+/// [`IcalError`] for an event in a zone the bundled tzdb does not hold, which no `VTIMEZONE` can be
+/// written for (an event a source read in UTC for want of its zone has none: see
+/// [`Event::source_zone`], which `left_out` names as `timeZone`), and for a rule
 /// iCalendar cannot state as it is (a non-Gregorian `RSCALE`).
 pub fn serialize_event(event: &Event, now: UtcDateTime) -> Result<EventIcal, IcalError> {
     let stamp = event.updated.or(event.created).unwrap_or(now);
@@ -165,6 +166,9 @@ fn master_left_out(event: &Event) -> Vec<String> {
     let mut left_out = Vec::new();
     if event.kind != EventKind::Default {
         left_out.push("kind".to_owned());
+    }
+    if event.source_zone.is_some() {
+        left_out.push("timeZone".to_owned());
     }
     if !event.keywords.is_empty() {
         left_out.push("keywords".to_owned());

@@ -9,6 +9,8 @@
     reason = "each live suite uses a different subset of these helpers"
 )]
 
+pub(crate) mod dav;
+
 use engine_core::{
     calendar::Event,
     ids::{AccountId, CalendarId, Uid},

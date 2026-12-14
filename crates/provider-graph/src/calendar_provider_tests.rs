@@ -145,7 +145,7 @@ async fn end_to_end_against_a_fixture_replay_server() {
 #[tokio::test]
 async fn sync_events_from_a_cursor_is_a_delta() {
     use crate::test_support::fake_client_fallible;
-    let cursor = engine_core::sync::SyncState::new("https://graph.test/me/cursor-token");
+    let cursor = crate::cal_cursor::taken("https://graph.test/me/cursor-token");
     let client = fake_client_fallible(vec![
         ("cursor-token", Ok(json(DELTA))),
         ("$select=start,end,cancelledOccurrences", Ok(json(MASTER))),
@@ -162,11 +162,41 @@ async fn sync_events_from_a_cursor_is_a_delta() {
 }
 
 #[tokio::test]
+async fn the_cursor_a_pass_takes_is_followed_by_the_next() {
+    let first = provider(fake_client(routes()))
+        .sync_events(&account(), &calendar(), None, window())
+        .await
+        .unwrap();
+    assert!(crate::cal_cursor::link(&first.next_cursor).is_some());
+    let client = crate::test_support::fake_client_fallible(vec![
+        ("$deltatoken=", Ok(json(DELTA))),
+        ("$select=start,end,cancelledOccurrences", Ok(json(MASTER))),
+    ]);
+    let next = provider(client)
+        .sync_events(&account(), &calendar(), Some(&first.next_cursor), window())
+        .await
+        .unwrap();
+    assert!(!next.is_snapshot());
+}
+
+#[tokio::test]
+async fn a_cursor_an_older_reading_took_starts_the_scope_over() {
+    // The link is never requested: the events it would change were stored by a reading that
+    // a delta does not redo, so only a snapshot replaces them.
+    let older = engine_core::sync::SyncState::new("https://graph.test/me/cursor-token");
+    let events = provider(fake_client(routes()))
+        .sync_events(&account(), &calendar(), Some(&older), window())
+        .await
+        .unwrap();
+    assert!(events.is_snapshot());
+}
+
+#[tokio::test]
 async fn sync_events_restarts_as_a_snapshot_when_the_deltalink_expired() {
     use crate::test_support::fake_client_fallible;
     // A stored deltaLink Graph has aged out (`410`) drops the cursor and restarts the
     // pass as a full snapshot, so the scope is never wedged.
-    let cursor = engine_core::sync::SyncState::new("https://graph.test/me/expired-token");
+    let cursor = crate::cal_cursor::taken("https://graph.test/me/expired-token");
     let client = fake_client_fallible(vec![
         ("expired-token", Err((410, serde_json::json!({})))),
         ("calendarView/delta", Ok(json(DELTA))),
@@ -330,7 +360,7 @@ async fn a_window_over_a_hundred_years_is_refused_before_it_is_sent() {
 #[tokio::test]
 async fn a_cursor_is_followed_whatever_window_the_host_names_now() {
     use crate::test_support::fake_client_fallible;
-    let cursor = engine_core::sync::SyncState::new("https://graph.test/me/cursor-token");
+    let cursor = crate::cal_cursor::taken("https://graph.test/me/cursor-token");
     let client = fake_client_fallible(vec![
         ("cursor-token", Ok(json(DELTA))),
         ("$select=start,end,cancelledOccurrences", Ok(json(MASTER))),
