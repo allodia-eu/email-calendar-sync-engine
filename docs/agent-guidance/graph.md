@@ -337,7 +337,7 @@ other). A label is a category **name**; the list gives it a colour (`color`: `pr
 palette is those 25). Names match ignoring case. No name length is limited: Graph documents none.
 
 - **Rename never sends `displayName`.** `PATCH` of it answers `200` and changes nothing
-  (`GRAPH-LABELS-TBD` in `spec-deviations.md`). A rename creates the new name in the old colour,
+  (`MICROSOFT-3` in `spec-deviations.md`). A rename creates the new name in the old colour,
   re-tags every item carrying the old one, then deletes the old entry; a delete strips the name
   from every item, then deletes the entry. A name still carried by an item but not in the list is
   drawn uncoloured, which is why the items are stripped first.
