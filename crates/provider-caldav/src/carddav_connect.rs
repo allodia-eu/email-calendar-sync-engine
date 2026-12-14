@@ -114,6 +114,10 @@ impl CardDavProvider {
             writable,
             advertised,
             multigets: Multigets::default(),
+            #[cfg(feature = "import")]
+            import_limits: crate::import_limits::Limits::default(),
+            #[cfg(feature = "import")]
+            uid_listings: crate::uid_listing::Listings::default(),
         };
         Ok((provider, settled))
     }

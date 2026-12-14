@@ -25,7 +25,7 @@ use engine_provider::{
     CalendarSync, CalendarWrites, EventWrite, NewCalendar, Provider,
     import::{EventImport, ImportedEvent},
 };
-use provider_caldav::CalDavProvider;
+use provider_caldav::{CalDavConfig, CalDavProvider, Credentials};
 
 /// Where a harness server is and who signs in, for the one request the engine has no verb for:
 /// removing the scratch calendar again.
@@ -33,6 +33,9 @@ pub(crate) struct DavServer {
     pub(crate) base: String,
     pub(crate) user: String,
     pub(crate) pass: String,
+    /// Whether the server refuses a second object with a `UID` the calendar holds (Stalwart and
+    /// Nextcloud do; SabreDAV stores it).
+    pub(crate) refuses_second_uid: bool,
 }
 
 /// The name every scratch calendar this scenario makes is given, so a run interrupted before its
@@ -101,7 +104,7 @@ pub(crate) async fn import_round_trip(
     assert_eq!(calendar.color.as_deref(), Some("#FF8800FF"));
     assert!(calendar.access.may_write);
 
-    let outcome = imports_into(provider, account, &calendar.id).await;
+    let outcome = imports_into(provider, account, &calendar.id, server).await;
     remove(server, &calendar.id).await;
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
@@ -113,14 +116,20 @@ async fn imports_into(
     provider: &CalDavProvider,
     account: &AccountId,
     calendar: &CalendarId,
+    server: &DavServer,
 ) -> Result<(), Box<dyn std::any::Any + Send>> {
     use futures_util::FutureExt;
-    std::panic::AssertUnwindSafe(steps(provider, account, calendar))
+    std::panic::AssertUnwindSafe(steps(provider, account, calendar, server))
         .catch_unwind()
         .await
 }
 
-async fn steps(provider: &CalDavProvider, account: &AccountId, calendar: &CalendarId) {
+async fn steps(
+    provider: &CalDavProvider,
+    account: &AccountId,
+    calendar: &CalendarId,
+    server: &DavServer,
+) {
     // Every harness server is one where silence is known: Stalwart and Nextcloud advertise
     // scheduling (RFC 6638 §7.1), and the SabreDAV fixture's principal has no scheduling inbox or
     // outbox, so it has nothing to send with.
@@ -178,7 +187,7 @@ async fn steps(provider: &CalDavProvider, account: &AccountId, calendar: &Calend
         assert_eq!(answer.key, earlier.as_ref().unwrap().key);
     }
 
-    let foreign = a_uid_someone_else_stored_is_linked(provider, account, calendar).await;
+    let foreign = a_uid_someone_else_stored_is_linked(provider, account, calendar, server).await;
 
     let delta = provider
         .sync_events(account, calendar, Some(&cursor), super::whole())
@@ -215,18 +224,96 @@ async fn steps(provider: &CalDavProvider, account: &AccountId, calendar: &Calend
         );
     }
     stored_as_sent(stored, &meeting(standup), calendar);
+    a_deleted_object_is_stored_again(provider, account, calendar, server).await;
 }
 
-/// An object stored under another name with a `UID` the import then brings: linked to it,
-/// never stored beside it. Returns that `UID`.
+/// An object the provider stored and listed, deleted by another client: importing its event again
+/// stores it, where an answer from the provider's own set would link to a dead address.
+async fn a_deleted_object_is_stored_again(
+    provider: &CalDavProvider,
+    account: &AccountId,
+    calendar: &CalendarId,
+    server: &DavServer,
+) {
+    let uid = "live-import-deleted@example.com";
+    let importer = provider.calendar_importer().expect("CalDAV imports");
+    let batch = [EventImport::new(
+        RawIcal::new(holiday(uid)),
+        calendar.clone(),
+    )];
+    let first = importer.import_events(account, &batch).await;
+    let first = first[0].as_ref().expect("stored");
+    assert!(!first.already_there, "{first:?}");
+    let url = format!("{}{}", server.base, first.key.as_ref().unwrap().as_str());
+    let gone = reqwest::Client::new()
+        .delete(url)
+        .basic_auth(&server.user, Some(&server.pass))
+        .send()
+        .await
+        .expect("another client deletes the event");
+    assert!(gone.status().is_success(), "{}", gone.status());
+
+    let again = importer.import_events(account, &batch).await;
+    let again = again[0].as_ref().expect("stored again");
+    assert!(
+        !again.already_there,
+        "a dead address is not linked: {again:?}"
+    );
+    let third = importer.import_events(account, &batch).await;
+    assert!(third[0].as_ref().expect("linked").already_there);
+}
+
+/// Objects stored under another name with a `UID` the import then brings: linked to them, never
+/// stored beside them. Returns the first `UID`.
+///
+/// The first is stored before the importing provider connects, so its listing holds it, on every
+/// server. The second is stored after the listing: a server that refuses a second `UID` names the
+/// holder and the import links to it; SabreDAV stores the duplicate, so the step is skipped there.
 async fn a_uid_someone_else_stored_is_linked(
     provider: &CalDavProvider,
     account: &AccountId,
     calendar: &CalendarId,
+    server: &DavServer,
 ) -> String {
     let uid = "live-import-foreign@example.com";
+    let elsewhere = another_client_stores(provider, account, calendar, uid).await;
+    let fresh = CalDavProvider::connect(CalDavConfig::new(
+        server.base.clone(),
+        Credentials::Basic {
+            username: server.user.clone(),
+            password: server.pass.clone(),
+        },
+        engine_http::test_server::user_agent(),
+    ))
+    .await
+    .expect("a provider that lists the calendar after the other client stored it");
+    let linked = import_foreign(&fresh, account, calendar, uid).await;
+    assert!(linked.already_there, "a held UID is linked: {linked:?}");
+    assert_eq!(linked.key.as_ref(), Some(&elsewhere));
+
+    if server.refuses_second_uid {
+        let late = "live-import-foreign-late@example.com";
+        let elsewhere = another_client_stores(provider, account, calendar, late).await;
+        // `fresh` listed the calendar before this object existed.
+        let linked = import_foreign(&fresh, account, calendar, late).await;
+        assert!(
+            linked.already_there,
+            "the server's refusal is read: {linked:?}"
+        );
+        assert_eq!(linked.key.as_ref(), Some(&elsewhere));
+    }
+    uid.to_owned()
+}
+
+/// Stores an event under a name of its own, as another client does, and returns that name.
+async fn another_client_stores(
+    provider: &CalDavProvider,
+    account: &AccountId,
+    calendar: &CalendarId,
+    uid: &str,
+) -> EventId {
     let elsewhere =
-        EventId::try_from(format!("{}someone-else.ics", calendar.as_str()).as_str()).unwrap();
+        EventId::try_from(format!("{}someone-else-{uid}.ics", calendar.as_str()).as_str()).unwrap();
     provider
         .put_event(
             account,
@@ -238,7 +325,16 @@ async fn a_uid_someone_else_stored_is_linked(
         )
         .await
         .expect("another client stores the event");
-    let answers = provider
+    elsewhere
+}
+
+async fn import_foreign(
+    importing: &CalDavProvider,
+    account: &AccountId,
+    calendar: &CalendarId,
+    uid: &str,
+) -> ImportedEvent {
+    let answers = importing
         .calendar_importer()
         .expect("CalDAV imports")
         .import_events(
@@ -249,10 +345,7 @@ async fn a_uid_someone_else_stored_is_linked(
             )],
         )
         .await;
-    let linked = answers[0].as_ref().expect("answered");
-    assert!(linked.already_there, "a held UID is linked: {linked:?}");
-    assert_eq!(linked.key.as_ref(), Some(&elsewhere));
-    uid.to_owned()
+    answers.into_iter().next().unwrap().expect("answered")
 }
 
 /// The meeting as stored reads as the one sent, every party left to the client.

@@ -458,6 +458,7 @@ async fn sabredav_import_round_trip() {
         base: format!("http://{addr}"),
         user,
         pass,
+        refuses_second_uid: false,
     };
     common::import::import_round_trip(&provider, &account, &server).await;
 }

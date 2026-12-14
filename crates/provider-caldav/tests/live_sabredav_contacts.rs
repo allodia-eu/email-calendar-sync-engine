@@ -181,7 +181,12 @@ async fn sabredav_contact_import_round_trip() {
         return;
     };
     let (base, user, pass) = server().expect("connected");
-    let server = contact_import::DavServer { base, user, pass };
+    let server = contact_import::DavServer {
+        base,
+        user,
+        pass,
+        refuses_second_uid: false,
+    };
     let account = AccountId::try_from("sabredav-contact-import").unwrap();
     contact_import::import_round_trip(&provider, &account, &server).await;
 }

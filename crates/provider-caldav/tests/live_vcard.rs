@@ -62,6 +62,7 @@ async fn stalwart_vcard_round_trip() {
         base: format!("http://{}", harness.http_addr),
         user: bob.address,
         pass: bob.password,
+        refuses_second_uid: true,
     };
     run(server, "stalwart-vcard").await;
 }
@@ -76,6 +77,7 @@ async fn sabredav_vcard_round_trip() {
         base: format!("http://{addr}"),
         user: std::env::var("SABREDAV_USER").unwrap_or_else(|_| "alice@test.local".to_owned()),
         pass: std::env::var("SABREDAV_PASS").unwrap_or_else(|_| "sabredav-alice-pw".to_owned()),
+        refuses_second_uid: false,
     };
     run(server, "sabredav-vcard").await;
 }
@@ -90,6 +92,7 @@ async fn nextcloud_vcard_round_trip() {
         base: format!("http://{addr}"),
         user: std::env::var("NEXTCLOUD_USER").unwrap_or_else(|_| "alice".to_owned()),
         pass: std::env::var("NEXTCLOUD_PASS").unwrap_or_else(|_| "nextcloud-alice-pw".to_owned()),
+        refuses_second_uid: true,
     };
     run(server, "nextcloud-vcard").await;
 }

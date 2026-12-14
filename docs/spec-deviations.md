@@ -150,7 +150,7 @@ which replaces the backend, does not. Last observed November 2026.
 
 | Id | What the server does | What the RFC requires | How the engine copes | Reported |
 |---|---|---|---|---|
-| SABREDAV-1 | Stores a second calendar object whose `UID` an object in the same calendar already has, answering `201`, so the calendar shows the event twice. Observed with and without `If-None-Match: *` (`docs/design/calendar-and-contact-import.md`, "Survey"). | RFC 4791 §5.3.2.1 makes `CALDAV:no-uid-conflict` a precondition of a `PUT`: the `UID` MUST NOT be in use by another object in the collection. | An import looks the `UID` up with a `calendar-query` before every `PUT`, on every server, since nothing a server says tells this one apart (`calendar_import.rs`). Stalwart and Nextcloud refuse the second object and name the first, which the importer reads too. | Not yet |
+| SABREDAV-1 | Stores a second calendar object whose `UID` an object in the same calendar already has, answering `201`, so the calendar shows the event twice. Observed with and without `If-None-Match: *` (`docs/design/calendar-and-contact-import.md`, "Survey"). | RFC 4791 §5.3.2.1 makes `CALDAV:no-uid-conflict` a precondition of a `PUT`: the `UID` MUST NOT be in use by another object in the collection. | An import lists the calendar's `UID`s once and stores only what the list does not hold, on every server, since nothing a server says tells this one apart; where the list cannot be trusted it looks each `UID` up with a `calendar-query` (`uid_listing.rs`). The same holds for a card: SabreDAV stores a second card with a held `UID` too (observed 2026-12-14). Stalwart and Nextcloud refuse the second object and name the first, which the importer reads too. | Not yet |
 
 ## Resolved
 

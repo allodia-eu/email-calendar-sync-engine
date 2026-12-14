@@ -294,6 +294,36 @@ pub(crate) fn card_uid_query(uid: &str) -> String {
     )
 }
 
+#[cfg(feature = "import")]
+/// A `sync-collection` REPORT (RFC 6578) from no token, asking for each event's `UID` alone
+/// (partial retrieval, RFC 4791 §9.6). A server that does not honour it sends whole objects.
+pub(crate) fn uid_sync_report(sync_token: &str) -> String {
+    format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="utf-8"?>"#,
+            r#"<d:sync-collection xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">"#,
+            r#"<d:sync-token>{token}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/>"#,
+            r#"<c:calendar-data><c:comp name="VCALENDAR"><c:comp name="VEVENT"><c:prop name="UID"/>"#,
+            r#"</c:comp></c:comp></c:calendar-data></d:prop></d:sync-collection>"#,
+        ),
+        token = xml_escape(sync_token),
+    )
+}
+
+#[cfg(feature = "import")]
+/// [`uid_sync_report`] for cards: each card's `UID` alone (RFC 6352 §10.4).
+pub(crate) fn card_uid_sync_report(sync_token: &str) -> String {
+    format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="utf-8"?>"#,
+            r#"<d:sync-collection xmlns:d="DAV:" xmlns:a="urn:ietf:params:xml:ns:carddav">"#,
+            r#"<d:sync-token>{token}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/>"#,
+            r#"<a:address-data><a:prop name="UID"/></a:address-data></d:prop></d:sync-collection>"#,
+        ),
+        token = xml_escape(sync_token),
+    )
+}
+
 fn multiget(open: &str, prop: &str, close: &str, hrefs: &[String]) -> String {
     let mut body = format!(r#"<?xml version="1.0" encoding="utf-8"?>{open}{prop}"#);
     for href in hrefs {

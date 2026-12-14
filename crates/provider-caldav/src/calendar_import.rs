@@ -12,8 +12,9 @@
 //!   server refuse a second object with a `UID` (`no-uid-conflict`): Stalwart does with a `403` and
 //!   Nextcloud with a `409`, each naming the existing object. SabreDAV's stock backend stores the
 //!   duplicate (`docs/spec-deviations.md`, SABREDAV-1), and nothing a server says tells the two
-//!   kinds apart, so the `UID` is looked up first (`calendar-query`) on every server. The refusals
-//!   stay mapped too, for an object that appears between the lookup and the `PUT`.
+//!   kinds apart, so every server's calendar is listed once for its `UID`s and the set kept
+//!   (`uid_listing`), with a `calendar-query` per `UID` where the listing cannot be trusted. The
+//!   refusals stay mapped too, for an object that appears after the listing.
 //! - **A retry meets its own write.** The object is named after its `UID`
 //!   ([`CalDavProvider::event_href`]) and created under `If-None-Match: *`, so a second attempt is
 //!   refused `412`; the name is then read, and answered as already there only when the object there
@@ -54,9 +55,10 @@ use crate::{
     dav_import::{PutAnswer, cursor_of, ending, holder, max_size, name_held_by, read_put},
     epoch::wrap,
     error::CalDavError,
-    request::{CALENDAR_IMPORT_PROPFIND, uid_query},
+    request::{CALENDAR_IMPORT_PROPFIND, uid_query, uid_sync_report},
     target::Target,
     transport::{DavExecutor, DavMethod, Precondition, WriteRequest},
+    uid_listing::{Held, MemberUid, is_there, list_uids},
 };
 
 /// The iCalendar media type an event is stored as.
@@ -97,18 +99,15 @@ impl CalendarImporter for CalDavProvider {
         _account: &AccountId,
         batch: &[EventImport],
     ) -> Vec<ProviderResult<ImportedEvent>> {
-        let mut limits: BTreeMap<&CalendarId, CalendarImportLimits> = BTreeMap::new();
+        // What this call has asked already, so a calendar whose limits cannot be read is asked
+        // once per call, not once per event.
+        let mut asked: BTreeMap<&CalendarId, CalendarImportLimits> = BTreeMap::new();
         let mut answers = Vec::with_capacity(batch.len());
         for event in batch {
-            if !limits.contains_key(&event.calendar) {
-                // A calendar whose limits cannot be read states none here; the server still
-                // refuses what it will not take, and that refusal answers the event.
-                let stated = properties(self.executor(), &event.calendar)
-                    .await
-                    .map_or_else(|_| CalendarImportLimits::new(), |props| limits_of(&props));
-                limits.insert(&event.calendar, stated);
+            if !asked.contains_key(&event.calendar) {
+                asked.insert(&event.calendar, self.limits_of(&event.calendar).await);
             }
-            let answer = self.import_one(event, &limits[&event.calendar]).await;
+            let answer = self.import_one(event, &asked[&event.calendar]).await;
             if let Some(ended) = ending(&answer).map(not_sent) {
                 answers.push(answer);
                 answers.resize_with(batch.len(), || Err(not_sent(&ended)));
@@ -121,6 +120,23 @@ impl CalendarImporter for CalDavProvider {
 }
 
 impl CalDavProvider {
+    /// The limits of `calendar`: kept from the first read, or read now. A calendar whose limits
+    /// cannot be read states none here, and is asked again for the next event; the server still
+    /// refuses what it will not take, and that refusal answers the event.
+    async fn limits_of(&self, calendar: &CalendarId) -> CalendarImportLimits {
+        if let Some(kept) = self.import_limits.get(calendar.as_str()) {
+            return kept;
+        }
+        match properties(self.executor(), calendar).await {
+            Ok(props) => {
+                let stated = limits_of(&props);
+                self.import_limits.keep(calendar.as_str(), &stated);
+                stated
+            }
+            Err(_) => CalendarImportLimits::new(),
+        }
+    }
+
     /// Imports one event: prepare it, check what will be stored, look its `UID` up, then `PUT` it
     /// where nothing is.
     async fn import_one(
@@ -156,8 +172,31 @@ impl CalDavProvider {
             )
         };
         let key = |href: DavHref| Some(EventId::from(DavEventId::from(href)));
-        if let Some(existing) = held().await? {
-            return Ok(ImportedEvent::existing(key(existing)));
+        let listed = self
+            .uid_listings
+            .find(collection.href(), uid, || {
+                list_uids(
+                    self.executor(),
+                    collection.href(),
+                    uid_sync_report,
+                    "calendar-data",
+                    member_uid,
+                )
+            })
+            .await?;
+        match listed {
+            Held::At(existing) => {
+                if is_there(self.executor(), &existing).await? {
+                    return Ok(ImportedEvent::existing(key(existing)));
+                }
+                self.uid_listings.forget(collection.href(), uid).await;
+            }
+            Held::Free => {}
+            Held::Unknown => {
+                if let Some(existing) = held().await? {
+                    return Ok(ImportedEvent::existing(key(existing)));
+                }
+            }
         }
         let response = self
             .executor()
@@ -170,25 +209,43 @@ impl CalDavProvider {
             })
             .await
             .map_err(|err| err.content_free("importing an event"))?;
+        let remember = async |at: &DavHref| self.uid_listings.add(collection.href(), uid, at).await;
         match read_put(self.executor(), href.href(), response).await {
-            PutAnswer::Stored(stored) => Ok(ImportedEvent::created(
-                DavEventId::from(stored.at).into(),
-                stored.etag.map_or_else(RevisionTokens::none, |etag| {
-                    RevisionTokens::from_etag(ETag::new(etag))
-                }),
-            )),
+            PutAnswer::Stored(stored) => {
+                remember(&stored.at).await;
+                Ok(ImportedEvent::created(
+                    DavEventId::from(stored.at).into(),
+                    stored.etag.map_or_else(RevisionTokens::none, |etag| {
+                        RevisionTokens::from_etag(ETag::new(etag))
+                    }),
+                ))
+            }
             PutAnswer::NameTaken => {
                 name_held_by(self.executor(), href.href(), holds).await?;
+                remember(href.href()).await;
                 Ok(ImportedEvent::existing(Some(href.into())))
             }
             // Stalwart refuses a second `UID` with a `403`, Nextcloud with a `409`, both naming
             // the holder; one that named none is asked for.
-            PutAnswer::HeldBy(Some(named)) => Ok(ImportedEvent::existing(key(named))),
+            PutAnswer::HeldBy(Some(named)) => {
+                remember(&named).await;
+                Ok(ImportedEvent::existing(key(named)))
+            }
             PutAnswer::HeldBy(None) => Ok(ImportedEvent::existing(
                 held().await.ok().flatten().and_then(key),
             )),
             PutAnswer::Failed(err) => Err(err.refused_write("importing an event")),
         }
+    }
+}
+
+/// What an event's data says of its `UID`: an object with no event (a task) holds none to
+/// conflict with, and one with an event whose `UID` does not read cannot be said to.
+fn member_uid(data: &str) -> MemberUid {
+    match object_uid(data) {
+        Ok(held) => MemberUid::Held(held.as_str().to_owned()),
+        Err(_) if data.to_ascii_uppercase().contains("BEGIN:VEVENT") => MemberUid::Unreadable,
+        Err(_) => MemberUid::Nobody,
     }
 }
 
@@ -223,3 +280,11 @@ mod tests;
 #[cfg(test)]
 #[path = "calendar_import_refusal_tests.rs"]
 mod refusal_tests;
+
+#[cfg(test)]
+#[path = "calendar_import_limits_tests.rs"]
+mod limits_tests;
+
+#[cfg(test)]
+#[path = "calendar_uid_listing_tests.rs"]
+mod listing_tests;

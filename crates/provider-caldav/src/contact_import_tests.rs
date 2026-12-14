@@ -23,10 +23,12 @@ use crate::{
     transport::{DavMethod, Precondition},
 };
 
-const PROPS: &str = include_str!("../tests/fixtures/import/stalwart-card-import-props.xml");
+pub(super) const PROPS: &str =
+    include_str!("../tests/fixtures/import/stalwart-card-import-props.xml");
 const NC_PROPS: &str = include_str!("../tests/fixtures/import/nextcloud-card-import-props.xml");
-const NONE_HELD: &str = include_str!("../tests/fixtures/import/stalwart-card-uid-query-empty.xml");
-const HELD: &str = include_str!("../tests/fixtures/import/stalwart-card-uid-query.xml");
+pub(super) const NONE_HELD: &str =
+    include_str!("../tests/fixtures/import/stalwart-card-uid-query-empty.xml");
+pub(super) const HELD: &str = include_str!("../tests/fixtures/import/stalwart-card-uid-query.xml");
 const NC_HELD: &str = include_str!("../tests/fixtures/import/nextcloud-card-uid-query.xml");
 const CONFLICT: &str = include_str!("../tests/fixtures/import/stalwart-card-put-second-uid.xml");
 const NC_CONFLICT: &str =
@@ -34,33 +36,33 @@ const NC_CONFLICT: &str =
 const INVALID: &str = include_str!("../tests/fixtures/import/stalwart-card-put-invalid.xml");
 const NC_INVALID: &str = include_str!("../tests/fixtures/import/nextcloud-card-put-invalid.xml");
 
-const CARD: &str = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:capture-1@example.com\r\n\
+pub(super) const CARD: &str = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:capture-1@example.com\r\n\
                     FN:Captured Person\r\nEMAIL:captured@example.com\r\nEND:VCARD\r\n";
 /// Where the Stalwart fixtures say the held card is, as the engine names it (Stalwart lists the
 /// account's `@` as `%40`).
 const HELD_HREF: &str = "/dav/card/bob@test.local/laneb-capture/capture-1@example.com.vcf";
 
-fn account() -> AccountId {
+pub(super) fn account() -> AccountId {
     AccountId::try_from("acct").unwrap()
 }
 
-fn book() -> AddressBookId {
+pub(super) fn book() -> AddressBookId {
     AddressBookId::try_from("/dav/addressbooks/alice/friends/").unwrap()
 }
 
-fn card(text: &str) -> ContactImport {
+pub(super) fn card(text: &str) -> ContactImport {
     ContactImport::new(RawVcard::new(text), book())
 }
 
-fn key(answer: &ImportedContact) -> Option<&str> {
+pub(super) fn key(answer: &ImportedContact) -> Option<&str> {
     answer.key.as_ref().map(ContactId::as_str)
 }
 
-async fn target(after: Vec<HttpResponse>) -> (CardDavProvider, Arc<Replay>) {
+pub(super) async fn target(after: Vec<HttpResponse>) -> (CardDavProvider, Arc<Replay>) {
     let mut responses = vec![ok(PRINCIPAL), options(Some("1, 3, addressbook")), ok(BOOKS)];
     responses.extend(after);
     let replay = Arc::new(Replay::new(responses));
-    let provider = CardDavProvider::with_executor(
+    let mut provider = CardDavProvider::with_executor(
         Box::new(Arc::clone(&replay)),
         "/.well-known/carddav",
         "default",
@@ -68,10 +70,12 @@ async fn target(after: Vec<HttpResponse>) -> (CardDavProvider, Arc<Replay>) {
     )
     .await
     .expect("discovery");
+    // These tests are of the per-object lookup; the listing has tests of its own.
+    provider.uid_listings = crate::uid_listing::Listings::never();
     (provider, replay)
 }
 
-async fn import_one(
+pub(super) async fn import_one(
     text: &str,
     after: Vec<HttpResponse>,
 ) -> (ProviderResult<ImportedContact>, Arc<Replay>) {

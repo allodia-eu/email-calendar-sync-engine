@@ -1,8 +1,9 @@
 //! What an import's collection, `PUT` and `UID` lookup answer, for calendars and address books
 //! alike.
 //!
-//! An event and a card are imported the same way: look the `UID` up, then `PUT` with
-//! `If-None-Match: *` to the name the `UID` gives. The two protocols answer with the same codes
+//! An event and a card are imported the same way: check the `UID` (against the listing,
+//! or by a lookup: `uid_listing`), then `PUT` with `If-None-Match: *` to the name the `UID` gives.
+//! The two protocols answer with the same codes
 //! and the same `no-uid-conflict` precondition (RFC 4791 §5.3.2.1, RFC 6352 §6.3.2.1), and state
 //! their size limit and contents marker on the collection the same way, so each answer is read
 //! here once. Whether a refusal is the object's or the target's, and whether a failure is a

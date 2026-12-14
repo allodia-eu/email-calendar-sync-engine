@@ -75,6 +75,8 @@ mod error_cause;
 mod free_busy;
 mod href;
 pub mod imip;
+#[cfg(feature = "import")]
+mod import_limits;
 mod keyed;
 mod multiget;
 mod owners;
@@ -98,6 +100,8 @@ mod target;
 mod test_support;
 mod throttle;
 mod transport;
+#[cfg(feature = "import")]
+mod uid_listing;
 mod write;
 mod write_refusal;
 
