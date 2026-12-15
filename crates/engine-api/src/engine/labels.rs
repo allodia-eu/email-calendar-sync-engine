@@ -24,6 +24,10 @@ impl Engine {
     /// name ignoring case, as Outlook matches them. Labels that are mailboxes (Gmail) come from
     /// the list alone, since a message's mailbox memberships do not say which of them are labels.
     ///
+    /// The labels in use include a keyword a host registered (`KeywordName`) when messages carry
+    /// it: Gmail and Graph keep such a keyword as a hidden label or category but report it as
+    /// the keyword, not as a label, so a host leaves its own keywords out of what it shows.
+    ///
     /// Reads the store only, so it answers offline and at once; a sync pass or a label change
     /// refreshes the list. An account that keeps no list has only the labels in use.
     ///

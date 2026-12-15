@@ -32,10 +32,13 @@ fn provider(token: &str) -> GraphProvider {
     GraphProvider::new(client, MailboxId::try_from("inbox").unwrap())
 }
 
-async fn listed(provider: &GraphProvider, id: &LabelId) -> bool {
-    let labels = provider.mail_labels().expect("offered");
-    let all = labels.list_labels(&account()).await.expect("list");
-    all.iter().any(|label| &label.id == id)
+async fn listed(provider: &GraphProvider, id: &LabelId) -> Result<bool, String> {
+    let labels = provider.mail_labels().ok_or("labels offered")?;
+    let all = labels
+        .list_labels(&account())
+        .await
+        .map_err(|e| format!("list: {e}"))?;
+    Ok(all.iter().any(|label| &label.id == id))
 }
 
 #[tokio::test]
@@ -66,20 +69,20 @@ async fn a_master_entry_under_a_keywords_name_is_not_listed() {
         .await
         .expect("create");
 
-    let outcome = async {
-        if !listed(&plain, &label).await {
+    let outcome: Result<(), String> = async {
+        if !listed(&plain, &label).await? {
             return Err("an unregistered name is a label".to_owned());
         }
         let keyword = KeywordName::new(Keyword::new("engine-test").unwrap(), name.to_uppercase())
-            .expect("a name");
+            .ok_or("a name")?;
         let named = provider(&token).with_keyword_names(vec![keyword]);
-        if listed(&named, &label).await {
+        if listed(&named, &label).await? {
             return Err("a registered name is still listed".to_owned());
         }
         let delete = LabelChange::Delete {
             target: label.clone(),
         };
-        let named_labels = named.mail_labels().expect("offered");
+        let named_labels = named.mail_labels().ok_or("labels offered")?;
         if named_labels.change_label(&account(), &delete).await.is_ok() {
             return Err("a delete of the keyword's entry was taken".to_owned());
         }

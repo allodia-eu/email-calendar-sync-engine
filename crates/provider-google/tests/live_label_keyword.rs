@@ -31,9 +31,12 @@ fn connect(token: &str) -> GmailProvider {
     GmailProvider::new(client)
 }
 
-async fn listed(provider: &GmailProvider, id: &LabelId) -> bool {
-    let labels = provider.list_labels(&account()).await.expect("list");
-    labels.iter().any(|label| &label.id == id)
+async fn listed(provider: &GmailProvider, id: &LabelId) -> Result<bool, String> {
+    let labels = provider
+        .list_labels(&account())
+        .await
+        .map_err(|e| format!("list: {e}"))?;
+    Ok(labels.iter().any(|label| &label.id == id))
 }
 
 #[tokio::test]
@@ -64,14 +67,14 @@ async fn a_label_under_a_keywords_name_is_not_listed() {
         .label
         .expect("a create names its label");
 
-    let outcome = async {
-        if !listed(&plain, &label).await {
+    let outcome: Result<(), String> = async {
+        if !listed(&plain, &label).await? {
             return Err("an unregistered name is a label".to_owned());
         }
         let keyword = KeywordName::new(Keyword::new("engine-test").unwrap(), name.to_uppercase())
-            .expect("a name");
+            .ok_or("a name")?;
         let named = connect(&token).with_keyword_names(vec![keyword]);
-        if listed(&named, &label).await {
+        if listed(&named, &label).await? {
             return Err("a registered name is still listed".to_owned());
         }
         let rename = LabelChange::Rename {

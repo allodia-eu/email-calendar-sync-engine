@@ -27,6 +27,8 @@ fn list() -> serde_json::Value {
         { "id": "Label_1", "name": "Work", "type": "user" },
         { "id": "Label_2", "name": "project x", "type": "user" },
         { "id": "Label_3", "name": "Projekt X", "type": "user" },
+        { "id": "Label_4", "name": "Clients", "type": "user" },
+        { "id": "Label_5", "name": "Clients/Project X", "type": "user" },
     ]})
 }
 
@@ -37,10 +39,12 @@ fn provider() -> (
     let (client, log) = recording_client(vec![
         ("GET /users/me/labels", Ok(list())),
         ("PATCH /users/me/labels/Label_1", Ok(json!({}))),
+        ("PATCH /users/me/labels/Label_4", Ok(json!({}))),
     ]);
     let named = KeywordName::new(Keyword::new("project-x").unwrap(), "Project X")
         .unwrap()
-        .also_known_as("Projekt X");
+        .also_known_as("Projekt X")
+        .also_known_as("Clients/Project X");
     (
         GmailProvider::new(client).with_keyword_names(vec![named]),
         log,
@@ -60,7 +64,7 @@ async fn a_label_under_any_name_of_a_keyword_is_left_out_of_the_list() {
     let (provider, _) = provider();
     let labels = provider.list_labels(&account()).await.unwrap();
     let names: Vec<_> = labels.iter().map(|l| l.name.as_str()).collect();
-    assert_eq!(names, ["Work"]);
+    assert_eq!(names, ["Work", "Clients"]);
 }
 
 #[tokio::test]
@@ -86,6 +90,13 @@ async fn no_change_creates_renames_recolours_or_deletes_a_keywords_label() {
         LabelChange::Delete {
             target: label("Label_2"),
         },
+        LabelChange::Rename {
+            target: label("Label_4"),
+            name: "Customers".into(),
+        },
+        LabelChange::Delete {
+            target: label("Label_4"),
+        },
     ] {
         let err = provider
             .change_label(&account(), &change)
@@ -94,6 +105,19 @@ async fn no_change_creates_renames_recolours_or_deletes_a_keywords_label() {
         assert_eq!(err.class(), FailureClass::InvalidState, "{change:?}");
     }
     assert_eq!(writes(&log), 0);
+}
+
+#[tokio::test]
+async fn a_parent_of_a_keywords_label_is_recoloured_and_one_read_serves_each_change() {
+    let (provider, log) = provider();
+    let change = LabelChange::Recolour {
+        target: label("Label_4"),
+        colour: None,
+    };
+    provider.change_label(&account(), &change).await.unwrap();
+    let log = log.lock().unwrap();
+    assert_eq!(log.iter().filter(|r| r.method == "GET").count(), 1);
+    assert_eq!(log.iter().filter(|r| r.method != "GET").count(), 1);
 }
 
 #[tokio::test]

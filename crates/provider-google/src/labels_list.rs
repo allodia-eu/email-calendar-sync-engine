@@ -111,10 +111,10 @@ fn find<'a>(all: &'a [Raw], target: &LabelId) -> ProviderResult<&'a Raw> {
 
 async fn create(
     client: &GoogleClient,
+    all: &[Raw],
     name: &str,
     colour: Option<&LabelColour>,
 ) -> ProviderResult<LabelId> {
-    let all = labels_write::labels(client).await?;
     // Gmail compares names ignoring case, and a system label's name is taken in any case.
     if let Some(existing) = all
         .iter()
@@ -145,11 +145,11 @@ fn id_of(id: &str) -> ProviderResult<LabelId> {
 
 async fn recolour(
     client: &GoogleClient,
+    all: &[Raw],
     target: &LabelId,
     colour: Option<&LabelColour>,
 ) -> ProviderResult<()> {
-    let all = labels_write::labels(client).await?;
-    let label = find(&all, target)?;
+    let label = find(all, target)?;
     let body = labels_write::encode(&json!({ "color": wire(colour)? }))?;
     match client
         .patch(
@@ -170,8 +170,7 @@ async fn recolour(
 
 /// Deletes the label alone: its sublabels stay, with their names, and the mail stays in All Mail.
 /// A label already gone is deleted.
-async fn delete(client: &GoogleClient, target: &MailboxId) -> ProviderResult<()> {
-    let all = labels_write::labels(client).await?;
+async fn delete(client: &GoogleClient, all: &[Raw], target: &MailboxId) -> ProviderResult<()> {
     let Some(label) = all.iter().find(|label| label.id == target.as_str()) else {
         return Ok(());
     };
@@ -187,27 +186,34 @@ impl GmailProvider {
     /// Refuses a change that would make or touch a label standing for a registered keyword:
     /// such a label is read back as the keyword, so a label created or renamed to one of its
     /// names would vanish from the list, and one renamed or deleted would lose the keyword.
-    async fn refuse_keyword_label(&self, change: &LabelChange) -> ProviderResult<()> {
+    /// A rename or delete reaches every label beneath the target, so one of those counts too.
+    fn refuse_keyword_label(&self, all: &[Raw], change: &LabelChange) -> ProviderResult<()> {
         let labels = self.labels();
         let refused = || ProviderError::invalid_state("that name stands for a keyword");
         let named = |name: &str| labels.is_keyword_name(name);
-        match change {
-            LabelChange::Create { name, .. } if named(name) => Err(refused()),
-            LabelChange::Rename { name, .. } if named(name) => Err(refused()),
-            LabelChange::Recolour { target, .. }
-            | LabelChange::Rename { target, .. }
-            | LabelChange::Delete { target }
-                if !labels.names().is_empty() =>
-            {
-                let all = labels_write::labels(self.client()).await?;
-                let standing = all.iter().any(|label| {
-                    matches!(target, LabelId::Mailbox(id) if id.as_str() == label.id)
-                        && named(&label.name)
-                });
-                if standing { Err(refused()) } else { Ok(()) }
+        let touches = |target: &LabelId, whole_tree: bool| {
+            let LabelId::Mailbox(id) = target else {
+                return false;
+            };
+            let Some(label) = all.iter().find(|label| label.id == id.as_str()) else {
+                return false;
+            };
+            if whole_tree {
+                labels_write::subtree(all, label)
+                    .iter()
+                    .any(|label| named(&label.name))
+            } else {
+                named(&label.name)
             }
-            _ => Ok(()),
-        }
+        };
+        let standing = match change {
+            LabelChange::Create { name, .. } => named(name),
+            LabelChange::Rename { target, name } => named(name) || touches(target, true),
+            LabelChange::Delete { target } => touches(target, true),
+            LabelChange::Recolour { target, .. } => touches(target, false),
+            _ => false,
+        };
+        if standing { Err(refused()) } else { Ok(()) }
     }
 }
 
@@ -234,24 +240,24 @@ impl MailLabels for GmailProvider {
     ) -> ProviderResult<LabelReceipt> {
         change.check(&self.label_support(account))?;
         let client = self.client();
-        self.refuse_keyword_label(change).await?;
+        let all = labels_write::labels(client).await?;
+        self.refuse_keyword_label(&all, change)?;
         match change {
             LabelChange::Create { name, colour } => {
-                let id = create(client, name, colour.as_ref()).await?;
+                let id = create(client, &all, name, colour.as_ref()).await?;
                 Ok(LabelReceipt::new(Some(id)))
             }
             LabelChange::Recolour { target, colour } => {
-                recolour(client, target, colour.as_ref()).await?;
+                recolour(client, &all, target, colour.as_ref()).await?;
                 Ok(LabelReceipt::new(Some(target.clone())))
             }
             LabelChange::Rename { target, name } => {
-                let all = labels_write::labels(client).await?;
                 let label = find(&all, target)?;
                 labels_write::rename_tree(client, &all, label, name).await?;
                 Ok(LabelReceipt::new(Some(target.clone())))
             }
             LabelChange::Delete { target } => {
-                delete(client, mailbox_of(target)?).await?;
+                delete(client, &all, mailbox_of(target)?).await?;
                 Ok(LabelReceipt::new(None))
             }
             _ => Err(ProviderError::invalid_state("an unknown label change")),

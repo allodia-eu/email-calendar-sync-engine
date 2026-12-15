@@ -337,8 +337,8 @@ other). A label is a category **name**; the list gives it a colour (`color`: `pr
 palette is those 25). Names match ignoring case. No name length is limited: Graph documents none.
 
 - **A name a registered keyword claims is not a label.** A master entry under any name of a
-  keyword given to `with_keyword_names` (matched ignoring case, as sync reads a message's
-  categories) is left out of the list, since messages carrying it are read as the keyword. A
+  keyword given to `with_keyword_names` (matched ignoring case and surrounding
+  whitespace, as sync reads a message's categories) is left out of the list, since messages carrying it are read as the keyword. A
   create or rename to such a name, and a rename, recolour or delete of such an entry, is
   `InvalidState`. `tests/live_label_keyword.rs` lists an entry with and without its name
   registered.
