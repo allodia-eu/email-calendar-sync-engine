@@ -69,6 +69,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.open_mailbox(&command, mailbox).await
     }
 
+    /// Notes that a pipelined `EXAMINE` left `mailbox` open ([`crate::transport_pipeline`]),
+    /// as [`examine`](Self::examine) would have.
+    pub(crate) fn note_examined(&mut self, mailbox: &str, data: &SelectData) {
+        self.selected = Some(Selection {
+            mailbox: mailbox.to_owned(),
+            uid_validity: data.uid_validity,
+            uid_next: data.uid_next,
+        });
+    }
+
     async fn open_mailbox(&mut self, command: &str, mailbox: &str) -> ImapResult<SelectData> {
         // Forgotten before the command is sent, not after it fails: a `SELECT` deselects
         // whatever was open before it tries (RFC 9051 §6.3.1), so a refused one leaves nothing

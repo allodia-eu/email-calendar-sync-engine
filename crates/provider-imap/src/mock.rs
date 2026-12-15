@@ -8,7 +8,10 @@
 use std::{
     io::{self, Read},
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     task::{Context, Poll},
 };
 
@@ -25,6 +28,8 @@ pub(crate) struct MockStream {
     from_client: Recorded,
     /// Whether a read past the end of the script waits forever rather than reading EOF.
     silent: bool,
+    /// How many times the client wrote, for a test of what goes out in one write.
+    writes: Arc<AtomicUsize>,
 }
 
 impl MockStream {
@@ -36,8 +41,18 @@ impl MockStream {
             to_client: io::Cursor::new(server_script.into()),
             from_client: Arc::clone(&recorded),
             silent: false,
+            writes: Arc::default(),
         };
         (stream, recorded)
+    }
+
+    /// [`new`](Self::new), with a count of the writes the client makes.
+    pub(crate) fn counting(
+        server_script: impl Into<Vec<u8>>,
+    ) -> (Self, Recorded, Arc<AtomicUsize>) {
+        let (stream, recorded) = Self::new(server_script);
+        let writes = Arc::clone(&stream.writes);
+        (stream, recorded, writes)
     }
 
     /// [`new`](Self::new), except that once the script is spent the server goes quiet
@@ -74,8 +89,9 @@ impl AsyncWrite for MockStream {
         _cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.get_mut()
-            .from_client
+        let me = self.get_mut();
+        me.writes.fetch_add(1, Ordering::SeqCst);
+        me.from_client
             .lock()
             .expect("mock write lock")
             .extend_from_slice(buf);

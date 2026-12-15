@@ -24,6 +24,15 @@ backend (Postgres) reuses the portable pieces and only re-implements execution.
   assembles coverage. `SqliteStore::search_mail`/`search_calendar` are the entry
   points; search is **per account** (pass that account's scopes).
 
+## Searching on the server
+
+The executor above searches the engine's own store. A host with no store of its own asks the
+server: JMAP through `Email/query`, Gmail through `X-GM-RAW` (`GmailMail::search`), and IMAP through
+`MailSearch` (`imap-smtp.md`, "Searching on the server"), which turns the same `MailQuery` into
+one `UID SORT` and refuses what IMAP cannot state (an attachment filter, a location, a mailbox or
+label term) rather than dropping it. The sorted, paged `MailQueries` that will put them behind one
+trait is `docs/design/query-and-engine-direct.md`.
+
 ## The DSL
 
 Per-domain operators (`north-star.md` Search Contract), parsed into the AST:

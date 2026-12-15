@@ -444,7 +444,13 @@ template goes.
    and one EventSource per active user session for push. A direct host's private JMAP client can
    be deleted.
 4. **The other adapters**, each with its live test: Graph and Gmail as continuation-only sources,
-   IMAP per advertised extension.
+   IMAP per advertised extension. The IMAP primitives are in: `ImapAccount::mail_search`
+   (`MailSearch::search`, `search_each`, `arrivals`, `messages`; `imap-smtp.md`, "Searching on the
+   server"), offered where a session has `SORT`, `ESORT`, `ESEARCH` and a non-synchronizing
+   literal. The `MailQueries` adapter for IMAP wraps them when phase 1 lands: a `Received`
+   listing is `UID SORT … (REVERSE ARRIVAL)`, a page is a slice of its UID list, and a
+   `Continuation` is the folder's `UIDVALIDITY` and a position. The other sorts and the thread
+   collapse stay to design.
 5. Webhook-style push (`PushSubscription`, Graph subscriptions, Gmail `watch`) for hosts that own
    an endpoint. The general capability-trait split is its own planned migration (`north-star.md`);
    the accessors above already have its shape, so it changes nothing here.
@@ -501,7 +507,15 @@ that asks for the ability was sent and its answer captured:
 - **Gmail**, on its test account when phase 4 starts: the order of `messages.list` and
   `threads.list`, with and without `q`; how far `resultSizeEstimate` is from the true count.
 - **Stalwart IMAP**, on the harness before the IMAP adapter's paging is designed: whether it
-  advertises and answers `SORT`, `ESORT`, `CONTEXT=SORT` and `PARTIAL` (item 13).
+  advertises and answers `SORT`, `ESORT`, `CONTEXT=SORT` and `PARTIAL` (item 13). Recorded
+  2026-12-15: Stalwart v1.2.1 advertises `SORT`, `ESORT`, `SORT=DISPLAY`, `THREAD=REFERENCES`,
+  `ESEARCH`, `SEARCHRES`, `LITERAL+`, `PREVIEW` and `MESSAGELIMIT`, and answers `UID SORT RETURN
+  (ALL) (REVERSE ARRIVAL)` with `* ESEARCH (TAG "…") UID ALL 5:8,4,3,2,1`: the order is the
+  list's, a range ascends and a descending run is a list (RFC 5267 §3.2). It advertises no
+  `CONTEXT=SORT`, `PARTIAL` or `LITERAL-`. Dovecot (both harness services) advertises `SORT`,
+  `ESORT`, `ESEARCH`, `CONTEXT=SEARCH`, `LITERAL+` and `PREVIEW`, and answers the same line the
+  same way. Stalwart matches text by whole words and indexes behind the import
+  (`spec-deviations.md`, STALWART-TBD-1).
 
 ## Decisions (2026-11-23)
 

@@ -577,6 +577,11 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   `Watch` stream — `imap-smtp.md`. A non-`IDLE` server simply isn't watchable, and the
   host polls.)
 - IMAP SEARCH is a provider-search fallback when local body coverage is incomplete.
+  (The read half exists for a host with no store: `ImapAccount::mail_search`, where the session
+  has `SORT`, `ESORT`, `ESEARCH` and a non-synchronizing literal, searches one folder or many on
+  the server and returns UIDs newest arrival first, with `arrivals` and `messages` for the hits
+  — `imap-smtp.md`, "Searching on the server". It is not yet wired to the coverage fallback or
+  to a `MailQueries` accessor.)
 - A send that may have reached the server and then lost its answer (SMTP after the final
   `.`; a JMAP, Graph or Gmail submission once its request may have been received) must
   enter `NeedsConfirmation`; never blind-retry. A timeout there is the same case

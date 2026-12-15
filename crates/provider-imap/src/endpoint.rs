@@ -31,10 +31,10 @@ pub use crate::registry::ImapLimits;
 use crate::{
     ImapAccount, ImapConfig, ImapError,
     account::capabilities,
-    capability::Extension,
     credentials::{PresentedIdentity, sign_in, with_credential},
     dial::connect_session,
     filing::resolve_smtp,
+    mail_search::Offers,
     managesieve::{Sieve, service::ManageSieve},
     pool::{Dial, ImapPool, VALIDATE_AFTER_REST, other::Budget},
     registry::{PoolKey, Registry},
@@ -53,7 +53,7 @@ type SieveSlot = Arc<Mutex<Weak<ManageSieve<Tls>>>>;
 struct Kept {
     /// With and without an SMTP transport configured.
     info: [ConnectionInfo; 2],
-    gmail: bool,
+    offers: Offers,
     namespaces: Arc<OnceLock<Namespaces>>,
     latest: Arc<LatestSource>,
     presented: Arc<PresentedIdentity>,
@@ -222,7 +222,7 @@ impl ImapBinding {
             smtp,
             config.since,
             kept.info[with_smtp],
-            kept.gmail,
+            kept.offers,
             Arc::clone(&kept.namespaces),
             subject,
         );
@@ -269,7 +269,7 @@ impl ImapEndpoint {
         let sieve: SieveSlot = Arc::default();
         let kept = Kept {
             info: [info(false), info(true)],
-            gmail: connection.negotiated.has(Extension::XGmExt1),
+            offers: Offers::of(&connection.negotiated),
             namespaces: Arc::new(OnceLock::new()),
             latest,
             presented: Arc::clone(&presented),

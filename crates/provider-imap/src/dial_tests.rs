@@ -148,7 +148,7 @@ async fn connect_reports_the_tls_handshake_then_the_login() {
         [
             "tls Tls1_3",
             "authenticated",
-            "negotiated IMAP4rev2 [IDLE LIST-STATUS SPECIAL-USE NAMESPACE]"
+            "negotiated IMAP4rev2 [IDLE LIST-STATUS SPECIAL-USE NAMESPACE ESEARCH LITERAL-]"
         ]
     );
 }

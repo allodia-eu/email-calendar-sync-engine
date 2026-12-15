@@ -75,12 +75,26 @@ pub(crate) enum Extension {
     /// `HIGHESTMODSEQ` without CONDSTORE, and it moves on every change to the folder (an
     /// arrival, a flag, a removal). So an unchanged value means an unchanged folder.
     XymHighestModseq,
+    /// `SORT` (RFC 5256) — a `UID SORT` returns the matching messages in a requested order.
+    Sort,
+    /// `ESORT` (RFC 5267) — `SORT` takes `RETURN (…)` options, so its answer is one
+    /// `* ESEARCH … ALL <sequence-set>` line. Needs no `ENABLE`.
+    Esort,
+    /// `ESEARCH` (RFC 4731) — the extended search answer, and `RETURN` options on `SEARCH`.
+    /// IMAP4rev2 folds it in (RFC 9051 Appendix E item 3).
+    Esearch,
+    /// `LITERAL+` (RFC 7888 §3) — a literal may be sent as `{n+}`, so a command carrying one is a
+    /// single write the server never answers with a continuation request.
+    LiteralPlus,
+    /// `LITERAL-` (RFC 7888 §4) — as `LITERAL+`, for literals of at most 4096 bytes. IMAP4rev2
+    /// folds it in (Appendix E item 3).
+    LiteralMinus,
 }
 
 impl Extension {
     /// Every extension, in declaration order — what the `ENABLE` argument list and the
     /// connect trace iterate, so a new one cannot be added here and forgotten there.
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 18] = [
         Self::Idle,
         Self::ListStatus,
         Self::SpecialUse,
@@ -94,6 +108,11 @@ impl Extension {
         Self::Condstore,
         Self::XGmExt1,
         Self::XymHighestModseq,
+        Self::Sort,
+        Self::Esort,
+        Self::Esearch,
+        Self::LiteralPlus,
+        Self::LiteralMinus,
     ];
 
     /// The capability atom a server advertises this under.
@@ -112,6 +131,11 @@ impl Extension {
             Self::Condstore => "CONDSTORE",
             Self::XGmExt1 => "X-GM-EXT-1",
             Self::XymHighestModseq => "XYMHIGHESTMODSEQ",
+            Self::Sort => "SORT",
+            Self::Esort => "ESORT",
+            Self::Esearch => "ESEARCH",
+            Self::LiteralPlus => "LITERAL+",
+            Self::LiteralMinus => "LITERAL-",
         }
     }
 
@@ -125,7 +149,12 @@ impl Extension {
     /// SPECIAL-USE", and rev2's `CREATE` takes no parameters (§9, `create`).
     pub(crate) const fn folded_into_rev2(self) -> bool {
         match self {
-            Self::Idle | Self::ListStatus | Self::SpecialUse | Self::Namespace => true,
+            Self::Idle
+            | Self::ListStatus
+            | Self::SpecialUse
+            | Self::Namespace
+            | Self::Esearch
+            | Self::LiteralMinus => true,
             Self::CreateSpecialUse
             | Self::Qresync
             | Self::Acl
@@ -134,7 +163,10 @@ impl Extension {
             | Self::Partial
             | Self::Condstore
             | Self::XGmExt1
-            | Self::XymHighestModseq => false,
+            | Self::XymHighestModseq
+            | Self::Sort
+            | Self::Esort
+            | Self::LiteralPlus => false,
         }
     }
 
@@ -154,9 +186,28 @@ impl Extension {
             | Self::Partial
             | Self::Condstore
             | Self::XGmExt1
-            | Self::XymHighestModseq => false,
+            | Self::XymHighestModseq
+            | Self::Sort
+            | Self::Esort
+            | Self::Esearch
+            | Self::LiteralPlus
+            | Self::LiteralMinus => false,
         }
     }
+}
+
+/// How a command may carry a string a quoted string cannot hold (RFC 7888).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Literals {
+    /// `LITERAL+`: a `{n+}` literal of any length.
+    Plus,
+    /// `LITERAL-`: a `{n+}` literal of at most [`Literals::MINUS_MAX`] bytes.
+    Minus,
+}
+
+impl Literals {
+    /// The longest literal `LITERAL-` allows (RFC 7888 §4).
+    pub(crate) const MINUS_MAX: usize = 4096;
 }
 
 /// The dialect and extension set of one authenticated session.
@@ -249,6 +300,22 @@ impl Negotiated {
         match self.message_limit() {
             Some(limit) if limit > 0 && (requested == 0 || requested > limit) => limit,
             _ => requested,
+        }
+    }
+
+    /// What a server-side mail search needs: `SORT` with `ESORT` and `ESEARCH`, and a
+    /// non-synchronizing literal. `None` when any is missing; else the literal form to use
+    /// (`LITERAL+` where both are offered, since it has no length limit).
+    pub(crate) fn mail_search(&self) -> Option<Literals> {
+        let sorted =
+            self.has(Extension::Sort) && self.has(Extension::Esort) && self.has(Extension::Esearch);
+        if !sorted {
+            return None;
+        }
+        if self.has(Extension::LiteralPlus) {
+            Some(Literals::Plus)
+        } else {
+            self.has(Extension::LiteralMinus).then_some(Literals::Minus)
         }
     }
 

@@ -20,6 +20,8 @@ engine-rfc5322 = { workspace = true }
 # Mail rules and the out-of-office reply over ManageSieve: the Sieve dialect the engine reads and
 # writes, shared with provider-jmap's JMAP Sieve (`managesieve::rules`, `managesieve::vacation`).
 engine-sieve = { workspace = true }
+# `MailQuery`, the query a server-side search (`mail_search`) answers.
+engine-search = { workspace = true }
 # `io-util` for the line-protocol reader/writer over any async stream; `net` for
 # the live TCP connect; `time` for the IDLE watcher's keep-alive timeout (the
 # RFC 2177 re-issue clock). The protocol is generic over `AsyncRead + AsyncWrite`,
@@ -77,7 +79,6 @@ stalwart-harness = { path = "../stalwart-harness" }
 engine-provider = { workspace = true, features = ["import-conformance"] }
 # The offline integration + gated live tests drive the full loop through the store.
 engine-store = { workspace = true }
-engine-search = { workspace = true }
 engine-sync = { workspace = true }
 store-sqlite = { workspace = true }
 # The process-kill suite's store files, one directory per case.
