@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use crate::{
     error::GoogleError,
+    keyword_guard,
     labels_write::{self, Label as Raw},
     provider::GmailProvider,
     transport::GoogleClient,
@@ -183,37 +184,26 @@ async fn delete(client: &GoogleClient, all: &[Raw], target: &MailboxId) -> Provi
 }
 
 impl GmailProvider {
-    /// Refuses a change that would make or touch a label standing for a registered keyword:
-    /// such a label is read back as the keyword, so a label created or renamed to one of its
-    /// names would vanish from the list, and one renamed or deleted would lose the keyword.
-    /// A rename or delete reaches every label beneath the target, so one of those counts too.
+    /// Refuses a change that would make or touch a label standing for a registered keyword
+    /// (`crate::keyword_guard`). A rename reaches every label beneath the target; a recolour and
+    /// a delete take the target alone.
     fn refuse_keyword_label(&self, all: &[Raw], change: &LabelChange) -> ProviderResult<()> {
-        let labels = self.labels();
-        let refused = || ProviderError::invalid_state("that name stands for a keyword");
-        let named = |name: &str| labels.is_keyword_name(name);
-        let touches = |target: &LabelId, whole_tree: bool| {
-            let LabelId::Mailbox(id) = target else {
-                return false;
-            };
-            let Some(label) = all.iter().find(|label| label.id == id.as_str()) else {
-                return false;
-            };
-            if whole_tree {
-                labels_write::subtree(all, label)
-                    .iter()
-                    .any(|label| named(&label.name))
-            } else {
-                named(&label.name)
+        let names = self.labels();
+        let by_id = |target: &LabelId| match target {
+            LabelId::Mailbox(id) => all.iter().find(|label| label.id == id.as_str()),
+            _ => None,
+        };
+        match change {
+            LabelChange::Create { name, .. } => keyword_guard::name(names, name),
+            LabelChange::Rename { target, name } => by_id(target).map_or_else(
+                || keyword_guard::name(names, name),
+                |label| keyword_guard::rename(all, names, label, name),
+            ),
+            LabelChange::Recolour { target, .. } | LabelChange::Delete { target } => {
+                by_id(target).map_or(Ok(()), |label| keyword_guard::label_alone(names, label))
             }
-        };
-        let standing = match change {
-            LabelChange::Create { name, .. } => named(name),
-            LabelChange::Rename { target, name } => named(name) || touches(target, true),
-            LabelChange::Delete { target } => touches(target, true),
-            LabelChange::Recolour { target, .. } => touches(target, false),
-            _ => false,
-        };
-        if standing { Err(refused()) } else { Ok(()) }
+            _ => Ok(()),
+        }
     }
 }
 

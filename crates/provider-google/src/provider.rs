@@ -19,9 +19,8 @@ use engine_core::{
 use engine_provider::{
     CalendarSync, CalendarWrites, Capabilities, ConnectionInfo, CredentialSubject, Draft,
     DraftReceipt, EmailStream, IdentityControls, KeywordName, MailEdit, MailEditReceipt,
-    MailboxEdit, MailboxEditReceipt, MailboxWrites, MessageDetail, Provider, ProviderError,
-    ProviderResult, ReportControls, ReportEvidence, ReportVerdicts, ScopeSync, SenderIdentity,
-    SenderIdentityId, SourceStream, SubmissionReceipt,
+    MessageDetail, Provider, ProviderError, ProviderResult, ReportControls, ReportEvidence,
+    ReportVerdicts, ScopeSync, SenderIdentity, SenderIdentityId, SourceStream, SubmissionReceipt,
 };
 use futures_util::StreamExt;
 use provider_imap::GmailMail;
@@ -477,17 +476,6 @@ impl GmailProvider {
 }
 
 impl CalendarSync for GmailProvider {}
-
-#[async_trait::async_trait]
-impl MailboxWrites for GmailProvider {
-    async fn edit_mailbox(
-        &self,
-        _account: &AccountId,
-        edit: &MailboxEdit,
-    ) -> ProviderResult<MailboxEditReceipt> {
-        crate::labels_write::edit(&self.client, edit, &self.connection_info().capabilities).await
-    }
-}
 
 impl CalendarWrites for GmailProvider {}
 

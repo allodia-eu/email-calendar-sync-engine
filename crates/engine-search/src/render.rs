@@ -166,6 +166,8 @@ mod tests {
             r#""""#,
             r"a\b",
             r"a\\b",
+            r"a\nb c",
+            r"C:\my dir\",
             r"ends with \",
             r#"back\"slash"#,
             r#"\""#,
@@ -194,6 +196,9 @@ mod tests {
             ] {
                 list.push(value.to_owned());
             }
+            query.after = Some("2026-01-02".parse().unwrap());
+            query.before = Some("2026-12-31".parse().unwrap());
+            query.has_attachment = Some(true);
             let written = query.to_string();
             assert_eq!(
                 MailQuery::parse(&written).unwrap(),

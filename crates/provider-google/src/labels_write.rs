@@ -30,8 +30,8 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use serde_json::{Value, json};
 
 use crate::{
-    error::GoogleError, fetch::MAX_CONCURRENT_GETS, json::req_str, normalize::ALL_MAIL_ID,
-    transport::GoogleClient,
+    error::GoogleError, fetch::MAX_CONCURRENT_GETS, json::req_str, keyword_guard,
+    named_labels::Labels, normalize::ALL_MAIL_ID, transport::GoogleClient,
 };
 
 const LABELS: &str = "/gmail/v1/users/me/labels";
@@ -59,6 +59,18 @@ pub(crate) struct Label {
     pub(crate) colour: Option<LabelColour>,
 }
 
+#[async_trait::async_trait]
+impl engine_provider::MailboxWrites for crate::GmailProvider {
+    async fn edit_mailbox(
+        &self,
+        _account: &engine_core::ids::AccountId,
+        edit: &MailboxEdit,
+    ) -> ProviderResult<MailboxEditReceipt> {
+        let capabilities = &engine_provider::Provider::connection_info(self).capabilities;
+        self::edit(self.client(), edit, capabilities, self.labels()).await
+    }
+}
+
 /// Applies `edit` to the account's labels.
 ///
 /// # Errors
@@ -72,6 +84,7 @@ pub(crate) async fn edit(
     client: &GoogleClient,
     edit: &MailboxEdit,
     capabilities: &Capabilities,
+    names: &Labels,
 ) -> ProviderResult<MailboxEditReceipt> {
     // No label is given a role: the provider's own capability is the gate.
     edit.role_as(capabilities, |_| None)?;
@@ -81,17 +94,22 @@ pub(crate) async fn edit(
     let all = labels(client).await?;
     match edit {
         MailboxEdit::Create { name, parent, .. } => {
+            keyword_guard::name(names, &joined(&prefix(&all, parent.as_ref())?, name))?;
             create(client, &all, name, parent.as_ref()).await
         }
         MailboxEdit::Update {
             target,
             name,
             parent,
-        } => update(client, &all, target, name, parent.as_ref()).await,
+        } => update(client, &all, names, target, name, parent.as_ref()).await,
         MailboxEdit::Trash { target, trash, .. } => {
+            refuse_tree(&all, names, target)?;
             trash_subtree(client, &all, target, trash).await
         }
-        MailboxEdit::Delete { target } => delete(client, &all, target).await,
+        MailboxEdit::Delete { target } => {
+            refuse_tree(&all, names, target)?;
+            delete(client, &all, target).await
+        }
     }
 }
 
@@ -131,15 +149,25 @@ pub(crate) async fn create_named(
     resolved(req_str(&created, "id")?)
 }
 
+/// Refuses removing a label whose subtree holds a keyword's; a label already gone is not refused.
+fn refuse_tree(all: &[Label], names: &Labels, target: &MailboxId) -> ProviderResult<()> {
+    match all.iter().find(|l| l.id == target.as_str()) {
+        Some(label) => keyword_guard::remove_tree(all, names, label),
+        None => Ok(()),
+    }
+}
+
 async fn update(
     client: &GoogleClient,
     all: &[Label],
+    names: &Labels,
     target: &MailboxId,
     name: &str,
     parent: Option<&MailboxId>,
 ) -> ProviderResult<MailboxEditReceipt> {
     let label = user_label(all, target)?;
     let full = joined(&prefix(all, parent)?, name);
+    keyword_guard::rename(all, names, label, &full)?;
     rename_tree(client, all, label, &full).await
 }
 

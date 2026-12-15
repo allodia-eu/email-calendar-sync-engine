@@ -247,8 +247,28 @@ fn an_escaped_quote_does_not_close_a_quoted_value() {
         MailQuery::parse(r#"label:"a \"b\" c" x"#).unwrap().label,
         vec![r#"a "b" c"#]
     );
+}
+
+#[test]
+fn text_stored_before_escapes_existed_is_still_read() {
+    let q = MailQuery::parse(r#""C:\dir\""#).unwrap();
+    assert_eq!(q.text.unscoped, vec![r"C:\dir\"]);
+    let q = MailQuery::parse(r#"subject:"C:\my dir\" from:a"#).unwrap();
+    assert_eq!(q.text.scoped[0].text, r"C:\my dir\");
+    assert_eq!(q.from, vec!["a"]);
+    let q = CalendarQuery::parse(r#"location:"C:\my dir\""#).unwrap();
+    assert_eq!(q.text.scoped[0].text, r"C:\my dir\");
+}
+
+#[test]
+fn a_lone_quote_is_still_an_error() {
+    assert_eq!(MailQuery::parse(r#"""#), Err(ParseError::UnbalancedQuote));
     assert_eq!(
-        MailQuery::parse(r#"label:"open\""#),
+        MailQuery::parse(r#"a "b\"#),
+        Err(ParseError::UnbalancedQuote)
+    );
+    assert_eq!(
+        CalendarQuery::parse(r#"location:"x"#),
         Err(ParseError::UnbalancedQuote)
     );
 }

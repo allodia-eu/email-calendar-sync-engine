@@ -42,12 +42,16 @@ FTS, matching the schema below.
 
 A host that builds a query from fields (a search form) writes it with
 `MailQuery`'s `Display`, so the person sees the syntax they could have typed and
-the engine stays the one owner of quoting. It reads back what it wrote: a double
+the engine stays the one owner of quoting. It reads back what it wrote: a
 value of any content, `"`, `\`, spaces and non-ASCII included, round-trips
 (`MailQuery::parse(&q.to_string()) == q`); only an empty value is left out. Inside
 quotes `\"` is a quote and `\\` a backslash; a backslash anywhere else is itself, so
 a Windows path or `DOMAIN\user` typed unquoted reads as before. A host searching
-for a label by id (`label:<id>`) can therefore pass any category name.
+for a label by id (`label:<id>`) can therefore pass any category name. Text stored before
+escapes existed wrote `C:\dir\` as `"C:\dir\"`, which is unbalanced under the escape
+rules; an input that is `UnbalancedQuote` under them is read once more with a backslash
+never special, so such stored text still parses. FTS terms are quoted with `"` doubled
+(`quote_term`), so a quote in a value cannot reach the `MATCH` expression.
 
 ## Projection → schema mapping
 
