@@ -210,7 +210,7 @@ pub use engine_provider::{
 };
 pub use engine_recurrence::{
     ExpandError, Horizon, available_zones, day_bounds_utc, is_supported_zone, primary_zone,
-    resolve_instant, resolve_instant_in, to_local,
+    resolve_instant, resolve_instant_in, series_end, to_local,
 };
 pub use engine_search::{
     MailQuery, ParseError, ScopedTerm, SearchHit, SearchResults, TextField, TextQuery,

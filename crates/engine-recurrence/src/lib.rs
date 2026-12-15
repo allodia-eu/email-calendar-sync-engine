@@ -54,6 +54,7 @@
 
 mod expand;
 mod rule;
+mod series_end;
 mod transitions;
 mod zone;
 
@@ -68,6 +69,7 @@ use engine_core::time::{
 };
 pub use engine_store::{OccurrenceRow, TzdataVersion};
 pub use expand::expand;
+pub use series_end::series_end;
 pub use transitions::{ZoneTransition, zone_transitions};
 
 /// Resolves a wall-clock value through `zone_id` to its absolute UTC instant.

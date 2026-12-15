@@ -246,7 +246,10 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   mixed-kind agenda in a chosen display zone (`resolve_instant_in`), and validate a
   picked/device zone before adopting it (`is_supported_zone`, then `primary_zone` so it
   matches an `available_zones` entry) — without depending on
-  `engine-recurrence` or bundling tzdata itself (`calendar-semantics.md`).
+  `engine-recurrence` or bundling tzdata itself (`calendar-semantics.md`). `series_end` gives
+  when a series' last occurrence ends, or `None` when a rule recurs forever: the end of a
+  `MeetingRequest` for a series, worked out from a draft's or a stored event's start, duration
+  and recurrence without expanding it over a horizon of the host's own.
 
 ## Slice plan
 

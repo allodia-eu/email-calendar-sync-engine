@@ -52,9 +52,10 @@ pub struct MeetingRequest {
     pub title: String,
     /// When the meeting starts.
     pub start: UtcDateTime,
-    /// When it ends; for a series, when its last occurrence ends, since a service that expires
-    /// a meeting does so after its end. A series without one has no such end, and the caller
-    /// names how long the meeting is to last instead.
+    /// When it ends; for a series, when its last occurrence ends (`engine_recurrence::
+    /// series_end`), since a service that expires a meeting does so after its end. A series
+    /// without one has no such end, and the caller names how long the meeting is to last
+    /// instead.
     pub end: UtcDateTime,
 }
 
