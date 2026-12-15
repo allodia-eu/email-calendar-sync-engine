@@ -183,6 +183,34 @@ async fn delete(client: &GoogleClient, target: &MailboxId) -> ProviderResult<()>
     labels_write::remove_labels(client, &[label]).await
 }
 
+impl GmailProvider {
+    /// Refuses a change that would make or touch a label standing for a registered keyword:
+    /// such a label is read back as the keyword, so a label created or renamed to one of its
+    /// names would vanish from the list, and one renamed or deleted would lose the keyword.
+    async fn refuse_keyword_label(&self, change: &LabelChange) -> ProviderResult<()> {
+        let labels = self.labels();
+        let refused = || ProviderError::invalid_state("that name stands for a keyword");
+        let named = |name: &str| labels.is_keyword_name(name);
+        match change {
+            LabelChange::Create { name, .. } if named(name) => Err(refused()),
+            LabelChange::Rename { name, .. } if named(name) => Err(refused()),
+            LabelChange::Recolour { target, .. }
+            | LabelChange::Rename { target, .. }
+            | LabelChange::Delete { target }
+                if !labels.names().is_empty() =>
+            {
+                let all = labels_write::labels(self.client()).await?;
+                let standing = all.iter().any(|label| {
+                    matches!(target, LabelId::Mailbox(id) if id.as_str() == label.id)
+                        && named(&label.name)
+                });
+                if standing { Err(refused()) } else { Ok(()) }
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 #[async_trait]
 impl MailLabels for GmailProvider {
     fn label_support(&self, _account: &AccountId) -> LabelSupport {
@@ -194,7 +222,7 @@ impl MailLabels for GmailProvider {
     async fn list_labels(&self, _account: &AccountId) -> ProviderResult<Vec<Label>> {
         let all = labels_write::labels(self.client()).await?;
         all.into_iter()
-            .filter(|label| label.user)
+            .filter(|label| label.user && !self.labels().is_keyword_name(&label.name))
             .map(|label| Ok(Label::new(id_of(&label.id)?, label.name).with_colour(label.colour)))
             .collect()
     }
@@ -206,6 +234,7 @@ impl MailLabels for GmailProvider {
     ) -> ProviderResult<LabelReceipt> {
         change.check(&self.label_support(account))?;
         let client = self.client();
+        self.refuse_keyword_label(change).await?;
         match change {
             LabelChange::Create { name, colour } => {
                 let id = create(client, name, colour.as_ref()).await?;
@@ -233,3 +262,7 @@ impl MailLabels for GmailProvider {
 #[cfg(test)]
 #[path = "labels_list_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "labels_named_tests.rs"]
+mod named_tests;

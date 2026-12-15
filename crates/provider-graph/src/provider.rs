@@ -51,7 +51,7 @@ pub struct GraphProvider {
     /// per call instead.
     since: Option<CalendarDate>,
     /// The keywords kept as categories ([`GraphProvider::with_keyword_names`]).
-    categories: Categories,
+    pub(crate) categories: Categories,
     /// How much of each message a listing reads ([`GraphProvider::with_message_detail`]).
     detail: MessageDetail,
     /// Who the account belongs to, asked once and kept (`crate::free_busy`).

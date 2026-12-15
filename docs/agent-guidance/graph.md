@@ -336,6 +336,12 @@ other). A label is a category **name**; the list gives it a colour (`color`: `pr
 `preset24`, or `none`; `crate::labels_palette` maps each to the swatch Outlook draws, and the
 palette is those 25). Names match ignoring case. No name length is limited: Graph documents none.
 
+- **A name a registered keyword claims is not a label.** A master entry under any name of a
+  keyword given to `with_keyword_names` (matched ignoring case, as sync reads a message's
+  categories) is left out of the list, since messages carrying it are read as the keyword. A
+  create or rename to such a name, and a rename, recolour or delete of such an entry, is
+  `InvalidState`. `tests/live_label_keyword.rs` lists an entry with and without its name
+  registered.
 - **Rename never sends `displayName`.** `PATCH` of it answers `200` and changes nothing
   (`MICROSOFT-3` in `spec-deviations.md`). A rename creates the new name in the old colour,
   re-tags every item carrying the old one, then deletes the old entry; a delete strips the name

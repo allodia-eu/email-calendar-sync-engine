@@ -32,7 +32,7 @@ use std::{
 };
 
 use engine_core::{ids::ProviderKey, mail::Keyword};
-use engine_provider::{KeywordName, ProviderError, ProviderResult};
+use engine_provider::{KeywordName, ProviderError, ProviderResult, keyword_named};
 use serde_json::{Map, Value, json};
 
 use crate::{error::GraphError, transport::GraphClient};
@@ -58,6 +58,11 @@ impl Categories {
     /// The registered names, for reading categories back as keywords.
     pub(crate) fn names(&self) -> &[KeywordName] {
         &self.names
+    }
+
+    /// Whether `name` is one of the registered names of a keyword.
+    pub(crate) fn is_keyword_name(&self, name: &str) -> bool {
+        keyword_named(&self.names, name).is_some()
     }
 
     /// The registered name of `keyword`, if the host gave it one.

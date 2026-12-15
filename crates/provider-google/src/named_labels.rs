@@ -147,6 +147,11 @@ impl Labels {
         &self.names
     }
 
+    /// Whether `name` is one of the registered names of a keyword.
+    pub(crate) fn is_keyword_name(&self, name: &str) -> bool {
+        keyword_named(&self.names, name).is_some()
+    }
+
     /// Notes what a label-list read found.
     pub(crate) fn remember(&self, named: NamedLabels) {
         *self.known() = Some(named);
