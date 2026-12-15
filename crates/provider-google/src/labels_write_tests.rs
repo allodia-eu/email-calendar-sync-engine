@@ -23,7 +23,13 @@ async fn edit(
     let capabilities = GmailProvider::new(fake_client(vec![]))
         .connection_info()
         .capabilities;
-    super::edit(client, change, &capabilities).await
+    super::edit(
+        client,
+        change,
+        &capabilities,
+        &crate::named_labels::Labels::default(),
+    )
+    .await
 }
 
 const INVALID_LABEL_NAME: &str = include_str!("../tests/fixtures/error/invalid_label_name.json");

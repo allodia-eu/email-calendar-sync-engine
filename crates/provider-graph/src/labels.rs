@@ -181,6 +181,32 @@ async fn rename(client: &GraphClient, old: &str, new: &str) -> ProviderResult<()
     remove_entry(client, old).await
 }
 
+impl GraphProvider {
+    /// Refuses a change that would make or touch a category under a registered keyword's name:
+    /// messages carrying it are read as the keyword, so such a label would not show in the list.
+    fn refuse_keyword_name(&self, change: &LabelChange) -> ProviderResult<()> {
+        let named = |name: &str| self.categories.is_keyword_name(name);
+        let target = match change {
+            LabelChange::Create { name, .. } => Some(name.as_str()),
+            LabelChange::Rename { target, name } => Some(if named(name) {
+                name.as_str()
+            } else {
+                name_of(target)?
+            }),
+            LabelChange::Recolour { target, .. } | LabelChange::Delete { target } => {
+                Some(name_of(target)?)
+            }
+            _ => None,
+        };
+        match target {
+            Some(name) if named(name) => Err(ProviderError::invalid_state(
+                "that name stands for a keyword",
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
 #[async_trait]
 impl MailLabels for GraphProvider {
     fn label_support(&self, _account: &AccountId) -> LabelSupport {
@@ -195,6 +221,7 @@ impl MailLabels for GraphProvider {
         read_master(self.client())
             .await?
             .into_iter()
+            .filter(|entry| !self.categories.is_keyword_name(&entry.name))
             .map(|entry| Ok(Label::new(id_of(&entry.name)?, entry.name).with_colour(entry.colour)))
             .collect()
     }
@@ -205,6 +232,7 @@ impl MailLabels for GraphProvider {
         change: &LabelChange,
     ) -> ProviderResult<LabelReceipt> {
         change.check(&self.label_support(account))?;
+        self.refuse_keyword_name(change)?;
         let client = self.client();
         match change {
             LabelChange::Create { name, colour } => {
@@ -243,3 +271,7 @@ mod tests;
 #[cfg(test)]
 #[path = "labels_retry_tests.rs"]
 mod retry_tests;
+
+#[cfg(test)]
+#[path = "labels_named_tests.rs"]
+mod named_tests;

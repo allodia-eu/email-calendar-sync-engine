@@ -1,10 +1,10 @@
 //! Writing a [`MailQuery`] back as the textual DSL, so a host that builds a query from fields
 //! (a search form) hands the person the same syntax they could have typed.
 //!
-//! `MailQuery::parse(&query.to_string())` gives `query` back, with three exceptions the DSL
-//! cannot express: a double quote inside a value is dropped (the DSL has no escape), an empty
-//! value is left out (an operator needs one), and a [`TextField::Location`] term, which has no
-//! mail operator, is written as free text.
+//! `MailQuery::parse(&query.to_string())` gives `query` back, with two exceptions the DSL
+//! cannot express: an empty value is left out (an operator needs one), and a
+//! [`TextField::Location`] term, which has no mail operator, is written as free text. A value
+//! holding a double quote is quoted, with `\"` for the quote and `\\` for a backslash.
 
 use core::fmt;
 
@@ -52,6 +52,18 @@ impl fmt::Display for MailQuery {
     }
 }
 
+/// `value` with each `"` and `\` backslash-escaped, for writing inside quotes.
+fn escaped(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(ch, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// The terms written so far, and where to write the next.
 struct Terms<'a, 'f> {
     f: &'a mut fmt::Formatter<'f>,
@@ -59,30 +71,28 @@ struct Terms<'a, 'f> {
 }
 
 impl Terms<'_, '_> {
-    /// A free-text term. Quoted when it holds a space, which would split it, or a colon, which
-    /// could make it read as an operator.
+    /// A free-text term. Quoted when it holds whitespace, which would split it, a colon, which
+    /// could make it read as an operator, or a quote.
     fn free(&mut self, text: &str) -> fmt::Result {
-        let text = text.replace('"', "");
         if text.is_empty() {
             return Ok(());
         }
         self.separate()?;
-        if text.contains(|ch: char| ch.is_whitespace() || ch == ':') {
-            write!(self.f, "\"{text}\"")
+        if text.contains(|ch: char| ch.is_whitespace() || ch == ':' || ch == '"') {
+            write!(self.f, "\"{}\"", escaped(text))
         } else {
-            self.f.write_str(&text)
+            self.f.write_str(text)
         }
     }
 
-    /// `key:value`, the value quoted when it holds a space.
+    /// `key:value`, the value quoted when it holds whitespace or a quote.
     fn operator(&mut self, key: &str, value: &str) -> fmt::Result {
-        let value = value.replace('"', "");
         if value.is_empty() {
             return Ok(());
         }
         self.separate()?;
-        if value.contains(char::is_whitespace) {
-            write!(self.f, "{key}:\"{value}\"")
+        if value.contains(|ch: char| ch.is_whitespace() || ch == '"') {
+            write!(self.f, "{key}:\"{}\"", escaped(value))
         } else {
             write!(self.f, "{key}:{value}")
         }
@@ -140,12 +150,72 @@ mod tests {
     fn what_the_dsl_cannot_write_is_dropped() {
         let mut query = MailQuery::default();
         query.from.push(String::new());
-        query.from.push(r#"say "hi""#.to_owned());
-        query.text.unscoped.push(r#""""#.to_owned());
+        query.text.unscoped.push(String::new());
         query.text.scoped.push(ScopedTerm {
             field: TextField::Location,
             text: "Utrecht".to_owned(),
         });
-        assert_eq!(query.to_string(), r#"Utrecht from:"say hi""#);
+        assert_eq!(query.to_string(), "Utrecht");
+    }
+
+    #[test]
+    fn any_value_round_trips() {
+        let values = [
+            r#"say "hi""#,
+            r#"""#,
+            r#""""#,
+            r"a\b",
+            r"a\\b",
+            r"a\nb c",
+            r"C:\my dir\",
+            r"ends with \",
+            r#"back\"slash"#,
+            r#"\""#,
+            "two  spaces",
+            " padded ",
+            "tab\there",
+            "from:x",
+            "Zoë \"Ünï\" 日本語",
+            "a:b",
+            "x@example.com",
+        ];
+        for value in values {
+            let mut query = MailQuery::default();
+            query.text.unscoped.push(value.to_owned());
+            query.text.scoped.push(ScopedTerm {
+                field: TextField::Subject,
+                text: value.to_owned(),
+            });
+            for list in [
+                &mut query.from,
+                &mut query.to,
+                &mut query.cc,
+                &mut query.mailbox,
+                &mut query.label,
+                &mut query.keyword,
+            ] {
+                list.push(value.to_owned());
+            }
+            query.after = Some("2026-01-02".parse().unwrap());
+            query.before = Some("2026-12-31".parse().unwrap());
+            query.has_attachment = Some(true);
+            let written = query.to_string();
+            assert_eq!(
+                MailQuery::parse(&written).unwrap(),
+                query,
+                "{value:?} -> {written}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_quote_in_a_label_is_escaped_and_a_plain_backslash_is_not() {
+        let mut query = MailQuery::default();
+        query.label.push(r#"Q1 "big" deal"#.to_owned());
+        query.from.push(r"dom\user".to_owned());
+        assert_eq!(
+            query.to_string(),
+            r#"from:dom\user label:"Q1 \"big\" deal""#
+        );
     }
 }

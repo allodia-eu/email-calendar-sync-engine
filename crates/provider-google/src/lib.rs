@@ -55,6 +55,7 @@ mod imap_mail;
 mod imap_pass;
 mod imap_sources;
 mod json;
+mod keyword_guard;
 mod label_counts;
 mod labels_list;
 mod labels_write;

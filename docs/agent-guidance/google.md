@@ -480,6 +480,17 @@ Clearing a colour with `"color": null` is verified live. `tests/live_label_list.
 `GOOGLE_ACCESS_TOKEN` and `GOOGLE_TEST_ADDRESS`) creates, lists, renames, recolours, clears, labels
 a probe message and deletes the label, removing both whatever fails.
 
+A label under any name of a registered keyword (`with_keyword_names`) is the keyword's hidden
+label, not one of the account's labels: the list leaves it out, matching as `named_labels` does
+(ignoring case and surrounding whitespace). `keyword_guard` refuses with `InvalidState`: a create,
+or a rename or folder edit giving a label such a name; a recolour or delete of such a label (a
+`LabelChange::Delete` takes the label alone); and a rename, folder `Update`, `Trash` or `Delete`
+that reaches one beneath its target, or that would give a label beneath it such a name (a parent
+renamed so that `Parent/X` becomes a keyword's name). A label under the name is read back as the
+keyword, so it would vanish from the list, and changing the hidden label would lose the keyword.
+One `labels.list` read serves the refusal and the change. `tests/live_label_keyword.rs` (needs `GOOGLE_ACCESS_TOKEN`) lists a label
+with and without its name registered.
+
 ## Google Calendar
 
 One `GoogleCalendarProvider` serves every calendar of the account (like

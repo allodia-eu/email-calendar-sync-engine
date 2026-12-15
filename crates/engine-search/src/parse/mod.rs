@@ -13,7 +13,8 @@
 //!   `3:1`, a misspelled `fromm:x` — is free text. There is no "unknown operator" error, so a query
 //!   box never breaks on a stray colon.
 //! - **Quoting** binds spaces: `subject:"q report"` is one scoped term; `"q report"` is one
-//!   free-text phrase. An unbalanced quote is an error.
+//!   free-text phrase. Inside quotes `\"` is a quote and `\\` a backslash; a backslash anywhere
+//!   else is itself. An unbalanced quote is an error.
 //! - **`before:`/`after:`** take a `YYYY-MM-DD` calendar date; the executor resolves it to a time
 //!   boundary.
 //! - **`has_attachment:`/`has_conference:`** take an explicit boolean (`true/false`, `yes/no`,
@@ -71,8 +72,9 @@ impl MailQuery {
     /// a malformed `before:`/`after:` date or `has_attachment:` boolean.
     pub fn parse(input: &str) -> Result<Self, ParseError> {
         let mut query = MailQuery::default();
-        for token in split_tokens(input)? {
-            match classify(&token, MailOp::parse) {
+        let (tokens, escapes) = split_tokens(input)?;
+        for token in tokens {
+            match classify(&token, MailOp::parse, escapes) {
                 Term::Free(text) => push_free(&mut query.text.unscoped, text),
                 Term::Operator { op, key, value } => apply_mail(&mut query, op, &key, value)?,
             }
@@ -98,8 +100,9 @@ impl CalendarQuery {
     /// a malformed `before:`/`after:` date or `has_conference:` boolean.
     pub fn parse(input: &str) -> Result<Self, ParseError> {
         let mut query = CalendarQuery::default();
-        for token in split_tokens(input)? {
-            match classify(&token, CalendarOp::parse) {
+        let (tokens, escapes) = split_tokens(input)?;
+        for token in tokens {
+            match classify(&token, CalendarOp::parse, escapes) {
                 Term::Free(text) => push_free(&mut query.text.unscoped, text),
                 Term::Operator { op, key, value } => apply_calendar(&mut query, op, &key, value)?,
             }
@@ -185,17 +188,37 @@ enum Term<Op> {
     Operator { op: Op, key: String, value: String },
 }
 
+/// Splits the input into tokens and says whether backslash escapes were read. Text a host
+/// stored before escapes existed wrote a value ending in a backslash as `"C:\dir\"`, which is
+/// unbalanced under the escape rules; such an input is read again with a backslash never
+/// special, so only an input that is an error under the escape rules takes the old reading.
+fn split_tokens(input: &str) -> Result<(Vec<String>, bool), ParseError> {
+    match split_with(input, true) {
+        Err(ParseError::UnbalancedQuote) => split_with(input, false).map(|tokens| (tokens, false)),
+        other => other.map(|tokens| (tokens, true)),
+    }
+}
+
 /// Splits the input into tokens, honoring double-quoted spans (which may contain
 /// spaces). Surrounding quotes are kept on the token and stripped at
-/// interpretation time by [`unquote`].
+/// interpretation time by [`unquote`]. With `escapes`, `\"` and `\\` inside quotes never end
+/// the span.
 ///
 /// Returns [`ParseError::UnbalancedQuote`] if a quote is left open.
-fn split_tokens(input: &str) -> Result<Vec<String>, ParseError> {
+fn split_with(input: &str, escapes: bool) -> Result<Vec<String>, ParseError> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut in_quote = false;
-    for ch in input.chars() {
-        if ch == '"' {
+    let mut chars = input.chars();
+    while let Some(ch) = chars.next() {
+        if escapes && in_quote && ch == '\\' {
+            // Kept raw: `unquote` resolves it. `\"` and `\\` never end the span.
+            current.push(ch);
+            if let Some(next @ ('"' | '\\')) = chars.clone().next() {
+                current.push(next);
+                chars.next();
+            }
+        } else if ch == '"' {
             in_quote = !in_quote;
             current.push(ch);
         } else if ch.is_whitespace() && !in_quote {
@@ -217,7 +240,7 @@ fn split_tokens(input: &str) -> Result<Vec<String>, ParseError> {
 
 /// Classifies one token. It is an operator only when the text before the first
 /// (unquoted) colon is a known keyword; otherwise the whole token is free text.
-fn classify<Op>(token: &str, parse_op: impl Fn(&str) -> Option<Op>) -> Term<Op> {
+fn classify<Op>(token: &str, parse_op: impl Fn(&str) -> Option<Op>, escapes: bool) -> Term<Op> {
     if let Some(colon) = token.find(':') {
         let head = &token[..colon];
         // A quote in the head means the colon was inside a quoted span (e.g.
@@ -228,19 +251,31 @@ fn classify<Op>(token: &str, parse_op: impl Fn(&str) -> Option<Op>) -> Term<Op> 
                 return Term::Operator {
                     op,
                     key,
-                    value: unquote(&token[colon + 1..]),
+                    value: unquote(&token[colon + 1..], escapes),
                 };
             }
         }
     }
-    Term::Free(unquote(token))
+    Term::Free(unquote(token, escapes))
 }
 
-/// Strips one layer of surrounding double quotes, if present.
-fn unquote(value: &str) -> String {
+/// Strips one layer of surrounding double quotes, if present, and reads `\"` and `\\` inside
+/// them as the character after the backslash. Any other backslash stays as it is.
+fn unquote(value: &str, escapes: bool) -> String {
     let bytes = value.as_bytes();
     if bytes.len() >= 2 && bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"' {
-        value[1..value.len() - 1].to_owned()
+        let mut out = String::new();
+        let mut chars = value[1..value.len() - 1].chars().peekable();
+        while let Some(ch) = chars.next() {
+            match (ch, chars.peek()) {
+                ('\\', Some(&next @ ('"' | '\\'))) if escapes => {
+                    out.push(next);
+                    chars.next();
+                }
+                _ => out.push(ch),
+            }
+        }
+        out
     } else {
         value.to_owned()
     }

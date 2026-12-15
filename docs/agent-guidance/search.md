@@ -34,7 +34,7 @@ Per-domain operators (`north-star.md` Search Contract), parsed into the AST:
 
 Rules (`parse.rs`): only a **known keyword** before a colon is an operator —
 anything else (`http://x`, `3:1`, a typo) is free text, so there is no
-"unknown-operator" failure. Quoting binds spaces (`subject:"q report"`);
+"unknown-operator" failure. Quoting binds spaces (`subject:"q report"`) and takes `\"` and `\\` escapes;
 `before:`/`after:` take `YYYY-MM-DD`; `has_*:` take an explicit bool; `rsvp:` maps
 to `ParticipationStatus` (open enum, unknown values preserved). `subject:`/
 `location:` are full-text scopes, not structured filters — they execute through
@@ -42,9 +42,16 @@ FTS, matching the schema below.
 
 A host that builds a query from fields (a search form) writes it with
 `MailQuery`'s `Display`, so the person sees the syntax they could have typed and
-the engine stays the one owner of quoting. It reads back what it wrote: a double
-quote inside a value is dropped (the DSL has no escape), and an empty value is
-left out.
+the engine stays the one owner of quoting. It reads back what it wrote: a
+value of any content, `"`, `\`, spaces and non-ASCII included, round-trips
+(`MailQuery::parse(&q.to_string()) == q`); only an empty value is left out. Inside
+quotes `\"` is a quote and `\\` a backslash; a backslash anywhere else is itself, so
+a Windows path or `DOMAIN\user` typed unquoted reads as before. A host searching
+for a label by id (`label:<id>`) can therefore pass any category name. Text stored before
+escapes existed wrote `C:\dir\` as `"C:\dir\"`, which is unbalanced under the escape
+rules; an input that is `UnbalancedQuote` under them is read once more with a backslash
+never special, so such stored text still parses. FTS terms are quoted with `"` doubled
+(`quote_term`), so a quote in a value cannot reach the `MATCH` expression.
 
 ## Projection → schema mapping
 

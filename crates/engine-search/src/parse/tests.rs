@@ -230,3 +230,45 @@ fn operators_are_domain_specific() {
     let mail = MailQuery::parse("calendar:work location:room").unwrap();
     assert_eq!(mail.text.unscoped, vec!["calendar:work", "location:room"]);
 }
+
+#[test]
+fn a_backslash_is_literal_except_before_a_quote_or_backslash_inside_quotes() {
+    let q =
+        MailQuery::parse(r#"C:\dir from:dom\user subject:"C:\dir" "a\"b" label:"x\\y""#).unwrap();
+    assert_eq!(q.text.unscoped, vec![r"C:\dir", r#"a"b"#]);
+    assert_eq!(q.from, vec![r"dom\user"]);
+    assert_eq!(q.text.scoped[0].text, r"C:\dir");
+    assert_eq!(q.label, vec![r"x\y"]);
+}
+
+#[test]
+fn an_escaped_quote_does_not_close_a_quoted_value() {
+    assert_eq!(
+        MailQuery::parse(r#"label:"a \"b\" c" x"#).unwrap().label,
+        vec![r#"a "b" c"#]
+    );
+}
+
+#[test]
+fn text_stored_before_escapes_existed_is_still_read() {
+    let q = MailQuery::parse(r#""C:\dir\""#).unwrap();
+    assert_eq!(q.text.unscoped, vec![r"C:\dir\"]);
+    let q = MailQuery::parse(r#"subject:"C:\my dir\" from:a"#).unwrap();
+    assert_eq!(q.text.scoped[0].text, r"C:\my dir\");
+    assert_eq!(q.from, vec!["a"]);
+    let q = CalendarQuery::parse(r#"location:"C:\my dir\""#).unwrap();
+    assert_eq!(q.text.scoped[0].text, r"C:\my dir\");
+}
+
+#[test]
+fn a_lone_quote_is_still_an_error() {
+    assert_eq!(MailQuery::parse(r#"""#), Err(ParseError::UnbalancedQuote));
+    assert_eq!(
+        MailQuery::parse(r#"a "b\"#),
+        Err(ParseError::UnbalancedQuote)
+    );
+    assert_eq!(
+        CalendarQuery::parse(r#"location:"x"#),
+        Err(ParseError::UnbalancedQuote)
+    );
+}
