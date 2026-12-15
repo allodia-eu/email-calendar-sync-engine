@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Category, Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, AddressField, AddressPart, Condition, HeaderField, MailRule, Match, MeField,
         NativeAction, NativeCondition, NativeKind, RuleAddress, RuleMailbox, RuleName, RuleOrigin,
@@ -219,7 +219,7 @@ fn typed_action(key: &str, value: &Value) -> Option<Action> {
             .as_str()
             .and_then(Importance::parse)
             .map(Action::MarkImportance),
-        "assignCategories" => categories(value).map(Action::AddKeywords),
+        "assignCategories" => categories(value).map(Action::AddLabels),
         _ => None,
     }
 }
@@ -231,15 +231,16 @@ fn addresses(value: &Value) -> Option<Vec<RuleAddress>> {
         .collect()
 }
 
-/// Categories as named keywords, where every one is a keyword as it stands: a category's name
-/// keeps its case and may hold a space, which a keyword cannot, and such a list stays native.
-fn categories(value: &Value) -> Option<BTreeSet<Keyword>> {
+/// The categories a rule assigns, each as the label it names. A list with a name that is not one
+/// as written (blank, or padded) stays native.
+fn categories(value: &Value) -> Option<BTreeSet<LabelId>> {
     strings(value)?
         .into_iter()
         .map(|name| {
-            Keyword::new(name.as_str())
+            Category::new(name.as_str())
                 .ok()
-                .filter(|keyword| keyword.as_str() == name && keyword.as_system().is_none())
+                .filter(|category| category.as_str() == name)
+                .map(LabelId::Category)
         })
         .collect()
 }

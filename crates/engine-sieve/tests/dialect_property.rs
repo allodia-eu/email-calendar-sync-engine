@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, AddressField, AddressPart, Condition, ForwardingRules, HeaderField, Kept, MailRule,
         MailboxPath, Match, MatchMode, MeField, NativeAction, NativeCondition, NativeKind,
@@ -94,7 +94,7 @@ fn address(rng: &mut Rng) -> RuleAddress {
 }
 
 fn action(rng: &mut Rng) -> Action {
-    match rng.below(11) {
+    match rng.below(12) {
         0 | 1 => Action::FileInto {
             mailbox: match rng.below(4) {
                 0 => RuleMailbox::Path(MailboxPath::new("Board").unwrap()),
@@ -122,6 +122,18 @@ fn action(rng: &mut Rng) -> Action {
                 .collect::<BTreeSet<_>>(),
         ),
         6 => Action::AddKeywords([Keyword::system(SystemKeyword::Flagged)].into()),
+        10 => Action::AddLabels(
+            // A name that is no label ("junk", a protocol keyword) is not held by the plan.
+            [
+                LabelId::Keyword(Keyword::new("work").unwrap()),
+                LabelId::Keyword(Keyword::new("junk").unwrap()),
+                LabelId::Keyword(Keyword::new("$forwarded").unwrap()),
+                LabelId::Keyword(Keyword::system(SystemKeyword::Seen)),
+            ][..=rng.below(4)]
+                .iter()
+                .cloned()
+                .collect(),
+        ),
         7 => Action::MarkImportance(Importance::Low),
         8 => Action::Native(NativeAction::new(NativeKind::Graph, "{}")),
         9 => Action::FileInto {
@@ -201,6 +213,12 @@ fn normal(rule: &MailRule) -> MailRule {
         for action in &typed.actions {
             match action {
                 Action::AddKeywords(set) => keywords.extend(set.iter().cloned()),
+                Action::AddLabels(set) => {
+                    keywords.extend(set.iter().filter_map(|label| match label {
+                        LabelId::Keyword(keyword) => Some(keyword.clone()),
+                        _ => None,
+                    }));
+                }
                 Action::MarkImportance(_) => marks.push(action.clone()),
                 Action::Forward { to } => redirect(&mut deliveries, to, true),
                 Action::Redirect { to, copy } => redirect(&mut deliveries, to, *copy),
@@ -208,8 +226,18 @@ fn normal(rule: &MailRule) -> MailRule {
             }
         }
         let mut actions = Vec::new();
+        // The flags a person sets as a tag read as labels, the rest as keywords.
+        let (labels, keywords): (BTreeSet<Keyword>, BTreeSet<Keyword>) =
+            keywords.into_iter().partition(|keyword| {
+                keyword.as_system().is_none() && LabelId::is_label_keyword(keyword)
+            });
         if !keywords.is_empty() {
             actions.push(Action::AddKeywords(keywords));
+        }
+        if !labels.is_empty() {
+            actions.push(Action::AddLabels(
+                labels.into_iter().map(LabelId::Keyword).collect(),
+            ));
         }
         actions.extend(marks);
         actions.extend(deliveries);

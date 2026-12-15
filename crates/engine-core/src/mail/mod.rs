@@ -23,6 +23,7 @@ mod header;
 mod importance;
 mod keyword;
 mod label;
+mod label_list;
 mod mailbox;
 mod mailbox_name;
 mod message;
@@ -44,6 +45,10 @@ pub use header::{EmailHeader, Envelope};
 pub use importance::{Importance, ImportanceHeaders};
 pub use keyword::{Keyword, KeywordError, SystemKeyword};
 pub use label::{LabelId, LabelIdError, LabelMailboxes};
+pub use label_list::{
+    Label, LabelAxis, LabelColour, LabelColours, LabelRename, LabelSupport, Rgb, RgbError,
+    keyword_for_label,
+};
 pub use mailbox::{Mailbox, MailboxKind};
 pub use mailbox_name::{MailboxNameError, validate_mailbox_name};
 pub use message::Message;

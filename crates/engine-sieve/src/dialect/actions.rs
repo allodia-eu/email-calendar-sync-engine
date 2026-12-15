@@ -1,16 +1,17 @@
 //! A rule's block, read into its actions and its stop.
 //!
 //! The commands the dialect writes, and reads back: `fileinto` (with `:copy`, `:specialuse`,
-//! `:mailboxid`), `redirect` (with `:copy`), `discard`, `addflag`, `addheader "Importance"`, and a
-//! last `stop`. Consecutive `redirect`s with the same `:copy` read as one action, and consecutive
-//! `addflag`s as one, as they are written. Any other command (`keep`, `setflag`, `reject`,
-//! `vacation`, …) leaves the rule one the engine carries whole.
+//! `:mailboxid`), `redirect` (with `:copy`), `discard`, `addflag` (a keyword that is a label reads
+//! as `AddLabels`), `addheader "Importance"`, and a last `stop`. Consecutive `redirect`s with the
+//! same `:copy` read as one action, and consecutive `addflag`s as one, as they are written. Any
+//! other command (`keep`, `setflag`, `reject`, `vacation`, …) leaves the rule one the engine
+//! carries whole.
 
 use std::collections::BTreeSet;
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{Action, MailboxPath, RuleAddress, RuleMailbox},
 };
 
@@ -65,10 +66,7 @@ pub(super) fn read(cursor: &mut Cursor<'_, '_>) -> Option<(Vec<Action>, bool)> {
                     .iter()
                     .map(|flag| keyword(flag))
                     .collect::<Option<BTreeSet<Keyword>>>()?;
-                match actions.last_mut() {
-                    Some(Action::AddKeywords(set)) => set.extend(keywords),
-                    _ => actions.push(Action::AddKeywords(keywords)),
-                }
+                add_flags(&mut actions, keywords);
             }
             "addheader" => {
                 let (name, value) = (cursor.string()?, cursor.string()?);
@@ -86,6 +84,36 @@ pub(super) fn read(cursor: &mut Cursor<'_, '_>) -> Option<(Vec<Action>, bool)> {
         cursor.eat(TokenKind::Semicolon)?;
     }
     Some((actions, stop))
+}
+
+/// Adds `flags` to the flags consecutive `addflag`s set already: the system and other keywords as
+/// one `AddKeywords`, the keywords a person sets as a tag (`LabelId::is_label_keyword`) as one
+/// `AddLabels`, in that order, however the commands were split.
+fn add_flags(actions: &mut Vec<Action>, flags: BTreeSet<Keyword>) {
+    let mut all = flags;
+    while let Some(Action::AddKeywords(_) | Action::AddLabels(_)) = actions.last() {
+        match actions.pop() {
+            Some(Action::AddKeywords(set)) => all.extend(set),
+            Some(Action::AddLabels(set)) => {
+                all.extend(set.into_iter().filter_map(|label| match label {
+                    LabelId::Keyword(keyword) => Some(keyword),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    let (labels, keywords): (BTreeSet<Keyword>, BTreeSet<Keyword>) = all
+        .into_iter()
+        .partition(|keyword| LabelId::Keyword(keyword.clone()).is_applicable());
+    if !keywords.is_empty() {
+        actions.push(Action::AddKeywords(keywords));
+    }
+    if !labels.is_empty() {
+        actions.push(Action::AddLabels(
+            labels.into_iter().map(LabelId::Keyword).collect(),
+        ));
+    }
 }
 
 /// The keyword a flag the writer writes stands for. A system keyword spelled with `$`

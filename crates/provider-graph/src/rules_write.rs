@@ -18,7 +18,7 @@
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Keyword, MailboxRole, SystemKeyword},
+    mail::{Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, AddressField, AddressPart, Condition, HeaderField, MailRule, MatchMode, MeField,
         NativeKind, RuleAddress, RuleBody, RuleMailbox, RulePart, TextOp, TextTest,
@@ -193,6 +193,23 @@ fn put(map: &mut Map<String, Value>, key: &str, value: Value, merge: bool) -> Op
     }
 }
 
+/// Adds a category to `assignCategories`, once: Exchange names a category without regard to case,
+/// so a keyword and a label of one name are one category.
+fn assign_category(map: &mut Map<String, Value>, name: &str) -> Option<()> {
+    let held = map
+        .get("assignCategories")
+        .and_then(Value::as_array)
+        .is_some_and(|held| {
+            held.iter()
+                .filter_map(Value::as_str)
+                .any(|held| held.to_lowercase() == name.to_lowercase())
+        });
+    if held {
+        return Some(());
+    }
+    put(map, "assignCategories", json!([name]), true)
+}
+
 fn values(test: &TextTest) -> Value {
     json!(test.values())
 }
@@ -316,6 +333,15 @@ fn act(
             }
             Some(())
         }
+        Action::AddLabels(labels) if !labels.is_empty() => {
+            for label in labels {
+                let LabelId::Category(category) = label else {
+                    return None;
+                };
+                assign_category(map, category.as_str())?;
+            }
+            Some(())
+        }
         Action::MarkImportance(importance) => {
             put(map, "markImportance", json!(importance.as_str()), false)
         }
@@ -331,7 +357,7 @@ fn keyword_action(map: &mut Map<String, Value>, keyword: &Keyword) -> Option<()>
     match keyword.as_system() {
         Some(SystemKeyword::Seen) => put(map, "markAsRead", Value::Bool(true), false),
         Some(_) => None,
-        None => put(map, "assignCategories", json!([keyword.as_str()]), true),
+        None => assign_category(map, keyword.as_str()),
     }
 }
 

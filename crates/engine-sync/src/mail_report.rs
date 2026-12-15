@@ -83,6 +83,12 @@ pub struct MailSyncReport {
     /// the account being unreachable. That distinction is the whole reason it is its own field: a
     /// broken store that reports itself as an outage sends the user to check their wifi.
     pub account_steps: Result<(), SyncError>,
+    /// Reading the account's list of labels into the store, where the account keeps one
+    /// ([`LabelSupport::listed`](engine_core::mail::LabelSupport::listed)); `Ok` where it keeps
+    /// none. The pass carries on past a failure, and the stored list stays as it was until the
+    /// next pass reads it. A [`SyncError::Provider`] is the account not answering, a
+    /// [`SyncError::Store`] the list not being stored.
+    pub labels: Result<(), SyncError>,
     /// The folder-list (container) sync, or `None` when this pass never looked at it — which is
     /// what [`refresh_folders`](crate::refresh_folders) does.
     ///
@@ -125,6 +131,7 @@ impl MailSyncReport {
     #[must_use]
     pub fn is_ok(&self) -> bool {
         self.account_steps.is_ok()
+            && self.labels.is_ok()
             && self.mailboxes.as_ref().is_none_or(Result::is_ok)
             && self.folders.iter().all(|f| f.result.is_ok())
     }
@@ -135,6 +142,7 @@ impl MailSyncReport {
         self.account_steps
             .as_ref()
             .err()
+            .or_else(|| self.labels.as_ref().err())
             .or_else(|| self.mailboxes.as_ref().and_then(|r| r.as_ref().err()))
             .or_else(|| self.folders.iter().find_map(|f| f.result.as_ref().err()))
     }
@@ -194,6 +202,7 @@ mod tests {
     ) -> MailSyncReport {
         MailSyncReport {
             account_steps,
+            labels: Ok(()),
             mailboxes,
             folders,
             elapsed: Duration::ZERO,

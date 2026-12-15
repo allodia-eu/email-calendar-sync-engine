@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::{MailboxPath, RuleAddress};
 use crate::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole},
+    mail::{Importance, Keyword, LabelId, MailboxRole},
 };
 
 /// Something a rule does to the mail it matches.
@@ -39,6 +39,10 @@ pub enum Action {
     },
     /// Adds keywords: `$seen` marks it read, `$flagged` flags it, any other names a keyword.
     AddKeywords(BTreeSet<Keyword>),
+    /// Applies labels to the message, each named by the id its account keeps it under. A target
+    /// holds only labels of the axis it keeps them on; a rule naming another axis is not held
+    /// there, and no label is translated between axes.
+    AddLabels(BTreeSet<LabelId>),
     /// Marks the message with an importance.
     MarkImportance(Importance),
     /// A provider's own action, carried to the same kind of provider only.
@@ -63,6 +67,7 @@ impl core::fmt::Debug for Action {
             Self::AddKeywords(keywords) => {
                 f.debug_tuple("AddKeywords").field(&keywords.len()).finish()
             }
+            Self::AddLabels(labels) => f.debug_tuple("AddLabels").field(&labels.len()).finish(),
             Self::MarkImportance(importance) => {
                 f.debug_tuple("MarkImportance").field(importance).finish()
             }

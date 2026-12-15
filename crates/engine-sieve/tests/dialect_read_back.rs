@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use engine_core::{
-    mail::{Keyword, MailboxRole},
+    mail::{Category, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, Condition, HeaderField, MailRule, MailboxPath, Match, RawRule, RuleAddress,
         RuleBody, RuleMailbox, RuleName, RuleSyntax, TextOp, TextTest,
@@ -81,7 +81,31 @@ fn two_redirects_alike_and_two_keyword_actions_read_back_as_one() {
     .unwrap();
     let both: BTreeSet<Keyword> =
         [Keyword::new("one").unwrap(), Keyword::new("two").unwrap()].into();
-    assert_eq!(actions(&back), [Action::AddKeywords(both)]);
+    // Keywords that are labels read back as labels: a host builds `AddLabels` for those.
+    let labels = both.into_iter().map(LabelId::Keyword).collect();
+    assert_eq!(actions(&back), [Action::AddLabels(labels)]);
+}
+
+#[test]
+fn a_flag_that_is_a_label_reads_back_as_a_label_and_a_system_flag_as_a_keyword() {
+    let label = |name: &str| LabelId::Keyword(Keyword::new(name).unwrap());
+    let labels = |names: &[&str]| Action::AddLabels(names.iter().map(|n| label(n)).collect());
+    let seen = Action::AddKeywords([Keyword::system(SystemKeyword::Seen)].into());
+    let back = read_back(&rule(
+        Match::all(vec![subject("a")]),
+        vec![labels(&["work"]), seen.clone(), labels(&["$label1"])],
+    ))
+    .unwrap();
+    assert_eq!(actions(&back), [seen, labels(&["$label1", "work"])]);
+    // A label another axis names is no flag.
+    let category = LabelId::Category(Category::new("Red").unwrap());
+    assert!(
+        read_back(&rule(
+            Match::all(vec![subject("a")]),
+            vec![Action::AddLabels([category].into())]
+        ))
+        .is_none()
+    );
 }
 
 #[test]

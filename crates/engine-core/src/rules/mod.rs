@@ -58,6 +58,8 @@ pub use vocabulary::{RuleFeature, RuleLimit, RuleVocabulary, Support};
 #[cfg(test)]
 mod import_plan_tests;
 #[cfg(test)]
+mod plan_label_tests;
+#[cfg(test)]
 mod plan_limit_tests;
 #[cfg(test)]
 mod plan_review_tests;

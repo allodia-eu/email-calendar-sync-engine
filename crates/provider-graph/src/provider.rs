@@ -456,6 +456,12 @@ impl Provider for GraphProvider {
         Some(self)
     }
 
+    /// The master category list (`crate::labels`), on every Graph mailbox: whether the credential
+    /// may read it is known only by asking, and a `403` says it may not.
+    fn mail_labels(&self) -> Option<&dyn engine_provider::MailLabels> {
+        Some(self)
+    }
+
     /// Free/busy (`crate::free_busy`), on every Graph mailbox: whether the account can be asked
     /// is known only by asking, and a personal Microsoft account says it cannot.
     fn free_busy(&self) -> Option<&dyn engine_provider::FreeBusy> {

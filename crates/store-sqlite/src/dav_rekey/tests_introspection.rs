@@ -7,6 +7,7 @@ use super::keyed::{BY_ACCOUNT, BY_SCOPE, DERIVED, Table};
 
 /// Tables the step does not touch, with why.
 const UNTOUCHED: &[(&str, &str)] = &[
+    ("account_label", "mail"),
     ("contact_state", "a counter"),
     ("mail_address", "mail"),
     ("message", "mail"),

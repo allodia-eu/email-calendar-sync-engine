@@ -53,6 +53,13 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   `MailboxChange` carrying where the user saw the folder, checked against the server's list
   before anything is sent), which re-reads the folder list afterwards; after a drain pass
   lands a queued one, `reconcile_folders` is that same re-read.
+  Labels: `labels(account)` reads the stored list (offline), then the labels the account's
+  messages carry that it does not list, as `Label::new(id, keyword or category name)` with no
+  colour (a category already listed under another capitalisation is not repeated);
+  `label_support(provider, account)` says what the account lets a host do (`None` where the
+  provider keeps no labels); `edit_label` changes the list through the outbox
+  (`LabelEditOutcome::label` is the new id after a rename on an account where a label is its
+  name) and the stored list and messages show the result when it returns (`LabelEditOutcome::labels_refreshed`).
   Contact hosts use `sync_address_books`, source-bound `sync_contact_cards`, or
   combined `sync_contacts`; browse via generation-bound `people_page` and
   `person`, or read every match at once with `people` (the same `PeopleFilter` and order, plus

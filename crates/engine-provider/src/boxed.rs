@@ -204,6 +204,10 @@ impl<P: Provider + ?Sized> Provider for Box<P> {
         (**self).mail_rules()
     }
 
+    fn mail_labels(&self) -> Option<&dyn crate::MailLabels> {
+        (**self).mail_labels()
+    }
+
     #[cfg(feature = "import")]
     fn rules_importer(&self) -> Option<&dyn crate::import::RulesImporter> {
         (**self).rules_importer()

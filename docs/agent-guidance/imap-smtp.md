@@ -948,6 +948,11 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
 
 - **Configured, not discovered.** `ImapConfig::with_managesieve(addr, server_name)`; no SRV lookup.
   `STARTTLS` is the protocol's one transport and is required.
+- **Labels are keyword flags.** The dialect's vocabulary (`engine_sieve::dialect::vocabulary`,
+  shared with JMAP Sieve) applies labels on the Keyword axis where `imap4flags` is listed: a
+  rule's `addflag` of a keyword that is a label (`LabelId::is_label_keyword`) reads as
+  `Action::AddLabels` of `LabelId::Keyword`, any other flag as `AddKeywords`. A label of another
+  axis (a category, a Gmail label) is not held, and an import does not translate it.
 - **Probed in the background once connected, optional to the account.** `ImapAccount::connect`
   returns as soon as the first IMAP connection is up; the ManageSieve service then reads the
   greeting and the capabilities over TLS (no credential) in a task of its own
@@ -1053,6 +1058,21 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   was renumbered and every prior key is stale, so the edit is a **`Conflict`** (the
   caller re-syncs, then retries) rather than a blind write against the wrong message.
   An unparseable target key is `InvalidState` (rejected before any command).
+
+## Labels (`MailLabels`)
+
+`ImapProvider::mail_labels` (`keyword_labels`) is the keyword account, as for JMAP
+(`LabelSupport::keywords()`, no list, create answers the minted keyword, rename and recolour send
+nothing). **Delete walks the store's selectable folders** (the `LIST` of `sync_mailboxes`, so a
+shared store stays inside its own): `SELECT`, then `UID SEARCH KEYWORD <kw>` and `UID STORE <set>
+-FLAGS.SILENT (<kw>)` in batches of 500 UIDs (lowered to `MESSAGELIMIT`), repeated until the search
+finds none, so a search a server cuts off is asked again; a round that changed nothing is an error.
+A folder is left as it is when its `SELECT` answers `NO`, a store answers `NO [READ-ONLY]`,
+`[NOPERM]` or `[AUTHORIZATIONFAILED]`, or its name cannot be sent. Every other refusal, `NO [LIMIT]`
+included (it can mean too many keywords), fails the delete; a retry finds only what still carries
+the keyword. A keyword the protocol uses itself (`\Seen`, `$junk`, ...) is no label:
+`LabelChange::check` refuses it. Live: `tests/live_imap_keyword_labels.rs` (a probe in Drafts and one in Trash
+lose the keyword, a control keeps its own, all stay).
 
 ## Folder writes
 

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, Condition, HeaderField, MailRule, Match, NativeAction, NativeCondition, NativeKind,
         RawRule, RuleAddress, RuleMailbox, RulePart, RuleSyntax, SizeBound, TextOp, TextTest,
@@ -104,10 +104,9 @@ fn every_typed_part_is_read_back_as_it_was_written() {
                 Condition::Size(SizeBound::Under(9)),
             ]),
             vec![
-                Action::FileInto {
-                    mailbox: RuleMailbox::Id(MailboxId::try_from("Label_2").unwrap()),
-                    copy: true,
-                },
+                Action::AddLabels(
+                    [LabelId::Mailbox(MailboxId::try_from("Label_2").unwrap())].into(),
+                ),
                 Action::MarkImportance(Importance::High),
             ],
         ),
@@ -322,4 +321,23 @@ fn what_gmail_cannot_hold_as_said_names_its_part() {
     }
     let opaque = MailRule::opaque(RawRule::new(RuleSyntax::Sieve, "keep;"));
     assert_eq!(filter(&opaque, &labels()), Err(RulePart::Rule));
+}
+
+#[test]
+fn a_label_is_written_only_where_it_is_a_users_own_and_no_keyword_s() {
+    let applied = |id: &str| {
+        MailRule::typed(
+            Match::all(vec![from(&["a"])]),
+            vec![Action::AddLabels(
+                [LabelId::Mailbox(MailboxId::try_from(id).unwrap())].into(),
+            )],
+        )
+    };
+    assert_eq!(
+        write(&applied("Label_5"))["action"],
+        json!({"addLabelIds": ["Label_5"]})
+    );
+    // Gmail's own label, and the one standing for a keyword, are no label a rule applies.
+    assert!(filter(&applied("STARRED"), &labels()).is_err());
+    assert!(filter(&applied("Label_77"), &labels()).is_err());
 }

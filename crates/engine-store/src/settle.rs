@@ -140,6 +140,7 @@ pub fn interrupted_outcome(kind: PendingOpKind, handed_over: bool) -> PendingOut
         | PendingOpKind::MailDraftPut
         | PendingOpKind::MailDraftDelete
         | PendingOpKind::MailboxEdit
+        | PendingOpKind::MailLabelEdit
         | PendingOpKind::CalendarCreate
         | PendingOpKind::CalendarPatch
         | PendingOpKind::CalendarDocument

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{FolderMap, NativeKind, RawRule, RuleSyntax, TextOp};
-use crate::mail::Keyword;
+use crate::mail::{Keyword, LabelAxis};
 
 /// One thing a rule can say, as a target either can or cannot hold it.
 ///
@@ -63,6 +63,9 @@ pub enum RuleFeature {
     Flag,
     /// Adds any other keyword.
     NamedKeyword,
+    /// Applies labels of the axis the target keeps them on
+    /// ([`with_label_axis`](RuleVocabulary::with_label_axis)).
+    AddLabels,
     /// Marks an importance.
     MarkImportance,
     /// Stops evaluating later rules.
@@ -106,6 +109,10 @@ pub enum RuleLimit {
     /// keeps both as one kind of label and a rule adds at most one (Gmail). A role's folder is
     /// not counted.
     OneFolderPerRule,
+    /// No archive move beside a label applied: the target reads an archive (the inbox removed)
+    /// beside a label added as a move into that label, so the pair would not read back as it was
+    /// written (Gmail). A host expresses the pair as a move.
+    NoArchiveWithLabel,
     /// A rule tests something: one with neither conditions nor exceptions, which matches every
     /// message, is not held (Gmail stores no filter without a criterion).
     SomeTest,
@@ -158,6 +165,7 @@ pub struct RuleVocabulary {
     folders: Option<FolderMap>,
     limits: BTreeSet<RuleLimit>,
     keywords: Option<BTreeSet<Keyword>>,
+    label_axis: Option<LabelAxis>,
     folder_ids_are_paths: bool,
 }
 
@@ -226,6 +234,22 @@ impl RuleVocabulary {
     #[must_use]
     pub fn keywords(&self) -> Option<&BTreeSet<Keyword>> {
         self.keywords.as_ref()
+    }
+
+    /// Applies labels of `axis` and no other (builder-style): the axis the account keeps its
+    /// labels on. Holds [`RuleFeature::AddLabels`] exactly.
+    #[must_use]
+    pub fn with_label_axis(mut self, axis: LabelAxis) -> Self {
+        self.label_axis = Some(axis);
+        self.features.insert(RuleFeature::AddLabels, Support::Exact);
+        self
+    }
+
+    /// The axis of the labels a rule applies, where it applies any
+    /// ([`with_label_axis`](Self::with_label_axis)).
+    #[must_use]
+    pub fn label_axis(&self) -> Option<LabelAxis> {
+        self.label_axis
     }
 
     /// Stores `kind`'s own conditions and actions (builder-style).

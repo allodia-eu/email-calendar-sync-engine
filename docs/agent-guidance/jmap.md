@@ -151,6 +151,22 @@ are what this replaces.
 
 Kept internal: `Walk` and the sync passes, the normalizers, and the `Executor` test seam.
 
+## Labels (`MailLabels`)
+
+`JmapProvider::mail_labels` (`keyword_labels`) is the keyword account: `LabelSupport::keywords()`,
+no list (`list_labels` is empty), names and colours on the device. Create answers the keyword
+`keyword_for_label(name)` mints and sends nothing; rename and recolour send nothing and answer the
+same label. **Delete takes the keyword off every message carrying it**: `Email/query` under
+`filter: {hasKeyword}` sorted by `receivedAt`, pages of `maxObjectsInGet` asked for until a page
+comes back **empty** (a server may clamp `limit` without saying so), then `Email/set` with
+`keywords/<kw>: null`, `maxObjectsInSet` messages to a call, every batch run. A `notFound` is a
+message gone meanwhile and counts as done, `forbidden` (a read-only shared mailbox) is left as it
+is, and any other `SetError` fails the delete once every batch has run. A second delete finds
+nothing to change. A keyword the protocol uses itself (`$seen`, `$junk`, `junk`, ...) is no label:
+`LabelChange::check` refuses it. Live:
+`tests/live_keyword_labels.rs` (two probes in different mailboxes lose the keyword, a control keeps
+its own, all stay).
+
 ## Import (`Email/import`)
 
 `JmapProvider` implements `engine_provider::import::MailImporter` behind the `import` feature

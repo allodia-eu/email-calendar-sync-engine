@@ -6,8 +6,11 @@
 //! [`plan_rules`]: a rule that sends mail out of the account arrives disabled unless the host
 //! arms forwarding ([`ForwardingRules`]), and one naming a folder the host's [`FolderMap`] does
 //! not hold loses that action ([`MissingMailbox`](engine_core::rules::LossReason::MissingMailbox)).
-//! A rule the target already holds is not written again, so an import can be run again. And it
-//! never replaces a reply the target already holds.
+//! A rule the target already holds is not written again, so an import can be run again. A rule
+//! that applies labels (`Action::AddLabels`) of an axis the target does not keep its labels on
+//! loses that action as not expressible: a label is never translated between axes (keyword,
+//! Gmail label, category), since the target may have no label of that name. And an import never
+//! replaces a reply the target already holds.
 //!
 //! It writes through the target's own [`MailRules::replace_rules`] and
 //! [`Vacation::set_vacation`](crate::Vacation::set_vacation), so which script holds the rules, how

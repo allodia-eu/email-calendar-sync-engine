@@ -13,6 +13,7 @@
 use async_trait::async_trait;
 use engine_core::{
     ids::AccountId,
+    mail::Label,
     sync::{SyncObject, SyncScope, SyncState},
     time::ExpansionWindow,
     write::{PendingOp, PendingOpId, PendingOutcome},
@@ -364,4 +365,33 @@ pub trait Store: Send + Sync {
         op: PendingOpId,
         confirmation: Confirmation,
     ) -> Result<Option<OpRejection>>;
+
+    /// Replaces the account's cached list of labels with `labels`, whole and in order: a label
+    /// the list no longer holds is gone. Read back by
+    /// [`StoreRead::account_labels`](crate::StoreRead::account_labels).
+    ///
+    /// The list is a cache of what the account said, so the write takes no lease and no
+    /// fencing token: the latest refresh wins. Forgetting the account or its mail drops it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn replace_account_labels(&self, account: &AccountId, labels: &[Label]) -> Result<()>;
+
+    /// Renames or removes one label on every stored message of `account`, as `rewrite` says: the
+    /// membership rows that hold it, and the server baselines kept for messages with a queued
+    /// change. The `flags` bitfield is untouched, since a label keyword is never a system one.
+    ///
+    /// What a host runs after the account renamed or deleted a label, so a read of the messages
+    /// does not show the old one until the next sync. No lease: it is the same cache refresh as
+    /// [`replace_account_labels`](Self::replace_account_labels).
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn rewrite_account_label(
+        &self,
+        account: &AccountId,
+        rewrite: &crate::LabelRewrite,
+    ) -> Result<()>;
 }

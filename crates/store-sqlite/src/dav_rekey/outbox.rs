@@ -27,7 +27,8 @@ fn resource_prefix(kind: PendingOpKind) -> Option<&'static str> {
         | PendingOpKind::MailReport
         | PendingOpKind::MailDraftPut
         | PendingOpKind::MailDraftDelete
-        | PendingOpKind::MailboxEdit => None,
+        | PendingOpKind::MailboxEdit
+        | PendingOpKind::MailLabelEdit => None,
     }
 }
 

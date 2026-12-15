@@ -22,6 +22,7 @@
 use async_trait::async_trait;
 use engine_core::{
     ids::AccountId,
+    mail::LabelAxis,
     raw::RawRules,
     rules::{
         MailRule, NativeKind, RuleFeature, RuleLimit, RuleSet, RuleVocabulary, RulesReceipt,
@@ -85,6 +86,7 @@ pub(crate) fn vocabulary() -> RuleVocabulary {
             RuleFeature::Order,
         ])
         .with(RuleFeature::NamedKeyword, Support::Approximated)
+        .with_label_axis(LabelAxis::Category)
         .with_native(NativeKind::Graph)
         .with_limit(RuleLimit::OneTestPerKind)
         .with_limit(RuleLimit::OneActionPerKind)

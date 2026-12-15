@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 
 use engine_core::{
     ids::MailboxId,
-    mail::{Importance, Keyword, MailboxRole, SystemKeyword},
+    mail::{Category, Importance, Keyword, LabelId, MailboxRole, SystemKeyword},
     rules::{
         Action, AddressField, AddressPart, Condition, HeaderField, MailRule, Match, MeField,
-        NativeAction, NativeCondition, NativeKind, RawRule, RuleAddress, RuleMailbox, RuleName,
-        RulePart, RuleSyntax, TextOp, TextTest,
+        NativeAction, NativeCondition, NativeKind, RawRule, RuleAddress, RuleBody, RuleMailbox,
+        RuleName, RulePart, RuleSyntax, TextOp, TextTest,
     },
 };
 use serde_json::{Map, Value, json};
@@ -250,6 +250,62 @@ fn keywords_are_read_marks_and_categories_and_a_flag_is_refused() {
     assert_eq!(
         write(&MailRule::typed(Match::default(), vec![flag])),
         Err(RulePart::Action(0))
+    );
+}
+
+#[test]
+fn category_labels_are_written_as_assigned_categories_and_other_axes_are_refused() {
+    let category = |name: &str| LabelId::Category(Category::new(name).unwrap());
+    let rule = MailRule::typed(
+        Match::default(),
+        vec![Action::AddLabels(BTreeSet::from([
+            category("Red"),
+            category("Blue project"),
+        ]))],
+    );
+    assert_eq!(
+        write(&rule).unwrap()["actions"],
+        json!({"assignCategories": ["Blue project", "Red"]})
+    );
+    let keyword = LabelId::Keyword(Keyword::new("work").unwrap());
+    let rule = MailRule::typed(Match::default(), vec![Action::AddLabels([keyword].into())]);
+    assert_eq!(write(&rule), Err(RulePart::Action(0)));
+}
+
+#[test]
+fn a_category_named_twice_is_written_once_whatever_its_case() {
+    let rule = MailRule::typed(
+        Match::default(),
+        vec![
+            Action::AddKeywords(BTreeSet::from([Keyword::new("work").unwrap()])),
+            Action::AddLabels([LabelId::Category(Category::new("Work").unwrap())].into()),
+        ],
+    );
+    assert_eq!(
+        write(&rule).unwrap()["actions"],
+        json!({"assignCategories": ["work"]})
+    );
+}
+
+#[test]
+fn a_named_keyword_written_reads_back_as_a_category_label() {
+    let rule = MailRule::typed(
+        Match::default(),
+        vec![Action::AddKeywords(BTreeSet::from([
+            Keyword::new("work").unwrap()
+        ]))],
+    );
+    let written = Value::Object(write(&rule).unwrap());
+    let read = crate::rules_read::rule(&written, 0, 0);
+    let RuleBody::Typed(typed) = &read.body else {
+        panic!("typed");
+    };
+    // A host builds `AddLabels` for labels: a keyword written as a category is read as one.
+    assert_eq!(
+        typed.actions,
+        [Action::AddLabels(
+            [LabelId::Category(Category::new("work").unwrap())].into()
+        )]
     );
 }
 

@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 
 use engine_core::{
-    mail::{Keyword, MailboxRole},
+    mail::{Keyword, LabelId, MailboxRole},
     rules::{
         Action, AddressField, AddressPart, Condition, HeaderField, MailRule, Match, MatchMode,
         RuleAddress, RuleBody, RuleMailbox, SizeBound, TextOp, TextTest,
@@ -69,8 +69,12 @@ pub(super) fn rule(rule: &MailRule, kept: &str, needs: &mut Extensions) -> Rende
         out.push_str(&test);
     }
     out.push_str("\r\n{\r\n");
-    let marks =
-        |action: &&Action| matches!(action, Action::AddKeywords(_) | Action::MarkImportance(_));
+    let marks = |action: &&Action| {
+        matches!(
+            action,
+            Action::AddKeywords(_) | Action::AddLabels(_) | Action::MarkImportance(_)
+        )
+    };
     let ordered = typed
         .actions
         .iter()
@@ -273,6 +277,18 @@ fn action_commands(action: &Action, needs: &mut Extensions) -> Result<Vec<String
         Action::AddKeywords(keywords) => {
             needs.insert("imap4flags");
             let flags: Vec<String> = keywords.iter().map(Keyword::to_flag).collect();
+            vec![format!("addflag {}", list(&flags)?)]
+        }
+        // Only a keyword is a label of a Sieve account: any other axis is another account's.
+        Action::AddLabels(labels) => {
+            needs.insert("imap4flags");
+            let flags = labels
+                .iter()
+                .map(|label| match label {
+                    LabelId::Keyword(keyword) if label.is_applicable() => Ok(keyword.to_flag()),
+                    _ => Err(Unrenderable),
+                })
+                .collect::<Result<Vec<String>, _>>()?;
             vec![format!("addflag {}", list(&flags)?)]
         }
         Action::MarkImportance(importance) => {

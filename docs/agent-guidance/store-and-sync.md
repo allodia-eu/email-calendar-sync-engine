@@ -1197,6 +1197,36 @@ one event never race on either provider.
   `MailboxNameError` as the error's source. It is a policy, not a transport limit, so the
   adapters do not apply it: each refuses only what its own transport cannot carry
   (`providers.md`).
+- **An account's labels are a cache the store keeps, changed through the outbox.**
+  `Store::replace_account_labels` replaces the account's list whole (`account_label`, one row
+  per label in the order the account listed them, the colour as JSON); `StoreRead::account_labels`
+  reads it back, and `labels_in_use` reads the label keywords (`LabelId::is_label_keyword`) and
+  categories the stored messages carry, from the membership index per scope. Label-kind
+  mailboxes (Gmail) are not read from messages: a message's mailbox memberships do not say
+  which are labels, so those come from the list. The write takes no lease (a refresh is a
+  cache; the latest wins) and forgetting an account or its mail drops it with the other
+  account-keyed mail tables.
+  - `engine_sync::edit_label` stores a `LabelChange` as a `PendingOpKind::MailLabelEdit`. It refuses,
+    before queueing, an account with no `mail_labels()` and a change `LabelChange::check` rejects
+    for the account's `LabelSupport`; the drainer runs the same check again. A change to one
+    account's labels serialises on one resource, `labels`: a rename makes a new label, and a
+    create racing a rename onto the same name must wait for it. A create or rename onto a name
+    another label has, ignoring case (the stored list, and for categories the ones messages
+    carry), is refused as a `Conflict` before queueing on an account that lists its labels; the
+    label being renamed is not another label.
+  - A success brings the store up to date: `list_labels` again (only where
+    `LabelSupport::listed`), and for a renamed or deleted keyword or category
+    `Store::rewrite_account_label` (`LabelRewrite`) renames or strips it on the account's stored
+    messages: membership rows (a category matched ignoring case, a message that holds both
+    names keeps one) and the `server_state` baselines; `flags` is untouched, since a label
+    keyword is never a system one. A Gmail label (a mailbox) is left to the sync. A store
+    failure there does not undo the change: `LabelEditOutcome::labels_refreshed` is `false` and
+    the next pass fixes it. A store failure recording the outcome is `SyncError::Unrecorded`
+    (the account has the change). A pass that read the list before an edit and writes it after
+    puts the old list back until the next pass; no lock, it heals.
+  - `sync_mail` refreshes the list once per pass, after the folder list, from the first
+    provider. A failure does not stop the pass: it is `MailSyncReport::labels` (counted by `is_ok`
+    and `first_error`), the stored list stays and the next pass asks again. `refresh_folders` does no account-level work and so does not.
 - **A folder the list no longer holds takes its mail with it.** Where message sync is per
   folder (IMAP, Graph) a folder's mail is its own scope, and on IMAP a rename is a new path,
   so the old path's scope would otherwise keep a full copy of the mail that every search

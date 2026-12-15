@@ -26,7 +26,9 @@ use engine_core::{
     ids::{AccountId, ProviderKey},
     write::{PendingOpKind, PendingOutcome},
 };
-use engine_provider::{Draft, DraftReceipt, MailEdit, MessageReport, Provider, SentCopy};
+use engine_provider::{
+    Draft, DraftReceipt, LabelChange, MailEdit, MessageReport, Provider, SentCopy,
+};
 use engine_store::{
     LeaseRequest, LeasedPendingOp, PendingOpClaim, PendingOpRow, PendingOpState, Store, StoreError,
     StoreRead, WorkerId,
@@ -121,6 +123,7 @@ enum Write {
     DraftPut,
     DraftDelete,
     Mailbox,
+    Label,
 }
 
 impl MailOp {
@@ -133,6 +136,7 @@ impl MailOp {
             Self::Write(Write::DraftPut) => PendingOpKind::MailDraftPut,
             Self::Write(Write::DraftDelete) => PendingOpKind::MailDraftDelete,
             Self::Write(Write::Mailbox) => PendingOpKind::MailboxEdit,
+            Self::Write(Write::Label) => PendingOpKind::MailLabelEdit,
         }
     }
 }
@@ -154,6 +158,7 @@ fn dispatchable(row: &PendingOpRow) -> Option<MailOp> {
         PendingOpKind::MailDraftPut => Some(MailOp::Write(Write::DraftPut)),
         PendingOpKind::MailDraftDelete => Some(MailOp::Write(Write::DraftDelete)),
         PendingOpKind::MailboxEdit => Some(MailOp::Write(Write::Mailbox)),
+        PendingOpKind::MailLabelEdit => Some(MailOp::Write(Write::Label)),
         PendingOpKind::CalendarCreate
         | PendingOpKind::CalendarPatch
         | PendingOpKind::CalendarDocument
@@ -316,6 +321,20 @@ where
                 Ok(mailbox) => Ok(Ran {
                     outcome: DrainOutcome::Succeeded,
                     key: mailbox.map(|id| id.key().clone()),
+                }),
+                Err(err) => Ok(Ran::bare(settled(store, leased, err.class()).await?)),
+            }
+        }
+        Write::Label => {
+            let Some(change) = decode::<LabelChange>(store, leased).await? else {
+                return Ok(Ran::bare(undecodable("label change")));
+            };
+            match super::label::run(provider, store, account, leased, &change).await? {
+                Ok(applied) => Ok(Ran {
+                    outcome: DrainOutcome::Succeeded,
+                    key: applied.label.map(|id| {
+                        ProviderKey::new(id.to_string()).expect("a label id's text is never empty")
+                    }),
                 }),
                 Err(err) => Ok(Ran::bare(settled(store, leased, err.class()).await?)),
             }

@@ -70,10 +70,10 @@ async fn live_categories_are_added_and_removed_by_name_leaving_the_rest() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let named = KeywordName::new(keyword(), format!("zz-allodia-test-{unique}-kw")).unwrap();
+    let named = KeywordName::new(keyword(), format!("zz-engine-test-{unique}-kw")).unwrap();
     let provider = provider(&token, vec![named]);
-    let first = format!("zz-allodia-test-{unique}-a");
-    let second = format!("zz-allodia-test-{unique}-b");
+    let first = format!("zz-engine-test-{unique}-a");
+    let second = format!("zz-engine-test-{unique}-b");
     let category = |name: &str| Category::new(name).unwrap();
     let me = EmailAddress::new(SELF_ADDRESS);
     let draft = Draft::new(

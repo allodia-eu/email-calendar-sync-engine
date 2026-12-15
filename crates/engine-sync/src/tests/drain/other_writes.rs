@@ -259,7 +259,8 @@ const fn is_a_mail_write(kind: PendingOpKind) -> bool {
         | PendingOpKind::MailReport
         | PendingOpKind::MailDraftPut
         | PendingOpKind::MailDraftDelete
-        | PendingOpKind::MailboxEdit => true,
+        | PendingOpKind::MailboxEdit
+        | PendingOpKind::MailLabelEdit => true,
         PendingOpKind::CalendarCreate
         | PendingOpKind::CalendarPatch
         | PendingOpKind::CalendarDocument
