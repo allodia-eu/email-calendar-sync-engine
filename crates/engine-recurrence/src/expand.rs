@@ -50,52 +50,54 @@ pub fn expand(
     host_zone: &TimeZoneId,
 ) -> Result<Vec<OccurrenceRow>, ExpandError> {
     let materializer = Materializer {
-        event,
+        start: &event.start,
+        duration: event.duration,
         horizon: *horizon,
         host_zone,
         key: event.id.key().clone(),
         version: tzdata_version(),
     };
-    materializer.run()
+    materializer.run(event)
 }
 
 /// Holds the per-event invariants so the per-instance helpers stay small.
-struct Materializer<'a> {
-    event: &'a Event,
-    horizon: Horizon,
-    host_zone: &'a TimeZoneId,
-    key: ProviderKey,
-    version: TzdataVersion,
+pub(crate) struct Materializer<'a> {
+    pub(crate) start: &'a CalendarDateTime,
+    pub(crate) duration: Duration,
+    pub(crate) horizon: Horizon,
+    pub(crate) host_zone: &'a TimeZoneId,
+    pub(crate) key: ProviderKey,
+    pub(crate) version: TzdataVersion,
 }
 
 impl Materializer<'_> {
-    fn run(&self) -> Result<Vec<OccurrenceRow>, ExpandError> {
+    fn run(&self, event: &Event) -> Result<Vec<OccurrenceRow>, ExpandError> {
         // A cancelled event (or instance object) is a tombstone: no occurrences.
-        if self.event.is_cancelled() {
+        if event.is_cancelled() {
             return Ok(Vec::new());
         }
         // A standalone override-instance object: exactly one occurrence.
-        if let Some(recurrence_id) = &self.event.recurrence_id {
+        if let Some(recurrence_id) = &event.recurrence_id {
             return self.standalone_instance(recurrence_id);
         }
         // A recurring master: expand the rules and overrides.
-        if let Some(recurrence) = self
-            .event
-            .recurrence
-            .as_ref()
-            .filter(|r| !r.rules.is_empty())
-        {
+        if let Some(recurrence) = event.recurrence.as_ref().filter(|r| !r.rules.is_empty()) {
             return self.recurring(recurrence);
         }
         // A plain single event: one occurrence so time-range search can match it.
-        let ctx = self.context(&self.event.start)?;
+        Ok(self
+            .single()?
+            .map(|(start, end)| self.row(start, end, None))
+            .into_iter()
+            .collect())
+    }
+
+    /// The event's own start and end as instants, when its start falls in the window.
+    pub(crate) fn single(&self) -> Result<Option<(UtcDateTime, UtcDateTime)>, ExpandError> {
+        let ctx = self.context(self.start)?;
         let (start, end) =
-            zone::resolve_range(&ctx.zone, zone::at(ctx.date, ctx.time), self.event.duration)?;
-        if self.in_window(start) {
-            Ok(vec![self.row(start, end, None)])
-        } else {
-            Ok(Vec::new())
-        }
+            zone::resolve_range(&ctx.zone, zone::at(ctx.date, ctx.time), self.duration)?;
+        Ok(self.in_window(start).then_some((start, end)))
     }
 
     /// A standalone override-instance object → its own occurrence, tagged with the
@@ -104,9 +106,9 @@ impl Materializer<'_> {
         &self,
         recurrence_id: &CalendarDateTime,
     ) -> Result<Vec<OccurrenceRow>, ExpandError> {
-        let ctx = self.context(&self.event.start)?;
+        let ctx = self.context(self.start)?;
         let (start, end) =
-            zone::resolve_range(&ctx.zone, zone::at(ctx.date, ctx.time), self.event.duration)?;
+            zone::resolve_range(&ctx.zone, zone::at(ctx.date, ctx.time), self.duration)?;
         if !self.in_window(start) {
             return Ok(Vec::new());
         }
@@ -116,11 +118,11 @@ impl Materializer<'_> {
 
     /// A recurring master: union the rules (minus excluded rules), apply overrides
     /// and RDATE-like additions, and filter to the horizon.
-    fn recurring(
+    pub(crate) fn recurring(
         &self,
         recurrence: &engine_core::calendar::Recurrence,
     ) -> Result<Vec<OccurrenceRow>, ExpandError> {
-        let ctx = self.context(&self.event.start)?;
+        let ctx = self.context(self.start)?;
         let window_end = zone::date(
             self.horizon.end().year(),
             self.horizon.end().month(),
@@ -162,11 +164,8 @@ impl Materializer<'_> {
                     }
                 }
                 None => {
-                    let (start, end) = zone::resolve_range(
-                        &ctx.zone,
-                        zone::at(*date, ctx.time),
-                        self.event.duration,
-                    )?;
+                    let (start, end) =
+                        zone::resolve_range(&ctx.zone, zone::at(*date, ctx.time), self.duration)?;
                     if self.in_window(start) {
                         rows.push(self.row(start, end, None));
                     }
@@ -217,7 +216,7 @@ impl Materializer<'_> {
         };
         let duration = patch_duration(patch)
             .map_err(|reason| invalid(rid, reason))?
-            .unwrap_or(self.event.duration);
+            .unwrap_or(self.duration);
         let dt = zone::at(
             zone::local_date(start_local)?,
             zone::local_time(start_local)?,
@@ -316,7 +315,7 @@ fn patch_str<'a>(patch: &'a PatchObject, field: &str) -> Result<Option<&'a str>,
 }
 
 /// The override's moved `start`, if it patches one.
-fn patch_start(patch: &PatchObject) -> Result<Option<LocalDateTime>, &'static str> {
+pub(crate) fn patch_start(patch: &PatchObject) -> Result<Option<LocalDateTime>, &'static str> {
     patch_str(patch, "start")?
         .map(|text| text.parse().map_err(|_| "malformed override start"))
         .transpose()

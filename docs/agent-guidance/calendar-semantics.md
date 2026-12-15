@@ -891,8 +891,9 @@ sees:
 - **Meeting services** (`MeetingService`) make a meeting for an event whose calendar's server
   makes none, or makes one on another service than the person wants; the caller then attaches
   it (`NewConference::attach`). A service is told only a `MeetingRequest`: a title, the start,
-  the end (a series' last end, since a service that expires a meeting does so after its end,
-  and for a series without one, as long as the caller wants it to last) and a `MeetingKey`.
+  the end (a series' last end, `series_end`, since a service that expires a meeting does so
+  after its end, and for a series without one, as long as the caller wants it to last) and a
+  `MeetingKey`.
   The key is minted by the caller from at least 128 bits of a secure random source, because
   the engine makes no randomness of its own; it is 26 to 64 lowercase letters and digits,
   since Jitsi lowercases a room name, and its `Debug` hides it, because the key alone is a way

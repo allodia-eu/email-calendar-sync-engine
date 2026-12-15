@@ -24,6 +24,8 @@ mod determinism;
 mod overrides_and_unsupported;
 #[path = "expansion/rrule_subset.rs"]
 mod rrule_subset;
+#[path = "expansion/series_end.rs"]
+mod series_end;
 #[path = "expansion/single_and_zone.rs"]
 mod single_and_zone;
 
