@@ -28,6 +28,21 @@ fn an_empty_query_is_all() {
 }
 
 #[test]
+fn an_empty_term_matches_everything_so_adds_no_criterion() {
+    let mut query = MailQuery::default();
+    query.text.unscoped = terms(&["", "  "]);
+    query.text.scoped.push(ScopedTerm {
+        field: TextField::Subject,
+        text: "\t".into(),
+    });
+    query.from = terms(&["", "a@example.com"]);
+    query.to = terms(&[" "]);
+    assert_eq!(plus(&query), "FROM \"a@example.com\"");
+    query.from.clear();
+    assert_eq!(plus(&query), "ALL");
+}
+
+#[test]
 fn each_field_has_its_criterion() {
     let mut query = MailQuery::default();
     query.text.unscoped = terms(&["remin", "two words"]);

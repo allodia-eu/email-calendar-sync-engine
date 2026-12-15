@@ -82,3 +82,10 @@ fn the_orders_the_real_servers_sent_read_in_sort_order() {
     }
     assert_eq!(read, 12);
 }
+
+#[test]
+fn a_plain_sort_answer_is_read_in_the_order_sent() {
+    assert_eq!(parse_sorted(&lines(&["SORT 9 4 7 2"])), [9, 4, 7, 2]);
+    assert_eq!(parse_sorted(&lines(&["sort 3 x 1"])), [3, 1]);
+    assert!(parse_sorted(&lines(&["SORT"])).is_empty());
+}

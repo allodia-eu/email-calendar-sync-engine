@@ -132,9 +132,9 @@ where
     /// The folders are not searched one after another: an `EXAMINE` and a `UID SORT` for each are
     /// written in one go and answered in order (RFC 9051 §5.5), so forty folders cost a few
     /// round trips and not eighty. The folders are spread over up to three connections of the
-    /// account's pool, the first awaited as any read does and the others only if the pool has
-    /// them spare, so a search never takes the connections a sync needs. Each connection ends
-    /// with the last folder it searched open.
+    /// account's pool, the first awaited as any read does and the others only if the pool has a
+    /// permit free at that moment. A spare can therefore be one a sync would have used a moment
+    /// later, and it is held for the call.
     ///
     /// # Errors
     ///

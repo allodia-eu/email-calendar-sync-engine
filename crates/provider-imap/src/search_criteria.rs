@@ -23,6 +23,9 @@ use crate::{
 
 /// The criteria of `query`, for `UID SORT … UTF-8 <criteria>`: `ALL` for an empty query.
 ///
+/// An empty or white space only term matches everything, so it adds no criterion (and a query of
+/// nothing else is `ALL`).
+///
 /// # Errors
 ///
 /// [`FailureClass::InvalidState`], naming the ability a server search lacks, for a location
@@ -38,11 +41,12 @@ pub(crate) fn criteria(query: &MailQuery, literals: Literals) -> ProviderResult<
         ));
     }
     let mut parts = Vec::new();
-    for term in &query.text.unscoped {
+    for term in query.text.unscoped.iter().filter(|term| !blank(term)) {
         parts.push(format!("TEXT {}", string(term, literals)?));
     }
     for term in &query.text.scoped {
         match term.field {
+            TextField::Subject if blank(&term.text) => {}
             TextField::Subject => parts.push(format!("SUBJECT {}", string(&term.text, literals)?)),
             TextField::Location => return Err(refused("a location filter")),
         }
@@ -50,6 +54,7 @@ pub(crate) fn criteria(query: &MailQuery, literals: Literals) -> ProviderResult<
     for (key, values) in [("FROM", &query.from), ("TO", &query.to), ("CC", &query.cc)] {
         let each = values
             .iter()
+            .filter(|value| !blank(value))
             .map(|value| Ok(format!("{key} {}", string(value, literals)?)))
             .collect::<ProviderResult<Vec<_>>>()?;
         parts.extend(any_of(each));
@@ -70,6 +75,13 @@ pub(crate) fn criteria(query: &MailQuery, literals: Literals) -> ProviderResult<
         parts.push("ALL".to_owned());
     }
     Ok(parts.join(" "))
+}
+
+/// Whether a term is empty or only white space. An empty string is a substring of every field
+/// (RFC 9051 §6.4.4), so a criterion holding one matches everything and is left out, which a
+/// server that reads it otherwise (some match nothing) cannot make a search disagree about.
+fn blank(term: &str) -> bool {
+    term.trim().is_empty()
 }
 
 fn refused(ability: &str) -> ProviderError {

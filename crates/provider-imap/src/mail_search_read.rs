@@ -14,7 +14,7 @@ use crate::{
     error::{ImapError, ImapResult},
     mail::{message_from_fetch, parse_internaldate},
     mail_search::FoundMail,
-    parse::parse_select,
+    parse::{SelectData, parse_select},
     parse_sort::parse_sorted,
     sync::uid_set_spec,
     transport::{Connection, Response},
@@ -79,34 +79,39 @@ where
     connection.selected = None;
     let mut answers = connection.pipeline(&commands).await?.into_iter();
     let mut found = Vec::with_capacity(folders.len());
+    // What the server has open is what its last `EXAMINE` left: each one deselects first
+    // (RFC 9051 §6.3.2), so a refused or unreadable last one leaves nothing open.
+    let mut open = None;
     for folder in folders {
         let (Some(opened), Some(sorted)) = (answers.next(), answers.next()) else {
             return Err(ImapError::protocol("a pipelined command went unanswered"));
         };
-        found.push(read_one(connection, folder, opened, sorted));
+        let (entry, data) = read_one(opened, sorted);
+        found.push(entry);
+        open = data.map(|data| (folder, data));
+    }
+    if let Some((folder, data)) = open {
+        connection.note_examined(folder.as_str(), &data);
     }
     Ok(found)
 }
 
-/// One folder's `EXAMINE` and `UID SORT` answers as its entry.
-fn read_one<S>(
-    connection: &mut Connection<S>,
-    folder: &MailboxId,
+/// One folder's `EXAMINE` and `UID SORT` answers as its entry, and what its `EXAMINE` opened.
+fn read_one(
     opened: ImapResult<Response>,
     sorted: ImapResult<Response>,
-) -> ProviderResult<FoundMail>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
-{
+) -> (ProviderResult<FoundMail>, Option<SelectData>) {
     // A `UID SORT` after a refused `EXAMINE` is refused too, for there is no folder: the
     // `EXAMINE`'s answer is the one that says why.
-    let data = parse_select(&opened?.into_all_lines())?;
-    connection.note_examined(folder.as_str(), &data);
-    let uids = parse_sorted(sorted?.untagged());
-    Ok(FoundMail {
+    let data = match opened.and_then(|response| parse_select(&response.into_all_lines())) {
+        Ok(data) => data,
+        Err(err) => return (Err(err.into()), None),
+    };
+    let entry = sorted.map_err(ProviderError::from).map(|sorted| FoundMail {
         validity: data.uid_validity,
-        uids,
-    })
+        uids: parse_sorted(sorted.untagged()),
+    });
+    (entry, Some(data))
 }
 
 /// The `INTERNALDATE` of each of `uids` the folder still holds.

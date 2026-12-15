@@ -7,6 +7,8 @@
 //! [`esearch_all_uids`](crate::parse) expands a range the same way, but it is the UID set a
 //! window needs, and this is the one that keeps the order; they read the same line alike.
 //!
+//! A server that answers a plain `* SORT 3 1 2` is read too, in the order sent.
+//!
 //! A search with no match answers with no `ALL` at all (RFC 4731 §3.1).
 
 use crate::parse::MAX_SEARCH_UIDS;
@@ -17,10 +19,16 @@ pub(crate) fn parse_sorted(lines: &[Vec<u8>]) -> Vec<u32> {
     for line in lines {
         let text = String::from_utf8_lossy(line);
         let mut tokens = text.split_whitespace();
-        if !tokens
-            .next()
-            .is_some_and(|head| head.eq_ignore_ascii_case("ESEARCH"))
-        {
+        let Some(head) = tokens.next() else { continue };
+        if head.eq_ignore_ascii_case("SORT") {
+            // A server that answers a plain `* SORT 3 1 2` despite `RETURN` (RFC 5256 §4): the
+            // numbers are the UIDs in sort order.
+            return tokens
+                .filter_map(|token| token.parse().ok())
+                .take(MAX_SEARCH_UIDS)
+                .collect();
+        }
+        if !head.eq_ignore_ascii_case("ESEARCH") {
             continue;
         }
         if !tokens

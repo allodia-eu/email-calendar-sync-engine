@@ -1404,7 +1404,8 @@ it does not re-root.
 - **The command** is `UID SORT RETURN (ALL) (REVERSE ARRIVAL) UTF-8 <criteria>` in the folder
   opened with `EXAMINE` (a search writes nothing; the Gmail reader's `SELECT (CONDSTORE)` is for
   the mod-sequence its pass wants). The answer is `* ESEARCH (TAG "…") UID ALL <sequence-set>`, or
-  the same with no `ALL` for no match (`parse_sort`).
+  the same with no `ALL` for no match; a plain `* SORT 3 1 2` is read too, in the order sent
+  (`parse_sort`).
 - **The order is the list's order.** RFC 5267 §3.2 has every range "ordered in increasing
   numerical order after expansion", so `5:8` is 5, 6, 7, 8 and a run in descending order is
   written as a list (`4,3,2,1`), as its §3.3 example has it. The parser expands a range
@@ -1415,11 +1416,12 @@ it does not re-root.
 - **One folder or many.** `search` is `search_each` of one folder. `search_each` writes an
   `EXAMINE` and a `UID SORT` for each folder in one go and reads the completions in order
   (RFC 9051 §5.5; `Connection::pipeline`), so forty folders cost a few round trips, not eighty.
-  Folders go over up to three connections, the first awaited and the others only if the pool has
-  them spare, and at most twenty folders to a write. One folder's refusal (gone, not selectable) is
+  Folders go over up to three connections, the first awaited and the others only if the pool has a
+  permit free at that moment (held for the call, so a sync can wait for it), and at most twenty folders to a write. One folder's refusal (gone, not selectable) is
   its own entry. The last `pending_tag` is set until every completion is read, so a read abandoned
-  half way is finished by the next command, as an abandoned streamed `FETCH` is, and each
-  connection ends with the last folder it searched noted open, as its own `EXAMINE` left it.
+  half way is finished by the next command, as an abandoned streamed `FETCH` is. Each
+  connection is noted as having open what its last `EXAMINE` left: that folder if it answered `OK`
+  and read, else nothing (a refused `EXAMINE` deselects, RFC 9051 §6.3.2).
 - **Reads of the hits.** `arrivals` (`INTERNALDATE`) and `messages` (the account's
   `MessageDetail`, through the same fetch and attachment settling as a sync, with the ids and
   memberships `stream_email` gives) refuse with `NeedsResync` when the folder's `UIDVALIDITY`
@@ -1435,6 +1437,9 @@ it does not re-root.
   | `keyword` | `SEEN`, `FLAGGED`, `ANSWERED`, `DRAFT` for `$seen`, `$flagged`, `$answered`, `$draft` (`Keyword::as_system`); else `KEYWORD <atom>`; several `OR`ed |
   | `after`, `before` | `SINCE`, `BEFORE` `d-Mon-yyyy` |
   | none of these | `ALL` |
+
+  An empty or white space only term matches everything (an empty string is a substring of every
+  field), so it adds no criterion; servers disagree about sending one.
 
   `SINCE` and `BEFORE` compare `INTERNALDATE` days in the server's zone (RFC 9051 §6.4.4), where
   JMAP's `after` and `before` are UTC midnights, so mail near midnight can fall on either side of

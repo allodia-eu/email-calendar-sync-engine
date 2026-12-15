@@ -423,3 +423,58 @@ fn folders_are_spread_over_up_to_three_lanes_in_order() {
     assert_eq!(again, folders.iter().collect::<Vec<_>>());
     assert_eq!(split(&folders, 1).len(), 1);
 }
+
+#[tokio::test]
+async fn a_last_examine_that_failed_leaves_nothing_open() {
+    // Folder A opens, then B's `EXAMINE` is refused: the server has deselected, so a read of A
+    // must open it again.
+    let script = [
+        examined("a3", 7),
+        sorted("a4", "1"),
+        "a5 NO [NONEXISTENT] no such folder\r\na6 BAD no folder is selected\r\n".to_owned(),
+        examined("a7", 7),
+        "* 1 FETCH (UID 1 INTERNALDATE \"04-Jun-2024 12:00:00 +0000\")\r\na8 OK done\r\n"
+            .to_owned(),
+    ];
+    let parts: Vec<&str> = script.iter().map(String::as_str).collect();
+    let (account, recorded) = over(SEARCHABLE, &parts).await;
+    let search = account.mail_search().unwrap();
+    search
+        .search_each(&[id("A"), id("B")], &MailQuery::default())
+        .await
+        .unwrap();
+    search.arrivals(&id("A"), 7, &[1]).await.unwrap();
+    assert!(
+        written(&recorded).contains("a7 EXAMINE \"A\""),
+        "{}",
+        written(&recorded)
+    );
+}
+
+#[tokio::test]
+async fn a_last_examine_that_would_not_parse_is_not_taken_for_the_one_before() {
+    // B's `EXAMINE` completes but names no `UIDVALIDITY`: the server has B open, and A is not.
+    let script = [
+        examined("a3", 7),
+        sorted("a4", "1"),
+        "a5 OK [READ-ONLY] done\r\n".to_owned(),
+        "a6 OK sorted\r\n".to_owned(),
+        examined("a7", 7),
+        "* 1 FETCH (UID 1 INTERNALDATE \"04-Jun-2024 12:00:00 +0000\")\r\na8 OK done\r\n"
+            .to_owned(),
+    ];
+    let parts: Vec<&str> = script.iter().map(String::as_str).collect();
+    let (account, recorded) = over(SEARCHABLE, &parts).await;
+    let search = account.mail_search().unwrap();
+    let each = search
+        .search_each(&[id("A"), id("B")], &MailQuery::default())
+        .await
+        .unwrap();
+    assert!(each[0].1.is_ok() && each[1].1.is_err());
+    search.arrivals(&id("A"), 7, &[1]).await.unwrap();
+    assert!(
+        written(&recorded).contains("a7 EXAMINE \"A\""),
+        "{}",
+        written(&recorded)
+    );
+}
