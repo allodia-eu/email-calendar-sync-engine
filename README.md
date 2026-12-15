@@ -344,6 +344,7 @@ the connection stops right there), see [`docs/outbox-and-sending.md`](docs/outbo
 │   ├── provider-caldav/          # CalDAV + CardDAV adapter
 │   ├── provider-graph/           # Microsoft Graph adapter
 │   ├── provider-google/          # Gmail + Google Calendar + People adapter
+│   ├── provider-zoom/            # Zoom meetings for an event
 │   ├── engine-cli/               # Headless debugging / fixture harness
 │   └── stalwart-harness/         # Docker-based protocol test harness
 ├── docker/                       # Stalwart, SabreDAV and Nextcloud test servers

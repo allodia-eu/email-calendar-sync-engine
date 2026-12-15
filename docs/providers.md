@@ -451,6 +451,16 @@ Google meeting writes use attendee arrays and `sendUpdates=all` for create, rost
 and delete. Roster edits refuse an incomplete `attendeesOmitted` event. Google accepts more
 than 200 guests, but stops propagating response status to guests above that threshold.
 
+## Zoom
+
+`provider-zoom` is no provider: it makes video meetings, nothing else, for an event on any
+calendar. `ZoomMeetings::from_credential_source` asks the host's source for a user access token
+on every request, as Graph and Google do, and replaces one Zoom refuses once. Requests go to the
+global `api.zoom.us`, which Zoom says serves every account whatever region a token answer's
+`api_url` names. The host owns the
+OAuth sign-in and the token's renewal. The token needs `meeting:write:meeting`,
+`meeting:delete:meeting` and `user:read:user` (`calendar-semantics.md`, "Meeting services").
+
 ## TLS and trust policy
 
 Every provider derives trust from the same `engine_tls::TlsClientConfig`. The default is the bundled Mozilla root program (`TlsClientConfig::bundled()`). Native clients usually want `bundled_and_system()` (bundled roots ∪ OS store), which mirrors Firefox's model.

@@ -1664,6 +1664,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "provider-zoom"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "engine-core",
+ "engine-http",
+ "engine-provider",
+ "engine-tls",
+ "reqwest",
+ "serde_json",
+ "time",
+ "tokio",
+]
+
+[[package]]
 name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

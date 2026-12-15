@@ -1,0 +1,211 @@
+{
+  "uuid": "aDYlohsHRtCd4ii1uC2+hA==",
+  "id": 85746065432,
+  "host_id": "z8yAAAAA8bbbQ",
+  "host_email": "host@example.com",
+  "topic": "Review",
+  "type": 2,
+  "status": "waiting",
+  "start_time": "2026-09-14T09:00:00Z",
+  "duration": 30,
+  "timezone": "Europe/Amsterdam",
+  "created_at": "2026-09-01T12:00:00Z",
+  "start_url": "https://zoom.us/s/85746065432?zak=host-only-start-token",
+  "join_url": "https://zoom.us/j/85746065432?pwd=Xk9mQ2RtYk1aR1VvZz09.1",
+  "chat_join_url": "https://zoom.us/launch/jc/85746065432",
+  "password": "q7W3pz",
+  "h323_password": "462419",
+  "pstn_password": "462419",
+  "encrypted_password": "Xk9mQ2RtYk1aR1VvZz09",
+  "settings": {
+    "host_video": true,
+    "participant_video": true,
+    "cn_meeting": false,
+    "in_meeting": false,
+    "join_before_host": true,
+    "jbh_time": 0,
+    "mute_upon_entry": false,
+    "watermark": false,
+    "use_pmi": false,
+    "approval_type": 2,
+    "audio": "both",
+    "auto_recording": "none",
+    "disable_recording_control": "none",
+    "auto_add_recording_to_video_management": {
+      "enable": false
+    },
+    "enforce_login": false,
+    "enforce_login_domains": "",
+    "alternative_hosts": "",
+    "alternative_host_update_polls": false,
+    "alternative_host_manage_meeting_summary": true,
+    "alternative_host_manage_cloud_recording": true,
+    "close_registration": false,
+    "show_share_button": false,
+    "allow_multiple_devices": false,
+    "registrants_confirmation_email": true,
+    "waiting_room": false,
+    "request_permission_to_unmute_participants": false,
+    "global_dial_in_countries": [
+      "US"
+    ],
+    "global_dial_in_numbers": [
+      {
+        "country_name": "US",
+        "number": "+1 719 359 4580",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "number": "+1 253 205 0468",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "city": "Tacoma",
+        "number": "+1 253 215 8782",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "city": "Washington DC",
+        "number": "+1 301 715 8592",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "number": "+1 305 224 1968",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "number": "+1 309 205 3325",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "city": "Chicago",
+        "number": "+1 312 626 6799",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "city": "Houston",
+        "number": "+1 346 248 7799",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "number": "+1 360 209 5623",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "number": "+1 386 347 5053",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "number": "+1 507 473 4847",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "number": "+1 564 217 2000",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "city": "New York",
+        "number": "+1 646 558 8656",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "number": "+1 646 931 3860",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "number": "+1 669 444 9171",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "city": "San Jose",
+        "number": "+1 669 900 6833",
+        "type": "toll",
+        "country": "US"
+      },
+      {
+        "country_name": "US",
+        "number": "+1 689 278 1000",
+        "type": "toll",
+        "country": "US"
+      }
+    ],
+    "registrants_email_notification": true,
+    "meeting_authentication": false,
+    "encryption_type": "enhanced_encryption",
+    "language_interpretation": {
+      "enable": false
+    },
+    "approved_or_denied_countries_or_regions": {
+      "enable": false
+    },
+    "breakout_room": {
+      "enable": false
+    },
+    "internal_meeting": false,
+    "continuous_meeting_chat": {
+      "enable": true,
+      "auto_add_invited_external_users": false,
+      "auto_add_meeting_participants": false,
+      "channel_id": "web_sch_00000000000000000000000000000000"
+    },
+    "allow_participants_to_transcribe_meetings_with_my_notes": {
+      "enable": true,
+      "participant_scope": "all"
+    },
+    "participant_focused_meeting": false,
+    "push_change_to_calendar": false,
+    "resources": [],
+    "auto_start_meeting_summary": true,
+    "who_will_receive_summary": 1,
+    "support_participants_receive_summary": false,
+    "auto_start_ai_companion_questions": true,
+    "who_can_ask_questions": 3,
+    "summary_template_id": "1e1356ad",
+    "allow_host_control_participant_mute_state": false,
+    "prevent_screen_capture": false,
+    "alternative_hosts_email_notification": true,
+    "show_join_info": false,
+    "device_testing": false,
+    "focus_mode": false,
+    "meeting_invitees": [],
+    "private_meeting": false,
+    "email_notification": true,
+    "host_save_video_order": false,
+    "sign_language_interpretation": {
+      "enable": false
+    },
+    "email_in_attendee_report": false
+  },
+  "creation_source": "open_api",
+  "pre_schedule": false
+}

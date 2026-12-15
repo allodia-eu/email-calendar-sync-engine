@@ -119,6 +119,7 @@ practical, also tighten the offline fake to assert the shape it was sent.
 | CalDAV · CardDAV (a real deployment) | the **Nextcloud** fixture (`docker/nextcloud`) | `crates/provider-caldav/tests/live_nextcloud.rs`, `live_nextcloud_contacts.rs` |
 | Gmail · Google Calendar · Google People | a **throwaway Google test account** | `tools/google-oauth` mints the token; `crates/provider-google/tests/live_*.rs` |
 | Microsoft Graph | a **test Microsoft account** | `tools/graph-oauth` mints the token; `crates/provider-graph/tests/live_*.rs` |
+| Zoom (meetings only) | a **test Zoom account** | a user token from the Zoom app's PKCE sign-in; `crates/provider-zoom/tests/live_zoom_meetings.rs` |
 | IMAP/SMTP **SASL OAuth** (`OAUTHBEARER`, `XOAUTH2`) | a **throwaway Gmail account**; a **Yahoo test account** once its mail scope is approved | `tools/google-oauth token` (default scope `https://mail.google.com/`) and `tools/yahoo-oauth`; `crates/provider-imap/tests/live_imap_oauth.rs`. Both servers advertise both mechanisms (Yahoo's docs say otherwise), so the client's preference picks the mechanism. |
 
 The live tests are env-gated, which makes them easy to forget. Before a provider change is done:
