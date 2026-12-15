@@ -13,7 +13,8 @@
 //!   `3:1`, a misspelled `fromm:x` — is free text. There is no "unknown operator" error, so a query
 //!   box never breaks on a stray colon.
 //! - **Quoting** binds spaces: `subject:"q report"` is one scoped term; `"q report"` is one
-//!   free-text phrase. An unbalanced quote is an error.
+//!   free-text phrase. Inside quotes `\"` is a quote and `\\` a backslash; a backslash anywhere
+//!   else is itself. An unbalanced quote is an error.
 //! - **`before:`/`after:`** take a `YYYY-MM-DD` calendar date; the executor resolves it to a time
 //!   boundary.
 //! - **`has_attachment:`/`has_conference:`** take an explicit boolean (`true/false`, `yes/no`,
@@ -194,8 +195,16 @@ fn split_tokens(input: &str) -> Result<Vec<String>, ParseError> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut in_quote = false;
-    for ch in input.chars() {
-        if ch == '"' {
+    let mut chars = input.chars();
+    while let Some(ch) = chars.next() {
+        if in_quote && ch == '\\' {
+            // Kept raw: `unquote` resolves it. `\"` and `\\` never end the span.
+            current.push(ch);
+            if let Some(next @ ('"' | '\\')) = chars.clone().next() {
+                current.push(next);
+                chars.next();
+            }
+        } else if ch == '"' {
             in_quote = !in_quote;
             current.push(ch);
         } else if ch.is_whitespace() && !in_quote {
@@ -236,11 +245,23 @@ fn classify<Op>(token: &str, parse_op: impl Fn(&str) -> Option<Op>) -> Term<Op> 
     Term::Free(unquote(token))
 }
 
-/// Strips one layer of surrounding double quotes, if present.
+/// Strips one layer of surrounding double quotes, if present, and reads `\"` and `\\` inside
+/// them as the character after the backslash. Any other backslash stays as it is.
 fn unquote(value: &str) -> String {
     let bytes = value.as_bytes();
     if bytes.len() >= 2 && bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"' {
-        value[1..value.len() - 1].to_owned()
+        let mut out = String::new();
+        let mut chars = value[1..value.len() - 1].chars().peekable();
+        while let Some(ch) = chars.next() {
+            match (ch, chars.peek()) {
+                ('\\', Some(&next @ ('"' | '\\'))) => {
+                    out.push(next);
+                    chars.next();
+                }
+                _ => out.push(ch),
+            }
+        }
+        out
     } else {
         value.to_owned()
     }
