@@ -25,6 +25,7 @@ pub mod date;
 pub mod encoded_word;
 mod html_text;
 mod scheduling;
+mod standalone;
 mod structure;
 
 pub use alternative::{TextBodies, alternative_entity, read_text_entity};
@@ -37,6 +38,7 @@ use mail_parser::{ContentType, MessageParser, PartKind};
 // addresses the message was delivered to (which is how an invitation to an alias is
 // recognized with no configuration).
 pub use scheduling::{CalendarPart, MessageRecipients, extract_calendar_part, extract_recipients};
+pub use standalone::{StandaloneMessage, read_message};
 pub use structure::is_single_text_body;
 
 /// Extracts a message's inline (`cid:`-referenced) parts — the decoded bytes a host

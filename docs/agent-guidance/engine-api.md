@@ -41,6 +41,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   hand a host the delivered bytes themselves with `message_source` (the read behind
   exporting a message to a file — cache-first on the same blob, so it is the *original*
   message and not a re-serialization of the projection),
+  read a message the host holds on its own, with no account behind it (a saved `.eml`), with
+  the free functions `read_message` and `extract_attachment` (`mime.md`, "A standalone
+  message"),
   recognize a meeting invitation with `message_scheduling` (the inbound iMIP read —
   cache-first on the same raw source, so it costs no extra fetch; it *reports* what
   arrived and deliberately makes no decision, because whether to offer an RSVP is a
