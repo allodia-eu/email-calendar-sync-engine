@@ -39,6 +39,7 @@ use crate::{
     error::ImapError,
     filing::SmtpSender,
     gmail::GmailMail,
+    mail_search::{MailSearch, Offers},
     managesieve::Sieve,
     pool::ImapPool,
     provider::ImapProvider,
@@ -72,8 +73,8 @@ pub struct ImapAccount<S> {
     /// The server's `NAMESPACE` answer, learned the first time a provider needs it
     /// (`crate::folders`) and kept for every provider of the login, whichever store it covers.
     namespaces: Arc<OnceLock<Namespaces>>,
-    /// Whether the session advertised Gmail's `X-GM-EXT-1` (`crate::gmail`).
-    gmail: bool,
+    /// What the first session offered: Gmail's `X-GM-EXT-1`, a server search.
+    offers: Offers,
     /// The account's rules and reply over ManageSieve, where configured; what it offers is what
     /// its probe found (`crate::managesieve::reach`).
     sieve: Option<Arc<dyn Sieve>>,
@@ -135,7 +136,7 @@ impl<S> ImapAccount<S> {
         subject: CredentialSubject,
     ) -> Self {
         let capabilities = capabilities(&connection, smtp.is_some());
-        let gmail = connection.negotiated.has(Extension::XGmExt1);
+        let offers = Offers::of(&connection.negotiated);
         let pool = ImapPool::new(dial, DEFAULT_MAX_CONNECTIONS, VALIDATE_AFTER_REST);
         pool.adopt(connection);
         Self::over_pool(
@@ -146,7 +147,7 @@ impl<S> ImapAccount<S> {
                 tls_version,
                 ..ConnectionInfo::new(capabilities)
             },
-            gmail,
+            offers,
             Arc::new(OnceLock::new()),
             subject,
         )
@@ -159,7 +160,7 @@ impl<S> ImapAccount<S> {
         smtp: Option<Arc<SmtpSender>>,
         since: Option<time::Date>,
         connection_info: ConnectionInfo,
-        gmail: bool,
+        offers: Offers,
         namespaces: Arc<OnceLock<Namespaces>>,
         subject: CredentialSubject,
     ) -> Self {
@@ -171,7 +172,7 @@ impl<S> ImapAccount<S> {
             connection_info,
             shared_account: None,
             namespaces,
-            gmail,
+            offers,
             sieve: None,
             subject,
         }
@@ -231,7 +232,7 @@ impl<S> ImapAccount<S> {
             connection_info: self.connection_info,
             shared_account: Some(handle),
             namespaces: Arc::clone(&self.namespaces),
-            gmail: self.gmail,
+            offers: self.offers,
             sieve: self.sieve.clone(),
             subject: self.subject.clone(),
         }
@@ -242,8 +243,27 @@ impl<S> ImapAccount<S> {
     /// offer over IMAP. Dials nothing.
     #[must_use]
     pub fn gmail(&self) -> Option<GmailMail<S>> {
-        (self.gmail && self.shared_account.is_none())
+        (self.offers.gmail && self.shared_account.is_none())
             .then(|| GmailMail::new(Arc::clone(&self.pool), self.subject.clone()))
+    }
+
+    /// The account's mail searched on the server, when the session offers it: `None` unless it
+    /// advertised `SORT` and `ESORT` (RFC 5256, RFC 5267), `ESEARCH` (RFC 4731, in IMAP4rev2)
+    /// and a non-synchronizing literal, `LITERAL+` or `LITERAL-` (RFC 7888, the second in
+    /// IMAP4rev2), and for a shared mail store, whose folders this does not re-root. Dials
+    /// nothing. The search reads at the account's
+    /// [`message detail`](Self::with_message_detail) as it is when this is called.
+    #[must_use]
+    pub fn mail_search(&self) -> Option<MailSearch<S>> {
+        let literals = self
+            .offers
+            .search
+            .filter(|_| self.shared_account.is_none())?;
+        Some(MailSearch::new(
+            Arc::clone(&self.pool),
+            self.detail,
+            literals,
+        ))
     }
 
     /// Sets how much of each message the listings of this account's providers read; see

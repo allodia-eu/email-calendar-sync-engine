@@ -108,6 +108,18 @@ async fn dial(
     mailbox: &str,
     test: &str,
 ) -> Option<LiveProvider> {
+    let mut account = connect_account(server, test).await?;
+    if let Some(handle) = shared {
+        account = account.with_shared_account(handle.clone());
+    }
+    Some(account.provider(MailboxId::try_from(mailbox).unwrap()))
+}
+
+/// The account of `server`, or `None` when its address variable is unset.
+pub async fn connect_account(
+    server: &Server,
+    test: &str,
+) -> Option<ImapAccount<TlsStream<tokio::net::TcpStream>>> {
     let Ok(addr) = std::env::var(server.addr_var) else {
         eprintln!(
             "skipping {test} on {}: {} unset",
@@ -121,13 +133,10 @@ async fn dial(
         host,
         Credential::password(server.account, server.password),
     );
-    let mut account = ImapAccount::connect(&config, no_verify_connector())
+    let account = ImapAccount::connect(&config, no_verify_connector())
         .await
         .unwrap_or_else(|err| panic!("connect to the {} harness: {err}", server.label));
-    if let Some(handle) = shared {
-        account = account.with_shared_account(handle.clone());
-    }
-    Some(account.provider(MailboxId::try_from(mailbox).unwrap()))
+    Some(account)
 }
 
 /// One account's folders as the provider reports them.

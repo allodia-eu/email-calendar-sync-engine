@@ -205,7 +205,7 @@ pub(crate) fn keyword_to_flag(kw: &Keyword) -> String {
 /// Parses an IMAP `INTERNALDATE` (`"dd-Mon-yyyy hh:mm:ss +zzzz"`, RFC 9051
 /// §7.5.2) into a UTC instant, applying the zone offset. `None` on any malformed
 /// component.
-fn parse_internaldate(raw: &str) -> Option<UtcDateTime> {
+pub(crate) fn parse_internaldate(raw: &str) -> Option<UtcDateTime> {
     let mut parts = raw.split_whitespace();
     let (date, clock, zone) = (parts.next()?, parts.next()?, parts.next()?);
 

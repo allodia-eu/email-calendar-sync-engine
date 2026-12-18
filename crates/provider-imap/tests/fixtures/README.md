@@ -79,3 +79,14 @@ What they show: mechanisms are offered only after `STARTTLS` (`SASL ""` before i
 `MAXREDIRECTS` only once signed in; Dovecot sends a refusal's prose as a literal, naming its
 temporary file; the response codes seen are `NONEXISTENT`, `ACTIVE` and `QUOTA/MAXSIZE`. Nothing
 in them is content: the script is the capture's own, and its words are reserved names.
+
+## `esort_all.txt`
+
+What the **Stalwart harness** (v1.2.1) and **Dovecot harness** (rev1 and rev2) answered
+`UID SORT RETURN (ALL) (REVERSE ARRIVAL) UTF-8 <criteria>` with, over eight messages `APPEND`ed to
+a scratch mailbox with internal dates 1 to 4 January 2024 (UIDs 1 to 4) and 4 down to 1 June 2024
+(UIDs 5 to 8), so that the newest-first order runs 5, 6, 7, 8, 4, 3, 2, 1 (the second run
+ascending and the first descending). Each row is `server<TAB>criteria<TAB>the untagged line`. The
+mailbox was deleted afterwards. `src/parse_sort_tests.rs` reads the order from each line.
+
+**Secrets:** none. The messages are synthetic, on the harness's `example.com` addresses.

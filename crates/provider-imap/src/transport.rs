@@ -154,7 +154,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.read_response_within(tag, BOUNDS.reply()).await
     }
 
-    async fn read_response_within(&mut self, tag: &str, stall: Duration) -> ImapResult<Response> {
+    pub(crate) async fn read_response_within(
+        &mut self,
+        tag: &str,
+        stall: Duration,
+    ) -> ImapResult<Response> {
         let mut untagged = Vec::new();
         let prefix = format!("{tag} ");
         loop {

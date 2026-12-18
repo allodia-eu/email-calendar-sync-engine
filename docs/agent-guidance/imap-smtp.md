@@ -1387,6 +1387,80 @@ crate's suite can connect a real `ImapAccount` offline.
 - **Live proof** is `provider-google`'s `tests/live_imap_parity.rs`, which syncs one account
   over this reader and over the Gmail API and compares every message.
 
+## Searching on the server (`MailSearch`)
+
+`ImapAccount::mail_search` returns a `MailSearch`, the primitives a sorted, paged mail query over
+IMAP is built from (`docs/design/query-and-engine-direct.md`, phase 4: the `MailQueries` adapter
+for IMAP will wrap them; nothing here touches the `Provider` trait). A host with no store of its
+own (a gateway) uses it to search a person's mailbox on the server. It dials nothing, borrows
+from the account's pool as `GmailMail` does, and is `None` for a shared mail store, whose folders
+it does not re-root.
+
+- **It is offered only on a session that has all of:** `SORT` and `ESORT` (RFC 5256, RFC 5267);
+  `ESEARCH` (RFC 4731, folded into IMAP4rev2); and a non-synchronizing literal, `LITERAL+` or
+  `LITERAL-` (RFC 7888, the second folded into rev2). None needs `ENABLE`
+  (`Negotiated::mail_search`). With `LITERAL+` a term of any length can be a literal; with
+  `LITERAL-` only up to 4096 bytes, and a longer one is refused.
+- **The command** is `UID SORT RETURN (ALL) (REVERSE ARRIVAL) UTF-8 <criteria>` in the folder
+  opened with `EXAMINE` (a search writes nothing; the Gmail reader's `SELECT (CONDSTORE)` is for
+  the mod-sequence its pass wants). The answer is `* ESEARCH (TAG "…") UID ALL <sequence-set>`, or
+  the same with no `ALL` for no match; a plain `* SORT 3 1 2` is read too, in the order sent
+  (`parse_sort`).
+- **The order is the list's order.** RFC 5267 §3.2 has every range "ordered in increasing
+  numerical order after expansion", so `5:8` is 5, 6, 7, 8 and a run in descending order is
+  written as a list (`4,3,2,1`), as its §3.3 example has it. The parser expands a range
+  ascending and keeps the elements in the order sent; `esearch_all_uids` (a window's UID *set*)
+  does not need the order and is left alone. Both servers answered `5:8,4,3,2,1` for arrivals
+  1 to 4 January in UIDs 1 to 4 and 4 down to 1 June in UIDs 5 to 8 (`tests/fixtures/esort_all.txt`);
+  neither wrote a range backwards.
+- **One folder or many.** `search` is `search_each` of one folder. `search_each` writes an
+  `EXAMINE` and a `UID SORT` for each folder in one go and reads the completions in order
+  (RFC 9051 §5.5; `Connection::pipeline`), so forty folders cost a few round trips, not eighty.
+  Folders go over up to three connections, the first awaited and the others only if the pool has a
+  permit free at that moment (held for the call, so a sync can wait for it), and at most twenty folders to a write. One folder's refusal (gone, not selectable) is
+  its own entry. The last `pending_tag` is set until every completion is read, so a read abandoned
+  half way is finished by the next command, as an abandoned streamed `FETCH` is. Each
+  connection is noted as having open what its last `EXAMINE` left: that folder if it answered `OK`
+  and read, else nothing (a refused `EXAMINE` deselects, RFC 9051 §6.3.2).
+- **Reads of the hits.** `arrivals` (`INTERNALDATE`) and `messages` (the account's
+  `MessageDetail`, through the same fetch and attachment settling as a sync, with the ids and
+  memberships `stream_email` gives) refuse with `NeedsResync` when the folder's `UIDVALIDITY`
+  moved. A UID gone meanwhile is left out; `messages` keeps the order of the UIDs asked.
+- **Criteria** (`search_criteria`): every one listed holds; the values of one field are
+  alternatives (nested `OR`).
+
+  | `MailQuery` | Criterion |
+  |---|---|
+  | `text.unscoped` term | `TEXT <string>` |
+  | `text.scoped` `Subject` | `SUBJECT <string>` |
+  | `from`, `to`, `cc` | `FROM`, `TO`, `CC` `<string>`; several values `OR`ed |
+  | `keyword` | `SEEN`, `FLAGGED`, `ANSWERED`, `DRAFT` for `$seen`, `$flagged`, `$answered`, `$draft` (`Keyword::as_system`); else `KEYWORD <atom>`; several `OR`ed |
+  | `after`, `before` | `SINCE`, `BEFORE` `d-Mon-yyyy` |
+  | none of these | `ALL` |
+
+  An empty or white space only term matches everything (an empty string is a substring of every
+  field), so it adds no criterion; servers disagree about sending one.
+
+  `SINCE` and `BEFORE` compare `INTERNALDATE` days in the server's zone (RFC 9051 §6.4.4), where
+  JMAP's `after` and `before` are UTC midnights, so mail near midnight can fall on either side of
+  a day on the two. IMAP matches a string as a substring, where a server keeps to the RFC, and a
+  phrase too; Stalwart matches whole words (`spec-deviations.md`, STALWART-TBD-1).
+- **Refused, never dropped** (`InvalidState`, naming the missing ability, never a provider): a
+  location term, `has_attachment` ("an attachment filter": IMAP has no criterion for it), a
+  non-empty `mailbox` or `label` (a search runs in the folders it is given; resolving those to
+  folders is the caller's), a keyword that is not an IMAP atom, a NUL, and with `LITERAL-` a term
+  over 4096 bytes that needs a literal.
+- **Strings.** A term of printable ASCII is a quoted string (`quote`). Any other is a
+  non-synchronizing literal, `{n+}` and the bytes, and the whole command is one write, so no
+  continuation request is read. The server reads exactly `n` bytes as data, so a term holding CRLF
+  cannot start a command, and no line break reaches a command outside a literal (a test reads the
+  written bytes as a server would).
+- **Live proof** is `tests/live_imap_mail_search.rs` and `live_imap_mail_search_each.rs`, on
+  the Stalwart harness and both Dovecot services: newest-first order over mail whose UIDs are not
+  in arrival order, a part of a word, `Überweisung` as a literal, `from:` alternatives,
+  `$flagged`, a date bound, `arrivals` and `messages` against the ids `sync_email` gives, and
+  forty folders in one call against forty one-folder calls.
+
 ## Known limitations (documented, not bugs)
 
 - **Yahoo's OAuth is still unproven end to end.** Both *mechanisms* are proven live
@@ -1442,12 +1516,11 @@ crate's suite can connect a real `ImapAccount` offline.
 - **`UID EXPUNGE` requires UIDPLUS** (RFC 4315). A server without it would need a
   plain `EXPUNGE` (which expunges every `\Deleted` message in the mailbox) — also a
   later refinement.
-- **`SEARCH` is implemented only for the sync-depth window and a widening's band**
-  (`UID SEARCH SINCE`, and `UID SEARCH UID 1:n SINCE … BEFORE …`; see above), not yet as a
-  general **provider-search fallback** (the
-  `search-coverage.md` slice). `UID SEARCH SINCE` is parsed for both the classic
-  `* SEARCH` and extended `* ESEARCH … ALL` replies; richer criteria and the
-  full-text provider fallback remain a later refinement.
+- **`SEARCH` for sync is only the sync-depth window and a widening's band**
+  (`UID SEARCH SINCE`, and `UID SEARCH UID 1:n SINCE … BEFORE …`; see above). `UID SEARCH SINCE`
+  is parsed for both the classic `* SEARCH` and extended `* ESEARCH … ALL` replies. A search
+  that answers a person's query on the server is a separate path, `MailSearch` ("Searching on
+  the server" below); the `search-coverage.md` provider-search fallback is not wired to it yet.
 - **STARTTLS is implemented** for both IMAP (`ImapConfig::with_starttls`, port 143)
   and SMTP submission (`with_smtp_starttls`, port 587), alongside implicit TLS. Both
   connect in the clear, verify the peer advertises `STARTTLS`, upgrade the socket, and

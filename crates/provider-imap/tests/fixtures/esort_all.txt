@@ -1,0 +1,12 @@
+stalwart	ALL	* ESEARCH (TAG "t13") UID ALL 5:8,4,3,2,1
+dovecot-rev1	ALL	* ESEARCH (TAG "t13") UID ALL 5:8,4,3,2,1
+dovecot-rev2	ALL	* ESEARCH (TAG "t13") UID ALL 5:8,4,3,2,1
+stalwart	NOT ALL	* ESEARCH (TAG "t14") UID
+dovecot-rev1	NOT ALL	* ESEARCH (TAG "t14") UID
+dovecot-rev2	NOT ALL	* ESEARCH (TAG "t14") UID
+stalwart	SINCE 3-Jun-2024 FLAGGED	* ESEARCH (TAG "t17") UID ALL 5:6
+dovecot-rev1	SINCE 3-Jun-2024 FLAGGED	* ESEARCH (TAG "t17") UID ALL 5:6
+dovecot-rev2	SINCE 3-Jun-2024 FLAGGED	* ESEARCH (TAG "t17") UID ALL 5:6
+stalwart	ALL (REVERSE becomes ascending ARRIVAL)	* ESEARCH (TAG "t18") UID ALL 1:4,8,7,6,5
+dovecot-rev1	ALL (ascending ARRIVAL)	* ESEARCH (TAG "t18") UID ALL 1:4,8,7,6,5
+dovecot-rev2	ALL (ascending ARRIVAL)	* ESEARCH (TAG "t18") UID ALL 1:4,8,7,6,5
