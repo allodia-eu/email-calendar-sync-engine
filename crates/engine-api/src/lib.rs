@@ -103,11 +103,12 @@ pub use engine_core::{
     // takes them, `MailListRow::labels` returns them), so a host builds and reads labels without
     // depending on `engine-core`.
     mail::{
-        AttachmentPartId, Category, CategoryError, EmailAddress, Importance, InlinePart, Keyword,
-        Label, LabelAxis, LabelColour, LabelColours, LabelId, LabelIdError, LabelMailboxes,
-        LabelRename, LabelSupport, Mailbox, MailboxAccess, MailboxKind, MailboxRole, Message,
-        MessageAttachment, MessageAttachmentContent, MessageBody, MessageMetadata, Rgb, RgbError,
-        SystemKeyword, ThreadProvenance, ThreadRef, keyword_for_label,
+        AttachmentPartId, Category, CategoryError, EmailAddress, Envelope, Importance, InlinePart,
+        Keyword, Label, LabelAxis, LabelColour, LabelColours, LabelId, LabelIdError,
+        LabelMailboxes, LabelRename, LabelSupport, Mailbox, MailboxAccess, MailboxKind,
+        MailboxRole, Message, MessageAttachment, MessageAttachmentContent, MessageBody,
+        MessageMetadata, Rgb, RgbError, SystemKeyword, ThreadProvenance, ThreadRef,
+        keyword_for_label,
     },
     // The set-of-containers type an `Event`'s `calendars` and a `Message`'s mailbox memberships
     // are expressed in.
@@ -192,6 +193,12 @@ pub use engine_http::{InvalidUserAgent, UserAgent};
 /// as HTML only ([`AutoReply::html`] with no [`AutoReply::text`]) is shown, and edited, as the
 /// text this gives. The same rendering a message's HTML part with no text version gets.
 pub use engine_mime::html_to_text;
+/// Reads a message a host holds on its own, such as a saved `.eml` file, with no account
+/// behind it: [`read_message`] gives its envelope, date, body, attachments and inline parts
+/// (`None` for bytes that are not a message), and [`extract_attachment`] decodes one of its
+/// attachments from the same bytes. The same reads a stored message gets, so a host renders
+/// both alike; the body is unsanitized, and a host sanitizes it as it does any message's.
+pub use engine_mime::{StandaloneMessage, extract_attachment, read_message};
 pub use engine_provider::{
     AttachedConference, BusyUnknown, CalendarAddress, CalendarSync, CalendarUserAddresses,
     CalendarWrites, Capabilities, ConferenceEdit, ContactDestination, ContactPhoto,

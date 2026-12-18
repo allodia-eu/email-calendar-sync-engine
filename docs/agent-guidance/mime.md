@@ -13,6 +13,7 @@ pub fn extract_inline_parts(raw: &RawMime) -> Vec<InlinePart>
 pub fn extract_attachments(raw: &RawMime) -> Vec<MessageAttachment>
 pub fn extract_attachment(raw: &RawMime, id: AttachmentPartId) -> Option<MessageAttachmentContent>
 pub fn has_downloadable_attachment(raw: &RawMime) -> bool
+pub fn read_message(raw: &RawMime) -> Option<StandaloneMessage>
 pub fn encoded_word::decode(input: &str) -> String
 pub fn date::parse(raw: &str) -> Option<UtcDateTime>
 pub fn html_to_text(html: &str) -> String
@@ -142,6 +143,34 @@ answers the row's paperclip").
 `extract_attachment` takes that id and returns the selected metadata plus decoded bytes
 (`MessageAttachmentContent`) for a host save/open action; suggested file names are sanitized
 (path separators, control codes, and Unicode bidi/zero-width format controls neutralized).
+
+## A standalone message
+
+`read_message` reads a message a host holds on its own (a saved `.eml`), with no account,
+mailbox or provider behind it, into a `StandaloneMessage`: the `Envelope`, `sent_at` (the `Date`
+header), and the `extract_body`, `extract_attachments` and `extract_inline_parts` reads of the
+same bytes, so a host renders it as it renders a stored message. `extract_attachment` decodes
+one of its attachments; `engine-api` re-exports both, so a host needs no `engine-mime`
+dependency.
+
+No adapter reads a raw header section into an `Envelope`, so this is the one place that does:
+
+| Adapter | Where its envelope comes from |
+|---|---|
+| `provider-imap` | the server's `ENVELOPE` structure, plus a header section for importance |
+| `provider-google` | `payload.headers`, one raw value per header |
+| `provider-jmap` | the server's parsed JSON |
+| `provider-graph` | the server's parsed JSON |
+
+The subject and the date go through `encoded_word::decode` and `date::parse`, so they agree with
+IMAP and Gmail; addresses (groups flattened into their members, as IMAP does) and message ids
+are mail-parser's. Importance is `Importance::from_headers` over the last occurrence of each
+header.
+
+**The engine decides what is a message**, never the file name: bytes whose header section
+carries neither `From` nor `Date` (the two fields RFC 5322 §3.6 requires) are `None`. One is
+enough, so an undated draft opens. A picture, a PDF, an empty file and plain prose are each
+refused, pinned in `standalone_tests.rs`.
 
 ## Key decision: depend on `mail-parser`, don't hand-roll
 
