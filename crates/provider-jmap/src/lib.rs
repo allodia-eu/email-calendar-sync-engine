@@ -59,6 +59,7 @@ mod email_window;
 mod endpoint;
 mod error;
 mod error_cause;
+mod event_fetch;
 mod executor;
 mod fetch;
 mod fetch_scope;

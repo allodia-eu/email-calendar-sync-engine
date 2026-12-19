@@ -85,6 +85,12 @@ are what this replaces.
   `result_named(call, name)` reads a method that answers more than once under one id (the
   implicit `Email/set` after `EmailSubmission/set` with `onSuccessUpdateEmail`), and
   `session_state()` the `sessionState` that says when the session must be fetched again.
+- **`JmapProvider::fetch_events(ids)`** reads events by id, whole, for a host that keeps no
+  store: the base it hands a write, and the series it expands itself. Each is normalized as
+  `CalendarSync::sync_events` normalizes it (`tests/live_calendar_fetch.rs` holds the two equal
+  on the harness's seed when the harness runs). An id the account no longer has is absent, an id
+  named twice is read once, and the ids go `maxObjectsInGet` at a time. It is on the adapter, not on `CalendarSync`, until a second
+  store-less host needs it from another protocol.
 - **A `JmapError` shows codes only.** `Status` displays as `JMAP HTTP <status>`, plus the
   problem-details `type` where the body is one; the body is a `ServerText`, whose `Debug` shows
   its length and whose text only `as_str` gives, since a server's error text can echo what the
