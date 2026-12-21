@@ -14,7 +14,7 @@ use engine_provider::{EventDraft, EventPatch, NewConference, TextEdit, meeting_t
 use serde_json::{Map, Value, json};
 
 use crate::{
-    calendar_patch::location_edit,
+    calendar_patch_location::location_edit,
     calendar_write::{NEW_LOCATION_ID, escape_pointer},
     error::JmapError,
     json::opt_str,
@@ -108,7 +108,7 @@ pub(crate) fn plan(base: &Event, patch: &EventPatch) -> Result<Option<Conference
     // A cleared location is the removed meeting's link; only the locations named so go.
     let location = text.location.map(|location| match location {
         TextEdit::Clear => locations_named(raw.as_ref(), stored_location),
-        set @ TextEdit::Set(_) => location_edit(base, &set),
+        set @ TextEdit::Set(_) => location_edit(base, None, &set),
     });
 
     // A pointer into a map the event does not have is an `invalidPatch` (RFC 8620 §5.3), so an

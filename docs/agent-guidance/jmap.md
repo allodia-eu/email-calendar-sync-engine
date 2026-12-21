@@ -1004,12 +1004,36 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   its entry whole, as `recurrenceOverrides/<start>`: a `…/<start>/start` pointer into an
   entry that is not there yet is `invalidPatch`, measured, and it was the second occurrence a
   user moved that found it. Only an occurrence that already has an entry is edited through
-  `…/<start>/<name>`. `calendar_patch::is_overridden` and `has_entry` read that off the base,
-  and the same rule already governs `locations`.
+  `…/<start>/<name>`, the name escaped as one key of the entry (below).
+  `calendar_patch::is_overridden` and `has_entry` read that off the base, and the same rule
+  already governs `locations`.
 
   The entry keeps the pointer-keyed names either way: a `recurrenceOverrides` value **is** a
   PatchObject (RFC 8984 §1.4.11), so `locations/<id>/name` inside it addresses the master's
-  location exactly as it does at the top level. Verified — Stalwart stores it expanded.
+  location exactly as it does at the top level. The same rule binds a pointer inside an entry:
+  where the series has no `locations` map, `locations/<id>` inside the entry has nothing to
+  address, and Stalwart refuses the override as `invalidProperties`, measured. A first location
+  in an entry is the whole map, unless the entry already holds one of its own, which is renamed
+  in place (`calendar_patch_location`). An entry that removes the series' locations
+  (`locations: null`, or `null` at `locations/<id>`) is given a map of its own too, written as
+  below: the series' location is not the occurrence's to rename.
+
+  **Stalwart keeps an entry as a PatchObject against the series**, not expanded. Measured: an
+  entry holding `{"locations": {"1": …}}` is stored as `{"locations/1/name": "…"}` once the
+  series gains location `1`. So a write into an existing entry addresses the entry's own key,
+  escaped (`recurrenceOverrides/<start>/locations~11~1name`): the unescaped
+  `…/<start>/locations/1/name` looks for a `locations` map the entry does not have and is an
+  `invalidPatch`. The escaped key is accepted in either shape.
+
+  **An edit that writes an occurrence's `locations` itself rewrites its entry whole**: a clear,
+  or a map of its own. In a PatchObject `null` removes a key, so
+  `recurrenceOverrides/<start>/locations: null` removes a key the entry may not have, and
+  Stalwart accepts it with the occurrence's place unchanged, measured. For the occurrence to have
+  none, the entry has to hold `"locations": null`. And a map written beside the entry's own
+  pointer keys (`locations/<id>: null`) would overlap them, which RFC 8984 forbids. So the edit
+  assigns `recurrenceOverrides/<start>`: the entry's other keys copied from the raw, its own
+  location keys dropped (`calendar_patch_location::whole_entry`). An entry changed elsewhere
+  between the read and this write is replaced, the window `has_entry` already has.
 
   **A series move writes the map whole** (`calendar_patch_shift`): the keys name each
   occurrence's original slot, a move of the series' start gives the occurrences other slots, and
@@ -1126,7 +1150,10 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
     is what the read path's raw is for on the write side. A **create** has no such id yet, so
     it mints the sole entry at a fixed id (`{"1": {"@type": "Location", "name": …}}`) — the
     same id a later location edit reuses when it finds the event already has one, and the
-    entry `parse_locations` reads straight back into the projection.
+    entry `parse_locations` reads straight back into the projection. An **edit** that gives
+    a location to an event with none assigns that same whole map: the event has no
+    `locations` to point into, so `locations/1` is an `invalidPatch` (RFC 8620 §5.3),
+    measured on Stalwart.
   - **A destroy of an already-gone event is success**, not a `notFound` error: the desired
     end state holds, which is what makes an outbox retry of a delete whose response was lost
     safe (the same contract CalDAV gets from treating `404`/`410` as success).
