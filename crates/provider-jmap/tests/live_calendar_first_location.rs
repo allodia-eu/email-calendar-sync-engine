@@ -53,9 +53,8 @@ async fn a_first_place_lands_on_an_occurrence_and_on_the_series() {
         .await
         .expect("create a recurring event without a place");
 
-    let edit = |base: &Event, target: PatchTarget, patch: EventPatch| {
-        EventEdit::new(base, target, patch)
-    };
+    let edit =
+        |base: &Event, target: PatchTarget, patch: EventPatch| EventEdit::new(base, target, patch);
     let one = |start: &str| PatchTarget::Instance(Occurrence::starting(amsterdam(start)));
 
     // A place for one occurrence, while the series has no override yet.
@@ -64,7 +63,11 @@ async fn a_first_place_lands_on_an_occurrence_and_on_the_series() {
         .patch_event(
             &account(),
             &base,
-            &edit(&base, one(PLACED), EventPatch::new(stamp()).location("Room 7")),
+            &edit(
+                &base,
+                one(PLACED),
+                EventPatch::new(stamp()).location("Room 7"),
+            ),
         )
         .await
         .expect("a first place for one occurrence lands");
@@ -90,7 +93,11 @@ async fn a_first_place_lands_on_an_occurrence_and_on_the_series() {
         .patch_event(
             &account(),
             &base,
-            &edit(&base, one(MOVED), EventPatch::new(stamp()).location("Room 8")),
+            &edit(
+                &base,
+                one(MOVED),
+                EventPatch::new(stamp()).location("Room 8"),
+            ),
         )
         .await
         .expect("a first place inside an existing override lands");
@@ -110,29 +117,85 @@ async fn a_first_place_lands_on_an_occurrence_and_on_the_series() {
         .await
         .expect("a first place for the series lands");
 
+    // Then the occurrence's own place again, now the series has one: renamed in its override,
+    // the series' place left alone.
+    let base = require(&provider, uid).await;
+    provider
+        .patch_event(
+            &account(),
+            &base,
+            &edit(
+                &base,
+                one(PLACED),
+                EventPatch::new(stamp()).location("Room 7b"),
+            ),
+        )
+        .await
+        .expect("the occurrence's own place is renamed");
+
     let stored = require(&provider, uid).await;
     assert_eq!(
         stored.locations.first().and_then(|l| l.name.as_deref()),
         Some("Room 9"),
-        "the series reads its place back"
+        "the series reads its place back, untouched by the occurrence's rename"
     );
-    let overrides = &stored.recurrence.as_ref().expect("still a series").overrides;
-    let place = |occurrence: &str| match overrides.get(&occurrence.parse::<LocalDateTime>().unwrap())
-    {
-        Some(RecurrenceOverride::Patch(patch)) => serde_json::to_string(patch).ok(),
-        _ => None,
-    };
-    let placed = place(PLACED).expect("the placed occurrence has its override");
-    assert!(placed.contains("Room 7"), "the occurrence keeps its own place: {placed}");
-    let moved = place(MOVED).expect("the moved occurrence has its override");
-    assert!(moved.contains("Room 8"), "the moved occurrence has its place: {moved}");
-    assert!(
-        moved.contains("2026-09-21T11:00:00"),
-        "and keeps its move: {moved}"
+    let overrides = &stored
+        .recurrence
+        .as_ref()
+        .expect("still a series")
+        .overrides;
+    let entry =
+        |occurrence: &str| match overrides.get(&occurrence.parse::<LocalDateTime>().unwrap()) {
+            Some(RecurrenceOverride::Patch(patch)) => {
+                serde_json::to_value(patch).expect("an override is JSON")
+            }
+            other => panic!("{occurrence} has an override of its own, got {other:?}"),
+        };
+    let placed = entry(PLACED);
+    assert_eq!(
+        place_in(&placed),
+        vec!["Room 7b".to_owned()],
+        "the occurrence holds one place of its own, renamed: {placed}"
+    );
+    let moved = entry(MOVED);
+    assert_eq!(place_in(&moved), vec!["Room 8".to_owned()], "{moved}");
+    assert_eq!(
+        moved.get("start").and_then(serde_json::Value::as_str),
+        Some("2026-09-21T11:00:00"),
+        "the moved occurrence keeps its move: {moved}"
     );
 
     provider
         .delete_event(&account(), None, &EventDeletion::of(&stored))
         .await
         .expect("delete the probe series");
+}
+
+/// The names of the places an override holds: its `locations` map, or the pointers into one.
+fn place_in(entry: &serde_json::Value) -> Vec<String> {
+    let name = |location: &serde_json::Value| {
+        location
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    if let Some(map) = entry
+        .get("locations")
+        .and_then(serde_json::Value::as_object)
+    {
+        return map.values().filter_map(name).collect();
+    }
+    entry
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| key.starts_with("locations/"))
+        .filter_map(|(key, value)| {
+            if key.ends_with("/name") {
+                value.as_str().map(str::to_owned)
+            } else {
+                name(value)
+            }
+        })
+        .collect()
 }

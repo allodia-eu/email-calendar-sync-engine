@@ -1004,15 +1004,23 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   its entry whole, as `recurrenceOverrides/<start>`: a `…/<start>/start` pointer into an
   entry that is not there yet is `invalidPatch`, measured, and it was the second occurrence a
   user moved that found it. Only an occurrence that already has an entry is edited through
-  `…/<start>/<name>`. `calendar_patch::is_overridden` and `has_entry` read that off the base,
+  `…/<start>/<name>`, the name escaped as one key of the entry (below). `calendar_patch::is_overridden` and `has_entry` read that off the base,
   and the same rule already governs `locations`.
 
   The entry keeps the pointer-keyed names either way: a `recurrenceOverrides` value **is** a
   PatchObject (RFC 8984 §1.4.11), so `locations/<id>/name` inside it addresses the master's
-  location exactly as it does at the top level. Verified — Stalwart stores it expanded. The
-  same rule binds a pointer inside an entry: where the series has no `locations` map,
-  `locations/<id>` inside the entry has nothing to address, and Stalwart refuses the override as
-  `invalidProperties`, measured. A first location in an entry is the whole map.
+  location exactly as it does at the top level. The same rule binds a pointer inside an entry:
+  where the series has no `locations` map, `locations/<id>` inside the entry has nothing to
+  address, and Stalwart refuses the override as `invalidProperties`, measured. A first location
+  in an entry is the whole map, unless the entry already holds one of its own, which is renamed
+  in place (`calendar_patch_location`).
+
+  **Stalwart keeps an entry as a PatchObject against the series**, not expanded. Measured: an
+  entry holding `{"locations": {"1": …}}` is stored as `{"locations/1/name": "…"}` once the
+  series gains location `1`. So a write into an existing entry addresses the entry's own key,
+  escaped (`recurrenceOverrides/<start>/locations~11~1name`): the unescaped
+  `…/<start>/locations/1/name` looks for a `locations` map the entry does not have and is an
+  `invalidPatch`. The escaped key is accepted in either shape.
 
   **A series move writes the map whole** (`calendar_patch_shift`): the keys name each
   occurrence's original slot, a move of the series' start gives the occurrences other slots, and

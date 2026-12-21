@@ -12,8 +12,8 @@
 //! rejected with it. That is not a corner case here — it decides the shape of the two edits
 //! this transport expresses through a map:
 //!
-//! - **A first location** goes in as the whole `locations` map: the event has no map to point
-//!   into, so `locations/<id>` is as much an `invalidPatch` as `locations/<id>/name`.
+//! - **A first location** goes in as the whole `locations` map: the event has no map to point into,
+//!   so `locations/<id>` is as much an `invalidPatch` as `locations/<id>/name`.
 //! - **The first edit of an occurrence** assigns the whole `recurrenceOverrides` map, with that
 //!   occurrence as its sole entry. Once the series is overridden *somewhere*, a first edit of
 //!   another occurrence adds its entry whole, as `recurrenceOverrides/<start>`. Only an occurrence
@@ -32,8 +32,9 @@ use serde_json::{Map, Value, json};
 use crate::{
     calendar::participant_address,
     calendar_conference_write::ConferenceWrite,
+    calendar_patch_location::location_edit,
     calendar_rule::render_rule,
-    calendar_write::{NEW_LOCATION_ID, duration, escape_pointer, local_date_time},
+    calendar_write::{duration, escape_pointer, local_date_time},
     error::JmapError,
 };
 
@@ -138,7 +139,13 @@ pub(crate) fn patch_to_json(
             }),
             _,
         ) => pointers.clone(),
-        (_, Some(location)) => location_edit(base, location),
+        (_, Some(location)) => {
+            let at = match &edit.target {
+                PatchTarget::Instance(occurrence) => Some(local_date_time(&occurrence.start)?),
+                PatchTarget::Series => None,
+            };
+            location_edit(base, at.as_deref(), location)
+        }
         (_, None) => Vec::new(),
     };
     for (pointer, value) in location.into_iter().chain(
@@ -183,8 +190,16 @@ pub(crate) fn patch_to_json(
             let start = local_date_time(&occurrence.start)?;
             let key = escape_pointer(&start);
             if has_entry(base, &start) {
+                // Each name is one key of the entry, escaped: Stalwart keeps an entry as a
+                // PatchObject against the series, so a location the series also has is stored
+                // under the key `locations/<id>/name`, and the unescaped pointer would look for a
+                // `locations` map the entry does not have (`invalidPatch`, measured). The escaped
+                // key reaches the entry's property in either shape.
                 for (name, value) in properties {
-                    out.insert(format!("recurrenceOverrides/{key}/{name}"), value);
+                    out.insert(
+                        format!("recurrenceOverrides/{key}/{}", escape_pointer(&name)),
+                        value,
+                    );
                 }
             } else if is_overridden(base) {
                 // The entry is itself a PatchObject, as in the map-assigning shape below.
@@ -413,50 +428,4 @@ fn text_edit(edit: &TextEdit) -> Value {
         TextEdit::Set(text) => json!(text),
         TextEdit::Clear => Value::Null,
     }
-}
-
-/// The pointers a location edit writes.
-///
-/// JSCalendar has no scalar location: `locations` is a **map** of id → `Location` object
-/// (RFC 8984 §4.2.5). So renaming "the location" means renaming the one already on the
-/// event, and its id lives only in the preserved `raw_jscalendar` — which is why the read
-/// path keeps it. Patching `locations/<id>/name` leaves that location's coordinates, its
-/// `locationTypes` and any other location the event has exactly as they were; replacing the
-/// whole map would discard them.
-///
-/// An event with no location yet is given the whole map, holding one location at a fresh id;
-/// clearing removes the whole map, which is the only honest reading of "this event has no
-/// location".
-pub(crate) fn location_edit(base: &Event, edit: &TextEdit) -> Vec<(String, Value)> {
-    match edit {
-        TextEdit::Clear => vec![("locations".to_owned(), Value::Null)],
-        TextEdit::Set(name) => {
-            match existing_location_id(base) {
-                Some(id) => vec![(
-                    format!("locations/{}/name", escape_pointer(&id)),
-                    json!(name),
-                )],
-                // No location to rename: add one. The event has no `locations` map, and a
-                // pointer into a map the server does not have is an `invalidPatch`
-                // (RFC 8620 §5.3), so the whole map goes in at once.
-                None => vec![(
-                    "locations".to_owned(),
-                    json!({ NEW_LOCATION_ID: { "@type": "Location", "name": name } }),
-                )],
-            }
-        }
-    }
-}
-
-/// The id of the first location on the event, read out of the preserved JSCalendar payload.
-///
-/// The projection ([`Location`](engine_core::calendar::Location)) does not carry the
-/// JSCalendar map id — it has no use for it on the read path — so the raw is the only place
-/// it survives. An event with no raw (never synced from this transport) reports none, and a
-/// location edit then adds one rather than failing.
-fn existing_location_id(base: &Event) -> Option<String> {
-    let raw = base.raw_jscalendar.as_ref()?;
-    let value: Value = serde_json::from_str(raw.as_str()).ok()?;
-    let locations = value.get("locations")?.as_object()?;
-    locations.keys().next().cloned()
 }
