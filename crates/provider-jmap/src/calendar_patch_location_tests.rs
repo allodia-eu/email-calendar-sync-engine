@@ -216,3 +216,35 @@ fn an_occurrence_that_removes_the_series_locations_is_given_its_own_map() {
         );
     }
 }
+
+#[test]
+fn a_map_of_its_own_replaces_the_entrys_pointer_keys_whole() {
+    // The entry drops one of the series' locations by pointer. A map of its own written beside
+    // `locations/a: null` would overlap it, so the entry is assigned whole without it.
+    let base = overridden(&[("title", json!("Moved")), ("locations/a", Value::Null)]);
+    assert_eq!(
+        instance_patch(&base, EventPatch::new(stamp()).location("Room B")),
+        json!({ "recurrenceOverrides/2026-08-08T09:00:00": {
+            "title": "Moved",
+            "locations": { "1": { "@type": "Location", "name": "Room B" } },
+        } })
+    );
+}
+
+#[test]
+fn an_entry_written_whole_keeps_what_its_raw_holds() {
+    // The projection leaves `@type` out of an override; the raw keeps it, and so does the write.
+    let mut base = overridden(&[("title", json!("Moved"))]);
+    base.raw_jscalendar = Some(RawJsCalendar::new(
+        json!({ "recurrenceOverrides": { OCCURRENCE: { "@type": "Event", "title": "Moved" } } })
+            .to_string(),
+    ));
+    assert_eq!(
+        instance_patch(&base, EventPatch::new(stamp()).clear_location()),
+        json!({ "recurrenceOverrides/2026-08-08T09:00:00": {
+            "@type": "Event",
+            "title": "Moved",
+            "locations": null,
+        } })
+    );
+}

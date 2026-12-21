@@ -58,20 +58,26 @@ pub(crate) fn location_edit(
     }
 }
 
-/// The whole override entry for the occurrence originally at `start`, when this edit clears the
-/// occurrence's location and the entry already exists.
+/// The whole override entry for the occurrence originally at `start`, when this edit writes the
+/// occurrence's `locations` itself (a clear, or a map of its own) and the entry already exists.
 ///
 /// In a PatchObject, `null` removes a key, so `recurrenceOverrides/<start>/locations: null`
 /// removes a key the entry may not have: Stalwart accepts it and the occurrence keeps its place
 /// (measured). For the occurrence to have no location, the entry has to *hold*
-/// `"locations": null`, and only assigning the entry whole writes that. The entry keeps its other
-/// keys, drops its own location keys, and takes this edit's properties.
-pub(crate) fn cleared_entry(
+/// `"locations": null`, and only assigning the entry whole writes that. A map of its own beside
+/// the entry's pointer keys (`locations/<id>: null`, `locations/<id>/name`) would overlap them,
+/// which RFC 8984 forbids. So the entry keeps its other keys, drops its own location keys, and
+/// takes this edit's properties.
+///
+/// The entry is copied from the preserved raw where there is one, so nothing the projection
+/// leaves out is lost; else from the projection. As with `calendar_patch`'s `has_entry`, an entry
+/// changed elsewhere between the read and this write is replaced by this one.
+pub(crate) fn whole_entry(
     base: &Event,
     start: &str,
     properties: &Map<String, Value>,
 ) -> Option<Value> {
-    if !properties.get("locations").is_some_and(Value::is_null) {
+    if !properties.contains_key("locations") {
         return None;
     }
     let at = start.parse().ok()?;
@@ -79,10 +85,25 @@ pub(crate) fn cleared_entry(
     else {
         return None;
     };
-    let mut entry: Map<String, Value> = patch
-        .iter()
-        .filter(|(name, _)| *name != "locations" && !name.starts_with("locations/"))
-        .map(|(name, value)| (name.clone(), value.clone()))
+    let raw = base
+        .raw_jscalendar
+        .as_ref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw.as_str()).ok())
+        .and_then(|raw| {
+            raw.get("recurrenceOverrides")?
+                .get(start)?
+                .as_object()
+                .cloned()
+        });
+    let kept = raw.unwrap_or_else(|| {
+        patch
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect()
+    });
+    let mut entry: Map<String, Value> = kept
+        .into_iter()
+        .filter(|(name, _)| name != "locations" && !name.starts_with("locations/"))
         .collect();
     entry.extend(properties.clone());
     Some(Value::Object(entry))
