@@ -7,9 +7,9 @@
 //! other location the event has exactly as they were; replacing the whole map would discard
 //! them, so the whole map is written only where there is none.
 
-use engine_core::calendar::Event;
+use engine_core::calendar::{Event, RecurrenceOverride};
 use engine_provider::TextEdit;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::calendar_write::{NEW_LOCATION_ID, escape_pointer};
 
@@ -21,6 +21,9 @@ enum Held {
     Map,
     /// No map at all.
     Nothing,
+    /// An occurrence's override that removes the series' locations: it has none of its own,
+    /// and the series' are not its to rename.
+    Removed,
 }
 
 /// The pointers a location edit writes, relative to what it patches: the event itself, or the
@@ -48,11 +51,41 @@ pub(crate) fn location_edit(
             format!("locations/{NEW_LOCATION_ID}"),
             json!({ "@type": "Location", "name": name }),
         )],
-        Held::Nothing => vec![(
+        Held::Nothing | Held::Removed => vec![(
             "locations".to_owned(),
             json!({ NEW_LOCATION_ID: { "@type": "Location", "name": name } }),
         )],
     }
+}
+
+/// The whole override entry for the occurrence originally at `start`, when this edit clears the
+/// occurrence's location and the entry already exists.
+///
+/// In a PatchObject, `null` removes a key, so `recurrenceOverrides/<start>/locations: null`
+/// removes a key the entry may not have: Stalwart accepts it and the occurrence keeps its place
+/// (measured). For the occurrence to have no location, the entry has to *hold*
+/// `"locations": null`, and only assigning the entry whole writes that. The entry keeps its other
+/// keys, drops its own location keys, and takes this edit's properties.
+pub(crate) fn cleared_entry(
+    base: &Event,
+    start: &str,
+    properties: &Map<String, Value>,
+) -> Option<Value> {
+    if !properties.get("locations").is_some_and(Value::is_null) {
+        return None;
+    }
+    let at = start.parse().ok()?;
+    let Some(RecurrenceOverride::Patch(patch)) = base.recurrence.as_ref()?.overrides.get(&at)
+    else {
+        return None;
+    };
+    let mut entry: Map<String, Value> = patch
+        .iter()
+        .filter(|(name, _)| *name != "locations" && !name.starts_with("locations/"))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    entry.extend(properties.clone());
+    Some(Value::Object(entry))
 }
 
 /// What the edit at `at` finds: the occurrence's own override first, then the event.
@@ -82,17 +115,32 @@ fn held(base: &Event, at: Option<&str>) -> Held {
 
 /// What one JSCalendar object, or a PatchObject over one, holds for locations.
 fn held_in(object: &Value) -> Held {
-    if let Some(map) = object.get("locations").and_then(Value::as_object) {
-        return map.keys().next().cloned().map_or(Held::Map, Held::Named);
+    match object.get("locations") {
+        Some(Value::Object(map)) => {
+            return map.keys().next().cloned().map_or(Held::Map, Held::Named);
+        }
+        Some(Value::Null) => return Held::Removed,
+        _ => {}
     }
-    // A PatchObject may name a location by pointer rather than hold the map.
+    // A PatchObject may name a location by pointer rather than hold the map, and `null` at
+    // `locations/<id>` removes that one.
+    let mut removed = false;
     let pointed = object.as_object().and_then(|entry| {
-        entry.keys().find_map(|key| {
-            let id = key.strip_prefix("locations/")?.split('/').next()?;
+        entry.iter().find_map(|(key, value)| {
+            let rest = key.strip_prefix("locations/")?;
+            let (id, inner) = rest.split_once('/').unwrap_or((rest, ""));
+            if inner.is_empty() && value.is_null() {
+                removed = true;
+                return None;
+            }
             Some(id.replace("~1", "/").replace("~0", "~"))
         })
     });
-    pointed.map_or(Held::Nothing, Held::Named)
+    match pointed {
+        Some(id) => Held::Named(id),
+        None if removed => Held::Removed,
+        None => Held::Nothing,
+    }
 }
 
 #[cfg(test)]

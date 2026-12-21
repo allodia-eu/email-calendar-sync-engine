@@ -140,33 +140,79 @@ fn clearing_removes_the_whole_map() {
     );
 }
 
-#[test]
-fn a_location_in_an_existing_entry_is_written_to_the_entrys_own_key() {
-    // Stalwart keeps an override as a PatchObject against the series: with the series holding
-    // location `1`, the entry holds the key `locations/1/name`, not a map. Only the escaped key
-    // reaches it; `…/locations/1/name` is an `invalidPatch` there.
+/// A series with location `1`, whose occurrence at [`OCCURRENCE`] Stalwart keeps as `entry`.
+fn overridden(entry: &[(&str, Value)]) -> Event {
+    let entry: serde_json::Map<String, Value> = entry
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.clone()))
+        .collect();
     let raw = json!({
         "locations": { "1": { "name": "Room 9" } },
-        "recurrenceOverrides": { OCCURRENCE: { "locations/1/name": "Room 7" } },
+        "recurrenceOverrides": { OCCURRENCE: entry.clone() },
     });
     let mut base = event(Some(&raw));
     let mut series = Recurrence::from_rule(RecurrenceRule::new(Frequency::Weekly));
     series.overrides.insert(
         OCCURRENCE.parse().unwrap(),
-        RecurrenceOverride::Patch(
-            PatchObject::new([("locations/1/name".to_owned(), json!("Room 7"))]).unwrap(),
-        ),
+        RecurrenceOverride::Patch(PatchObject::new(entry).unwrap()),
     );
     base.recurrence = Some(series);
-    let stamp: UtcDateTime = "2026-07-14T10:00:00Z".parse().unwrap();
+    base
+}
+
+fn instance_patch(base: &Event, patch: EventPatch) -> Value {
     let edit = EventEdit::new(
-        &base,
+        base,
         PatchTarget::Instance(Occurrence::starting(zoned(OCCURRENCE))),
-        EventPatch::new(stamp).location("Room 7b"),
+        patch,
     );
-    let patch = crate::calendar_patch::patch_to_json(&base, &edit, None).unwrap();
+    Value::Object(crate::calendar_patch::patch_to_json(base, &edit, None).unwrap())
+}
+
+fn stamp() -> UtcDateTime {
+    "2026-07-14T10:00:00Z".parse().unwrap()
+}
+
+#[test]
+fn a_location_in_an_existing_entry_is_written_to_the_entrys_own_key() {
+    // With the series holding location `1`, the entry holds the key `locations/1/name`, not a
+    // map. Only the escaped key reaches it; `…/locations/1/name` is an `invalidPatch` there.
+    let base = overridden(&[("locations/1/name", json!("Room 7"))]);
     assert_eq!(
-        Value::Object(patch),
+        instance_patch(&base, EventPatch::new(stamp()).location("Room 7b")),
         json!({ "recurrenceOverrides/2026-08-08T09:00:00/locations~11~1name": "Room 7b" })
     );
+}
+
+#[test]
+fn clearing_an_occurrences_location_rewrites_its_entry_whole() {
+    // `null` at `…/locations` would remove a key the entry does not have, and change nothing.
+    let base = overridden(&[
+        ("title", json!("Moved")),
+        ("locations/1/name", json!("Room 7")),
+    ]);
+    assert_eq!(
+        instance_patch(&base, EventPatch::new(stamp()).clear_location()),
+        json!({ "recurrenceOverrides/2026-08-08T09:00:00": { "title": "Moved", "locations": null } })
+    );
+}
+
+#[test]
+fn an_occurrence_that_removes_the_series_locations_is_given_its_own_map() {
+    // The override says this occurrence has no place: the series' location is not its to
+    // rename, so the occurrence gets a map of its own.
+    for entry in [json!({ "locations": null }), json!({ "locations/s": null })] {
+        let base = event(Some(&json!({
+            "locations": { "s": { "name": "Room 9" } },
+            "recurrenceOverrides": { OCCURRENCE: entry },
+        })));
+        assert_eq!(
+            location_edit(&base, Some(OCCURRENCE), &set("Room B")),
+            [(
+                "locations".to_owned(),
+                json!({ "1": { "@type": "Location", "name": "Room B" } })
+            )],
+            "{entry}"
+        );
+    }
 }

@@ -32,7 +32,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     calendar::participant_address,
     calendar_conference_write::ConferenceWrite,
-    calendar_patch_location::location_edit,
+    calendar_patch_location::{cleared_entry, location_edit},
     calendar_rule::render_rule,
     calendar_write::{duration, escape_pointer, local_date_time},
     error::JmapError,
@@ -189,7 +189,9 @@ pub(crate) fn patch_to_json(
         PatchTarget::Instance(occurrence) if !properties.is_empty() => {
             let start = local_date_time(&occurrence.start)?;
             let key = escape_pointer(&start);
-            if has_entry(base, &start) {
+            if let Some(entry) = cleared_entry(base, &start, &properties) {
+                out.insert(format!("recurrenceOverrides/{key}"), entry);
+            } else if has_entry(base, &start) {
                 // Each name is one key of the entry, escaped: Stalwart keeps an entry as a
                 // PatchObject against the series, so a location the series also has is stored
                 // under the key `locations/<id>/name`, and the unescaped pointer would look for a
