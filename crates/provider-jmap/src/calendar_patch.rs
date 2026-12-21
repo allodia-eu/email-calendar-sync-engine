@@ -12,8 +12,8 @@
 //! rejected with it. That is not a corner case here — it decides the shape of the two edits
 //! this transport expresses through a map:
 //!
-//! - **A location** an event does not have yet goes in as a whole `locations/<id>` object, not as a
-//!   `locations/<id>/name` pointer.
+//! - **A first location** goes in as the whole `locations` map: the event has no map to point
+//!   into, so `locations/<id>` is as much an `invalidPatch` as `locations/<id>/name`.
 //! - **The first edit of an occurrence** assigns the whole `recurrenceOverrides` map, with that
 //!   occurrence as its sole entry. Once the series is overridden *somewhere*, a first edit of
 //!   another occurrence adds its entry whole, as `recurrenceOverrides/<start>`. Only an occurrence
@@ -424,8 +424,9 @@ fn text_edit(edit: &TextEdit) -> Value {
 /// `locationTypes` and any other location the event has exactly as they were; replacing the
 /// whole map would discard them.
 ///
-/// An event with no location yet gets one at a fresh id; clearing removes the whole map,
-/// which is the only honest reading of "this event has no location".
+/// An event with no location yet is given the whole map, holding one location at a fresh id;
+/// clearing removes the whole map, which is the only honest reading of "this event has no
+/// location".
 pub(crate) fn location_edit(base: &Event, edit: &TextEdit) -> Vec<(String, Value)> {
     match edit {
         TextEdit::Clear => vec![("locations".to_owned(), Value::Null)],
@@ -435,12 +436,12 @@ pub(crate) fn location_edit(base: &Event, edit: &TextEdit) -> Vec<(String, Value
                     format!("locations/{}/name", escape_pointer(&id)),
                     json!(name),
                 )],
-                // No location to rename: add one. The whole object goes in at once, because
-                // a pointer into a map entry the server does not have would be an
-                // `invalidPatch`.
+                // No location to rename: add one. The event has no `locations` map, and a
+                // pointer into a map the server does not have is an `invalidPatch`
+                // (RFC 8620 §5.3), so the whole map goes in at once.
                 None => vec![(
-                    format!("locations/{NEW_LOCATION_ID}"),
-                    json!({ "@type": "Location", "name": name }),
+                    "locations".to_owned(),
+                    json!({ NEW_LOCATION_ID: { "@type": "Location", "name": name } }),
                 )],
             }
         }

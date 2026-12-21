@@ -1009,7 +1009,10 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
 
   The entry keeps the pointer-keyed names either way: a `recurrenceOverrides` value **is** a
   PatchObject (RFC 8984 §1.4.11), so `locations/<id>/name` inside it addresses the master's
-  location exactly as it does at the top level. Verified — Stalwart stores it expanded.
+  location exactly as it does at the top level. Verified — Stalwart stores it expanded. The
+  same rule binds a pointer inside an entry: where the series has no `locations` map,
+  `locations/<id>` inside the entry has nothing to address, and Stalwart refuses the override as
+  `invalidProperties`, measured. A first location in an entry is the whole map.
 
   **A series move writes the map whole** (`calendar_patch_shift`): the keys name each
   occurrence's original slot, a move of the series' start gives the occurrences other slots, and
@@ -1126,7 +1129,10 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
     is what the read path's raw is for on the write side. A **create** has no such id yet, so
     it mints the sole entry at a fixed id (`{"1": {"@type": "Location", "name": …}}`) — the
     same id a later location edit reuses when it finds the event already has one, and the
-    entry `parse_locations` reads straight back into the projection.
+    entry `parse_locations` reads straight back into the projection. An **edit** that gives
+    a location to an event with none assigns that same whole map: the event has no
+    `locations` to point into, so `locations/1` is an `invalidPatch` (RFC 8620 §5.3),
+    measured on Stalwart.
   - **A destroy of an already-gone event is success**, not a `notFound` error: the desired
     end state holds, which is what makes an outbox retry of a delete whose response was lost
     safe (the same contract CalDAV gets from treating `404`/`410` as success).
