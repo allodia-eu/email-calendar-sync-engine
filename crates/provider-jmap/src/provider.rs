@@ -356,6 +356,10 @@ pub(crate) mod provider_test_support;
 pub(crate) mod bounded_server;
 
 #[cfg(test)]
+#[path = "event_fetch_tests.rs"]
+mod event_fetch_tests;
+
+#[cfg(test)]
 #[path = "fetch_scope_tests.rs"]
 mod fetch_scope_tests;
 

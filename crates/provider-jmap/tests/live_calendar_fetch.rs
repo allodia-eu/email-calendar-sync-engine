@@ -84,3 +84,27 @@ async fn live_calendar_fetch() {
         Some("Bring the quarterly figures.")
     );
 }
+
+/// Reading events by id gives each seeded event as the sync reads it: whole, a series with its
+/// rules, and an id the account does not have left out. Only a real server says whether a
+/// `CalendarEvent/get` with no `properties` brings every property the normalizer reads.
+#[tokio::test]
+async fn live_fetch_events_by_id() {
+    let Some(provider) = setup("live_fetch_events_by_id").await else {
+        return;
+    };
+    let synced = all_events(&provider).await;
+    let mut asked: Vec<engine_core::ids::EventId> = synced.iter().map(|e| e.id.clone()).collect();
+    asked.push(engine_core::ids::EventId::try_from("no-such-event").unwrap());
+    let mut fetched = provider.fetch_events(&asked).await.expect("fetch by id");
+    let mut synced = synced;
+    fetched.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    synced.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    assert_eq!(fetched, synced, "fetched by id as the sync reads them");
+    assert!(
+        fetched
+            .iter()
+            .any(|e| e.uid.as_str() == "weekly-2002@test.local" && e.is_recurring()),
+        "the seeded series carries its rules"
+    );
+}
