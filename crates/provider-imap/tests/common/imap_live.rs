@@ -73,7 +73,7 @@ pub const SERVERS: [Server; 3] = [STALWART, DOVECOT_REV1, DOVECOT_REV2];
 
 /// Accepts a harness's self-signed certificate. Test-only and deliberately insecure; it
 /// never touches a host trust store.
-fn no_verify_connector() -> TlsConnector {
+pub fn no_verify_connector() -> TlsConnector {
     engine_tls::TlsClientConfig::dangerous_accept_any().connector()
 }
 
@@ -127,16 +127,23 @@ pub async fn connect_account(
         );
         return None;
     };
+    Some(connect_account_at(server, &addr).await)
+}
+
+/// The account of `server`, reached at `addr`: its own address, or a proxy in front of it.
+pub async fn connect_account_at(
+    server: &Server,
+    addr: &str,
+) -> ImapAccount<TlsStream<tokio::net::TcpStream>> {
     let host = addr.rsplit_once(':').map_or("localhost", |(host, _)| host);
     let config = ImapConfig::new(
-        addr.as_str(),
+        addr,
         host,
         Credential::password(server.account, server.password),
     );
-    let account = ImapAccount::connect(&config, no_verify_connector())
+    ImapAccount::connect(&config, no_verify_connector())
         .await
-        .unwrap_or_else(|err| panic!("connect to the {} harness: {err}", server.label));
-    Some(account)
+        .unwrap_or_else(|err| panic!("connect to the {} harness: {err}", server.label))
 }
 
 /// One account's folders as the provider reports them.

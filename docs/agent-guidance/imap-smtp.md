@@ -1073,7 +1073,8 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   the first, a refusal included, needs confirming (`ProviderError::after_a_step_was_made`). A
   folder tree's delete, a trash that empties folders and a label's delete are lists of separate
   changes instead: a refusal for now is retried and goes on from what is left, and a lost answer
-  ends them. Proof: `mail_write_outcome_tests.rs`, through the outbox's drain.
+  ends them. Proof: `mail_write_outcome_tests.rs`, through the outbox's drain, and
+  `live_imap_lost_answer.rs`.
 
 ## Labels (`MailLabels`)
 
@@ -1707,6 +1708,11 @@ behaviour broke; if the answer is none, the test is not proving what it claims.
   a mailbox id equals its name, and — the identity model's own claim — that one non-ASCII
   folder reaches the model under the same identity on both dialects despite completely
   different bytes on the wire.
+- **Live, a lost answer (`tests/live_imap_lost_answer.rs`, the `import` feature):** each changing
+  command carried out by every configured server, its completion lost in a proxy (dropped, cut
+  short, a `BYE` instead), another client undoing the change, and the outbox drained again. The
+  cases are shared with JMAP (`provider-jmap/tests/lost_answer/edits.rs`), one test per server and
+  fault.
 - **Live, per dialect (`tests/live_imap_rev1.rs`, `tests/live_imap_rev2.rs`):** only what
   one dialect can show, looped over the servers speaking it. rev1: a modified-UTF-7 name
   decoded into the identity, and a `SELECT` by that decoded identity reaching the mailbox
