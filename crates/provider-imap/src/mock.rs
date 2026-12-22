@@ -28,6 +28,9 @@ pub(crate) struct MockStream {
     from_client: Recorded,
     /// Whether a read past the end of the script waits forever rather than reading EOF.
     silent: bool,
+    /// What the client's bytes end with when the connection breaks: the flush after it fails,
+    /// though the server has the bytes.
+    breaks_after: Option<&'static str>,
     /// How many times the client wrote, for a test of what goes out in one write.
     writes: Arc<AtomicUsize>,
 }
@@ -41,6 +44,7 @@ impl MockStream {
             to_client: io::Cursor::new(server_script.into()),
             from_client: Arc::clone(&recorded),
             silent: false,
+            breaks_after: None,
             writes: Arc::default(),
         };
         (stream, recorded)
@@ -61,6 +65,17 @@ impl MockStream {
     pub(crate) fn silent_after(server_script: impl Into<Vec<u8>>) -> (Self, Recorded) {
         let (mut stream, recorded) = Self::new(server_script);
         stream.silent = true;
+        (stream, recorded)
+    }
+
+    /// [`new`](Self::new), except that the connection breaks as the client flushes bytes ending
+    /// in `ending`.
+    pub(crate) fn breaking_after(
+        server_script: impl Into<Vec<u8>>,
+        ending: &'static str,
+    ) -> (Self, Recorded) {
+        let (mut stream, recorded) = Self::new(server_script);
+        stream.breaks_after = Some(ending);
         (stream, recorded)
     }
 }
@@ -99,6 +114,11 @@ impl AsyncWrite for MockStream {
     }
 
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if let Some(ending) = self.breaks_after
+            && written(&self.from_client).ends_with(ending)
+        {
+            return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
+        }
         Poll::Ready(Ok(()))
     }
 

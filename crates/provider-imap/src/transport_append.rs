@@ -17,10 +17,10 @@ use crate::{
 #[derive(Debug)]
 pub(crate) enum AppendFailure {
     /// The message was not stored: the server refused it (a tagged `NO` or `BAD`), or the
-    /// connection failed before the whole command reached the server.
+    /// connection failed before the end of the command was written.
     NotStored(ImapError),
-    /// The whole command went out and no answer came back, so the server may have stored the
-    /// message. `APPEND` is not idempotent: sending it again may store it twice.
+    /// The whole command went out, or may have, and no answer came back, so the server may have
+    /// stored the message. `APPEND` is not idempotent: sending it again may store it twice.
     Unanswered(ImapError),
 }
 
@@ -91,9 +91,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.send_raw(message)
             .await
             .map_err(AppendFailure::NotStored)?;
+        // A write that fails here may still have taken the CRLF to the server, which then has the
+        // whole command.
         self.send_raw(b"\r\n")
             .await
-            .map_err(AppendFailure::NotStored)?;
+            .map_err(AppendFailure::Unanswered)?;
         match self.read_response(&tag).await {
             Ok(response) => Ok(parse_append_uid(&response.detail)),
             Err(refused @ (ImapError::No(_) | ImapError::Bad(_))) => {
@@ -221,6 +223,47 @@ mod tests {
         let stored = connection.append("INBOX", "", None, b"one").await;
 
         assert_eq!(stored.unwrap(), Some((7, 12)), "{}", written(&recorded));
+    }
+
+    /// Once the closing CRLF may have left, only a tagged `NO` or `BAD` says the message was not
+    /// stored: not a connection that broke or closed, a `BYE`, or a completion cut short.
+    #[tokio::test]
+    async fn an_append_the_server_did_not_refuse_may_have_stored_its_message() {
+        let go = "+ go\r\n";
+        let broken = MockStream::breaking_after(script(&[go]), "one\r\n");
+        let answered = |answer| MockStream::new(script(&[go, answer]));
+        for (name, (stream, recorded)) in [
+            ("broken", broken),
+            ("closed", answered("")),
+            ("bye", answered("* BYE shutting down\r\n")),
+            ("cut short", answered("a1 N")),
+            ("unreadable", answered("\0\r\n")),
+        ] {
+            let mut connection = Connection::resume(stream);
+            let lost = connection.append("INBOX", "", None, b"one").await;
+            assert!(
+                matches!(lost, Err(AppendFailure::Unanswered(_))),
+                "{name}: {lost:?}"
+            );
+            assert_eq!(written(&recorded).matches("APPEND").count(), 1, "{name}");
+        }
+        for refusal in ["a1 NO full\r\n", "a1 BAD no\r\n"] {
+            let mut connection = Connection::resume(answered(refusal).0);
+            let refused = connection.append("INBOX", "", None, b"one").await;
+            assert!(
+                matches!(refused, Err(AppendFailure::NotStored(_))),
+                "{refusal}: {refused:?}"
+            );
+        }
+        // Before the closing CRLF the command is not whole, so nothing is stored.
+        let (stream, _) = MockStream::breaking_after(script(&[go]), "one");
+        let unsent = Connection::resume(stream)
+            .append("INBOX", "", None, b"one")
+            .await;
+        assert!(
+            matches!(unsent, Err(AppendFailure::NotStored(_))),
+            "{unsent:?}"
+        );
     }
 
     #[tokio::test]

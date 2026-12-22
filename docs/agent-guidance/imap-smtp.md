@@ -894,7 +894,8 @@ credential.
   none). A tagged `NO` or `BAD` in place of the continuation is a refusal of that message alone,
   and `TOOBIG` (RFC 7889) is `item_unavailable`. `APPEND` is not idempotent, so the transport
   says which side of the point of no return a failure fell on (`AppendFailure`): until the
-  literal's closing CRLF is written nothing is stored; after it, a lost answer is
+  literal's closing CRLF is written nothing is stored; from that write on, one that fails
+  included, only a tagged `NO` or `BAD` is a refusal and any other end is
   `requires_confirmation`. Either ends the batch, the connection is discarded, and every later
   message is answered "not sent". `import_cursor` is the folder's sync cursor from the `SELECT` a
   pass opens it with, so a delta from it through a provider bound to the folder lists what was
