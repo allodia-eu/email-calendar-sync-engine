@@ -5,12 +5,12 @@
       {
         "accountId": "e",
         "created": {
-          "b1": {
+          "b0000000001": {
             "id": "edwgbgeana1nyn1bss0nbkvxt7i2spauwymp0bm0igmw0ybcef1oqbfk97inqbq",
             "type": "message/rfc822",
             "size": 243
           },
-          "b0": {
+          "b0000000000": {
             "id": "ed2lyjuutzi773n1u7gcll3oeyqxonsvb39muyplnedyg3kxrpsvqbfk97inqbq",
             "type": "message/rfc822",
             "size": 243
@@ -26,7 +26,7 @@
         "oldState": "s22cq",
         "newState": "s0ecq",
         "created": {
-          "m0": {
+          "m0000000000": {
             "id": "2qaaaahe",
             "threadId": "he",
             "blobId": "cd2lyjuutzi773n1u7gcll3oeyqxonsvb39muyplnedyg3kxrpsvqbaa2qaq",
@@ -34,7 +34,7 @@
           }
         },
         "notCreated": {
-          "m1": {
+          "m0000000001": {
             "type": "invalidProperties",
             "description": "Mailbox bzzzzzz does not exist.",
             "properties": [

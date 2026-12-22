@@ -95,7 +95,8 @@ impl Executor for Arc<Scripted> {
     }
 }
 
-/// The answer of a server that stores every email `request` names.
+/// The answer of a server that stores every email `request` names, the one at position `n` of
+/// its batch as `M<n>`.
 pub(crate) fn mirrored(request: &Value) -> Value {
     let calls = request["methodCalls"].as_array().unwrap();
     let answers: Vec<Value> = calls
@@ -107,7 +108,12 @@ pub(crate) fn mirrored(request: &Value) -> Value {
                 .and_then(Value::as_object)
                 .unwrap()
                 .keys()
-                .map(|id| (id.clone(), json!({ "id": id.to_uppercase() })))
+                .map(|creation| {
+                    let (kind, position) = creation.split_at(1);
+                    let position: usize = position.parse().unwrap();
+                    let id = format!("{}{position}", kind.to_uppercase());
+                    (creation.clone(), json!({ "id": id }))
+                })
                 .collect();
             json!([call[0], { "created": created }, call[2]])
         })
@@ -164,11 +170,11 @@ pub(crate) fn message(len: usize, mailboxes: usize) -> MessageImport {
 pub(crate) fn stored(indexes: &[usize], inline: &[usize]) -> Value {
     let blobs: serde_json::Map<String, Value> = inline
         .iter()
-        .map(|n| (format!("b{n}"), json!({ "id": format!("B{n}") })))
+        .map(|n| (wire::blob_creation(*n), json!({ "id": format!("B{n}") })))
         .collect();
     let emails: serde_json::Map<String, Value> = indexes
         .iter()
-        .map(|n| (format!("m{n}"), json!({ "id": format!("M{n}") })))
+        .map(|n| (wire::email_creation(*n), json!({ "id": format!("M{n}") })))
         .collect();
     let import =
         json!(["Email/import", { "created": emails }, if inline.is_empty() { "0" } else { "1" }]);

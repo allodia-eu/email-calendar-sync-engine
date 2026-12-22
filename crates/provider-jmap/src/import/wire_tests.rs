@@ -77,18 +77,18 @@ fn an_inline_message_is_uploaded_in_the_request_and_referenced_by_its_creation_i
     let upload = &wire["methodCalls"][0];
     assert_eq!(upload[0], "Blob/upload");
     assert_eq!(upload[1]["accountId"], "e");
-    let data = upload[1]["create"]["b3"]["data"][0]["data:asBase64"]
+    let data = upload[1]["create"]["b0000000003"]["data"][0]["data:asBase64"]
         .as_str()
         .unwrap();
     assert_eq!(data, engine_rfc5322::base64_encode(one.raw.as_bytes()));
-    assert_eq!(upload[1]["create"]["b3"]["type"], "message/rfc822");
+    assert_eq!(upload[1]["create"]["b0000000003"]["type"], "message/rfc822");
 
     let import = &wire["methodCalls"][1];
     assert_eq!(import[0], "Email/import");
     assert_eq!(
-        import[1]["emails"]["m3"],
+        import[1]["emails"]["m0000000003"],
         json!({
-            "blobId": "#b3",
+            "blobId": "#b0000000003",
             "mailboxIds": { "ec": true },
             "keywords": { "$label1": true, "$seen": true },
             "receivedAt": "2019-02-03T04:05:06Z",
@@ -110,7 +110,7 @@ fn an_uploaded_message_is_referenced_by_its_blob_id_and_an_undated_one_carries_n
     assert_eq!(wire["using"], json!([capability::CORE, capability::MAIL]));
     assert_eq!(wire["methodCalls"].as_array().unwrap().len(), 1);
     assert_eq!(
-        wire["methodCalls"][0][1]["emails"]["m0"],
+        wire["methodCalls"][0][1]["emails"]["m0000000000"],
         json!({ "blobId": "G1", "mailboxIds": { "a": true, "b": true }, "keywords": {} })
     );
 }
@@ -122,7 +122,7 @@ fn an_entry_is_sized_but_for_its_blob_id() {
     let longest = String::new();
     // As it sits in the `emails` map: its key, a colon, the entry, and a comma.
     let entry = serde_json::to_string(&email_entry(&one, &longest)).unwrap();
-    let wire = format!("\"m12\":{entry},").len() as u64;
+    let wire = format!("\"m0000000012\":{entry},").len() as u64;
     assert!(
         entry_bytes(12, &one) >= wire,
         "{} < {wire}",
@@ -185,7 +185,7 @@ fn a_refused_blob_is_its_message_s_answer_and_the_rest_of_the_call_is_retryable(
     let (a, b) = (message("1", &["x"]), message("2", &["x"]));
     let read = read_whole(
         &json!([
-            uploaded(&["b1"], &json!({ "b0": { "type": "tooLarge" } })),
+            uploaded(&["b0000000001"], &json!({ "b0000000000": { "type": "tooLarge" } })),
             ["error", { "type": "invalidResultReference" }, "1"]
         ]),
         &[inline(0, &a), inline(1, &b)],
@@ -204,7 +204,7 @@ fn an_inline_blob_over_the_upload_quota_ends_the_batch() {
     let (a, b) = (message("1", &["x"]), message("2", &["x"]));
     let read = read_whole(
         &json!([
-            uploaded(&["b1"], &json!({ "b0": { "type": "overQuota" } })),
+            uploaded(&["b0000000001"], &json!({ "b0000000000": { "type": "overQuota" } })),
             ["error", { "type": "invalidResultReference" }, "1"]
         ]),
         &[inline(0, &a), inline(1, &b)],
@@ -228,7 +228,12 @@ fn an_inline_blob_over_the_upload_quota_ends_the_batch() {
 fn beside_a_refused_blob_only_a_reference_failure_means_not_stored() {
     let (a, b) = (message("1", &["x"]), message("2", &["x"]));
     let entries = [inline(0, &a), inline(1, &b)];
-    let refused = || uploaded(&["b1"], &json!({ "b0": { "type": "tooLarge" } }));
+    let refused = || {
+        uploaded(
+            &["b0000000001"],
+            &json!({ "b0000000000": { "type": "tooLarge" } }),
+        )
+    };
     for answers in [
         json!([refused()]),
         json!([refused(), ["error", { "type": "serverPartialFail" }, "1"]]),
@@ -244,15 +249,21 @@ fn a_refused_blob_is_the_answer_where_the_import_refuses_its_entry_too() {
     let (a, b) = (message("1", &["x"]), message("2", &["x"]));
     let answers = read_answer(
         &json!([
-            uploaded(&["b1"], &json!({ "b0": { "type": "invalidProperties" } })),
+            uploaded(&["b0000000001"], &json!({ "b0000000000": { "type": "invalidProperties" } })),
             ["Email/import", {
-                "created": { "m1": { "id": "M1" } },
-                "notCreated": { "m0": { "type": "invalidProperties" } }
+                "created": { "m0000000001": { "id": "M1" } },
+                "notCreated": { "m0000000000": { "type": "invalidProperties" } }
             }, "1"]
         ]),
         &[inline(0, &a), inline(1, &b)],
     );
-    assert!(answers[0].as_ref().unwrap_err().detail().contains("b0"));
+    assert!(
+        answers[0]
+            .as_ref()
+            .unwrap_err()
+            .detail()
+            .contains("b0000000000")
+    );
     assert_eq!(
         answers[1].as_ref().unwrap().key.as_ref().unwrap().as_str(),
         "M1"
@@ -265,10 +276,10 @@ fn already_there_is_a_link_not_a_failure() {
     let (a, b) = (message("1", &["x"]), message("2", &["x"]));
     let answers = read_answer(
         &json!([
-            uploaded(&["b0", "b1"], &json!({})),
+            uploaded(&["b0000000000", "b0000000001"], &json!({})),
             ["Email/import", { "notCreated": {
-                "m0": { "type": "alreadyExists", "existingId": "E9" },
-                "m1": { "type": "alreadyExists" }
+                "m0000000000": { "type": "alreadyExists", "existingId": "E9" },
+                "m0000000001": { "type": "alreadyExists" }
             } }, "1"]
         ]),
         &[inline(0, &a), inline(1, &b)],
@@ -292,12 +303,12 @@ fn a_message_the_target_will_never_take_is_unavailable_and_an_expired_blob_retry
         .collect();
     let answers = read_answer(
         &json!([
-            uploaded(&["b0", "b1", "b2", "b3", "b4"], &json!({})),
+            uploaded(&["b0000000000", "b0000000001", "b0000000002", "b0000000003", "b0000000004"], &json!({})),
             ["Email/import", { "notCreated": {
-                "m0": { "type": "invalidEmail" },
-                "m1": { "type": "tooManyMailboxes" },
-                "m2": { "type": "tooManyKeywords" },
-                "m3": { "type": "blobNotFound" },
+                "m0000000000": { "type": "invalidEmail" },
+                "m0000000001": { "type": "tooManyMailboxes" },
+                "m0000000002": { "type": "tooManyKeywords" },
+                "m0000000003": { "type": "blobNotFound" },
             } }, "1"]
         ]),
         &entries,
@@ -318,16 +329,16 @@ fn a_partial_failure_or_a_missing_answer_may_have_stored_the_message() {
     let a = message("1", &["x"]);
     let entries = [inline(0, &a)];
     let partial = read_answer(
-        &json!([uploaded(&["b0"], &json!({})), ["error", { "type": "serverPartialFail" }, "1"]]),
+        &json!([uploaded(&["b0000000000"], &json!({})), ["error", { "type": "serverPartialFail" }, "1"]]),
         &entries,
     );
     assert!(partial[0].as_ref().unwrap_err().requires_confirmation());
 
-    let missing = read_answer(&json!([uploaded(&["b0"], &json!({}))]), &entries);
+    let missing = read_answer(&json!([uploaded(&["b0000000000"], &json!({}))]), &entries);
     assert!(missing[0].as_ref().unwrap_err().requires_confirmation());
 
     let unstored = read_answer(
-        &json!([uploaded(&["b0"], &json!({})), ["error", { "type": "rateLimit" }, "1"]]),
+        &json!([uploaded(&["b0000000000"], &json!({})), ["error", { "type": "rateLimit" }, "1"]]),
         &entries,
     );
     let throttled = unstored[0].as_ref().unwrap_err();
@@ -368,7 +379,8 @@ fn an_upload_not_accounted_for_leaves_the_answer_to_the_import() {
         let err = read[0].as_ref().unwrap_err();
         assert!(err.requires_confirmation(), "{answers}: {err}");
     }
-    let refused = json!(["Email/import", { "notCreated": { "m0": { "type": "tooLarge" } } }, "1"]);
+    let refused =
+        json!(["Email/import", { "notCreated": { "m0000000000": { "type": "tooLarge" } } }, "1"]);
     for answers in [
         json!([nowhere(), refused]),
         json!([partial(), refused]),
@@ -387,8 +399,8 @@ fn an_unusable_created_id_may_have_stored_the_message() {
     let a = message("1", &["x"]);
     let answers = read_answer(
         &json!([
-            uploaded(&["b0"], &json!({})),
-            ["Email/import", { "created": { "m0": { "id": "" } } }, "1"]
+            uploaded(&["b0000000000"], &json!({})),
+            ["Email/import", { "created": { "m0000000000": { "id": "" } } }, "1"]
         ]),
         &[inline(0, &a)],
     );
@@ -408,12 +420,12 @@ fn a_refusal_by_the_target_s_state_is_named() {
         .collect();
     let answers = read_answer(
         &json!([
-            uploaded(&["b0", "b1", "b2", "b3"], &json!({})),
+            uploaded(&["b0000000000", "b0000000001", "b0000000002", "b0000000003"], &json!({})),
             ["Email/import", { "notCreated": {
-                "m0": { "type": "overQuota" },
-                "m1": { "type": "invalidProperties", "properties": ["mailboxIds"] },
-                "m2": { "type": "forbidden" },
-                "m3": { "type": "invalidProperties", "properties": ["keywords"] },
+                "m0000000000": { "type": "overQuota" },
+                "m0000000001": { "type": "invalidProperties", "properties": ["mailboxIds"] },
+                "m0000000002": { "type": "forbidden" },
+                "m0000000003": { "type": "invalidProperties", "properties": ["keywords"] },
             } }, "1"]
         ]),
         &entries,
@@ -433,7 +445,7 @@ fn a_refusal_by_the_target_s_state_is_named() {
     assert_eq!(request.target_refusal(), None);
 
     let whole = read_answer(
-        &json!([uploaded(&["b0"], &json!({})), ["error", { "type": "overQuota" }, "1"]]),
+        &json!([uploaded(&["b0000000000"], &json!({})), ["error", { "type": "overQuota" }, "1"]]),
         &entries[..1],
     );
     assert_eq!(

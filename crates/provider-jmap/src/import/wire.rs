@@ -2,7 +2,8 @@
 //! and what its answer says about each message.
 //!
 //! A message's creation ids are its position in the batch (`b<n>` for its blob, `m<n>` for its
-//! email), so an answer is matched to the message whatever order the server lists it in.
+//! email, `<n>` in ten digits), so an answer is matched to the message whatever order the server
+//! lists it in, and the entries, which leave sorted by id as text, leave in the batch's order.
 //!
 //! What an answer means for a message:
 //!
@@ -67,12 +68,21 @@ pub(crate) struct Built {
     import: CallId,
 }
 
-fn blob_creation(index: usize) -> String {
-    format!("b{index}")
+/// The digits of a position in a creation id: the most a 32-bit position takes, so every id of a
+/// batch is as wide, and as many as [`plan`](super::plan) reserves for one.
+///
+/// A JSON object is written sorted by its keys as text, where `m10` comes before `m2`. In one
+/// width the order is the batch's, so a server that works in the order it is sent stores the
+/// batch from its first message on, and a request it carried out in part stored the messages the
+/// batch begins with. RFC 8621 §4.8 promises no order, so a host still looks for what landed.
+const POSITION_DIGITS: usize = 10;
+
+pub(crate) fn blob_creation(index: usize) -> String {
+    format!("b{index:0POSITION_DIGITS$}")
 }
 
-fn email_creation(index: usize) -> String {
-    format!("m{index}")
+pub(crate) fn email_creation(index: usize) -> String {
+    format!("m{index:0POSITION_DIGITS$}")
 }
 
 /// The `Email/import` entry of `message`, its bytes in the blob `blob_id`.

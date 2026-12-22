@@ -450,6 +450,8 @@ fn copy(err: &ProviderError) -> ProviderError {
 #[cfg(test)]
 mod batch_tests;
 #[cfg(test)]
+mod order_tests;
+#[cfg(test)]
 mod outcome_tests;
 #[cfg(test)]
 mod scripted;
