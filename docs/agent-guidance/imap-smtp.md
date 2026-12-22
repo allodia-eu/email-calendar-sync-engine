@@ -936,10 +936,13 @@ credential.
   `draft:<Message-ID>`, and removing it has to `SEARCH HEADER Message-ID` in the Drafts
   folder before it can address anything. Without that path a draft on a server lacking
   UIDPLUS would accumulate one copy per save, which is the failure worth the extra code.
+  **A re-save searches before its `APPEND`**: a host may keep one `Message-ID` across saves, so
+  afterwards the search would answer the copy just stored. Without `UID EXPUNGE` the superseded
+  copy is only marked `\Deleted`, which is safe for this one message: it has been replaced.
 - **A removal whose `UIDVALIDITY` moved is a `Conflict`, not a success.** The UID now
   names a different message, and deleting it would delete someone else's mail; the
   caller re-syncs instead. A UID the folder simply no longer holds is a `UID STORE`
-  no-op, so a repeated delete settles rather than parking the op that drives it.
+  no-op, so deleting a draft that is gone is done.
 
 ## Rules and the reply over ManageSieve
 
@@ -1054,8 +1057,12 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
 - **`SetMailboxes`** and **`SetCategories`** are refused (`InvalidState`) before anything is
   sent: an IMAP message is in one folder, and its labels are keywords (`SetKeywords`).
 - **`Delete`** (permanent, not a Trash move) → `UID STORE +FLAGS.SILENT (\Deleted)`
-  then `UID EXPUNGE <uid>` (UIDPLUS, RFC 4315 — only the named UID is expunged, so a
-  concurrent `\Deleted` elsewhere is not collaterally removed).
+  then `UID EXPUNGE <uid>` (UIDPLUS, RFC 4315: only the named UID is expunged, so a
+  concurrent `\Deleted` elsewhere is not collaterally removed). **A server that advertises
+  neither `UIDPLUS` nor `IMAP4rev2` is asked nothing**: the edit, and a draft's removal, is
+  `InvalidState` before the `UID STORE` (`Negotiated::may_expunge_by_uid`). Marked and not
+  expunged, the message would stay in sight until any client's `EXPUNGE` destroyed it. A move to
+  Trash still works there.
 - **UIDVALIDITY guard.** Every edit first `SELECT`s the target key's mailbox and
   checks the returned `UIDVALIDITY` against the key's. A mismatch means the UID space
   was renumbered and every prior key is stale, so the edit is a **`Conflict`** (the
@@ -1069,11 +1076,14 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   destroy a message somebody undeleted. Every write follows a command that reads (`SELECT`,
   `LIST`), so a pooled connection that died at rest fails there, where it is still `Retryable`.
 - **An edit of several commands is not started again once one was carried out.** Both sides of a
-  `SetKeywords`, `\Deleted` then `EXPUNGE`, and a report's keywords then its move: a failure after
-  the first, a refusal included, needs confirming (`ProviderError::after_a_step_was_made`). A
-  folder tree's delete, a trash that empties folders and a label's delete are lists of separate
-  changes instead: a refusal for now is retried and goes on from what is left, and a lost answer
-  ends them. Proof: `mail_write_outcome_tests.rs`, through the outbox's drain, and
+  `SetKeywords`, `\Deleted` then `EXPUNGE`, a report's keywords then its move, a folder tree's
+  delete, a trash that empties folders and a label's delete: a failure after the first, a refusal
+  and a failed read between two commands included, needs confirming (`engine_provider::Steps`,
+  `providers.md`). Started again, a tree's delete would read the tree as it is by then and delete a
+  folder another client made in place of a deleted one, and a trash would move back what was taken
+  out of it. **A `NO` to a `MOVE` or a `STORE` of several messages is a step that may have been
+  made**: the server can have changed some of them first (RFC 6851 §3.3, RFC 9051 §6.4.6). Proof:
+  `mail_write_outcome_tests.rs` and `several_steps_tests.rs`, through the outbox's drain, and
   `live_imap_lost_answer.rs`.
 
 ## Labels (`MailLabels`)
@@ -1086,8 +1096,8 @@ shared store stays inside its own): `SELECT`, then `UID SEARCH KEYWORD <kw>` and
 finds none, so a search a server cuts off is asked again; a round that changed nothing is an error.
 A folder is left as it is when its `SELECT` answers `NO`, a store answers `NO [READ-ONLY]`,
 `[NOPERM]` or `[AUTHORIZATIONFAILED]`, or its name cannot be sent. Every other refusal, `NO [LIMIT]`
-included (it can mean too many keywords), fails the delete; a retry finds only what still carries
-the keyword. A keyword the protocol uses itself (`\Seen`, `$junk`, ...) is no label:
+included (it can mean too many keywords), fails the delete, and once a message lost the keyword the
+failure needs confirming; deleting the label again finds only what still carries it. A keyword the protocol uses itself (`\Seen`, `$junk`, ...) is no label:
 `LabelChange::check` refuses it. Live: `tests/live_imap_keyword_labels.rs` (a probe in Drafts and one in Trash
 lose the keyword, a control keeps its own, all stay).
 
@@ -1530,9 +1540,9 @@ it does not re-root.
   establishes the baseline; subsequent syncs are incremental.
 - **No `UID MOVE` fallback.** A server lacking RFC 6851 `MOVE` is unsupported for
   moves — the `COPY` + `\Deleted` + `EXPUNGE` fallback is a later refinement.
-- **`UID EXPUNGE` requires UIDPLUS** (RFC 4315). A server without it would need a
-  plain `EXPUNGE` (which expunges every `\Deleted` message in the mailbox) — also a
-  later refinement.
+- **No permanent delete without `UID EXPUNGE`** (UIDPLUS, RFC 4315, or IMAP4rev2). The plain
+  `EXPUNGE` of an older server destroys every `\Deleted` message in the mailbox, whoever marked
+  it, so `Delete` is refused there instead (above).
 - **`SEARCH` for sync is only the sync-depth window and a widening's band**
   (`UID SEARCH SINCE`, and `UID SEARCH UID 1:n SINCE … BEFORE …`; see above). `UID SEARCH SINCE`
   is parsed for both the classic `* SEARCH` and extended `* ESEARCH … ALL` replies. A search
@@ -1710,7 +1720,8 @@ behaviour broke; if the answer is none, the test is not proving what it claims.
   different bytes on the wire.
 - **Live, a lost answer (`tests/live_imap_lost_answer.rs`, the `import` feature):** each changing
   command carried out by every configured server, its completion lost in a proxy (dropped, cut
-  short, a `BYE` instead), another client undoing the change, and the outbox drained again. The
+  short, a `BYE` instead), another client undoing the change, and the outbox drained again. Each
+  verb of several commands loses the completion of a later one in a case of its own. The
   cases are shared with JMAP (`provider-jmap/tests/lost_answer/edits.rs`), one test per server and
   fault.
 - **Live, per dialect (`tests/live_imap_rev1.rs`, `tests/live_imap_rev2.rs`):** only what

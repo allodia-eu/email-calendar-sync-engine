@@ -153,6 +153,7 @@ async fn delete_stores_deleted_then_uid_expunges() {
         "a4 OK EXPUNGE done\r\n",
     ]);
     let (mut conn, recorded) = logged_in(server).await;
+    conn.negotiated = crate::capability::Negotiated::from_capabilities(&["UIDPLUS".to_owned()]);
 
     let edit = MailEdit::delete(target());
     let receipt = edit_mail(&mut conn, &edit).await.unwrap();

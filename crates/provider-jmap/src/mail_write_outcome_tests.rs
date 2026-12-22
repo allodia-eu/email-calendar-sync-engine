@@ -154,7 +154,7 @@ fn verbs() -> Vec<Verb> {
                 target: mailbox("f1"),
             },
             "Mailbox/set",
-            json!({ "destroyed": ["f1"] }),
+            json!({ "destroyed": ["f3", "f1"] }),
         ),
         verb(
             "label delete",
@@ -204,6 +204,16 @@ async fn would_be_repeated(store: &SqliteStore<ManualClock>, clock: &ManualClock
 
 /// Runs `verb` against a server that makes every write and answers the first with `first`.
 async fn became(verb: &Verb, first: String) -> Became {
+    became_in(&["e1"], verb, vec![first]).await
+}
+
+/// Runs `verb` against a server that holds the messages `ids`, makes every write and gives
+/// `answers` in turn, then what it gives a write it made.
+async fn became_in(
+    ids: &'static [&'static str],
+    verb: &Verb,
+    answers_in_turn: Vec<String>,
+) -> Became {
     let held = Arc::new(Mutex::new(Held::default()));
     let (server, method, done) = (Arc::clone(&held), verb.method, verb.done.clone());
     let clock = ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap());
@@ -218,11 +228,8 @@ async fn became(verb: &Verb, first: String) -> Became {
             held.unrecorded |= repeated;
             held.writes += 1;
             held.by = "us";
-            return if held.writes == 1 {
-                first.clone()
-            } else {
-                answers(method, &done)
-            };
+            return (answers_in_turn.get(held.writes - 1).cloned())
+                .unwrap_or_else(|| answers(method, &done));
         }
         if body.contains("Mailbox/get") {
             let boxes = json!([
@@ -230,10 +237,12 @@ async fn became(verb: &Verb, first: String) -> Became {
                 { "id": "junk", "name": "Junk", "role": "junk" },
                 { "id": "t", "name": "Trash", "role": "trash" },
                 { "id": "f1", "name": "Projects", "role": null },
+                { "id": "f3", "name": "2026", "role": null, "parentId": "f1" },
             ]);
             let list = json!({ "state": "s1", "list": boxes });
             // A snapshot asks for the ids first, in the same request.
-            let ids = json!({ "ids": ["d", "junk", "t", "f1"], "queryState": "s1", "total": 4 });
+            let ids =
+                json!({ "ids": ["d", "junk", "t", "f1", "f3"], "queryState": "s1", "total": 5 });
             let both = json!([["Mailbox/query", ids, "0"], ["Mailbox/get", list, "1"]]);
             return if body.contains("Mailbox/query") {
                 json("200 OK", &json!({ "methodResponses": both }))
@@ -243,7 +252,7 @@ async fn became(verb: &Verb, first: String) -> Became {
         }
         if body.contains("Email/query") {
             let ids = if body.contains("\"position\":0") {
-                json!(["e1"])
+                json!(ids)
             } else {
                 json!([])
             };
@@ -303,9 +312,14 @@ async fn became(verb: &Verb, first: String) -> Became {
 }
 
 fn unknown(kind: PendingOpKind) -> Became {
+    unknown_after(kind, 1)
+}
+
+/// Unknown after `writes` requests, and never repeated.
+fn unknown_after(kind: PendingOpKind, writes: usize) -> Became {
     Became {
         outcome: "unknown",
-        writes: 1,
+        writes,
         last_changed_by: "another client",
         state: Some(if kind == PendingOpKind::MailDraftPut {
             PendingOpState::NeedsConfirmation
@@ -379,12 +393,16 @@ async fn a_refusal_for_now_is_tried_again() {
     let limit = r#"{"type":"urn:ietf:params:jmap:error:limit","limit":"maxConcurrentRequests"}"#;
     check(
         |_| json("503 Service Unavailable", &limit),
-        |_| Became {
+        |verb| Became {
             outcome: "refused for now",
-            writes: 2,
+            // A draft saved again takes a second request, for the copy it replaces.
+            writes: if verb.name == "draft save" { 3 } else { 2 },
             last_changed_by: "us",
             state: Some(PendingOpState::Succeeded),
         },
     )
     .await;
 }
+
+#[path = "several_steps_tests.rs"]
+mod several_steps;

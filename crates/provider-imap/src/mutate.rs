@@ -5,6 +5,9 @@
 //! stays a thin lock-and-call. It maps the provider-neutral edits onto IMAP:
 //! `SetKeywords` → `UID STORE ±FLAGS.SILENT`, `MoveTo` → `UID MOVE` (RFC 6851),
 //! `Delete` → `UID STORE +FLAGS (\Deleted)` then `UID EXPUNGE` (UIDPLUS, RFC 4315).
+//! A server without `UID EXPUNGE` has no command that removes one message and no other, so there
+//! a `Delete` is refused before anything is sent: marking the message alone would leave it to be
+//! destroyed by whichever client expunges the folder next, after the edit was reported as failed.
 //! `SetMailboxes` and `SetCategories` are refused before anything is sent: a message is in one
 //! folder, and its labels are keywords.
 //! The target mailbox comes from the message key, not the provider's bound mailbox,
@@ -20,7 +23,7 @@ use engine_provider::{MailEdit, MailEditReceipt, ProviderError, ProviderResult};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    error::ImapError,
+    error::{ImapError, ImapResult},
     mail::keyword_to_flag,
     target::{reject_control_chars, select_target},
     transport::Connection,
@@ -88,21 +91,33 @@ where
     Ok(MailEditReceipt::new(key.clone()))
 }
 
-/// Deletes the messages `set` names in the open mailbox: `\\Deleted`, then `UID EXPUNGE`.
+/// Deletes the messages `set` names in the open mailbox: `\Deleted`, then `UID EXPUNGE`.
 ///
 /// # Errors
 ///
-/// A classified [`ProviderError`]. Once they are marked, any failure needs confirming: a second
-/// attempt would mark a message somebody has undeleted since, and destroy it.
+/// [`ProviderError::invalid_state`], with nothing sent, on a server that has no `UID EXPUNGE`;
+/// a classified [`ProviderError`] otherwise. Once they are marked, any failure needs confirming: a
+/// second attempt would mark a message somebody has undeleted since, and destroy it.
 pub(crate) async fn delete_uids<S>(connection: &mut Connection<S>, set: &str) -> ProviderResult<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    connection
-        .uid_store(set, "+FLAGS.SILENT (\\Deleted)")
-        .await?;
+    if !connection.negotiated.may_expunge_by_uid() {
+        return Err(ProviderError::invalid_state(
+            "this server cannot delete one message for good: it has no UID EXPUNGE",
+        ));
+    }
+    mark_deleted(connection, set).await?;
     let expunged = connection.uid_expunge(set).await;
     expunged.map_err(|err| after(true, err))
+}
+
+/// Marks the messages `set` names in the open mailbox `\Deleted`, leaving them there.
+pub(crate) async fn mark_deleted<S>(connection: &mut Connection<S>, set: &str) -> ImapResult<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    connection.uid_store(set, "+FLAGS.SILENT (\\Deleted)").await
 }
 
 /// `err` as the outcome of an edit whose earlier command was carried out where `changed`: the edit

@@ -361,12 +361,12 @@ palette is those 25). Names match ignoring case. No name length is limited: Grap
   every contact folder, children included).** Each collection is asked
   `$filter=categories/any(c:c eq '…')&$select=id,categories` (a quote in the name doubled), read to
   its end, then each item is written back with only that name changed under its `@odata.etag`
-  (`412` reads the item again, three times at most; `404` is an item gone). The filter works on all
+  (`412` reads the item again, three times at most; `404 ErrorItemNotFound` is an item gone). The filter works on all
   three kinds (live).
-- **A write whose outcome is unknown ends the run**, and the engine does not run it again
-  (`providers.md`): the label is left on some items and off others, which a listing shows, and the
-  user may make the change again.
-- **Resumable.** Nothing is remembered: a retry re-queries and finds only the items still carrying
+- **Any failure after the first change ends the run unconfirmed**, a refusal and a failed read
+  included, and the engine does not run it again (`Steps`, `providers.md`): the label is left on
+  some items and off others, which a listing shows, and the user may make the change again.
+- **Made again, it goes on from what is left.** Nothing is remembered: it re-queries and finds only the items still carrying
   the old name, a create that meets the same name in the same colour is the label it made, and an
   entry already gone is deleted. A rename onto a name another label has in another colour is
   `Conflict`; in the **same** colour the adapter cannot tell it from its own half-made rename and
@@ -374,8 +374,8 @@ palette is those 25). Names match ignoring case. No name length is limited: Grap
   queues one. A change of case alone (`A` to `a`) is refused as `InvalidState`: Microsoft keeps
   names ignoring case, so it is the same label.
 - **Where it stops.** The new entry exists before the sweep starts, so a rename that fails midway
-  leaves both names in the list until a retry; a delete strips first, so a failed delete leaves the
-  entry as it was. An item that keeps changing is `Retryable` after three reads. A listing of
+  leaves both names in the list until it is made again; a delete strips first, so a failed delete leaves the
+  entry as it was. An item that keeps changing is `Retryable` after three reads, where nothing was changed before it. A listing of
   calendars or contact folders answered `403` or `404` is skipped: the account cannot reach those
   items, so it can change none. An item answered without an `@odata.etag` is read again, and never
   written without one.
@@ -464,11 +464,14 @@ assumed (`tests/live_drafts.rs`). Graph advertises `mail_drafts`.
   | `DELETE /me/messages/{id}` on an already-moved message | `403` | `ErrorCannotDeleteObject` |
 
   The `404` is the shape this verb meets in practice; the `403` was observed from the purge path
-  too, during the retention window. Both mean done, for a draft and for `MailEdit::Delete`
-  (`drafts::already_gone`): Purges is where the permanent delete itself puts a message. Both
-  bodies are pinned as fixtures (`tests/fixtures/error/draft_delete_*.json`). The match is on the
-  error **code**, not the status: a genuine permission failure is also a `403` and must still
-  surface.
+  too, during the retention window. For a draft both mean done (`drafts::already_gone`). **For
+  `MailEdit::Delete` only the `404` does**: `ErrorCannotDeleteObject` can also mean that the message
+  may not be deleted, and a person who asked for its destruction must not be told it is gone while it
+  stays. Both bodies are pinned as fixtures (`tests/fixtures/error/draft_delete_*.json`). The match
+  is on the error **code**, not the status (`GraphError::says_item_gone`): a permission failure is
+  also a `403`, and `404 MailboxNotEnabledForRESTAPI` and `404 ErrorInvalidUser` are about the
+  mailbox, not the item. The same check decides "already gone" for folders, events, contacts,
+  categories and attachments.
 
 ## Mail writes (mark-read/flag, move, delete)
 
@@ -511,8 +514,8 @@ shapes (Graph models mail state as typed properties, not a keyword set):
   `permanentDelete`, not `DELETE /messages/{id}` (which only soft-deletes to Deleted
   Items). The bodyless `POST` **must** send `Content-Length: 0` or Graph returns `411
   Length Required` (reqwest omits the header for an empty body, so the transport sets it).
-  An already-gone message is success, whether Graph answers `404` or `403
-  ErrorCannotDeleteObject` (the purged item lingers, still `GET`-able by id during retention).
+  A message that is not there (`404 ErrorItemNotFound`) is success; `403 ErrorCannotDeleteObject`
+  is reported, although a purged item can answer it too while it lingers (above).
 - **An edit whose answer was lost, or is a `5xx` or a `408`, is unconfirmed and never repeated**
   (`GraphError::into_write_error`), and so is every other mail write: reports, drafts, folders,
   categories and the master list. Where only the status matters, a success whose body does not read
@@ -545,7 +548,7 @@ are account-level, so any folder-bound provider makes them.
 - **`Delete` is `permanentDelete`**, which removes the folder and its items and does not
   place the folder in Purges; the docs leave `DELETE` saying only that the folder is
   deleted, and Outlook's own delete is a move to Deleted Items, which `Trash` already is.
-  `permanentDelete` is served on the global cloud only. A `404` is success.
+  `permanentDelete` is served on the global cloud only. A `404 ErrorItemNotFound` is success.
 - **No create gives a folder a role.** Graph's role folders are its well-known folders
   (`archive`, `sentitems`, … and `msgfolderroot`), which every mailbox has; no request makes
   another or names an existing folder as one. So `mailbox_create_role` is `false` and a create

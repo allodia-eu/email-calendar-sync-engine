@@ -189,7 +189,9 @@ pub trait MailLabels: Send + Sync {
     ///   before anything is sent.
     /// - [`FailureClass::Conflict`](engine_core::error::FailureClass::Conflict) when another label
     ///   already has the name, or the label to change is gone.
-    /// - Otherwise a classified error; a retryable one leaves the change for a retry to finish.
+    /// - One that needs confirming where some messages may have been changed
+    ///   ([`Steps`](crate::Steps)); making the change again goes on from what is left.
+    /// - Otherwise a classified error, with nothing changed.
     async fn change_label(
         &self,
         account: &AccountId,

@@ -105,7 +105,7 @@ async fn move_returns_the_unchanged_target_key() {
 }
 
 #[tokio::test]
-async fn delete_succeeds_and_is_idempotent_on_404() {
+async fn deleting_a_message_that_is_not_there_is_done() {
     // A 204 (no body) → success.
     let ok = fake_client(vec![("/permanentDelete", serde_json::Value::Null)]);
     assert_eq!(
@@ -115,8 +115,8 @@ async fn delete_succeeds_and_is_idempotent_on_404() {
             .message_key,
         target()
     );
-    // Already gone (404) → idempotent success.
-    let gone = fake_client_fallible(vec![("/permanentDelete", Err((404, json("{}"))))]);
+    let body = serde_json::json!({ "error": { "code": "ErrorItemNotFound", "message": "no" } });
+    let gone = fake_client_fallible(vec![("/permanentDelete", Err((404, body)))]);
     assert!(
         edit_mail(&gone, &Categories::default(), &MailEdit::delete(target()))
             .await
@@ -125,17 +125,18 @@ async fn delete_succeeds_and_is_idempotent_on_404() {
 }
 
 #[tokio::test]
-async fn deleting_a_message_already_in_purges_is_done() {
-    // Where the delete itself puts it. Another `403` is a refusal.
-    for (code, done) in [
-        ("ErrorCannotDeleteObject", true),
-        ("ErrorAccessDenied", false),
-    ] {
+async fn a_message_that_may_not_be_deleted_is_reported() {
+    // The first is also how Graph answers for a message in Purges, which nothing tells apart.
+    for code in ["ErrorCannotDeleteObject", "ErrorAccessDenied"] {
         let body = serde_json::json!({ "error": { "code": code, "message": "no" } });
         let client = fake_client_fallible(vec![("/permanentDelete", Err((403, body)))]);
         let edit = MailEdit::delete(target());
         let deleted = edit_mail(&client, &Categories::default(), &edit).await;
-        assert_eq!(deleted.is_ok(), done, "{code}");
+        assert_eq!(
+            deleted.unwrap_err().class(),
+            FailureClass::Permanent,
+            "{code}"
+        );
     }
 }
 

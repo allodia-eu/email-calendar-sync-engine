@@ -33,7 +33,9 @@ use engine_provider::{
 use tokio::io::{AsyncRead, AsyncWrite};
 
 mod refused;
+mod removal;
 use refused::{Refused, parent_path, refusal};
+use removal::{delete_subtree, empty_into_trash};
 
 use crate::{
     error::ImapError, store::MailStore, target::reject_control_chars, transport::Connection,
@@ -380,59 +382,6 @@ where
         let now = format!("{to}{}", &moved.path[from.len()..]);
         unsubscribe(connection, &moved.path).await;
         subscribe(connection, &now).await;
-    }
-    Ok(())
-}
-
-/// Moves every message of `target` and each folder beneath it into `trash`, then removes
-/// the emptied folders: what trashing a folder comes to where Trash cannot hold one.
-async fn empty_into_trash<S>(
-    connection: &mut Connection<S>,
-    tree: &Tree,
-    target: &str,
-    trash: &str,
-) -> ProviderResult<()>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
-{
-    let Some(_) = tree.get(target) else {
-        return Err(ProviderError::conflict("the folder is gone"));
-    };
-    let delimiter = tree.delimiter(Some(target));
-    for folder in tree.subtree(target, delimiter.as_deref()) {
-        if !folder.selectable() {
-            continue;
-        }
-        let selected = connection.select(&folder.path).await?;
-        if selected.exists > 0 {
-            connection.uid_move("1:*", trash).await?;
-        }
-    }
-    delete_subtree(connection, tree, target).await
-}
-
-/// `DELETE`s `target` and every folder beneath it, deepest first. A folder already gone
-/// is not an error: gone is what was asked.
-async fn delete_subtree<S>(
-    connection: &mut Connection<S>,
-    tree: &Tree,
-    target: &str,
-) -> ProviderResult<()>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
-{
-    // Leave nothing selected that is about to go: not every server deletes the mailbox a
-    // session has open.
-    connection.examine("INBOX").await?;
-    let delimiter = tree.delimiter(Some(target));
-    for folder in tree.subtree(target, delimiter.as_deref()) {
-        let command = format!("DELETE {}", connection.quoted_name(&folder.path));
-        match connection.write_command(&command).await {
-            Ok(()) => {}
-            Err(err) if carries_code(&err, "NONEXISTENT") => {}
-            Err(err) => return Err(err.into()),
-        }
-        unsubscribe(connection, &folder.path).await;
     }
     Ok(())
 }

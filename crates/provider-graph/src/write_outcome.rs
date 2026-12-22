@@ -66,6 +66,21 @@ impl GraphError {
         }
     }
 
+    /// Whether Graph answered that the item itself is not there: `404 ErrorItemNotFound`, and no
+    /// other `404`. One can also say that the mailbox cannot be opened
+    /// (`MailboxNotEnabledForRESTAPI`, `ErrorInvalidUser`: `crate::shared`), which says nothing
+    /// about the item, so a delete that took it for done would report a deletion nobody made.
+    pub(crate) fn says_item_gone(&self) -> bool {
+        matches!(self, Self::Status { status: 404, code: Some(code), .. }
+            if code == "ErrorItemNotFound")
+    }
+
+    /// Whether Graph answered with any `404`, whatever it names: for a read, and for removing what
+    /// the same call has just listed, where the mailbox is known to open.
+    pub(crate) fn is_not_found(&self) -> bool {
+        matches!(self, Self::Status { status: 404, .. })
+    }
+
     /// This error as it always is, or where `unknown`, as one that needs confirming.
     fn confirming(self, unknown: bool, outcome: &str) -> ProviderError {
         if unknown {

@@ -52,7 +52,7 @@ pub(crate) async fn patch_in_place(
         .await;
     // Deleted from another device between saves: storing a fresh copy is a better
     // answer than failing the save on a draft the user still has open.
-    if matches!(sent, Err(GraphError::Status { status: 404, .. })) {
+    if sent.as_ref().is_err_and(GraphError::says_item_gone) {
         return Ok(None);
     }
     let patched = GraphError::optional_answer(sent)?;

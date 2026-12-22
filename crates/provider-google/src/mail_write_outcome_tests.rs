@@ -188,6 +188,12 @@ async fn would_be_repeated(store: &SqliteStore<ManualClock>, clock: &ManualClock
 
 /// Runs `verb` against a server that makes every write and answers the first with `fault`.
 async fn became(verb: &Verb, fault: String) -> Became {
+    became_in(read, verb, 1, fault).await
+}
+
+/// Runs `verb` against a server that makes every write, answers reads as `read` does, and the write
+/// numbered `at` with `fault`.
+async fn became_in(read: fn(&str) -> String, verb: &Verb, at: usize, fault: String) -> Became {
     let held = Arc::new(Mutex::new(Held::default()));
     let server = Arc::clone(&held);
     let clock = ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap());
@@ -205,7 +211,7 @@ async fn became(verb: &Verb, fault: String) -> Became {
         held.unrecorded |= repeated;
         held.writes += 1;
         held.by = "us";
-        if held.writes == 1 {
+        if held.writes == at {
             fault.clone()
         } else {
             json_reply("200 OK", &json!({ "id": "m1" }))
@@ -257,12 +263,15 @@ async fn became(verb: &Verb, fault: String) -> Became {
     }
 }
 
-/// Unknown, and never repeated.
 fn unknown(verb: &Verb, got: &Became) -> bool {
-    let kind = verb.kind;
-    *got == Became {
+    *got == unknown_after(verb.kind, 1)
+}
+
+/// Unknown after `writes` requests, and never repeated.
+fn unknown_after(kind: PendingOpKind, writes: usize) -> Became {
+    Became {
         outcome: "unknown",
-        writes: 1,
+        writes,
         last_changed_by: "another client",
         state: Some(if kind == PendingOpKind::MailDraftPut {
             PendingOpState::NeedsConfirmation
@@ -346,16 +355,5 @@ async fn a_refusal_for_now_is_tried_again() {
     .await;
 }
 
-/// A message that is not there is deleted.
-#[tokio::test]
-async fn deleting_a_message_that_is_gone_is_done() {
-    let delete = verb(
-        "delete",
-        PendingOpKind::MailEdit,
-        &MailEdit::delete(target()),
-    );
-    let gone = json_reply("404 Not Found", &json!({ "error": { "code": 404 } }));
-    assert_eq!(became(&delete, gone).await.outcome, "made");
-    let denied = json_reply("403 Forbidden", &json!({ "error": { "code": 403 } }));
-    assert_eq!(became(&delete, denied).await.outcome, "refused");
-}
+#[path = "several_steps_tests.rs"]
+mod several_steps;

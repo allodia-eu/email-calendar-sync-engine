@@ -11,7 +11,8 @@
 //!   with it.
 //! - [`MailboxEdit::Delete`] → a `destroy` of the whole subtree with `onDestroyRemoveEmails: true`.
 //!   RFC 8621 refuses to destroy a mailbox that still has children (`mailboxHasChild`), so the list
-//!   is ordered deepest first; Stalwart applies a `destroy` list in order (measured).
+//!   is ordered deepest first; Stalwart applies a `destroy` list in order (measured). A server
+//!   answers folder by folder, so one refused beside one destroyed leaves the delete unconfirmed.
 //!
 //! Stalwart's answers, measured against the harness: a sibling of the same name is
 //! `alreadyExists` carrying the sibling's `existingId`, for a create and an update alike; a
@@ -33,7 +34,7 @@ use engine_core::{
 };
 use engine_provider::{
     Capabilities, CreateRoleError, MailboxEdit, MailboxEditReceipt, MailboxWrites, Provider,
-    ProviderError, ProviderResult, TargetRefusal,
+    ProviderError, ProviderResult, Steps, TargetRefusal,
 };
 use serde_json::{Map, Value, json};
 
@@ -276,6 +277,12 @@ async fn place(
 }
 
 /// Destroys `target` and everything beneath it, deepest first, with their mail.
+///
+/// # Errors
+///
+/// The first refusal, unconfirmed where another folder was destroyed ([`Steps`]): starting again
+/// reads the tree as it is then, and would take a folder made or filled since with it. A folder
+/// the answer names nowhere may be gone, whatever it says of the others.
 async fn destroy_subtree(
     executor: &dyn Executor,
     mail_account: &str,
@@ -297,17 +304,22 @@ async fn destroy_subtree(
         .and_then(Value::as_array)
         .map(|ids| ids.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    let mut steps = Steps::default();
+    let mut refusal = None;
     for id in &order {
         if destroyed.contains(&id.as_str()) {
+            steps.made();
             continue;
         }
         match result.get("notDestroyed").and_then(|n| n.get(id)) {
             Some(error) if error_type(error) == "notFound" => {}
-            Some(error) => return Err(refused(id, error)),
+            Some(error) => {
+                refusal.get_or_insert_with(|| refused(id, error));
+            }
             None => return Err(JmapError::unanswered(id, "destroyed", "notDestroyed").into()),
         }
     }
-    Ok(MailboxEditReceipt::removed())
+    steps.end(refusal.map_or(Ok(MailboxEditReceipt::removed()), Err))
 }
 
 /// `target`'s subtree, each mailbox after every mailbox beneath it.

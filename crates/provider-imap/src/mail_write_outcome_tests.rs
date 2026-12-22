@@ -4,7 +4,10 @@
 //! the next drain.
 
 use core::time::Duration;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex, OnceLock},
+};
 
 use engine_core::{
     ids::{AccountId, MailboxId, MessageIdHeader, ProviderKey},
@@ -126,7 +129,7 @@ fn verbs() -> Vec<Verb> {
     ]
 }
 
-/// What the server does with one changing command, once it has made the change.
+/// What the server does with one command, once it has carried it out.
 #[derive(Debug, Clone, Copy)]
 enum Fault {
     /// Writes this, with `TAG` as the command's tag, and closes the connection.
@@ -137,6 +140,30 @@ enum Fault {
     Says(&'static str),
 }
 
+/// Which command goes wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// The changing command of this number.
+    Write(usize),
+    /// Every other command that comes after this many changing ones and before the next.
+    ReadAfter(usize),
+}
+
+/// What an account holds, and what its server can do.
+#[derive(Debug, Clone, Copy)]
+struct Site {
+    capabilities: &'static str,
+    folders: &'static str,
+    /// The messages in every folder that carry the label.
+    labelled: &'static str,
+}
+
+const SITE: Site = Site {
+    capabilities: "IMAP4rev1 MOVE UIDPLUS SPECIAL-USE",
+    folders: FOLDERS,
+    labelled: "1",
+};
+
 /// What the server holds and how many changing commands it took.
 struct Held {
     outbox: Arc<SqliteStore<ManualClock>>,
@@ -145,9 +172,11 @@ struct Held {
     unrecorded: bool,
     writes: usize,
     by: &'static str,
-    at: usize,
+    at: At,
     fault: Fault,
-    folders: &'static str,
+    site: Site,
+    /// The folders the label was taken off in since another client last put it back.
+    stripped: BTreeSet<String>,
 }
 
 const FOLDERS: &str = "* LIST () \"/\" INBOX\r\n* LIST () \"/\" Projects\r\n\
@@ -170,9 +199,8 @@ fn changes(command: &str) -> bool {
 
 async fn serve(stream: DuplexStream, held: Arc<Mutex<Held>>) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
-    stream
-        .write_all(b"* OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS SPECIAL-USE] ready\r\n")
-        .await?;
+    stream.write_all(b"* OK ready\r\n").await?;
+    let mut open = String::new();
     loop {
         let mut line = String::new();
         if stream.read_line(&mut line).await? == 0 {
@@ -193,14 +221,20 @@ async fn serve(stream: DuplexStream, held: Arc<Mutex<Held>>) -> std::io::Result<
         let answer = {
             let mut held = held.lock().unwrap();
             held.unrecorded |= repeated;
-            if changes(command) {
+            let at = if changes(command) {
                 held.writes += 1;
                 held.by = "us";
-                (held.writes == held.at).then_some(held.fault)
+                At::Write(held.writes)
             } else {
-                None
-            }
+                At::ReadAfter(held.writes)
+            };
+            (at == held.at).then_some(held.fault)
         };
+        if let Some(folder) = command.strip_prefix("SELECT ") {
+            folder.clone_into(&mut open);
+        } else if command.starts_with("UID STORE") {
+            held.lock().unwrap().stripped.insert(open.clone());
+        }
         match answer {
             Some(Fault::Closes(said)) => {
                 return stream.write_all(said.replace("TAG", tag).as_bytes()).await;
@@ -211,7 +245,7 @@ async fn serve(stream: DuplexStream, held: Arc<Mutex<Held>>) -> std::io::Result<
                 stream.write_all(said.as_bytes()).await?;
             }
             None => {
-                let said = read(command, &held.lock().unwrap());
+                let said = read(command, &open, &held.lock().unwrap());
                 let said = format!("{said}{tag} OK done\r\n");
                 stream.write_all(said.as_bytes()).await?;
             }
@@ -225,16 +259,23 @@ fn literal(command: &str) -> Option<usize> {
     size.strip_suffix('}')?.parse().ok()
 }
 
-/// The untagged lines `command` is answered with.
-fn read(command: &str, held: &Held) -> String {
+/// The untagged lines `command` is answered with while the folder `open` is selected.
+fn read(command: &str, open: &str, held: &Held) -> String {
     if command.starts_with("SELECT") || command.starts_with("EXAMINE") {
         "* 1 EXISTS\r\n* OK [PERMANENTFLAGS (\\*)] all\r\n* OK [UIDVALIDITY 7] v\r\n\
          * OK [UIDNEXT 2] n\r\n"
             .to_owned()
+    } else if command == "CAPABILITY" {
+        format!("* CAPABILITY {}\r\n", held.site.capabilities)
     } else if command.starts_with("LIST") {
-        held.folders.to_owned()
-    } else if command.starts_with("UID SEARCH KEYWORD") && held.by == "us" {
-        "* SEARCH\r\n".to_owned()
+        held.site.folders.to_owned()
+    } else if command.starts_with("UID SEARCH KEYWORD") {
+        let left = if held.stripped.contains(open) {
+            ""
+        } else {
+            held.site.labelled
+        };
+        format!("* SEARCH {left}\r\n")
     } else if command.starts_with("UID SEARCH") {
         "* SEARCH 1\r\n".to_owned()
     } else {
@@ -248,7 +289,11 @@ fn provider(held: &Arc<Mutex<Held>>) -> ImapProvider<DuplexStream> {
     let dial: Dial<DuplexStream> = Arc::new(move || {
         let (client, stream) = duplex(64 * 1024);
         tokio::spawn(serve(stream, Arc::clone(&server)));
-        Box::pin(async move { Connection::open(client).await })
+        Box::pin(async move {
+            let mut connection = Connection::open(client).await?;
+            connection.negotiate().await?;
+            Ok(connection)
+        })
     });
     let (unused, _) = duplex(1);
     let mut provider = ImapProvider::with_connection(Connection::resume(unused), mailbox("INBOX"));
@@ -273,9 +318,9 @@ async fn would_be_repeated(store: &SqliteStore<ManualClock>, clock: &ManualClock
     left == Some(PendingOpState::Pending)
 }
 
-/// Runs `verb` against a server that makes every change and treats the command numbered `at` as
-/// `fault` says.
-async fn became_at(verb: &Verb, at: usize, fault: Fault, folders: &'static str) -> Became {
+/// Runs `verb` against the server of `site`, which makes every change and treats the command `at`
+/// as `fault` says.
+async fn became_at(site: Site, verb: &Verb, at: At, fault: Fault) -> Became {
     let clock = ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap());
     let store = Arc::new(SqliteStore::open_in_memory(clock.clone()).unwrap());
     let held = Arc::new(Mutex::new(Held {
@@ -286,7 +331,8 @@ async fn became_at(verb: &Verb, at: usize, fault: Fault, folders: &'static str) 
         by: "another client",
         at,
         fault,
-        folders,
+        site,
+        stripped: BTreeSet::new(),
     }));
     let provider = provider(&held);
     let account = AccountId::try_from("acct").unwrap();
@@ -319,6 +365,7 @@ async fn became_at(verb: &Verb, at: usize, fault: Fault, folders: &'static str) 
     let unrecorded = held.lock().unwrap().unrecorded;
     assert!(!unrecorded, "{}: left without a record", verb.name);
     held.lock().unwrap().by = "another client";
+    held.lock().unwrap().stripped.clear();
     for _ in 0..2 {
         clock.advance(Duration::from_hours(48));
         drain().await;
@@ -352,7 +399,7 @@ fn unknown_after(kind: PendingOpKind, writes: usize) -> Became {
 async fn check(fault: Fault, right: impl Fn(&Verb, &Became) -> bool) {
     let mut wrong = Vec::new();
     for verb in verbs() {
-        let got = became_at(&verb, 1, fault, FOLDERS).await;
+        let got = became_at(SITE, &verb, At::Write(1), fault).await;
         if !right(&verb, &got) {
             wrong.push(format!("{}: {got:?}", verb.name));
         }
@@ -408,41 +455,5 @@ async fn a_refusal_is_final() {
     .await;
 }
 
-/// A change of several commands that stopped after the first is not made from the start again:
-/// the message may have been flagged, undeleted or moved back since.
-#[tokio::test]
-async fn a_change_stopped_halfway_is_not_made_again() {
-    const NO_FOLDERS_IN_TRASH: &str = "* LIST () \"/\" INBOX\r\n* LIST () \"/\" Projects\r\n\
-         * LIST (\\Trash \\Noinferiors) \"/\" Trash\r\n";
-    let mut wrong = Vec::new();
-    let several = ["two keywords", "delete", "report", "draft removal"];
-    for fault in [
-        Fault::Closes(""),
-        Fault::Says("NO [UNAVAILABLE] later"),
-        Fault::Says("NO [LIMIT] never"),
-    ] {
-        for verb in verbs().iter().filter(|verb| several.contains(&verb.name)) {
-            let got = became_at(verb, 2, fault, FOLDERS).await;
-            if got != unknown_after(verb.kind, 2) {
-                wrong.push(format!("{} {fault:?}: {got:?}", verb.name));
-            }
-        }
-    }
-    let emptied = became_at(&to_trash(), 2, Fault::Closes(""), NO_FOLDERS_IN_TRASH).await;
-    if emptied != unknown_after(PendingOpKind::MailboxEdit, 2) {
-        wrong.push(format!("emptied folder: {emptied:?}"));
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-/// A saved draft stays saved when the copy it supersedes cannot be removed.
-#[tokio::test]
-async fn a_draft_whose_older_copy_stayed_is_saved() {
-    let put = verb(
-        "draft save",
-        PendingOpKind::MailDraftPut,
-        &draft_put(Some(target())),
-    );
-    let got = became_at(&put, 2, Fault::Closes(""), FOLDERS).await;
-    assert_eq!((got.outcome, got.writes), ("made", 2));
-}
+#[path = "several_steps_tests.rs"]
+mod several_steps;

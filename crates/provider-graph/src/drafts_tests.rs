@@ -111,8 +111,7 @@ async fn a_create_that_returned_no_id_may_have_stored_the_draft() {
 
 #[tokio::test]
 async fn removing_a_draft_that_is_already_purged_is_done() {
-    // The shape a retry meets on this endpoint, observed live: the op is retryable, so
-    // the second attempt names a draft the first one purged.
+    // The shape a second removal meets on this endpoint, observed live.
     let p = provider_over(fake_client_fallible(vec![(
         "/messages/AAMkAGold/permanentDelete",
         Err((404, json(NOT_FOUND))),

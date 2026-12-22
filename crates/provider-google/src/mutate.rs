@@ -88,7 +88,8 @@ pub(crate) async fn edit(
             // Permanent delete (past Trash), enabled by the full mail.google.com scope.
             // A message that is gone is deleted.
             match client.delete(&client.url(&messages_path(key)), None).await {
-                Ok(()) | Err(GoogleError::Status { status: 404, .. }) => {}
+                Ok(()) => {}
+                Err(gone) if gone.says_gone() => {}
                 Err(other) => return Err(other.into_write_error()),
             }
         }

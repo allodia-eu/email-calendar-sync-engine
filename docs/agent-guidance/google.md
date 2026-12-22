@@ -422,8 +422,9 @@ per user per minute, about 270 messages a minute, and IMAP bills nothing per mes
   recovers; a caller that ignores it sees the scope fail as it always did. The live suites
   here are callers of the second kind, which is why they still have to be run rested and one
   at a time — `tests/live_quota_throttle.rs` is the one that plays the host properly.
-- **A `404` from `drafts.delete`, and from `messages.delete`, is a successful delete.** (Graph
-  needs a second shape here; Gmail does not: it answers `404` for both cases.)
+- **A `404` from `drafts.delete`, and from `messages.delete`, is a successful delete** where its
+  reason is `notFound` (`GoogleError::says_gone`): Google's front end answers paths it does not
+  serve with a `404` that has no reason. (Graph needs a second shape for a draft; Gmail does not.)
 - **A store answered without a readable draft `id` is unconfirmed**: the status says it was made,
   and the id is the only key to it.
 - **The full `mail.google.com` scope covers the collection**, so no separate
@@ -438,9 +439,9 @@ nesting lives in the name alone (above):
 | Edit | Gmail |
 |---|---|
 | create | `labels.create` named `<parent's full name>/<name>`; a label already of that name is the result |
-| rename / move | `labels.patch {name}` on the label **and every label beneath it**, those first and the folder last, so a cut-short attempt leaves the folder under its old name for the retry to finish. Every new name is checked against the list before anything is written: a clash found halfway would split the tree |
-| trash | Gmail cannot nest a label under `TRASH`. Each message in the subtree that is filed nowhere else goes to Trash (`messages.batchModify` `addLabelIds:["TRASH"]`, a thousand ids per call: `TRASH` is documented as manually applicable, and one call per thousand beats one `messages.trash` each against the query-cost quota), then `labels.delete` each label, deepest first, which unlinks it from every message. "Filed elsewhere" means `INBOX`, `SENT`, `DRAFT`, or a user label outside the subtree; `IMPORTANT`, the categories and the state labels are not places. `messages.list` leaves out Trash, so a retry resumes rather than repeats |
-| delete | `labels.delete` of the subtree, deepest first; a `404` is removed. Mail is not destroyed: Gmail keeps it in All Mail |
+| rename / move | `labels.patch {name}` on the label **and every label beneath it**, those first and the folder last, so a cut-short attempt leaves the folder under its old name and making the change again finishes it. Every new name is checked against the list before anything is written: a clash found halfway would split the tree |
+| trash | Gmail cannot nest a label under `TRASH`. Each message in the subtree that is filed nowhere else goes to Trash (`messages.batchModify` `addLabelIds:["TRASH"]`, a thousand ids per call: `TRASH` is documented as manually applicable, and one call per thousand beats one `messages.trash` each against the query-cost quota), then `labels.delete` each label, deepest first, which unlinks it from every message. "Filed elsewhere" means `INBOX`, `SENT`, `DRAFT`, or a user label outside the subtree; `IMPORTANT`, the categories and the state labels are not places. `messages.list` leaves out Trash, so making the change again goes on from what is left |
+| delete | `labels.delete` of the subtree, deepest first; a `404 notFound` is removed. Mail is not destroyed: Gmail keeps it in All Mail |
 
 Label ids never move, so every receipt names the id the edit started with, and a trash names
 none. A create's or rename's name that is empty, or that carries a `/`, which Gmail would read
@@ -452,10 +453,10 @@ request, the label list included, and so is a name Gmail itself refuses (`400 in
 are refused as `InvalidState` too, after the label list is read and before any change is
 sent. A label gone from the list is a `Conflict`.
 
-**A tree is changed one label at a time.** A refusal for now (a rate limit) is retried, and the next
-attempt goes on from what is left. A step whose outcome is unknown ends the change and the engine
-does not run it again, so some labels may have the new name and others the old one; the next listing
-shows which.
+**A tree is changed one label at a time.** A refusal for now (a rate limit) of the first request is
+retried. Any failure after a request was carried out ends the change unconfirmed and the engine does
+not run it again (`Steps`, `providers.md`), so some labels may have the new name and others the old
+one; the next listing shows which.
 
 No create gives a label a role: Gmail's role folders are its system labels, which exist already,
 and a user label is never one. So `mailbox_create_role` is `false`, and a create that asks for a

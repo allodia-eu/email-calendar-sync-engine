@@ -12,6 +12,11 @@
 //! nobody has sent, a duplicate is recoverable and a loss is not. A removal that fails
 //! therefore returns the new key rather than an error: the save itself was made.
 //!
+//! **The copy to remove is found before the append.** A key minted without UIDPLUS names it by
+//! `Message-ID`, and a host may keep one `Message-ID` across the saves of a draft, so a search
+//! afterwards finds the new copy too. On a server with no `UID EXPUNGE` the superseded copy is
+//! marked `\Deleted` and stays: whoever expunges the folder next removes what was replaced.
+//!
 //! **A draft's keywords ride its `APPEND`**, like a Sent copy's, those the Drafts folder keeps
 //! ([`crate::store_message`]). Every save appends a new message,
 //! so each one carries exactly the keywords that save asked for.
@@ -26,7 +31,8 @@ use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    mutate::delete_uids,
+    mail::message_key,
+    mutate::{delete_uids, mark_deleted},
     place::{Filing, append_to_role_folder, find_placed_copy, placed_key, resolve_filing_folder},
     store::MailStore,
     target::select_target,
@@ -58,13 +64,19 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let message = assemble_draft_message(draft, OffsetDateTime::now_utc())?;
+    // Best effort, as the removal it is for: a copy not found stays, and a dead connection fails
+    // the `APPEND` below before it stores anything.
+    let superseded = match replacing {
+        Some(key) => locate(connection, store, key).await.unwrap_or(None),
+        None => None,
+    };
     let placed =
         append_to_role_folder(connection, store, Filing::Drafts, &message, metadata).await?;
 
-    if let Some(superseded) = replacing {
+    if let Some(superseded) = superseded {
         // Best effort by design: the new copy is stored, and reporting this as a failure
         // would deny a save that was made.
-        let _ = remove(connection, store, superseded).await;
+        let _ = discard(connection, &superseded).await;
     }
     let key = placed_key(
         &placed.folder,
@@ -90,36 +102,47 @@ pub(crate) async fn delete_draft<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    remove(connection, store, draft).await
+    // Nothing there under its `Message-ID`: the state the caller asked for.
+    let Some(placed) = locate(connection, store, draft).await? else {
+        return Ok(());
+    };
+    let (_, uid, _) = select_target(connection, &placed).await?;
+    // A `UID STORE` naming a UID the folder no longer holds is a no-op, not an error, so a draft
+    // that is gone is deleted.
+    delete_uids(connection, &uid.to_string()).await
 }
 
-/// The removal both paths share: address the copy, flag it `\Deleted`, expunge it.
-async fn remove<S>(
+/// The key that addresses the stored `draft` directly. One minted without UIDPLUS names it by the
+/// `Message-ID` we wrote, so the Drafts folder is searched for it: `None` where it holds none.
+async fn locate<S>(
     connection: &mut Connection<S>,
     store: &MailStore,
     draft: &ProviderKey,
-) -> ProviderResult<()>
+) -> ProviderResult<Option<ProviderKey>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    let uid = match unplaced_message_id(draft) {
-        // A key minted without UIDPLUS names the draft by the `Message-ID` we wrote, so
-        // it has to be searched for before it can be addressed.
-        Some(message_id) => {
-            let folder = resolve_filing_folder(connection, store, Filing::Drafts).await?;
-            match find_placed_copy(connection, &folder, &message_id).await? {
-                Some((_validity, uid)) => uid,
-                // Nothing there under that `Message-ID`: the state the caller asked for.
-                None => return Ok(()),
-            }
-        }
-        None => select_target(connection, draft).await?.1,
+    let Some(message_id) = unplaced_message_id(draft) else {
+        return Ok(Some(draft.clone()));
     };
+    let folder = resolve_filing_folder(connection, store, Filing::Drafts).await?;
+    let found = find_placed_copy(connection, &folder, &message_id).await?;
+    Ok(found.map(|(validity, uid)| message_key(&folder, validity, uid)))
+}
 
+/// Takes a superseded copy away, or marks it `\Deleted` where the server cannot remove one message
+/// alone: it was replaced, so an expunge by anyone does what this would have done.
+async fn discard<S>(connection: &mut Connection<S>, superseded: &ProviderKey) -> ProviderResult<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let (_, uid, _) = select_target(connection, superseded).await?;
     let set = uid.to_string();
-    // A `UID STORE` naming a UID the folder no longer holds is a no-op, not an error, so a draft
-    // that is gone is deleted.
-    delete_uids(connection, &set).await
+    if connection.negotiated.may_expunge_by_uid() {
+        delete_uids(connection, &set).await
+    } else {
+        Ok(mark_deleted(connection, &set).await?)
+    }
 }
 
 /// The `Message-ID` inside a `draft:<id>` key, i.e. one minted for a server without
@@ -134,3 +157,7 @@ fn unplaced_message_id(key: &ProviderKey) -> Option<MessageIdHeader> {
 #[cfg(test)]
 #[path = "drafts_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "drafts_replace_tests.rs"]
+mod replace_tests;

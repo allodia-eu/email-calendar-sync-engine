@@ -162,9 +162,7 @@ async fn recolour(
         .await;
     match GoogleError::readable(sent) {
         Ok(_) => Ok(()),
-        Err(GoogleError::Status { status: 404, .. }) => {
-            Err(ProviderError::conflict("the label is gone"))
-        }
+        Err(gone) if gone.says_gone() => Err(ProviderError::conflict("the label is gone")),
         Err(other) => Err(other.into_write_error()),
     }
 }

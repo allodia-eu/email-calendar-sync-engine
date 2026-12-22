@@ -173,7 +173,8 @@ async fn remove(
         )
         .await
     {
-        Ok(()) | Err(GraphError::Status { status: 404, .. }) => Ok(()),
+        Ok(()) => Ok(()),
+        Err(gone) if gone.says_item_gone() => Ok(()),
         Err(other) => Err(other),
     }
 }

@@ -187,8 +187,7 @@ pub trait CalendarWrites: Send + Sync {
     ///
     /// Providers advertising [`Capabilities::calendar_writes`] override this; the default
     /// rejects. Outbox-mediated by the caller, like [`create_event`](CalendarWrites::create_event).
-    /// An event that is **already gone** is a success, not an error: the delete is
-    /// idempotent, so a retry of one that already landed resolves cleanly.
+    /// An event that is **already gone** is a success, not an error: it is the state asked for.
     ///
     /// `base` is the event as the caller read it, when the caller has it. A
     /// [`Series`](crate::DeleteTarget::Series) delete needs nothing from it — the stored object

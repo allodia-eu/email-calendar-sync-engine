@@ -121,7 +121,8 @@ pub(crate) async fn delete_draft(client: &GoogleClient, draft: &ProviderKey) -> 
         other => other,
     };
     match outcome {
-        Err(GoogleError::Status { status: 404, .. }) | Ok(()) => Ok(()),
+        Ok(()) => Ok(()),
+        Err(gone) if gone.says_gone() => Ok(()),
         Err(other) => Err(other.into_write_error()),
     }
 }

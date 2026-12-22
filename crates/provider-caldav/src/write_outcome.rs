@@ -36,19 +36,6 @@ impl CalDavError {
         }
     }
 
-    /// What the status of an import's `PUT` means: as [`after_write`](Self::after_write) for a
-    /// gateway's `502` and `504`, and itself for every other server error, which stays retryable.
-    /// Nothing is lost by repeating it: the `PUT` only creates, at a name derived from the `UID`,
-    /// so the next attempt either stores the object or finds the one this attempt stored.
-    #[cfg(feature = "import")]
-    #[must_use]
-    pub(crate) fn after_import(self) -> Self {
-        match self {
-            Self::Status { status, .. } if !engine_http::gateway_without_answer(status) => self,
-            other => other.after_write(),
-        }
-    }
-
     /// [`after_write`](Self::after_write) for a `method` that writes: a free/busy `POST` asks and
     /// applies nothing, so a lost answer is not an unconfirmed write.
     #[must_use]

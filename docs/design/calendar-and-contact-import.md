@@ -226,8 +226,8 @@ Two findings changed the shared create path too:
   and serve differently, and iCloud's CardDAV and Google's calendar strand an object over one
   (`canonical-dav-hrefs.md`, the mint rule).
 - **A name longer than 255 bytes is replaced by the `UID`'s SHA-256.** Measured: Nextcloud 35 on
-  PostgreSQL stores a 255-byte name and answers a 260-byte one `500`, which would read as
-  retryable; Stalwart and the SabreDAV fixture took 1,004 bytes. An Outlook meeting `UID`, about
+  PostgreSQL stores a 255-byte name and answers a 260-byte one `500`, which would
+  leave every such import unconfirmed; Stalwart and the SabreDAV fixture took 1,004 bytes. An Outlook meeting `UID`, about
   112 characters, is far inside the limit.
 
 ### Where silence is promised

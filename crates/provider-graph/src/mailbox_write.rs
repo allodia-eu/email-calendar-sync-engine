@@ -131,7 +131,7 @@ async fn relocate(
         .await
     {
         Ok(doc) => doc,
-        Err(err) if is_not_found(&err) => return Err(conflict(err, "the folder is gone")),
+        Err(err) if err.says_item_gone() => return Err(conflict(err, "the folder is gone")),
         Err(err) => return Err(err.into()),
     };
 
@@ -187,10 +187,7 @@ async fn delete(client: &GraphClient, target: &MailboxId) -> ProviderResult<()> 
             Vec::new(),
         )
         .await;
-    if sent
-        .as_ref()
-        .is_err_and(|err| is_not_found(err) && !err.may_have_been_applied())
-    {
+    if sent.as_ref().is_err_and(GraphError::says_item_gone) {
         return Ok(());
     }
     GraphError::optional_answer(sent).map(|_| ())
@@ -269,18 +266,12 @@ fn name_refusal(err: GraphError, request: &Value) -> ProviderError {
     }
 }
 
-/// Whether Graph answered that the folder, or any item, is not there.
-pub(crate) fn is_not_found(err: &GraphError) -> bool {
-    matches!(err, GraphError::Status { status: 404, .. })
-        || matches!(err, GraphError::Status { code: Some(code), .. } if code == "ErrorItemNotFound")
-}
-
 /// A write that met a folder gone or a name taken is a conflict; anything else is as
 /// [`GraphError::into_write_error`].
 fn refusal(err: GraphError, taken: &str) -> ProviderError {
     if err.may_have_been_applied() {
         err.into_write_error()
-    } else if is_not_found(&err) {
+    } else if err.says_item_gone() {
         conflict(err, "the folder is gone")
     } else if name_taken(&err) {
         conflict(err, taken)

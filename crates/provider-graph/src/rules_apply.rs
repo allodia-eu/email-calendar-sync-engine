@@ -50,7 +50,6 @@ use crate::{
     error::GraphError,
     fetch::well_known_id,
     json::opt_str,
-    mailbox_write::is_not_found,
     rules::{Listing, RULES, vocabulary},
     rules_write::{self, roles_needed, well_known},
     transport::GraphClient,
@@ -359,7 +358,7 @@ impl Write<'_> {
             return false;
         }
         match self.client.delete(&url, None).await {
-            Err(err) if !is_not_found(&err) => {
+            Err(err) if !err.is_not_found() => {
                 let failed = with_outcome(RuleWriteFailure::new(rule, err.failure_class()), &err);
                 let failed = self.ended_by(failed, err);
                 self.failures.push(failed);
@@ -399,7 +398,7 @@ impl Write<'_> {
                 }
                 Some(alias) => match well_known_id(self.client, alias).await {
                     Ok(id) => Some(id),
-                    Err(err) if is_not_found(&err) => None,
+                    Err(err) if err.is_not_found() => None,
                     Err(err) => {
                         let failed = self.ended_by(unsent_after(source, &err), err);
                         self.failed(source, Cost::Rule, failed);

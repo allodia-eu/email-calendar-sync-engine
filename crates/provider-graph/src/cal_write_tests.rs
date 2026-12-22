@@ -264,8 +264,13 @@ async fn patch_event_falls_back_to_the_base_identity_when_no_body_is_echoed() {
 async fn delete_event_is_idempotent_on_404_but_a_conflict_on_412() {
     let deletion = EventDeletion::of(&base_event());
     // Already gone → success.
-    let gone = fake_client_fallible(vec![("/events/evt-1", Err((404, sjson!({}))))]);
+    let not_there = sjson!({ "error": { "code": "ErrorItemNotFound" } });
+    let gone = fake_client_fallible(vec![("/events/evt-1", Err((404, not_there)))]);
     assert!(delete_event(&gone, &deletion).await.is_ok());
+    // A mailbox that cannot be opened says nothing about the event.
+    let closed = sjson!({ "error": { "code": "MailboxNotEnabledForRESTAPI" } });
+    let closed = fake_client_fallible(vec![("/events/evt-1", Err((404, closed)))]);
+    assert!(delete_event(&closed, &deletion).await.is_err());
     // A stale If-Match → a conflict (refetch, then retry).
     let stale = fake_client_fallible(vec![("/events/evt-1", Err((412, sjson!({}))))]);
     let err = delete_event(&stale, &deletion).await.unwrap_err();

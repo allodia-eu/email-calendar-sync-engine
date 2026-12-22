@@ -286,6 +286,12 @@ impl Negotiated {
         self.advertises(ext.atom()) || (self.rev2() && ext.folded_into_rev2())
     }
 
+    /// Whether `UID EXPUNGE` may be sent: UIDPLUS (RFC 4315), or IMAP4rev2, which holds it
+    /// (RFC 9051 §6.4.9).
+    pub(crate) fn may_expunge_by_uid(&self) -> bool {
+        self.advertises("UIDPLUS") || self.advertises(IMAP4REV2)
+    }
+
     /// The most messages one command may touch (RFC 9738 `MESSAGELIMIT=<n>`), if the server
     /// stated a limit.
     pub(crate) fn message_limit(&self) -> Option<usize> {

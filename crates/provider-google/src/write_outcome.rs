@@ -45,6 +45,15 @@ impl GoogleError {
         }
     }
 
+    /// Whether Google itself answered that the object is not there: a `404` naming `notFound`
+    /// (Gmail, Calendar) or `NOT_FOUND` (People). One without either is not Google's word on the
+    /// object, a proxy's page say, and a delete that took it for done would report a deletion
+    /// nobody made.
+    pub(crate) fn says_gone(&self) -> bool {
+        matches!(self, Self::Status { status: 404, reason: Some(reason), .. }
+            if matches!(reason.as_str(), "notFound" | "NOT_FOUND"))
+    }
+
     /// The body of a write's success, where the adapter needs nothing from it beyond the
     /// status: the body when it reads, and none when it is not JSON, because the status
     /// already says the write was done. Every failure is as

@@ -147,6 +147,15 @@ fn verbs() -> Vec<Verb> {
     ]
 }
 
+/// Which exchange with the server goes wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// The write of this number, once the server made it.
+    Write(usize),
+    /// Every read that comes after this many writes and before the next.
+    ReadAfter(usize),
+}
+
 /// What the server holds and how many writes it took.
 #[derive(Default)]
 struct Held {
@@ -207,6 +216,12 @@ async fn would_be_repeated(store: &SqliteStore<ManualClock>, clock: &ManualClock
 /// Runs `verb` against a server that makes every write and answers the write numbered `at` with
 /// `fault`.
 async fn became_at(verb: &Verb, at: usize, fault: String) -> Became {
+    became_in(read, verb, At::Write(at), fault).await
+}
+
+/// Runs `verb` against a server that makes every write, answers reads as `read` does, and the
+/// exchange `at` with `fault`.
+async fn became_in(read: fn(&str) -> String, verb: &Verb, at: At, fault: String) -> Became {
     let held = Arc::new(Mutex::new(Held::default()));
     let server = Arc::clone(&held);
     let clock = ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap());
@@ -217,14 +232,15 @@ async fn became_at(verb: &Verb, at: usize, fault: String) -> Became {
         let mut line = request.split(' ');
         let (method, path) = (line.next().unwrap_or(""), line.next().unwrap_or(""));
         if method == "GET" {
-            return read(path);
+            let broken = at == At::ReadAfter(server.lock().unwrap().writes);
+            return if broken { fault.clone() } else { read(path) };
         }
         let repeated = runtime.block_on(would_be_repeated(&outbox, &time));
         let mut held = server.lock().unwrap();
         held.unrecorded |= repeated;
         held.writes += 1;
         held.by = "us";
-        if held.writes == at {
+        if at == At::Write(held.writes) {
             fault.clone()
         } else {
             json_reply("200 OK", &json!({ "id": "m1", "hasAttachments": false }))
@@ -368,63 +384,5 @@ async fn a_refusal_for_now_is_tried_again() {
     .await;
 }
 
-/// A change of several requests that stopped after the first is neither as it was nor as asked,
-/// so it is not made again from its start, whatever stopped it.
-#[tokio::test]
-async fn a_change_that_stopped_halfway_is_never_made_again() {
-    let file = DraftAttachment::attachment("notes.txt", "text/plain", b"notes".to_vec());
-    let save = draft_put(Some(target()), vec![file]);
-    let trash = MailboxChange::Update {
-        target: mailbox("f1"),
-        seen: seen_at_top(),
-        name: "New".to_owned(),
-        parent: Some(mailbox("f2")),
-    };
-    let faults = [
-        String::new(),
-        json_reply("500 Internal Server Error", &""),
-        json_reply("429 Too Many Requests\r\nRetry-After: 3600", &""),
-    ];
-    let mut wrong = Vec::new();
-    for verb in [
-        verb("draft with a file", PendingOpKind::MailDraftPut, &save),
-        verb("rename and move", PendingOpKind::MailboxEdit, &trash),
-    ] {
-        for fault in &faults {
-            let got = became_at(&verb, 2, fault.clone()).await;
-            if got != unknown_after(verb.kind, 2) {
-                wrong.push(format!("{} on {fault:.30}: {got:?}", verb.name));
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-/// The message is where a permanent delete puts it, so deleting it again is done.
-#[tokio::test]
-async fn deleting_a_message_that_is_gone_is_done() {
-    let gone = |status: &str, code: &str| {
-        json_reply(
-            status,
-            &json!({ "error": { "code": code, "message": "m" } }),
-        )
-    };
-    for answer in [
-        gone("404 Not Found", "ErrorItemNotFound"),
-        gone("403 Forbidden", "ErrorCannotDeleteObject"),
-    ] {
-        let delete = verb(
-            "delete",
-            PendingOpKind::MailEdit,
-            &MailEdit::delete(target()),
-        );
-        assert_eq!(became_at(&delete, 1, answer).await.outcome, "made");
-    }
-    let denied = gone("403 Forbidden", "ErrorAccessDenied");
-    let delete = verb(
-        "delete",
-        PendingOpKind::MailEdit,
-        &MailEdit::delete(target()),
-    );
-    assert_eq!(became_at(&delete, 1, denied).await.outcome, "refused");
-}
+#[path = "several_steps_tests.rs"]
+mod several_steps;

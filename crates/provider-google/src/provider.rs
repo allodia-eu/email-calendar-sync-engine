@@ -438,7 +438,7 @@ impl Provider for GmailProvider {
         identity: &SenderIdentityId,
         name: &str,
     ) -> ProviderResult<()> {
-        Ok(crate::identity::set_name(&self.client, identity, name).await?)
+        crate::identity::set_name(&self.client, identity, name).await
     }
 
     async fn report_message(

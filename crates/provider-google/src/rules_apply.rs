@@ -320,7 +320,8 @@ impl Write<'_> {
             .client
             .url(&format!("{FILTERS}/{}", encode_query_value(id)));
         match self.client.delete(&url, None).await {
-            Ok(()) | Err(GoogleError::Status { status: 404, .. }) => true,
+            Ok(()) => true,
+            Err(gone) if gone.says_gone() => true,
             Err(err) => {
                 let failed = with_outcome(
                     RuleWriteFailure::new(FailedRule::Removed(index), err.failure_class()),

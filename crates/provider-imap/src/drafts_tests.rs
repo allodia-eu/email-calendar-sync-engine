@@ -11,6 +11,7 @@ use engine_provider::Draft;
 
 use super::{delete_draft, put_draft};
 use crate::{
+    capability::Negotiated,
     mock::{MockStream, script, written},
     transport::Connection,
 };
@@ -40,6 +41,7 @@ async fn connected(imap: Vec<u8>) -> (Connection<MockStream>, crate::mock::Recor
     let (stream, recorded) = MockStream::new(imap);
     let mut connection = Connection::open(stream).await.unwrap();
     connection.login("alice", "pw").await.unwrap();
+    connection.negotiated = Negotiated::from_capabilities(&["UIDPLUS".to_owned()]);
     (connection, recorded)
 }
 
@@ -154,8 +156,9 @@ async fn a_draft_saved_without_uidplus_is_found_by_its_message_id() {
         DRAFTS_LIST,
         "* 4 EXISTS\r\na3 OK [UIDVALIDITY 70] SELECT completed\r\n",
         "* SEARCH 4\r\na4 OK SEARCH completed\r\n",
-        "a5 OK STORE completed\r\n",
-        "a6 OK EXPUNGE completed\r\n",
+        "* 4 EXISTS\r\na5 OK [UIDVALIDITY 70] SELECT completed\r\n",
+        "a6 OK STORE completed\r\n",
+        "a7 OK EXPUNGE completed\r\n",
     ]))
     .await;
 

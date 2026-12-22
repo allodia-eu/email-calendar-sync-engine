@@ -391,7 +391,8 @@ impl ContactsProvider for GoogleContactProvider {
             )
             .await
         {
-            Ok(()) | Err(GoogleError::Status { status: 404, .. }) => Ok(()),
+            Ok(()) => Ok(()),
+            Err(gone) if gone.says_gone() => Ok(()),
             Err(error) => Err(error.into_write_error()),
         }
     }

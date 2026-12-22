@@ -1245,8 +1245,8 @@ one event never race on either provider.
     queued rename would silently overwrite one made in another client while this device
     was offline;
   - a create that finds its folder already made, and a delete that finds nothing, are
-    **done** without a request: the op is retried, and a retry meets what the first
-    attempt did;
+    **done** without a request: another client was first, or an attempt nobody saw the
+    end of;
   - the name a trashed folder takes inside Trash (`Bills`, `Bills 2` …) is chosen from
     the list as it stands then.
   Every change to one account's tree serialises on one resource (`mailbox-tree`), because

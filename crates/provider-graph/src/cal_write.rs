@@ -195,7 +195,7 @@ fn build_rsvp(rsvp: &EventRsvp) -> Value {
 }
 
 /// Deletes `deletion.event` via `DELETE /me/events/{id}`, guarded by the ETag it was read
-/// at. An event that is **already gone** (`404`) is success — the delete is idempotent.
+/// at. An event that is **already gone** ([`GraphError::says_item_gone`]) is deleted.
 ///
 /// One **occurrence** is deleted the same way, at a *derived* id: Graph addresses an
 /// occurrence as `OID.<seriesMasterId>.<local date>`, the shape it uses itself in the
@@ -227,8 +227,8 @@ pub(crate) async fn delete_event(
         .delete(&client.url(&format!("/events/{id}")), guard)
         .await
     {
-        // A `404` — already deleted (or moved) — is idempotent success, like a clean delete.
-        Ok(()) | Err(GraphError::Status { status: 404, .. }) => Ok(()),
+        Ok(()) => Ok(()),
+        Err(gone) if gone.says_item_gone() => Ok(()),
         Err(other) => Err(other.into_write_error()),
     }
 }

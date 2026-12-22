@@ -16,9 +16,9 @@
 //!   unchanged target and the next sync of the destination folder reconciles the new membership,
 //!   exactly like JMAP.
 //! - [`MailEdit::Delete`] → `POST /messages/{id}/permanentDelete` — a hard delete, the neutral
-//!   irreversible-delete contract (a Trash move is `MoveTo(trash)`, not this). An already-gone
-//!   message is done, whether Graph answers `404` or `403 ErrorCannotDeleteObject` (the message is
-//!   in Purges, where this very call puts it).
+//!   irreversible-delete contract (a Trash move is `MoveTo(trash)`, not this). A message that is
+//!   not there (`404 ErrorItemNotFound`) is deleted. `403 ErrorCannotDeleteObject` is a failure: a
+//!   message purged before answers it, and so may one that is still there and may not be deleted.
 //!
 //! Mail edits carry no ETag guard (the [`MailEdit`] shape has none), so, like IMAP `UID STORE`
 //! and JMAP `Email/set`, every other write is unconditional (no `If-Match`).
@@ -32,9 +32,7 @@ use engine_core::{
 use engine_provider::{MailEdit, MailEditReceipt, ProviderError, ProviderResult};
 use serde_json::{Map, Value, json};
 
-use crate::{
-    categories::Categories, drafts::already_gone, error::GraphError, transport::GraphClient,
-};
+use crate::{categories::Categories, error::GraphError, transport::GraphClient};
 
 /// Applies `edit` to its target message, returning a receipt carrying the (immutable,
 /// so unchanged) target key.
@@ -176,8 +174,8 @@ async fn move_to(
     Ok(MailEditReceipt::new(target.clone()))
 }
 
-/// `POST /messages/{id}/permanentDelete`, an irreversible hard delete. A message that is already
-/// gone is deleted, in either way Graph says so ([`already_gone`]).
+/// `POST /messages/{id}/permanentDelete`, an irreversible hard delete. A message that is not there
+/// is deleted ([`GraphError::says_item_gone`]).
 async fn delete(client: &GraphClient, target: &ProviderKey) -> ProviderResult<MailEditReceipt> {
     let sent = client
         .post(
@@ -186,7 +184,7 @@ async fn delete(client: &GraphClient, target: &ProviderKey) -> ProviderResult<Ma
             Vec::new(),
         )
         .await;
-    if !sent.as_ref().is_err_and(already_gone) {
+    if !sent.as_ref().is_err_and(GraphError::says_item_gone) {
         GraphError::optional_answer(sent)?;
     }
     Ok(MailEditReceipt::new(target.clone()))

@@ -423,7 +423,8 @@ impl ContactsProvider for GraphContactProvider {
     async fn delete_contact(&self, _account: &AccountId, base: &ContactCard) -> ProviderResult<()> {
         require_personal(&self.source)?;
         match self.client.delete(&self.item_url(&base.id), None).await {
-            Ok(()) | Err(GraphError::Status { status: 404, .. }) => Ok(()),
+            Ok(()) => Ok(()),
+            Err(gone) if gone.says_item_gone() => Ok(()),
             Err(error) => Err(error.into_write_error()),
         }
     }

@@ -167,8 +167,9 @@ same label. **Delete takes the keyword off every message carrying it**: `Email/q
 comes back **empty** (a server may clamp `limit` without saying so), then `Email/set` with
 `keywords/<kw>: null`, `maxObjectsInSet` messages to a call, every batch run. A `notFound` is a
 message gone meanwhile and counts as done, `forbidden` (a read-only shared mailbox) is left as it
-is, and any other `SetError` fails the delete once every batch has run. A second delete finds
-nothing to change. A keyword the protocol uses itself (`$seen`, `$junk`, `junk`, ...) is no label:
+is, and any other refusal, of a message or of a whole batch, fails the delete once every batch has
+run; a batch that got no answer ends it there. Once a message lost the keyword, or may have, the
+failure needs confirming (`Steps`, `providers.md`). A second delete finds nothing to change. A keyword the protocol uses itself (`$seen`, `$junk`, `junk`, ...) is no label:
 `LabelChange::check` refuses it. Live:
 `tests/live_keyword_labels.rs` (two probes in different mailboxes lose the keyword, a control keeps
 its own, all stay).
@@ -754,12 +755,12 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   "it cannot" recorded without it is the #93 mistake — and it means the protocol's answer
   to editing a draft is deliberately a new object, not an oversight. Graph and Gmail both
   rewrite in place; JMAP does not, and no advertised capability changes it.
-- **So a re-save is a create and a destroy, in one method call, which is stronger than the
-  other adapters manage.** The `Email/set` carries both, and RFC 8620 §5.3 fixes the order
-  within a `Set` as create, then update, then destroy — so the replacement exists before
-  the copy it supersedes goes, and no caller can observe a window holding neither. The key
-  still **moves**. Proven against Stalwart in `provider-jmap/tests/live_drafts.rs`, which
-  fails if the `destroy` is dropped.
+- **So a re-save is a create and then a destroy, in two requests.** One `Email/set` can carry
+  both, but RFC 8620 §5.3 judges each object by itself: a server may refuse the create (`overQuota`,
+  `tooLarge`, `invalidProperties`) and carry out the destroy beside it, which leaves neither copy.
+  The destroy therefore follows only an answer that names the new message, and its failure does not
+  fail the save: at worst there are two drafts. The key still **moves**. Proven against Stalwart in
+  `provider-jmap/tests/live_drafts.rs`, which fails if the `destroy` is dropped.
 - **A new object does not mean new bytes: the replacement references the blobs the stored
   draft already carries.** An attachment is addressed by `blobId`, and an `Email/set`
   create may reference one the account already holds, so re-saving a draft with a large
@@ -915,8 +916,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   `Conflict`); a missing parent and a parent inside the folder are both `invalidProperties`
   (only the cycle names `parentId`), classified `Conflict` unless the error names `name`
   alone; a missing target is `notFound`. Stalwart applies a `destroy` list in array order;
-  RFC 8620 does not promise that, so a server that reorders would refuse the parent until a
-  retry. Names are the server's to judge (RFC 8621 §2 asks only for a non-empty Net-Unicode
+  RFC 8620 does not promise that, so a server that reorders would refuse the parent. A destroy that
+  took some of the tree and refused the rest needs confirming (`Steps`, `providers.md`). Names are the server's to judge (RFC 8621 §2 asks only for a non-empty Net-Unicode
   name): the adapter refuses none itself, a trash's included, and an `invalidProperties`
   naming exactly `["name"]` is `InvalidState` with
   `TargetRefusal::NameRefused` (Stalwart's length limit, live on a create and a rename).

@@ -86,6 +86,7 @@ mod rule_write_ending;
 mod server_text;
 mod shared;
 mod sources;
+mod steps;
 mod stream;
 mod stream_update;
 mod submit;
@@ -156,6 +157,7 @@ pub use rule_write_ending::RuleWriteEnding;
 pub use server_text::{JsonFault, ServerText};
 pub use shared::{SharedAccount, SharedAccounts, StoreDomains};
 pub use sources::{SourceStream, one_at_a_time};
+pub use steps::Steps;
 pub use stream::{EmailChunk, EmailStream, PassMode, split_page};
 pub use submit::{
     ContentIdError, ContentIdHeader, Draft, DraftAttachment, DraftAttachmentDisposition,

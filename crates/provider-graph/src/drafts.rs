@@ -95,6 +95,10 @@ pub(crate) async fn delete_draft(client: &GraphClient, draft: &ProviderKey) -> P
 /// during the retention window. Either means the draft is not there, which is what was asked.
 /// The code is matched rather than the bare status, since a genuine permission failure is also
 /// a `403` and must still surface.
+///
+/// The `403` is taken for done on a draft alone. The code reads "cannot delete", which a message
+/// that is still there can answer too, so deleting any other message for good
+/// ([`crate::mutate`]) reports it.
 async fn remove(client: &GraphClient, draft: &ProviderKey) -> ProviderResult<()> {
     let sent = client
         .post(
@@ -109,16 +113,11 @@ async fn remove(client: &GraphClient, draft: &ProviderKey) -> ProviderResult<()>
     GraphError::optional_answer(sent).map(|_| ())
 }
 
-/// Whether a failed permanent delete means the message is not there.
-pub(crate) fn already_gone(err: &GraphError) -> bool {
-    let GraphError::Status { status, code, .. } = err else {
-        return false;
-    };
-    match status {
-        404 => true,
-        403 => code.as_deref() == Some("ErrorCannotDeleteObject"),
-        _ => false,
-    }
+/// Whether a failed permanent delete means the draft is not there.
+fn already_gone(err: &GraphError) -> bool {
+    err.says_item_gone()
+        || matches!(err, GraphError::Status { status: 403, code: Some(code), .. }
+            if code == "ErrorCannotDeleteObject")
 }
 
 /// The `id` Graph assigned the created message. The status said it was stored, so an answer that

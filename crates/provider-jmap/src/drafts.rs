@@ -5,11 +5,11 @@
 //! ([`build_draft`]), which is the whole difference between saving and sending on JMAP:
 //! a draft is a submission that never got its `EmailSubmission/set`.
 //!
-//! **A replaced draft is created and destroyed in one method call.** RFC 8620 §5.3
-//! fixes the order within a `Set` as create, then update, then destroy, so the new
-//! message exists before the old one goes, and a caller cannot observe a window with
-//! neither. That is a stronger promise than IMAP can make, where the two are separate
-//! commands.
+//! **A replaced draft is destroyed only once its successor is stored**, by a request of its own.
+//! One `Email/set` with both would be judged object by object (RFC 8620 §5.3): a server may refuse
+//! the create, over quota say, and carry out the destroy beside it, which leaves the account
+//! without the only copy of what somebody wrote. So the create goes first, the destroy follows only
+//! an answer that names the new message, and a destroy that fails leaves two drafts, never none.
 //!
 //! **A draft's keywords are part of its create**, beside `$draft` and `$seen`. Every save
 //! creates a new message, so each one carries exactly the keywords that save asked for.
@@ -31,16 +31,16 @@ use crate::{
     sync_ops::objects,
 };
 
-/// Stores `draft` in the account's Drafts mailbox carrying the keywords of `metadata`, destroying
-/// the message named by `replacing`, and returns the new message's id and the keywords it carries:
-/// all of them, since a create the server accepted holds every keyword it was given.
+/// Stores `draft` in the account's Drafts mailbox carrying the keywords of `metadata`, then
+/// destroys the message named by `replacing`, and returns the new message's id and the keywords it
+/// carries: all of them, since a create the server accepted holds every keyword it was given.
 ///
 /// # Errors
 ///
 /// [`JmapError`] if the Drafts mailbox cannot be resolved, an attachment upload fails,
 /// or the server refused the create; [`JmapError::Unconfirmed`] if the draft may have been stored
-/// and no answer says so. A `destroy` the server refused is **not** an error:
-/// the draft the caller asked for is stored either way, and failing here would have the
+/// and no answer says so, and then nothing is destroyed. A `destroy` that failed is **not** an
+/// error: the draft the caller asked for is stored either way, and failing here would have the
 /// caller create a further copy on retry.
 pub(crate) async fn put_draft(
     executor: &dyn Executor,
@@ -63,11 +63,10 @@ pub(crate) async fn put_draft(
         stored["keywords"][keyword.as_str()] = Value::Bool(true);
     }
     create.insert("draft".to_owned(), stored);
-    let mut arguments = json!({ "accountId": mail_account, "create": create });
-    if let Some(superseded) = replacing {
-        arguments["destroy"] = json!([superseded.as_str()]);
-    }
-    let set = req.invoke("Email/set", arguments);
+    let set = req.invoke(
+        "Email/set",
+        json!({ "accountId": mail_account, "create": create }),
+    );
 
     let resp = (executor.execute(&req).await).map_err(JmapError::after_write)?;
     let key = match created(&resp, &set, "draft") {
@@ -76,6 +75,10 @@ pub(crate) async fn put_draft(
         Created::Refused(err) => return Err(err),
         Created::Unsaid(err) => return Err(err.after_write()),
     };
+    if let Some(superseded) = replacing {
+        // Best effort by design (see the module note).
+        let _ = delete_draft(executor, mail_account, superseded).await;
+    }
     // The server stamps a draft's arrival time itself, so only the keywords are kept.
     Ok(DraftReceipt::stored(key)
         .with_kept(MessageMetadata::default().with_keywords(metadata.keywords.clone())))
