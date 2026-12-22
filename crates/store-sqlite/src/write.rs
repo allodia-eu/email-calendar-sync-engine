@@ -171,8 +171,7 @@ impl<C: Clock> Store for SqliteStore<C> {
     ) -> Result<PendingOpClaim> {
         let now = self.clock.now();
         let expiry = expiry_after(now, req.ttl)?;
-        let owner = req.owner;
-        self.call(move |conn| outbox_ops::claim_one(conn, &account, op, &owner, now, expiry))
+        self.call(move |conn| outbox_ops::claim_one(conn, &account, op, &req, now, expiry))
             .await
     }
 

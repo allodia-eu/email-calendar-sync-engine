@@ -262,6 +262,9 @@ pub trait Store: Send + Sync {
     /// tail. Leasing exactly the op named also leases nothing a caller will not
     /// resolve.
     ///
+    /// Claimed [in the turn of an older op](LeaseRequest::in_turn_of), it is held back by the ops
+    /// queued before that one alone. Every other rule stands.
+    ///
     /// # Errors
     ///
     /// Returns `StoreError::Backend` on a backend failure. A refusal is not an error:

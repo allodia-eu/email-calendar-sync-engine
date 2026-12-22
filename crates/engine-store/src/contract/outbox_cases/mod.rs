@@ -54,9 +54,10 @@ pub(super) use self::{
         unknown_op_is_rejected_and_stateless, withdrawing_an_op_withdraws_what_waits_on_it,
     },
     order::{
-        a_waiting_op_goes_before_a_newer_one, an_op_out_of_attempts_holds_nothing,
-        an_op_that_cannot_run_holds_nothing, an_op_that_may_run_yet_holds_its_place,
-        the_later_of_two_waiting_choices_stands,
+        a_waiting_op_goes_before_a_newer_one, an_op_can_take_the_turn_of_an_older_one,
+        an_op_out_of_attempts_holds_nothing, an_op_that_cannot_run_holds_nothing,
+        an_op_that_may_run_yet_holds_its_place, the_later_of_two_waiting_choices_stands,
+        the_waiting_ops_of_a_resource_are_listed,
     },
     queue::{
         a_cancelled_op_is_never_attempted, a_parked_retry_can_be_hurried,

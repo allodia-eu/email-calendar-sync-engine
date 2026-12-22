@@ -1,5 +1,5 @@
-//! The lease-free outbox reads: one op's state, the account's queue, and its sends awaiting
-//! confirmation.
+//! The lease-free outbox reads: one op's state, the account's queue, its sends awaiting
+//! confirmation and the ops waiting on one resource.
 //!
 //! Each shows a dead attempt as its recovery will leave it (`LoadedOp::view`), so a host never
 //! sees a send held "in flight" by a worker that is gone.
@@ -7,10 +7,10 @@
 use engine_core::{
     ids::AccountId,
     time::UtcDateTime,
-    write::{IdempotencyKey, PendingOpId, ResourceKey},
+    write::{IdempotencyKey, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_store::{PendingOpRow, PendingOpState, Recorded, Result, stays_listed};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Params};
 use serde_json::Value;
 
 use super::row::{LoadedOp, OP_COLUMNS, load_payload, parse_op_row, parse_payload, read_op_row};
@@ -67,20 +67,52 @@ pub(crate) fn list_pending_ops(
                  OR (state = 'Failed' AND kind = 'MailSubmit'))
           ORDER BY id"
     );
-    let mut stmt = conn.prepare(&sql).map_err(convert::backend)?;
-    let stored = stmt
-        .query_map([account.as_str()], |r| {
-            Ok((read_op_row(r)?, r.get::<_, Option<String>>(15)?))
-        })
-        .map_err(convert::backend)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(convert::backend)?;
+    rows_of(conn, &sql, [account.as_str()], now, stays_listed)
+}
 
+/// `account`'s ops still waiting on `resource` (`StoreRead::list_waiting_ops`).
+///
+/// Starts from the payloads' own key, which only an outstanding op has, and reads the payload of
+/// no op that is not returned, bar one whose attempt is under way.
+///
+/// # Errors
+///
+/// Returns [`engine_store::StoreError::Backend`] on a backend failure.
+pub(crate) fn list_waiting_ops(
+    conn: &Connection,
+    account: &AccountId,
+    resource: &ResourceKey,
+    now: UtcDateTime,
+) -> Result<Vec<PendingOpRow>> {
+    let sql = format!(
+        "SELECT {OP_COLUMNS}, p.payload
+           FROM pending_op_payload p CROSS JOIN pending_op ON id = p.op_id
+          WHERE account = ?1 AND resource_key = ?2 AND state IN ('Pending', 'InFlight')
+          ORDER BY p.op_id"
+    );
+    let of = [account.as_str(), resource.as_str()];
+    rows_of(conn, &sql, of, now, |_, state| {
+        state == PendingOpState::Pending
+    })
+}
+
+/// The ops `sql` selects, each with its payload last, that `keep` keeps by their kind and the state
+/// they show.
+fn rows_of(
+    conn: &Connection,
+    sql: &str,
+    of: impl Params,
+    now: UtcDateTime,
+    keep: impl Fn(Option<PendingOpKind>, PendingOpState) -> bool,
+) -> Result<Vec<PendingOpRow>> {
+    let stored = sql::query_all(conn, sql, of, |r| {
+        Ok((read_op_row(r)?, r.get::<_, Option<String>>(15)?))
+    })?;
     let mut rows = Vec::with_capacity(stored.len());
     for (raw, payload) in stored {
         let op = parse_op_row(raw)?;
         let view = op.view(conn, now)?;
-        if stays_listed(op.kind, view.state) {
+        if keep(op.kind, view.state) {
             let payload = parse_payload(op.id, payload)?;
             rows.push(row_of(op, view, payload)?);
         }

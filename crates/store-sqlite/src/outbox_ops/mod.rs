@@ -16,8 +16,8 @@ use engine_core::{
     write::{PendingOp, PendingOpId, PendingOutcome},
 };
 use engine_store::{
-    ClaimRejection, FenceToken, LeasedPendingOp, OpLease, PendingOpClaim, PendingOpState, Result,
-    StoreError, WorkerId,
+    ClaimRejection, FenceToken, LeaseRequest, LeasedPendingOp, OpLease, PendingOpClaim,
+    PendingOpState, Result, StoreError, WorkerId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -39,7 +39,9 @@ mod replaced;
 mod row;
 
 pub(crate) use host::{cancel, confirm, retry_now};
-pub(crate) use read::{list_pending_ops, list_unconfirmed_sends, pending_op_state};
+pub(crate) use read::{
+    list_pending_ops, list_unconfirmed_sends, list_waiting_ops, pending_op_state,
+};
 pub(crate) use recover::{recover_dead, recover_interrupted};
 
 /// Opens an outbox write transaction holding the write lock from its first statement.
@@ -229,14 +231,13 @@ pub(crate) fn claim_one(
     conn: &mut Connection,
     account: &AccountId,
     op_id: PendingOpId,
-    owner: &WorkerId,
+    req: &LeaseRequest,
     now: UtcDateTime,
     expiry: UtcDateTime,
 ) -> Result<PendingOpClaim> {
-    let id = convert::op_id_to_i64(op_id)?;
     let tx = begin(conn)?;
     // Committed even when the claim refuses: what it recovered is true either way.
-    let claim = claim_one_in(&tx, account, op_id, id, owner, now, expiry)?;
+    let claim = claim_one_in(&tx, account, op_id, req, now, expiry)?;
     tx.commit().map_err(convert::backend)?;
     Ok(claim)
 }
@@ -246,11 +247,11 @@ fn claim_one_in(
     tx: &rusqlite::Transaction<'_>,
     account: &AccountId,
     op_id: PendingOpId,
-    id: i64,
-    owner: &WorkerId,
+    req: &LeaseRequest,
     now: UtcDateTime,
     expiry: UtcDateTime,
 ) -> Result<PendingOpClaim> {
+    let id = convert::op_id_to_i64(op_id)?;
     // Every dead attempt of the account, not only this op's: one of them may hold the
     // resource this op needs, and it holds nothing once recovered.
     recover_dead(tx, account.as_str(), now)?;
@@ -284,7 +285,8 @@ fn claim_one_in(
     if resource_held_elsewhere(tx, account.as_str(), &op.resource_key, id, now)? {
         return Ok(PendingOpClaim::Refused(ClaimRejection::Busy));
     }
-    if is_behind(tx, &op, now)? {
+    let turn = req.turn.map_or(op_id, |turn| turn.min(op_id));
+    if is_behind(tx, &op, convert::op_id_to_i64(turn)?, now)? {
         return Ok(PendingOpClaim::Refused(ClaimRejection::Behind));
     }
 
@@ -292,7 +294,7 @@ fn claim_one_in(
     take(tx, id, token, expiry)?;
     let pending = op.to_pending_op(tx)?;
 
-    let lease = OpLease::new(account.clone(), op_id, token, owner.clone(), expiry);
+    let lease = OpLease::new(account.clone(), op_id, token, req.owner.clone(), expiry);
     Ok(PendingOpClaim::Leased(Box::new(LeasedPendingOp::new(
         op_id, pending, lease,
     ))))

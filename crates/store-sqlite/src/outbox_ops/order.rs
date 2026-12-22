@@ -19,14 +19,19 @@ fn standing(op: &LoadedOp) -> Standing {
     }
 }
 
-/// Whether an op queued before `op` on its resource goes first, each brought up to date before it
-/// is asked: one that a newer op has replaced holds nothing.
-pub(super) fn is_behind(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime) -> Result<bool> {
+/// Whether an op queued before op `turn` on the resource of `op` goes first, each brought up to
+/// date before it is asked: one that a newer op has replaced holds nothing.
+pub(super) fn is_behind(
+    tx: &Transaction<'_>,
+    op: &LoadedOp,
+    turn: i64,
+    now: UtcDateTime,
+) -> Result<bool> {
     let mut find = |on: PendingOpId| {
         let on = load_one_op(tx, &op.account, convert::op_id_to_i64(on)?)?;
         Ok(on.as_ref().map(standing))
     };
-    for mut older in load_waiting_before(tx, op)? {
+    for mut older in load_waiting_before(tx, op, turn)? {
         bring_up_to_date(tx, &mut older, now)?;
         if will_run(
             convert::op_id_from_i64(older.id)?,

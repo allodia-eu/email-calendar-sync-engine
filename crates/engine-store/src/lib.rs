@@ -23,6 +23,7 @@ pub mod mem;
 mod order;
 mod outbox;
 mod read;
+mod read_counts;
 mod replaced;
 mod schema_status;
 mod settle;

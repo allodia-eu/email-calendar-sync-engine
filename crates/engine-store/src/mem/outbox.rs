@@ -166,9 +166,9 @@ fn holds_its_place(ops: &Ops, account: &AccountId, id: PendingOpId, cell: &OpCel
     will_run(id, &cell.standing(), &mut find)
 }
 
-/// Whether an op queued before `id` on its resource goes first.
-fn is_behind(ops: &Ops, account: &AccountId, id: PendingOpId, cell: &OpCell) -> Result<bool> {
-    for (&older, op) in ops.range(..id) {
+/// Whether an op queued before `turn` on the resource of `cell` goes first.
+fn is_behind(ops: &Ops, account: &AccountId, turn: PendingOpId, cell: &OpCell) -> Result<bool> {
+    for (&older, op) in ops.range(..turn) {
         if op.account == *account
             && op.op.resource_key == cell.op.resource_key
             && holds_its_place(ops, account, older, op)?
@@ -330,7 +330,7 @@ impl<C: Clock> MemStore<C> {
         if let Some(refusal) = refusal {
             return Ok(PendingOpClaim::Refused(refusal));
         }
-        if is_behind(ops, account, id, cell)? {
+        if is_behind(ops, account, req.turn.map_or(id, |turn| turn.min(id)), cell)? {
             return Ok(PendingOpClaim::Refused(ClaimRejection::Behind));
         }
         let cell = ops.get_mut(&id).expect("op present");

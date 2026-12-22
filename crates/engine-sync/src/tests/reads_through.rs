@@ -13,7 +13,7 @@ macro_rules! reads_through {
                 sync::SyncScope,
                 time::{ExpansionWindow, Horizon, UtcDateTime},
                 version::CollectionTag,
-                write::PendingOpId,
+                write::{PendingOpId, ResourceKey},
             };
             use engine_store::{
                 IndexRowCounts, MailFilter, MailListRow, MailListScope, MailOrder, MailSelector,
@@ -149,6 +149,14 @@ macro_rules! reads_through {
 
                 async fn list_pending_ops(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
                     self.$inner.list_pending_ops(account).await
+                }
+
+                async fn list_waiting_ops(
+                    &self,
+                    account: AccountId,
+                    resource: &ResourceKey,
+                ) -> Result<Vec<PendingOpRow>> {
+                    self.$inner.list_waiting_ops(account, resource).await
                 }
 
                 async fn list_unconfirmed_sends(

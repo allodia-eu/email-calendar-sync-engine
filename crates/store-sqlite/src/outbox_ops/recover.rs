@@ -176,7 +176,7 @@ fn write(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime, recorded: Record
         super::host::withdraw_waiting_on(tx, &op.account, convert::op_id_from_i64(op.id)?, now)?;
     }
     if gone_out {
-        for mut older in load_waiting_before(tx, op)? {
+        for mut older in load_waiting_before(tx, op, op.id)? {
             bring_up_to_date(tx, &mut older, now)?;
         }
     }

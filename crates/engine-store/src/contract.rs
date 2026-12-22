@@ -321,6 +321,8 @@ where
     let (store, clock) = make();
     outbox_cases::a_change_to_a_message_not_yet_held_shows_when_it_arrives(&store, &clock).await;
     outbox_cases::a_waiting_op_goes_before_a_newer_one(&store, &clock).await;
+    outbox_cases::an_op_can_take_the_turn_of_an_older_one(&store, &clock).await;
+    outbox_cases::the_waiting_ops_of_a_resource_are_listed(&store, &clock).await;
     outbox_cases::the_later_of_two_waiting_choices_stands(&store, &clock).await;
     outbox_cases::an_op_out_of_attempts_holds_nothing(&store, &clock).await;
     outbox_cases::an_op_that_cannot_run_holds_nothing(&store, &clock).await;

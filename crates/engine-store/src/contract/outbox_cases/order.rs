@@ -7,7 +7,7 @@ use core::time::Duration;
 use engine_core::{
     error::FailureClass,
     ids::AccountId,
-    write::{PendingOpId, PendingOpKind},
+    write::{PendingOpId, PendingOpKind, ResourceKey},
 };
 
 use super::{
@@ -88,6 +88,100 @@ pub(in crate::contract) async fn a_waiting_op_goes_before_a_newer_one<S: Store +
         settle(store, &account, older, accepted(&pk("m1"))).await;
         claim(store, &account, newer, "driver").await;
     }
+}
+
+/// Claimed in the turn of an older op, an op is not held back by that one nor by any queued after
+/// it, and still by one queued before it, by one on its way, and by a wait of its own.
+pub(in crate::contract) async fn an_op_can_take_the_turn_of_an_older_one<S: Store + StoreRead>(
+    store: &S,
+    clock: &ManualClock,
+) {
+    let account = acct("acct-order-turn");
+    let mut ops = Vec::new();
+    for name in ["first", "older", "between", "newer"] {
+        let kind = PendingOpKind::MailEdit;
+        ops.push(enqueue(store, &account, kind, (name, "one"), None).await);
+    }
+    let newer = ops[3];
+    let take = async |op: PendingOpId, turn: PendingOpId| {
+        let lease = lease_request("driver", 300).in_turn_of(Some(turn));
+        store
+            .claim_pending_op(account.clone(), op, lease)
+            .await
+            .unwrap()
+    };
+    let behind = PendingOpClaim::Refused(ClaimRejection::Behind);
+    assert_eq!(take(newer, ops[1]).await, behind, "the first goes first");
+    assert_eq!(take(newer, newer).await, behind, "its own turn");
+    let first = claim(store, &account, ops[0], "driver").await;
+    let busy = PendingOpClaim::Refused(ClaimRejection::Busy);
+    assert_eq!(take(newer, ops[1]).await, busy, "the first is on its way");
+    store
+        .mark_pending_op(&first, accepted(&pk("m1")))
+        .await
+        .unwrap();
+
+    // A turn after the op's own is no turn to take.
+    assert_eq!(take(ops[2], newer).await, behind);
+    let PendingOpClaim::Leased(leased) = take(newer, ops[1]).await else {
+        panic!("the turn of the older one is free");
+    };
+    store
+        .mark_pending_op(&leased.lease, refused(FailureClass::Retryable))
+        .await
+        .unwrap();
+    let backoff = PendingOpClaim::Refused(ClaimRejection::Backoff);
+    assert_eq!(take(newer, ops[1]).await, backoff);
+    clock.advance(Duration::from_hours(1));
+    assert_eq!(
+        batch(store, &account).await,
+        [ops[1]],
+        "the order is as it was"
+    );
+}
+
+/// The waiting ops of one resource: not another's, another account's, or one that is on its way,
+/// held or settled.
+pub(in crate::contract) async fn the_waiting_ops_of_a_resource_are_listed<S: Store + StoreRead>(
+    store: &S,
+    clock: &ManualClock,
+) {
+    use PendingOpKind::{MailDraftPut, MailEdit};
+    let (account, other) = (acct("acct-waiting"), acct("acct-waiting-other"));
+    let listed = async |resource: &str| {
+        let resource = ResourceKey::new(resource).unwrap();
+        let rows = store
+            .list_waiting_ops(account.clone(), &resource)
+            .await
+            .unwrap();
+        let all = store.list_pending_ops(account.clone()).await.unwrap();
+        for row in &rows {
+            assert!(all.contains(row), "as the whole queue has it: {row:?}");
+        }
+        rows.iter().map(|row| row.id).collect::<Vec<_>>()
+    };
+    let held = enqueue(store, &account, MailDraftPut, ("held", "one"), None).await;
+    settle(store, &account, held, unknown()).await;
+    let done = enqueue(store, &account, MailEdit, ("done", "one"), None).await;
+    settle(store, &account, done, accepted(&pk("m1"))).await;
+    let first = enqueue(store, &account, MailEdit, ("first", "one"), None).await;
+    enqueue(store, &account, MailEdit, ("elsewhere", "two"), None).await;
+    enqueue(store, &other, MailEdit, ("other", "one"), None).await;
+    let second = enqueue(store, &account, MailEdit, ("second", "one"), None).await;
+    assert_eq!(listed("one").await, [first, second]);
+    assert_eq!(listed("three").await, []);
+
+    settle(store, &account, first, refused(FailureClass::Retryable)).await;
+    assert_eq!(
+        listed("one").await,
+        [first, second],
+        "it waits to be retried"
+    );
+    clock.advance(Duration::from_hours(1));
+    claim(store, &account, first, "driver").await;
+    assert_eq!(listed("one").await, [second]);
+    clock.advance(Duration::from_hours(1));
+    assert_eq!(listed("one").await, [first, second], "its worker is gone");
 }
 
 /// A flag waits and is taken off again: both are made, in that order, and the later one shows

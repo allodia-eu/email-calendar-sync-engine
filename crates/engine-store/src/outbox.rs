@@ -142,7 +142,8 @@ const RETRY_CAP: Duration = Duration::from_mins(30);
 /// `attempts` is the number already made, so the first failure passes 1. `hint` is the
 /// provider's `retry_after` and wins outright when present (`RateLimited` carries one, and
 /// obeying it is what stops a retry storm making the throttle worse); otherwise the delay
-/// doubles from a 30-second base, capped at 30 minutes.
+/// doubles from a 30-second base, capped at 30 minutes. An op that waits holds back the ones on its
+/// resource for as long, however long the provider asked for.
 #[must_use]
 pub fn retry_delay(attempts: u32, hint: Option<engine_core::time::Duration>) -> Duration {
     if let Some(hint) = hint {
