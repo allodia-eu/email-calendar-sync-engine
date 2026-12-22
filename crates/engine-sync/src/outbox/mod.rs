@@ -98,11 +98,12 @@ async fn enqueue_and_claim<S: Store>(
     let op_id = store.enqueue_pending_op(account.clone(), op).await?;
     claim_waiting(store, account, worker, ttl, op_id)
         .await?
-        .map_err(|reason| {
-            SyncError::Outbox(format!(
-                "enqueued op {op_id:?} was not claimable: {reason:?}"
-            ))
-        })
+        .map_err(|reason| unclaimable(op_id, reason))
+}
+
+/// The error of a driver whose own op could not be claimed.
+fn unclaimable(op: PendingOpId, reason: ClaimRejection) -> SyncError {
+    SyncError::Outbox(format!("enqueued op {op:?} was not claimable: {reason:?}"))
 }
 
 /// Claims op `op_id` by id, waiting out a resource another op holds for up to

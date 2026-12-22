@@ -355,6 +355,13 @@ pub struct ApplyBatch<'a, T> {                  // T is the scope's SyncObject
   there by a state change (JMAP and Gmail send by moving the draft). A draft saved to the
   server carries the same `Message-ID`, so a copy anywhere else proves nothing; a send still
   `InFlight` records its own outcome.
+- **A copy the store already holds settles a send too.** The server can file the copy, and a
+  push store it, while the send is still in flight; the send is parked a moment later, and no
+  delta brings an unchanged copy again. So `sent_copies::settle_by_stored_copies` looks the
+  waiting sends up among the 500 newest messages in Sent, when a send is parked (it then
+  succeeds) and at the end of every mail pass, a targeted `refresh_folders` included. The walk
+  reads the mailbox index from the newest message and stops, so it costs the same in a folder of
+  1,000 messages as in one of 100,000, and nothing while no send waits.
 - **A change is whole, partial, or a removal.** `SyncUpdate::Delta` carries all three:
   `changed` (whole objects), `patched` (partials), `removed`. A partial names the fields that
   moved and nothing else, so the store writes those columns and leaves the rest — including the
@@ -1327,8 +1334,8 @@ stalls or suspends the process at any point of the attempt. Four rules make it s
 - **Only the attempt that handed over, or the host, settles a send it may have delivered.**
   `mark_pending_op` hears one stale lease: that of the attempt whose record a recovery
   parked the send under, because it alone can know what happened (a process suspended mid-send
-  that resumes). Otherwise a `NeedsConfirmation` send resolves by its copy syncing into a Sent
-  mailbox (`engine_sync`'s `sent_copies`), or by `Store::confirm_pending_op`:
+  that resumes). Otherwise a `NeedsConfirmation` send resolves by its copy in a Sent mailbox
+  (`engine_sync`'s `sent_copies`), or by `Store::confirm_pending_op`:
   `Confirmation::Delivered` settles it, `NotDelivered` makes it due at once under a new
   token, so a late answer from the old attempt cannot settle the new one.
 

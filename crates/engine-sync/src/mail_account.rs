@@ -28,7 +28,7 @@ use crate::{
     MailboxScope, StreamTuning, SyncError, SyncObserver,
     labels::refresh_labels,
     mail_report::{FolderSync, MailSyncReport, SyncTiming},
-    recipients, run_scope,
+    recipients, run_scope, sent_copies,
     stream::{FolderPass, folder_of, stream_email},
     threading::repair_thread_index_if_damaged,
     vanished,
@@ -162,7 +162,10 @@ where
         reached,
         !sent.is_empty(),
     );
-    let account_steps = repaired.and(forgotten).and(coverage.await);
+    let account_steps = repaired
+        .and(forgotten)
+        .and(coverage.await)
+        .and(settle_waiting_sends(store, account, &sent).await);
     observer.account_sync_finished(account);
 
     MailSyncReport {
@@ -188,9 +191,10 @@ where
 /// `LIST-STATUS` is asked for a `STATUS` **per folder**: one extra round trip becomes fourteen on
 /// a thirteen-folder account, on the path whose whole job is making new mail appear at once.
 ///
-/// The one account-level thing it does keep is reading which mailboxes are Sent, because a
-/// message landing in Sent must still be recorded as a recipient observation and that is a store
-/// read with no round trip in it.
+/// What it does keep needs no round trip: reading which mailboxes are Sent, because a message
+/// landing in Sent must still be recorded as a recipient observation, and settling the sends that
+/// await confirmation from the copies the store holds, because a push may be the only pass for a
+/// while.
 ///
 /// **Where new account-level work goes: [`sync_mail`], and only there.** This is a different
 /// operation, not a second way to run a pass — its contract is that it does none of that — so
@@ -230,15 +234,28 @@ where
         }
     };
     let folders = run_folders(providers, store, account, &req, &tuning, observer, &sent).await;
+    let account_steps = settle_waiting_sends(store, account, &sent).await;
     observer.account_sync_finished(account);
 
     MailSyncReport {
-        account_steps: Ok(()),
+        account_steps,
         labels: Ok(()),
         mailboxes: None,
         folders,
         elapsed: started.elapsed(),
     }
+}
+
+/// Settles the sends awaiting confirmation whose copy the store already holds, after the folders:
+/// a copy this pass brought has settled its send already.
+async fn settle_waiting_sends<S: Store + StoreRead>(
+    store: &S,
+    account: &AccountId,
+    sent: &BTreeSet<MailboxId>,
+) -> Result<(), SyncError> {
+    sent_copies::settle_by_stored_copies(store, account, sent)
+        .await
+        .map(|_| ())
 }
 
 /// Orders the folders, tells the observer what is coming, and streams them concurrently.

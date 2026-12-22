@@ -241,6 +241,7 @@ where
                 };
                 Ran::keyed(outcome, receipt.email_key)
             }
+            Attempt::Found(found) => Ran::keyed(DrainOutcome::Succeeded, found.key),
             Attempt::Unknown(err) => Ran::bare(DrainOutcome::AwaitingConfirmation {
                 detail: err.detail().to_owned(),
             }),

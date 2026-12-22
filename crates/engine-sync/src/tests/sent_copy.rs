@@ -8,10 +8,10 @@ use engine_store::PendingOpClaim;
 
 use super::*;
 
-const SENT_UNDER: &str = "gen-unconfirmed@test.local";
+pub(super) const SENT_UNDER: &str = "gen-unconfirmed@test.local";
 
 /// Inbox, Sent and Drafts, each with its role.
-fn mailboxes() -> Vec<Mailbox> {
+pub(super) fn mailboxes() -> Vec<Mailbox> {
     vec![
         mailbox("inbox", "Inbox", Some(MailboxRole::Inbox)),
         mailbox("sent", "Sent", Some(MailboxRole::Sent)),
@@ -20,7 +20,7 @@ fn mailboxes() -> Vec<Mailbox> {
 }
 
 /// A copy of the send filed in `mailbox`, carrying the `Message-ID` it went out under.
-fn copy_in(id: &str, mailbox: &str) -> Message {
+pub(super) fn copy_in(id: &str, mailbox: &str) -> Message {
     let mut copy = message(id, mailbox, "Quarterly report");
     copy.envelope.message_id = vec![MessageIdHeader::new(SENT_UNDER).unwrap()];
     copy
@@ -63,7 +63,11 @@ async fn unconfirmed_send(store: &SqliteStore<ManualClock>) -> PendingOpId {
     op
 }
 
-async fn sync(provider: &FakeMail, store: &SqliteStore<ManualClock>, tuning: StreamTuning) {
+pub(super) async fn sync(
+    provider: &FakeMail,
+    store: &SqliteStore<ManualClock>,
+    tuning: StreamTuning,
+) {
     sync_mail(
         core::slice::from_ref(provider),
         store,

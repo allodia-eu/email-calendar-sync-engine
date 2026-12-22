@@ -16,6 +16,7 @@ use stalwart_harness::Harness;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
+    sync::Notify,
 };
 
 pub(crate) const TTL: Duration = Duration::from_mins(5);
@@ -49,13 +50,42 @@ pub(crate) async fn connect(base: &str, (user, password): (&str, &str)) -> JmapP
     .expect("connect")
 }
 
-/// A proxy to `upstream` that answers the first request naming `method` as `instead` says, once
-/// the server has answered it in full, and passes every other exchange through. Its origin, and
-/// how many requests named `method`.
+/// Holds the lost answer back: the exchange reports that the server has carried the request out,
+/// and gives the client what it gets in place of the answer only once released.
+#[derive(Clone, Default)]
+pub(crate) struct Hold {
+    carried_out: Arc<Notify>,
+    released: Arc<Notify>,
+}
+
+impl Hold {
+    /// Resolves once the server has answered the held request.
+    pub(crate) async fn carried_out(&self) {
+        self.carried_out.notified().await;
+    }
+
+    pub(crate) fn release(&self) {
+        self.released.notify_one();
+    }
+}
+
+/// [`proxy_holding`] with nothing held back.
 pub(crate) async fn proxy(
     upstream: String,
     method: &'static str,
     instead: Instead,
+) -> (String, Arc<AtomicUsize>) {
+    proxy_holding(upstream, method, instead, None).await
+}
+
+/// A proxy to `upstream` that answers the first request naming `method` as `instead` says, once
+/// the server has answered it in full, and passes every other exchange through. Its origin, and
+/// how many requests named `method`.
+pub(crate) async fn proxy_holding(
+    upstream: String,
+    method: &'static str,
+    instead: Instead,
+    hold: Option<Hold>,
 ) -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -68,6 +98,7 @@ pub(crate) async fn proxy(
                 upstream.clone(),
                 method,
                 instead,
+                hold.clone(),
                 Arc::clone(&count),
             ));
         }
@@ -81,6 +112,7 @@ async fn exchange(
     upstream: String,
     method: &str,
     instead: Instead,
+    hold: Option<Hold>,
     count: Arc<AtomicUsize>,
 ) {
     let Some(request) = whole_request(&mut client).await else {
@@ -100,6 +132,10 @@ async fn exchange(
             "the server carried the request out: {}",
             String::from_utf8_lossy(&answer)
         );
+        if let Some(hold) = hold {
+            hold.carried_out.notify_one();
+            hold.released.notified().await;
+        }
         match instead {
             Instead::Nothing => answer.clear(),
             Instead::HalfOfIt => answer.truncate(answer.len() / 2 + head_end(&answer).unwrap() / 2),

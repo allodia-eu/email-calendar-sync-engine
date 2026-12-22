@@ -43,7 +43,7 @@ use stalwart_harness::Harness;
 use store_sqlite::SqliteStore;
 
 mod lost_answer;
-use lost_answer::{Instead, TTL, account, connect, harness, nanos, proxy};
+use lost_answer::{Hold, Instead, TTL, account, connect, harness, nanos, proxy, proxy_holding};
 
 const FAILED: Instead = Instead::Error("500 Internal Server Error");
 const UNAVAILABLE: Instead = Instead::Error("503 Service Unavailable");
@@ -152,6 +152,72 @@ async fn a_send_goes_once(instead: Instead) {
         matches!(settled, None | Some(PendingOpState::Succeeded)),
         "{instead:?}: its copy in Sent settles it: {settled:?}"
     );
+}
+
+/// The server files the copy and a sync stores it while the send still waits for its answer, which
+/// then never comes. No later delta brings that copy again, so the store's own is what settles it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_a_copy_synced_before_the_answer_was_lost_settles_the_send() {
+    let Some(harness) = harness() else { return };
+    let bob = &harness.scratch[0];
+    let direct = connect(&format!("http://{}", harness.http_addr), bob.auth()).await;
+    let id = format!("copy-first-{}@test.local", nanos());
+    let hold = Hold::default();
+    let (through, submitted) = proxy_holding(
+        harness.http_addr.clone(),
+        "EmailSubmission/set",
+        Instead::Nothing,
+        Some(hold.clone()),
+    )
+    .await;
+    let provider = connect(&through, bob.auth()).await;
+    let store =
+        SqliteStore::open_in_memory(ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap()))
+            .unwrap();
+    let draft = Draft::new(
+        MessageIdHeader::new(&id).unwrap(),
+        EmailAddress::new(&bob.address),
+        vec![EmailAddress::new(&bob.address)],
+        "Lost answer",
+        "Body",
+    );
+    let worker = || WorkerId::new("live");
+    let synced_meanwhile = async {
+        hold.carried_out().await;
+        let report = sync_mail(
+            core::slice::from_ref(&direct),
+            &store,
+            &account(),
+            worker(),
+            TTL,
+            StreamTuning::new(0, 0),
+            &IgnoreCommits,
+        )
+        .await;
+        let during = state(&store).await;
+        hold.release();
+        (report.is_ok(), during)
+    };
+    let account = account();
+    let (outcome, (synced, during)) = tokio::join!(
+        submit_mail(&provider, &store, &account, worker(), TTL, &draft),
+        synced_meanwhile
+    );
+    let settled = state(&store).await;
+    // The delivered message can follow the copy by a moment.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for copy in copies(&direct, &id).await {
+        let _ = direct
+            .edit_mail(&account, &MailEdit::delete(copy.id.key().clone()))
+            .await;
+    }
+
+    assert!(synced);
+    assert_eq!(during, Some(PendingOpState::InFlight), "synced mid-send");
+    let sent = outcome.expect("its copy says it went");
+    assert!(sent.sent_copy.is_filed());
+    assert_eq!(settled, None, "nothing is left waiting");
+    assert_eq!(submitted.load(Ordering::SeqCst), 1);
 }
 
 async fn state(store: &SqliteStore<ManualClock>) -> Option<PendingOpState> {

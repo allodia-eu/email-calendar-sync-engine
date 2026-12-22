@@ -24,6 +24,8 @@ type Result<T> = core::result::Result<T, StoreError>;
 /// `inner`, except that no outcome can be recorded.
 pub(super) struct Unrecordable<S>(pub(super) S);
 
+reads_through!(Unrecordable, 0);
+
 #[async_trait]
 impl<S: Store> Store for Unrecordable<S> {
     async fn load_sync_state(
