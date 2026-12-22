@@ -23,10 +23,11 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     error::JmapError,
-    executor::Executor,
+    executor::{Executor, write},
     mail::mailbox_from_json,
-    request::{CallId, Request, capability},
-    submit::{build_draft, created_id, role_id, set_error},
+    mutate::check_set_result_for,
+    request::{Request, capability},
+    submit::{Created, build_draft, created, role_id},
     sync_ops::objects,
 };
 
@@ -37,7 +38,8 @@ use crate::{
 /// # Errors
 ///
 /// [`JmapError`] if the Drafts mailbox cannot be resolved, an attachment upload fails,
-/// or the server refused the create. A `destroy` the server refused is **not** an error:
+/// or the server refused the create; [`JmapError::Unconfirmed`] if the draft may have been stored
+/// and no answer says so. A `destroy` the server refused is **not** an error:
 /// the draft the caller asked for is stored either way, and failing here would have the
 /// caller create a further copy on retry.
 pub(crate) async fn put_draft(
@@ -67,11 +69,13 @@ pub(crate) async fn put_draft(
     }
     let set = req.invoke("Email/set", arguments);
 
-    let resp = executor.execute(&req).await?;
-    let result = resp.result(&set)?;
-    let id = created_id(result, "draft").ok_or_else(|| set_error(result, "draft", &set))?;
-    let key = ProviderKey::new(id)
-        .map_err(|e| JmapError::protocol(format!("bad created email id: {e}")))?;
+    let resp = (executor.execute(&req).await).map_err(JmapError::after_write)?;
+    let key = match created(&resp, &set, "draft") {
+        Created::As(id) => ProviderKey::new(id)
+            .map_err(|e| JmapError::protocol(format!("bad created email id: {e}")).after_write())?,
+        Created::Refused(err) => return Err(err),
+        Created::Unsaid(err) => return Err(err.after_write()),
+    };
     // The server stamps a draft's arrival time itself, so only the keywords are kept.
     Ok(DraftReceipt::stored(key)
         .with_kept(MessageMetadata::default().with_keywords(metadata.keywords.clone())))
@@ -93,31 +97,16 @@ pub(crate) async fn delete_draft(
         json!({ "accountId": mail_account, "destroy": [draft.as_str()] }),
     );
 
-    let resp = executor.execute(&req).await?;
-    settled(resp.result(&set)?, &set, draft)
+    let result = write(executor, &req, &set).await?;
+    settled(&result, draft)
 }
 
-/// Reads a `destroy`'s outcome, treating an absent message as the state asked for.
-///
-/// The op behind this is retryable, so the second call names a message the first one
-/// destroyed; `notFound` is that call succeeding, and reporting it as a failure would
-/// park the op forever.
-fn settled(result: &Value, call: &CallId, draft: &ProviderKey) -> Result<(), JmapError> {
-    let destroyed = result
-        .get("destroyed")
-        .and_then(Value::as_array)
-        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(draft.as_str())));
-    if destroyed {
-        return Ok(());
-    }
-    let error_type = result
-        .get("notDestroyed")
-        .and_then(|nd| nd.get(draft.as_str()))
-        .and_then(|err| err.get("type"))
-        .and_then(Value::as_str);
-    match error_type {
-        None | Some("notFound") => Ok(()),
-        Some(other) => Err(JmapError::method(call.clone(), other)),
+/// Reads a `destroy`'s outcome, treating an absent message as the state asked for: `notFound`
+/// names a message that is gone, which is what was asked.
+fn settled(result: &Value, draft: &ProviderKey) -> Result<(), JmapError> {
+    match check_set_result_for(result, draft.as_str(), "destroyed", "notDestroyed") {
+        Err(JmapError::Set { ref error_type, .. }) if error_type == "notFound" => Ok(()),
+        other => other,
     }
 }
 

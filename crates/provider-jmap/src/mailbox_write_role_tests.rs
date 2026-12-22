@@ -122,6 +122,19 @@ async fn a_create_the_server_took_without_the_role_is_not_a_success() {
     }
 }
 
+/// The folder is made by then, so repeating the create would meet it, or make a second one where
+/// another client has renamed it since.
+#[tokio::test]
+async fn a_create_whose_role_could_not_be_read_back_is_never_repeated() {
+    let busy = answer("error", &json!({ "type": "serverUnavailable" }));
+    let (provider, _exec) = recording(vec![created(), busy]);
+    let error = provider
+        .edit_mailbox(&super::account(), &archive())
+        .await
+        .unwrap_err();
+    assert!(error.requires_confirmation(), "{error}");
+}
+
 #[tokio::test]
 async fn an_account_that_cannot_change_its_folders_is_refused_before_anything_is_sent() {
     // A read-only account: its capabilities, not the transport, decide.

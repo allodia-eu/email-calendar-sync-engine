@@ -92,9 +92,28 @@ pub(crate) async fn send(
         &draft.message_id,
         &handed_over,
     )
-    .map_err(JmapError::into_submission_error)?;
+    .map_err(JmapError::into_submission_error);
+    let receipt = match receipt {
+        Err(refused) if !refused.requires_confirmation() => {
+            if let Created::As(unsent) = created(&resp, &email_set, "draft") {
+                remove_unsent(executor, mail_account, unsent).await;
+            }
+            return Err(refused);
+        }
+        other => other?,
+    };
     let kept = tag_sent_copy(executor, mail_account, receipt.email_key.as_str(), draft).await;
     Ok(receipt.with_sent_copy_kept(MessageMetadata::default().with_keywords(kept)))
+}
+
+/// Destroys the message a refused submission left in Drafts: the outbox keeps the send, so its next
+/// attempt creates the message anew and one left here would be a draft nobody wrote. The send's own
+/// refusal is what the caller needs, so a failure here only leaves that draft.
+async fn remove_unsent(executor: &dyn Executor, mail_account: &str, email_id: &str) {
+    let mut req = Request::new([capability::CORE, capability::MAIL]);
+    let destroy = json!({ "accountId": mail_account, "destroy": [email_id] });
+    req.invoke("Email/set", destroy);
+    let _ = executor.execute(&req).await;
 }
 
 /// Uploads every draft attachment's bytes, returning the `blobId`s in attachment
@@ -354,7 +373,7 @@ fn address(addr: &EmailAddress) -> Value {
 }
 
 /// What the answer to a `/set` says of the one object it was to create.
-enum Created<'a> {
+pub(crate) enum Created<'a> {
     /// It was created, under this id.
     As(&'a str),
     /// The server refused it, or the whole call: it was not created.
@@ -364,7 +383,7 @@ enum Created<'a> {
     Unsaid(JmapError),
 }
 
-fn created<'a>(resp: &'a Response, call: &CallId, creation: &str) -> Created<'a> {
+pub(crate) fn created<'a>(resp: &'a Response, call: &CallId, creation: &str) -> Created<'a> {
     let result = match resp.result(call) {
         Ok(result) => result,
         Err(err @ JmapError::Method { .. }) if !err.may_have_been_applied() => {
@@ -439,7 +458,7 @@ pub(crate) fn created_id<'a>(result: &'a Value, creation_id: &str) -> Option<&'a
 
 /// Turns a `notCreated` `SetError` (RFC 8620 §5.3) in the answer to `call` into a classified
 /// method error.
-pub(crate) fn set_error(result: &Value, creation_id: &str, call: &CallId) -> JmapError {
+fn set_error(result: &Value, creation_id: &str, call: &CallId) -> JmapError {
     let error_type = result
         .get("notCreated")
         .and_then(|nc| nc.get(creation_id))

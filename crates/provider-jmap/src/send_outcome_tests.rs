@@ -6,6 +6,7 @@
 //! request shows as a second message.
 
 use core::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use engine_core::{
@@ -16,6 +17,7 @@ use engine_http::test_server::{reply, scripted};
 use engine_provider::Draft;
 use engine_store::{ManualClock, PendingOpState, StoreRead, WorkerId};
 use engine_sync::{SyncError, drain_outbox, submit_mail};
+use serde_json::{Value, json};
 use store_sqlite::SqliteStore;
 
 use crate::{
@@ -32,15 +34,23 @@ const SESSION: &str = r#"{"capabilities":{"urn:ietf:params:jmap:core":{},"urn:ie
 
 const DELIVERED_ANSWER: &str = r#"{"methodResponses":[["Email/set",{"created":{"draft":{"id":"e9"}}},"0"],["EmailSubmission/set",{"created":{"sub":{"id":"sub1"}}},"1"]]}"#;
 
-/// The request that submits goes to the live client; the context read before each is canned.
+/// The request that submits goes to the live client; the context read before each is canned, and
+/// so is the removal of a draft whose submission was refused.
 struct Submitting {
     canned: FakeExecutor,
     live: JmapClient,
+    removed: Arc<Mutex<Vec<Value>>>,
 }
 
 #[async_trait]
 impl Executor for Submitting {
     async fn execute(&self, request: &Request) -> Result<Response, JmapError> {
+        let sent = request.to_json();
+        if let Some(destroy) = sent["methodCalls"][0][1].get("destroy") {
+            self.removed.lock().unwrap().push(destroy.clone());
+            let gone = json!({ "methodResponses": [["Email/set", { "destroyed": destroy }, "0"]] });
+            return Response::parse(&gone);
+        }
         self.canned.execute(request).await
     }
 
@@ -122,10 +132,11 @@ fn draft() -> Draft {
 }
 
 async fn became(answer: String) -> Became {
+    let drafted = answer.contains(DRAFTED);
     let (base, seen) = scripted(vec![
-        json("200 OK", SESSION),
+        json_reply("200 OK", SESSION),
         answer,
-        json("200 OK", DELIVERED_ANSWER),
+        json_reply("200 OK", DELIVERED_ANSWER),
     ]);
     let config = JmapConfig::new(
         base,
@@ -134,9 +145,11 @@ async fn became(answer: String) -> Became {
     )
     .with_session_path("/jmap/session");
     let context = || fixture("submit_context_response.json");
+    let removed = Arc::new(Mutex::new(Vec::new()));
     let provider = JmapProvider::with_executor(Box::new(Submitting {
         canned: FakeExecutor::new(vec![context(), context()]),
         live: JmapClient::connect(config).await.expect("session"),
+        removed: Arc::clone(&removed),
     }));
     let clock = ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap());
     let store = SqliteStore::open_in_memory(clock.clone()).unwrap();
@@ -156,6 +169,16 @@ async fn became(answer: String) -> Became {
     let rows = store.list_pending_ops(account).await.unwrap();
     // Without the session's own.
     let requests = seen.lock().unwrap().len() - 1;
+    let left = drafted && removed.lock().unwrap().is_empty() && unknown == Some(false);
+    assert!(!left, "a refused submission left its draft behind");
+    assert!(
+        removed
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|ids| *ids == json!(["e9"]))
+    );
+    assert!(unknown == Some(false) || removed.lock().unwrap().is_empty());
     Became {
         unknown,
         requests,
@@ -178,13 +201,13 @@ async fn check(cases: Vec<(&str, String, Became)>) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-fn json(status: &str, body: &str) -> String {
+fn json_reply(status: &str, body: &str) -> String {
     reply(status, "application/json", body)
 }
 
 /// The answers to the two calls that make a send.
 fn answers(email: &str, submission: &str) -> String {
-    json(
+    json_reply(
         "200 OK",
         &format!(r#"{{"methodResponses":[{email}{submission}]}}"#),
     )
@@ -202,23 +225,35 @@ async fn an_answer_that_does_not_refuse_the_send_leaves_it_unknown() {
     check(vec![
         ("dropped", String::new(), UNKNOWN),
         ("cut short", cut_short("200 OK"), UNKNOWN),
-        ("empty", json("200 OK", ""), UNKNOWN),
-        ("not json", json("200 OK", "<html>"), UNKNOWN),
-        ("500 empty", json("500 Internal Server Error", ""), UNKNOWN),
-        ("500", json("500 Internal Server Error", untyped), UNKNOWN),
+        ("empty", json_reply("200 OK", ""), UNKNOWN),
+        ("not json", json_reply("200 OK", "<html>"), UNKNOWN),
+        (
+            "500 empty",
+            json_reply("500 Internal Server Error", ""),
+            UNKNOWN,
+        ),
+        (
+            "500",
+            json_reply("500 Internal Server Error", untyped),
+            UNKNOWN,
+        ),
         (
             "500 cut short",
             cut_short("500 Internal Server Error"),
             UNKNOWN,
         ),
-        ("502", json("502 Bad Gateway", ""), UNKNOWN),
-        ("503 empty", json("503 Service Unavailable", ""), UNKNOWN),
-        ("503", json("503 Service Unavailable", own), UNKNOWN),
-        ("504", json("504 Gateway Timeout", ""), UNKNOWN),
-        ("408", json("408 Request Timeout", ""), UNKNOWN),
+        ("502", json_reply("502 Bad Gateway", ""), UNKNOWN),
+        (
+            "503 empty",
+            json_reply("503 Service Unavailable", ""),
+            UNKNOWN,
+        ),
+        ("503", json_reply("503 Service Unavailable", own), UNKNOWN),
+        ("504", json_reply("504 Gateway Timeout", ""), UNKNOWN),
+        ("408", json_reply("408 Request Timeout", ""), UNKNOWN),
         (
             "303",
-            json("303 See Other\r\nLocation: /elsewhere", ""),
+            json_reply("303 See Other\r\nLocation: /elsewhere", ""),
             UNKNOWN,
         ),
     ])
@@ -257,7 +292,11 @@ async fn a_refusal_the_answer_states_is_one() {
     let unresolved =
         r#",["EmailSubmission/set",{"notCreated":{"sub":{"type":"invalidProperties"}}},"1"]"#;
     check(vec![
-        ("503 limit", json("503 Service Unavailable", limit), REFUSED),
+        (
+            "503 limit",
+            json_reply("503 Service Unavailable", limit),
+            REFUSED,
+        ),
         ("400 cut short", cut_short("400 Bad Request"), REFUSED),
         ("serverFail", answers(DRAFTED, failed), REFUSED),
         ("forbiddenFrom", answers(DRAFTED, forbidden), FAILED),
@@ -276,8 +315,8 @@ async fn a_refusal_the_answer_states_is_one() {
 #[tokio::test]
 async fn a_server_error_before_the_submission_is_not_an_unknown_send() {
     let (base, seen) = scripted(vec![
-        json("200 OK", SESSION),
-        json("500 Internal Server Error", ""),
+        json_reply("200 OK", SESSION),
+        json_reply("500 Internal Server Error", ""),
     ]);
     let config = JmapConfig::new(
         base,

@@ -776,8 +776,7 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
     not visible from a synced `Message`. A live test can assert the attachment survived a
     re-save; how many uploads it cost is counted in the offline suite.
 - **A `destroy` the server reports `notFound` is a successful delete**, because the op
-  behind it is retryable and the second call names a message the first one destroyed.
-  Any other `SetError` surfaces classified.
+  message is gone, which is what was asked. Any other `SetError` surfaces classified.
 - **An account with no Drafts mailbox is `Permanent`, not retryable.** No amount of
   waiting grows one, and the caller has to keep the draft itself. The role is resolved
   per save rather than cached, for the same reason the send path resolves it.
@@ -898,8 +897,10 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   next sync reconciles the new membership (contrast IMAP, which synthesizes a new
   `(mailbox, UIDVALIDITY, UID)` key). A per-object `SetError` (RFC 8620 §5.3)
   classifies through `FailureClass` — `notFound`/`stateMismatch` → `Conflict`
-  (re-sync, then retry), matching the IMAP stale-target contract — and a target the
-  server silently drops is treated as a `notFound` conflict, never a false success.
+  (re-sync, then retry), matching the IMAP stale-target contract; on a `destroy`, `notFound` is
+  done. **Every mail write goes through `executor::write`** (edits, reports, drafts, folders,
+  label deletes, an identity's name), so one whose answer was lost, or names the target in
+  neither map, is unconfirmed and never repeated (`providers.md`).
   The `mail_writes` capability is advertised whenever the account exposes mail and is
   not `isReadOnly`. Outbox-mediated by `engine-sync::edit_mail` (`crate::mutate`).
 - **Folder writes (`edit_mailbox`).** One `Mailbox/set` per edit (`crate::mailbox_write`):
@@ -910,7 +911,7 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   with children (`mailboxHasChild`). Mailbox ids survive rename and move, so every receipt
   but a create's names the id it was given. Stalwart's answers, measured and pinned in
   `mailbox_set_refusals_response.json`: a sibling of the same name is `alreadyExists` **with
-  an `existingId`** (a create resolves to it, since the op is retried; an update is a
+  an `existingId`** (a create resolves to it: the folder asked for is there; an update is a
   `Conflict`); a missing parent and a parent inside the folder are both `invalidProperties`
   (only the cycle names `parentId`), classified `Conflict` unless the error names `name`
   alone; a missing target is `notFound`. Stalwart applies a `destroy` list in array order;
@@ -930,7 +931,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   server reported and would be a guess on another. A created mailbox's role is read back: from
   `created` where the server echoed it (RFC 8620 §5.3 has it echo only what it set or changed,
   so usually not), else one `Mailbox/get` of that id's `role`; a mailbox without it is
-  `CreateRoleError::NotKept`. RFC 8621 allows one mailbox per role, so a refusal
+  `CreateRoleError::NotKept`, and a read that fails leaves the create unconfirmed, since the
+  mailbox is made by then. RFC 8621 allows one mailbox per role, so a refusal
   (`alreadyExists`, or `invalidProperties` naming `role`) is read against a `Mailbox/get` of
   `name`, `parentId` and `role`, never against the server's `description`: the folder
   `existingId` names (first, since a server may normalise the name), else the one of that name
@@ -958,6 +960,10 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   submission and a `serverPartialFail` need confirming too. A `SetError`, any other method error
   (RFC 8620 §3.6.2: nothing changed) and a request-level problem (§3.6.1: nothing ran), under a
   `5xx` included, are refusals and keep their class.
+  A refused submission whose draft was created has that draft destroyed again
+  (`submit::remove_unsent`): the outbox keeps the send and its next attempt creates the message
+  anew, so each refusal would otherwise leave a draft nobody wrote. Where that call fails too, the
+  draft stays.
 - **Push (EventSource → `Watch`).** `JmapWatcher` holds a **dedicated** long-lived
   `text/event-stream` connection to the session `eventSourceUrl` (RFC 8620 §7.3;
   opened `types=Email,Mailbox&closeafter=no&ping=<secs>`), parses the Server-Sent
@@ -1108,8 +1114,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   it; `patch_event` → an `update` PatchObject; `delete_event` → a `destroy`. The
   `calendar_writes` capability is advertised whenever the account exposes calendars and is
   not `isReadOnly`, exactly as `mail_writes` is.
-  - **An answer that does not say what became of the object is unconfirmed**, not a
-    `notFound` conflict: one naming the object in neither `created`/`notCreated` (nor the
+  - **An answer that does not say what became of the object is unconfirmed**, on every `/set`, and
+    not a `notFound` conflict: one naming the object in neither `created`/`notCreated` (nor the
     update and destroy pairs), one that is not JSON or lacks the call, and
     `serverPartialFail` (`JmapError::after_write`). A conflict would send a host to refetch
     and create again, and the first create may exist. `ContactCard/set` follows the same
@@ -1158,12 +1164,9 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
     `locations` to point into, so `locations/1` is an `invalidPatch` (RFC 8620 §5.3),
     measured on Stalwart.
   - **A destroy of an already-gone event is success**, not a `notFound` error: the desired
-    end state holds, which is what makes an outbox retry of a delete whose response was lost
-    safe (the same contract CalDAV gets from treating `404`/`410` as success).
+    end state holds (the same contract CalDAV gets from treating `404`/`410` as success).
   - **`updated: {id: null}` is an acknowledgement**, and a target the server mentions in
     *neither* the applied nor the failed map is unconfirmed (above), never a silent success.
-    (Both hard-won on the `Email/set` path, where the second is still a `notFound` conflict;
-    see **Mail writes**.)
   - There is **no whole-document write verb**: a JSCalendar object is not a file whose bytes
     the client owns, so `Provider::put_event` stays unimplemented here even though the
     adapter advertises `calendar_writes` — that capability covers the neutral spine, not the

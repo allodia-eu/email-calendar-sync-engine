@@ -56,6 +56,24 @@ fn needs_confirmation_is_ambiguous_and_not_retryable() {
 }
 
 #[test]
+fn a_failure_after_a_step_was_made_is_never_retried_and_keeps_its_cause() {
+    let refused = ProviderError::rate_limited("busy", Some("PT5S".parse().unwrap()))
+        .with_cause(Some(crate::FailureCause::http(429)));
+    let cause = refused.cause().cloned();
+    let half = refused.after_a_step_was_made();
+    assert!(half.requires_confirmation() && !half.is_retryable());
+    assert_eq!(half.retry_after(), None);
+    assert_eq!(half.cause().cloned(), cause);
+
+    let lost = ProviderError::needs_confirmation("lost").after_a_step_was_made();
+    assert!(lost.requires_confirmation());
+    assert_eq!(
+        lost.to_string(),
+        ProviderError::needs_confirmation("lost").to_string()
+    );
+}
+
+#[test]
 fn an_unavailable_item_is_permanent_and_says_so_while_a_plain_permanent_does_not() {
     let err = ProviderError::item_unavailable("the server cannot give this message back");
     assert!(err.is_item_unavailable());

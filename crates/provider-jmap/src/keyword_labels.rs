@@ -19,9 +19,8 @@ use serde_json::{Value, json};
 use crate::{
     JmapProvider,
     error::JmapError,
-    error_cause::{set_error_type, set_refusal},
-    executor::Executor,
-    mutate::keyword_pointer,
+    executor::{Executor, write},
+    mutate::{check_set_result_for, keyword_pointer},
     request::{Request, capability},
 };
 
@@ -97,14 +96,13 @@ async fn strip(
             "Email/set",
             json!({ "accountId": account, "update": update }),
         );
-        let response = executor.execute(&request).await?;
-        let result = response.result(&call)?;
+        let result = write(executor, &request, &call).await?;
         for id in chunk {
-            if let Some(refusal) = set_refusal(result, "notUpdated", id)
-                && !matches!(set_error_type(refusal), "notFound" | "forbidden")
-                && failure.is_none()
-            {
-                failure = Some(JmapError::refused(id, refusal));
+            match check_set_result_for(&result, id, "updated", "notUpdated") {
+                Err(JmapError::Set { ref error_type, .. })
+                    if matches!(error_type.as_str(), "notFound" | "forbidden") => {}
+                Err(err) if failure.is_none() => failure = Some(err),
+                _ => {}
             }
         }
     }

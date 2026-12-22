@@ -64,9 +64,11 @@ async fn the_whole_report_goes_out_as_one_email_set_carrying_both_halves() {
 
 #[tokio::test]
 async fn a_set_error_from_the_server_reaches_the_caller_as_a_conflict() {
+    let mut report = report();
+    report.target = ProviderKey::new("zzzznotanid").unwrap();
     let p = JmapProvider::with_executor(Box::new(FakeExecutor::new(vec![doc(NOT_FOUND_RESPONSE)])));
     let err = p
-        .report_message(&account(), &report())
+        .report_message(&account(), &report)
         .await
         .expect_err("a notFound SetError must not read as success");
     assert_eq!(err.class(), FailureClass::Conflict);

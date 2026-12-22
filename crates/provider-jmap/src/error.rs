@@ -187,7 +187,8 @@ impl JmapError {
         Self::Session(detail.into())
     }
 
-    /// Builds a [`JmapError::Set`] from a rejected object id and its `SetError` type.
+    /// Builds a [`JmapError::Set`] from a rejected object id and its `SetError` type, for tests.
+    #[cfg(test)]
     pub(crate) fn set(object_id: impl Into<String>, error_type: impl Into<String>) -> Self {
         Self::Set {
             object_id: object_id.into(),

@@ -86,3 +86,7 @@ impl JmapError {
 fn states_refusal(body: &ServerText) -> bool {
     problem_code(body).is_some_and(|code| code != CauseCode::OTHER)
 }
+
+#[cfg(test)]
+#[path = "mail_write_outcome_tests.rs"]
+mod mail_tests;

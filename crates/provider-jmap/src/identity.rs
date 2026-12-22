@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     error::JmapError,
-    executor::Executor,
+    executor::{Executor, write},
     mutate::check_set_result_for,
     request::{Request, capability},
     sync_ops::objects,
@@ -53,13 +53,8 @@ pub(crate) async fn set_name(
         "Identity/set",
         json!({ "accountId": submission_account, "update": update }),
     );
-    let resp = executor.execute(&req).await?;
-    check_set_result_for(
-        resp.result(&call)?,
-        identity.as_str(),
-        "updated",
-        "notUpdated",
-    )
+    let result = write(executor, &req, &call).await?;
+    check_set_result_for(&result, identity.as_str(), "updated", "notUpdated")
 }
 
 /// Normalizes one `Identity` object (RFC 8621 §6.1).

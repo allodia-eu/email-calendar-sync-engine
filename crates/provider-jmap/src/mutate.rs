@@ -29,7 +29,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     error::{JmapError, set_refusal},
-    executor::Executor,
+    executor::{Executor, write},
     request::{Request, capability},
 };
 
@@ -38,9 +38,9 @@ use crate::{
 ///
 /// # Errors
 ///
-/// Returns [`JmapError`] on a transport/method failure, or [`JmapError::Set`] when the
-/// server rejects the object with a `SetError` (or silently drops it — treated as a
-/// `notFound` conflict).
+/// Returns [`JmapError`] on a transport/method failure, [`JmapError::Set`] when the
+/// server rejects the object with a `SetError`, or [`JmapError::Unconfirmed`] when the edit may
+/// have been made and no answer says so.
 pub(crate) async fn edit_mail(
     executor: &dyn Executor,
     mail_account: &str,
@@ -49,8 +49,8 @@ pub(crate) async fn edit_mail(
     let target = edit.target().as_str();
     let mut req = Request::new([capability::CORE, capability::MAIL]);
     let call = req.invoke("Email/set", set_arguments(mail_account, edit, target)?);
-    let resp = executor.execute(&req).await?;
-    check_set_result(resp.result(&call)?, edit, target)?;
+    let result = write(executor, &req, &call).await?;
+    check_set_result(&result, edit, target)?;
     Ok(MailEditReceipt::new(edit.target().clone()))
 }
 
@@ -118,22 +118,27 @@ fn mailbox_pointer(mailbox: &str) -> String {
 }
 
 /// Verifies the `Email/set` acted on `target`, mapping a `notUpdated`/`notDestroyed`
-/// `SetError` (RFC 8620 §5.3) into a classified [`JmapError::Set`]. A target that is
-/// neither applied nor reported failed (the server silently dropped our id) is treated
-/// as a `notFound` conflict — never a false success.
+/// `SetError` (RFC 8620 §5.3) into a classified [`JmapError::Set`]. A message that is not there
+/// to delete is deleted.
 fn check_set_result(result: &Value, edit: &MailEdit, target: &str) -> Result<(), JmapError> {
     let (applied, failed) = if matches!(edit, MailEdit::Delete { .. }) {
         ("destroyed", "notDestroyed")
     } else {
         ("updated", "notUpdated")
     };
-    check_set_result_for(result, target, applied, failed)
+    match check_set_result_for(result, target, applied, failed) {
+        Err(JmapError::Set { ref error_type, .. })
+            if applied == "destroyed" && error_type == "notFound" =>
+        {
+            Ok(())
+        }
+        other => other,
+    }
 }
 
 /// The acknowledgement rule shared by every `Email/set` this adapter sends: a
-/// `SetError` under `failed` is a classified [`JmapError::Set`], and a target that is
-/// neither applied nor reported failed (the server silently dropped our id) is treated
-/// as a `notFound` conflict — never a false success.
+/// `SetError` under `failed` is a classified [`JmapError::Set`], and a target named in neither map
+/// may have been changed or not ([`JmapError::unanswered`]), never a false success.
 pub(crate) fn check_set_result_for(
     result: &Value,
     target: &str,
@@ -160,7 +165,7 @@ pub(crate) fn check_set_result_for(
     if acknowledged {
         Ok(())
     } else {
-        Err(JmapError::set(target, "notFound"))
+        Err(JmapError::unanswered(target, applied, failed))
     }
 }
 
@@ -288,10 +293,20 @@ mod tests {
     }
 
     #[test]
-    fn silently_dropped_target_is_a_conflict() {
-        // Neither `updated` nor `notUpdated` mentions our id — never a false success.
-        let result = json!({ "updated": { "other": null }, "notUpdated": {} });
+    fn deleting_a_message_that_is_gone_is_done() {
+        let result = json!({ "notDestroyed": { "eaaaaab": { "type": "notFound" } } });
+        assert!(check_set_result(&result, &MailEdit::delete(target()), "eaaaaab").is_ok());
+        let result = json!({ "notUpdated": { "eaaaaab": { "type": "notFound" } } });
         let err = check_set_result(&result, &keywords(&[], &[]), "eaaaaab").unwrap_err();
         assert_eq!(err.failure_class(), FailureClass::Conflict);
+    }
+
+    #[test]
+    fn a_target_named_nowhere_may_have_been_changed() {
+        // Neither `updated` nor `notUpdated` mentions our id: never a false success, and no
+        // statement that nothing was done.
+        let result = json!({ "updated": { "other": null }, "notUpdated": {} });
+        let err = check_set_result(&result, &keywords(&[], &[]), "eaaaaab").unwrap_err();
+        assert!(matches!(err, JmapError::Unconfirmed(_)), "{err}");
     }
 }

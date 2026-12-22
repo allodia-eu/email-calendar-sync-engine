@@ -178,6 +178,23 @@ impl ProviderError {
         }
     }
 
+    /// This failure as the end of a write an earlier step of which was made: the object is neither
+    /// as it was nor as asked, so the write must not be repeated from its start, whatever class the
+    /// step failed with ([`needs_confirmation`](Self::needs_confirmation)). Keeps the cause.
+    #[must_use]
+    pub fn after_a_step_was_made(self) -> Self {
+        if self.confirmation_needed {
+            return self;
+        }
+        Self {
+            class: FailureClass::InvalidState,
+            detail: format!("{}; an earlier step of the change was made", self.detail),
+            retry_after: None,
+            confirmation_needed: true,
+            ..self
+        }
+    }
+
     /// The target refused because of its own state, for `reason`
     /// ([`FailureClass::InvalidState`]): not retryable as it stands and with no wait to name,
     /// since the target's state must change first. Its detail is the engine's own words for

@@ -87,8 +87,8 @@ that never sends a message twice.
 | SMTP | the message | `stall` per 8 KiB | `Retryable`: its end never left |
 | SMTP | the final `.` itself (written after the hand-over) | `stall` | `NeedsConfirmation`: it may have reached the server |
 | SMTP | the reply to the final `.` | `submission` | `NeedsConfirmation` |
-| JMAP | session, method calls (sync, and every `/set` but a calendar or contact one), blob upload and download | `stall`, then `reply` | `Retryable` |
-| JMAP | a `CalendarEvent/set` or `ContactCard/set` | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
+| JMAP | session, method calls that read, blob upload and download | `stall`, then `reply` | `Retryable` |
+| JMAP | every `/set` | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | JMAP | the `Email/set` + `EmailSubmission/set` request | `stall`, then `submission` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | JMAP | the EventSource stream | `ping` + `reply` per read | `Retryable`: the host reconnects |
 | Graph | reads, deltas, `$value`, mail and draft writes (`PATCH`, `POST`, `DELETE`) | `stall`, then `reply` | `Retryable` |
