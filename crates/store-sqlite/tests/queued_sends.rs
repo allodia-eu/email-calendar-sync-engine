@@ -149,3 +149,24 @@ async fn the_answer_that_it_did_not_arrive_sends_it() {
             .expect("mark");
     }
 }
+
+/// The older build called a failure a rate limit only where the server had refused the request, so
+/// a send with one attempt behind it, ended by that, was never sent.
+#[tokio::test]
+async fn a_send_whose_one_attempt_was_throttled_goes_out() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (store, account, ops) = open(&dir);
+    rusqlite::Connection::open(dir.path().join("store.db"))
+        .expect("open")
+        .execute_batch(
+            "UPDATE pending_op SET failure_class = 'RateLimited';
+             UPDATE pending_op SET attempts = 2 WHERE id = 2;",
+        )
+        .expect("update");
+    let claimed = store
+        .claim_pending_ops(account, request(), 10)
+        .await
+        .expect("claim");
+    let claimed: Vec<PendingOpId> = claimed.iter().map(|op| op.id).collect();
+    assert_eq!(claimed, [ops[0], ops[2]]);
+}

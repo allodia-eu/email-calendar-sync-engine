@@ -75,6 +75,12 @@ fn a_parked_send_says_that_nothing_was_sent() {
     assert!(!unproven(&held, None));
 
     assert!(!is_unproven_send(send, 0, None, None), "never attempted");
+    let throttled = Some(FailureClass::RateLimited);
+    assert!(!is_unproven_send(send, 1, throttled, None), "refused");
+    assert!(
+        is_unproven_send(send, 2, throttled, None),
+        "nothing says how the first attempt failed"
+    );
     let edit = Some(PendingOpKind::MailEdit);
     assert!(!is_unproven_send(edit, 1, parked.failure_class, None));
 }

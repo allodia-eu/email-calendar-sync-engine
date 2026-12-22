@@ -96,6 +96,10 @@ const NOTHING_WAS_SENT: &str = "the server did not take the message";
 /// after a server error too, which can follow a delivery, and its row does not say which failure it
 /// was. A send queued again by the host's own decision keeps no retryable class, and one never
 /// attempted has no attempt behind it: neither is held.
+///
+/// Nor is a send whose **one** attempt was throttled: that build used the class only where the
+/// server had refused the request, or the sign-in before it. After two attempts it says nothing of
+/// the first.
 #[must_use]
 pub fn is_unproven_send(
     kind: Option<PendingOpKind>,
@@ -105,6 +109,7 @@ pub fn is_unproven_send(
 ) -> bool {
     kind == Some(PendingOpKind::MailSubmit)
         && attempts > 0
+        && !(attempts == 1 && failure_class == Some(FailureClass::RateLimited))
         && failure_class.is_some_and(FailureClass::is_retryable)
         && detail.is_none()
 }
