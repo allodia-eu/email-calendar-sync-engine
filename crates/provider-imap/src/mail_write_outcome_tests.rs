@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use engine_core::{
     ids::{AccountId, MailboxId, MessageIdHeader, ProviderKey},
     mail::{EmailAddress, Keyword, LabelId, MessageMetadata, SystemKeyword},
-    write::{IdempotencyKey, PendingOp, PendingOpKind, ResourceKey},
+    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_provider::{Draft, LabelChange, MailEdit, MessageReport, ReportVerdict};
 use engine_store::{ManualClock, PendingOpState, Store, StoreRead, WorkerId};
@@ -139,6 +139,10 @@ enum Fault {
 
 /// What the server holds and how many changing commands it took.
 struct Held {
+    outbox: Arc<SqliteStore<ManualClock>>,
+    clock: ManualClock,
+    /// Whether a change reached the server that a process ending then would have made again.
+    unrecorded: bool,
     writes: usize,
     by: &'static str,
     at: usize,
@@ -179,8 +183,16 @@ async fn serve(stream: DuplexStream, held: Arc<Mutex<Held>>) -> std::io::Result<
             stream.write_all(b"+ go on\r\n").await?;
             stream.read_exact(&mut vec![0; size + 2]).await?;
         }
+        let repeated = changes(command) && {
+            let (outbox, clock) = {
+                let held = held.lock().unwrap();
+                (Arc::clone(&held.outbox), held.clock.clone())
+            };
+            would_be_repeated(&outbox, &clock).await
+        };
         let answer = {
             let mut held = held.lock().unwrap();
+            held.unrecorded |= repeated;
             if changes(command) {
                 held.writes += 1;
                 held.by = "us";
@@ -254,10 +266,22 @@ struct Became {
     state: Option<PendingOpState>,
 }
 
+/// Whether the next process would make the write in the outbox again, had this one ended now.
+async fn would_be_repeated(store: &SqliteStore<ManualClock>, clock: &ManualClock) -> bool {
+    clock.advance(TTL + Duration::from_secs(1));
+    let left = store.pending_op_state(PendingOpId::new(1)).await.unwrap();
+    left == Some(PendingOpState::Pending)
+}
+
 /// Runs `verb` against a server that makes every change and treats the command numbered `at` as
 /// `fault` says.
 async fn became_at(verb: &Verb, at: usize, fault: Fault, folders: &'static str) -> Became {
+    let clock = ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap());
+    let store = Arc::new(SqliteStore::open_in_memory(clock.clone()).unwrap());
     let held = Arc::new(Mutex::new(Held {
+        outbox: Arc::clone(&store),
+        clock: clock.clone(),
+        unrecorded: false,
         writes: 0,
         by: "another client",
         at,
@@ -265,8 +289,6 @@ async fn became_at(verb: &Verb, at: usize, fault: Fault, folders: &'static str) 
         folders,
     }));
     let provider = provider(&held);
-    let clock = ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap());
-    let store = SqliteStore::open_in_memory(clock.clone()).unwrap();
     let account = AccountId::try_from("acct").unwrap();
     let op = store
         .enqueue_pending_op(
@@ -281,7 +303,7 @@ async fn became_at(verb: &Verb, at: usize, fault: Fault, folders: &'static str) 
         .await
         .unwrap();
     let drain = async || {
-        drain_outbox(&provider, &store, &account, WorkerId::new("w"), TTL)
+        drain_outbox(&provider, &*store, &account, WorkerId::new("w"), TTL)
             .await
             .unwrap()
     };
@@ -294,6 +316,8 @@ async fn became_at(verb: &Verb, at: usize, fault: Fault, folders: &'static str) 
         DrainOutcome::Failed { .. } => "refused",
         other => panic!("{}: {other:?}", verb.name),
     };
+    let unrecorded = held.lock().unwrap().unrecorded;
+    assert!(!unrecorded, "{}: left without a record", verb.name);
     held.lock().unwrap().by = "another client";
     for _ in 0..2 {
         clock.advance(Duration::from_hours(48));

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use engine_core::{
     ids::{AccountId, MailboxId, MessageIdHeader, ProviderKey},
     mail::{Category, EmailAddress, LabelId, MessageMetadata},
-    write::{IdempotencyKey, PendingOp, PendingOpKind, ResourceKey},
+    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_http::test_server::{answering, reply};
 use engine_provider::{
@@ -150,6 +150,8 @@ fn verbs() -> Vec<Verb> {
 /// What the server holds and how many writes it took.
 #[derive(Default)]
 struct Held {
+    /// Whether a change reached the server that a process ending then would have made again.
+    unrecorded: bool,
     writes: usize,
     by: &'static str,
 }
@@ -195,18 +197,31 @@ fn read(path: &str) -> String {
     json_reply("200 OK", &found)
 }
 
+/// Whether the next process would make the write in the outbox again, had this one ended now.
+async fn would_be_repeated(store: &SqliteStore<ManualClock>, clock: &ManualClock) -> bool {
+    clock.advance(TTL + Duration::from_secs(1));
+    let left = store.pending_op_state(PendingOpId::new(1)).await.unwrap();
+    left == Some(PendingOpState::Pending)
+}
+
 /// Runs `verb` against a server that makes every write and answers the write numbered `at` with
 /// `fault`.
 async fn became_at(verb: &Verb, at: usize, fault: String) -> Became {
     let held = Arc::new(Mutex::new(Held::default()));
     let server = Arc::clone(&held);
+    let clock = ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap());
+    let store = Arc::new(SqliteStore::open_in_memory(clock.clone()).unwrap());
+    let (outbox, time) = (Arc::clone(&store), clock.clone());
+    let runtime = tokio::runtime::Handle::current();
     let (base, _seen) = answering(move |request| {
         let mut line = request.split(' ');
         let (method, path) = (line.next().unwrap_or(""), line.next().unwrap_or(""));
         if method == "GET" {
             return read(path);
         }
+        let repeated = runtime.block_on(would_be_repeated(&outbox, &time));
         let mut held = server.lock().unwrap();
+        held.unrecorded |= repeated;
         held.writes += 1;
         held.by = "us";
         if held.writes == at {
@@ -217,8 +232,6 @@ async fn became_at(verb: &Verb, at: usize, fault: String) -> Became {
     });
     let client = GraphClient::with_base("token", base, tls(), &retry(), &user_agent()).unwrap();
     let provider = GraphProvider::new(client, mailbox("inbox"));
-    let clock = ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap());
-    let store = SqliteStore::open_in_memory(clock.clone()).unwrap();
     let account = AccountId::try_from("acct").unwrap();
     let op = store
         .enqueue_pending_op(
@@ -233,7 +246,7 @@ async fn became_at(verb: &Verb, at: usize, fault: String) -> Became {
         .await
         .unwrap();
     let drain = async || {
-        drain_outbox(&provider, &store, &account, WorkerId::new("w"), TTL)
+        drain_outbox(&provider, &*store, &account, WorkerId::new("w"), TTL)
             .await
             .unwrap()
     };
@@ -246,6 +259,8 @@ async fn became_at(verb: &Verb, at: usize, fault: String) -> Became {
         DrainOutcome::Failed { .. } => "refused",
         other => panic!("{}: {other:?}", verb.name),
     };
+    let unrecorded = held.lock().unwrap().unrecorded;
+    assert!(!unrecorded, "{}: left without a record", verb.name);
     held.lock().unwrap().by = "another client";
     for _ in 0..2 {
         clock.advance(Duration::from_hours(48));

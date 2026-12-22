@@ -15,7 +15,7 @@ use engine_provider::{MailEdit, MessageReport, Provider};
 use engine_store::{ClaimRejection, PendingOpState, Store, StoreRead, WorkerId};
 
 use super::{
-    claim_waiting, enqueue_and_claim, holding, record_failure, replaced::still_to_make,
+    changing, claim_waiting, enqueue_and_claim, holding, record_failure, replaced::still_to_make,
     write_applied, write_failed,
 };
 use crate::SyncError;
@@ -178,7 +178,12 @@ where
         store,
         &leased.lease,
         ttl,
-        provider.edit_mail(account, &edit),
+        changing(
+            store,
+            &leased.lease,
+            provider.connection_info().capabilities,
+            provider.edit_mail(account, &edit),
+        ),
     )
     .await
     {
@@ -300,7 +305,12 @@ where
         store,
         &leased.lease,
         ttl,
-        provider.report_message(account, report),
+        changing(
+            store,
+            &leased.lease,
+            provider.connection_info().capabilities,
+            provider.report_message(account, report),
+        ),
     )
     .await
     {

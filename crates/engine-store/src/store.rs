@@ -183,12 +183,12 @@ pub trait Store: Send + Sync {
     /// Returns `StoreError::Backend` on a backend failure.
     async fn recover_interrupted_ops(&self) -> Result<usize>;
 
-    /// Records, under `lease`, that its attempt is about to hand the message over: the last
-    /// durable write before the first byte that could deliver it.
+    /// Records, under `lease`, that its attempt is about to hand its write over: the last
+    /// durable write before the first byte that could deliver a message or make a change.
     ///
     /// The recovery of a dead attempt turns on this record
-    /// ([`interrupted_outcome`](crate::interrupted_outcome)): without it the send goes back to
-    /// `Pending` and is retried, with it the send awaits confirmation. A provider reaches it
+    /// ([`interrupted_outcome`](crate::interrupted_outcome)): without it the write goes back to
+    /// `Pending` and is retried, with it the write may have been made. A provider reaches it
     /// only through `engine_provider::HandOver`, and must not write the irreversible byte when
     /// it fails. Recording it twice under one lease is a no-op.
     ///

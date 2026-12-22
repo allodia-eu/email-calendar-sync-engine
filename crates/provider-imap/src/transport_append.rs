@@ -8,6 +8,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::{
     error::{ImapError, ImapResult},
     transport::{Connection, parse_append_uid, strip_ascii_prefix},
+    transport_write::record,
 };
 
 /// Why an `APPEND` did not store its message, and whether it may have anyway.
@@ -74,6 +75,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.send_raw(message)
             .await
             .map_err(AppendFailure::NotStored)?;
+        record().await.map_err(AppendFailure::NotStored)?;
         // A write that fails here may still have taken the CRLF to the server, which then has the
         // whole command.
         self.send_raw(b"\r\n")

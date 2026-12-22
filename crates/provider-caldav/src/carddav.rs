@@ -44,6 +44,7 @@ fn capabilities(advertised: bool, writable: bool, principal: bool) -> Capabiliti
         return Capabilities::none();
     }
     let capabilities = Capabilities::none()
+        .with_changes_recorded()
         .with_contacts()
         .with_contact_groups()
         .with_contact_photos();

@@ -83,6 +83,7 @@ impl GmailProvider {
         Self {
             client,
             capabilities: Capabilities::none()
+                .with_changes_recorded()
                 .with_mail()
                 .with_message_source()
                 .with_mail_writes()

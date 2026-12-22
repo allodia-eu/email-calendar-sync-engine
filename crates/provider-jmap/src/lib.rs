@@ -242,7 +242,7 @@ impl JmapClient {
     ///
     /// [`JmapError`] on a transport or HTTP failure, or an answer that is not a JMAP response.
     pub async fn execute(&self, request: &Request) -> Result<Response, JmapError> {
-        self.send(request, Exchange::Ordinary).await
+        self.send(request, request.exchange()).await
     }
 
     /// [`execute`](Self::execute), where `exchange` says whether the request submits a message

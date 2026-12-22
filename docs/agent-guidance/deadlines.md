@@ -106,7 +106,7 @@ status that can follow a request carried out (any `5xx`, a `408`, a `3xx`) is
 `NeedsConfirmation`, and so is an answer that cannot be read (`providers.md`, "A write is refused
 only where the answer says so"). A submission whose hand-over could not
 be recorded never sends its end (`SendError::withheld`), so it was not received and is
-`Retryable` (`store-and-sync.md` → "A send survives its process").
+`Retryable` (`store-and-sync.md` → "A write survives its process").
 
 ## Testing
 

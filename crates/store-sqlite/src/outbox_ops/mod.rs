@@ -22,7 +22,7 @@ use engine_store::{
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use self::{
-    recover::{bring_up_to_date, record},
+    recover::{bring_up_to_date, record, take},
     row::{
         dependencies_met, is_due, is_runnable, load_account_ops, load_one_op,
         resource_held_elsewhere,
@@ -199,15 +199,7 @@ pub(crate) fn claim(
         }
 
         let token = FenceToken::from_generation(op.token).bump();
-        tx.execute(
-            "UPDATE pending_op SET token = ?1, state = 'InFlight', lease_expiry = ?2 WHERE id = ?3",
-            (
-                convert::generation_to_i64(token.get())?,
-                convert::instant_to_text(expiry),
-                op.id,
-            ),
-        )
-        .map_err(convert::backend)?;
+        take(&tx, op.id, token, expiry)?;
 
         let op_id = convert::op_id_from_i64(op.id)?;
         let lease = OpLease::new(account.clone(), op_id, token, owner.clone(), expiry);
@@ -292,15 +284,7 @@ fn claim_one_in(
     }
 
     let token = FenceToken::from_generation(op.token).bump();
-    tx.execute(
-        "UPDATE pending_op SET token = ?1, state = 'InFlight', lease_expiry = ?2 WHERE id = ?3",
-        (
-            convert::generation_to_i64(token.get())?,
-            convert::instant_to_text(expiry),
-            id,
-        ),
-    )
-    .map_err(convert::backend)?;
+    take(tx, id, token, expiry)?;
     let pending = op.to_pending_op(tx)?;
 
     let lease = OpLease::new(account.clone(), op_id, token, owner.clone(), expiry);

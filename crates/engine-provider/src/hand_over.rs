@@ -11,6 +11,9 @@
 //! delivery, and writes that byte only once it returns `Ok`. Everything before it (connecting,
 //! authenticating, uploading attachments, sending all of the message but its end) is safe to
 //! repeat. Where the line falls on each transport is in `providers.md`.
+//!
+//! Every other write crosses the same line. Its record reaches the transport another way
+//! (`change_log.rs`), so that the provider traits need not carry it.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -79,7 +82,7 @@ impl<'a> HandOver<'a> {
         if !self.committed.load(Ordering::Acquire) {
             self.log.record_hand_over().await.map_err(|detail| {
                 ProviderError::retryable(format!(
-                    "the send stopped before reaching the server, because the outbox could \
+                    "the write stopped before reaching the server, because the outbox could \
                      not record that it was about to: {detail}"
                 ))
             })?;

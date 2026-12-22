@@ -13,10 +13,11 @@ use engine_core::{
     write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_provider::{LabelChange, LabelReceipt, Provider, ProviderError};
-use engine_store::{LabelRewrite, LeasedPendingOp, Store, StoreRead, WorkerId};
+use engine_store::{LabelRewrite, LeasedPendingOp, OpLease, Store, StoreRead, WorkerId};
 
 use super::{
-    enqueue_and_claim, holding, record_failure, replaced::withdraw_replaced, write_applied,
+    changing, enqueue_and_claim, holding, record_failure, replaced::withdraw_replaced,
+    write_applied,
 };
 use crate::{SyncError, labels::refresh_labels};
 
@@ -125,7 +126,7 @@ where
     P: Provider,
     S: Store + StoreRead,
 {
-    let answer = attempt(provider, account, change).await;
+    let answer = attempt(provider, store, account, &leased.lease, change).await;
     withdraw_replaced(store, account, leased, change, &answer).await;
     match answer {
         Ok(LabelReceipt { label, .. }) => {
@@ -174,14 +175,17 @@ async fn bring_up_to_date<P: Provider, S: Store>(
 }
 
 /// Checks the change against what the account holds now, then sends it.
-async fn attempt<P: Provider>(
+async fn attempt<P: Provider, S: Store>(
     provider: &P,
+    store: &S,
     account: &AccountId,
+    lease: &OpLease,
     change: &LabelChange,
 ) -> Result<LabelReceipt, ProviderError> {
     let labels = provider.mail_labels().ok_or_else(unsupported)?;
     change.check(&labels.label_support(account))?;
-    labels.change_label(account, change).await
+    let made = labels.change_label(account, change);
+    changing(store, lease, provider.connection_info().capabilities, made).await
 }
 
 fn unsupported() -> ProviderError {

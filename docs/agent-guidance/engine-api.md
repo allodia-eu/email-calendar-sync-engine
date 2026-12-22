@@ -217,12 +217,14 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   preserving cursors, so a cold backfill resumes from its last committed checkpoint
   immediately instead of waiting for the fixed `LEASE_TTL` or clearing state. This
   is not a normal `Busy` recovery path for live in-process contention.
-  `Engine::recover_interrupted_ops` is its outbox half and is called beside it. A send the
-  dead process left in flight is retried at once when it had not yet handed its message to
-  the server, and awaits confirmation when it had; every other write may have been made, so it is
-  not repeated (`engine_store::interrupted_outcome`, `store-and-sync.md` → "A send survives its
-  process"). Without it nothing is lost: every write path recovers an attempt once its lease
-  has lapsed, and this only saves waiting the lease out.
+  `Engine::recover_interrupted_ops` is its outbox half and is called beside it. A write the
+  dead process left in flight is due again at once when it had not yet been handed to the
+  server. One that had may have been made, so it is not repeated: a send or a draft save awaits
+  confirmation, and any other change is let go (`engine_store::interrupted_outcome`,
+  `store-and-sync.md` → "A write survives its process"). The call returns how many it recovered,
+  not which: `outbox` lists those that are due or held, and the next sync shows what became of a
+  change that was let go. Without the call the same is decided later, by whichever write path
+  meets the attempt once its lease has lapsed.
 - **The outbox answers for every send until the host does.** `Engine::outbox` lists what has
   not settled and every send that settled `Failed`, payload included (`queued_draft`), so a
   message that could not be sent stays in front of the user. A host offers three verbs on a
@@ -230,9 +232,21 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   `cancel_pending_op` (withdraw, which is also how a failed send is dismissed) and, on a send
   awaiting confirmation, `confirm_pending_op` with `Confirmation::Delivered` ("it was sent")
   or `NotDelivered` ("send it again"). A send whose copy syncs into a Sent mailbox is
-  confirmed without asking. A draft save whose answer was lost is listed the same way, since the
-  op may hold the only copy of the words: the next save of the draft replaces it, and a host may
-  also confirm it, have it saved again, or withdraw it.
+  confirmed without asking.
+- **What a host says about a write nobody can vouch for** depends on what it was:
+  - **Awaiting confirmation is not always a send.** Read the row's `kind` before asking "was this
+    sent?". A `MailDraftPut` there is a draft whose words may be in the outbox alone. It is not
+    queued: nothing saves it until someone decides, so the question is "save again or give up?".
+    `NotDelivered` saves it again (at worst a second draft), `cancel_pending_op` gives it up,
+    `Delivered` says it was found on the server, and the next save of the same draft replaces it
+    without asking.
+  - **Any other change is let go.** The call that made it fails with `ApiError::may_have_applied`,
+    or a drain reports `AwaitingConfirmation` for it, and from then on `outbox` does not list it.
+    A keyword, label or category stays shown until a sync says what the server holds, and may then
+    change back by itself. Nothing is to be retried: the user looks, and makes the change again if
+    it is missing.
+  - **An older change a newer one replaced is withdrawn** without being sent, and leaves `outbox`
+    too: marking a message unread takes back the "mark read" still waiting. That is no failure.
 - **A call the runtime cancelled is not a failure.** When a host drops the engine's runtime
   with work queued, each store call that never ran fails with `StoreError::ShuttingDown`,
   and `ApiError::is_shutting_down()` says so, so a host reports the process ending rather

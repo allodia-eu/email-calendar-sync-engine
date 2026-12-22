@@ -20,10 +20,10 @@ use engine_core::{
     write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_provider::{Provider, ProviderError};
-use engine_store::{LeasedPendingOp, Store, StoreRead, WorkerId};
+use engine_store::{LeasedPendingOp, OpLease, Store, StoreRead, WorkerId};
 
 use super::{
-    enqueue_and_claim, holding,
+    changing, enqueue_and_claim, holding,
     mailbox_plan::{MailboxChange, Plan, plan},
     record_failure,
     replaced::withdraw_replaced,
@@ -126,7 +126,7 @@ where
     P: Provider,
     S: Store + StoreRead,
 {
-    let answer = attempt(provider, account, change).await;
+    let answer = attempt(provider, store, account, &leased.lease, change).await;
     withdraw_replaced(store, account, leased, change, &answer).await;
     match answer {
         Ok(mailbox) => {
@@ -146,16 +146,20 @@ where
 
 /// Reads the folder list, decides what the change still means, and sends it if anything is
 /// left to send.
-async fn attempt<P: Provider>(
+async fn attempt<P: Provider, S: Store>(
     provider: &P,
+    store: &S,
     account: &AccountId,
+    lease: &OpLease,
     change: &MailboxChange,
 ) -> Result<Option<MailboxId>, ProviderError> {
     let current = current_folders(provider, account).await?;
     match plan(change, &current)? {
         Plan::Done(mailbox) => Ok(mailbox),
         Plan::Send(edit) => {
-            let receipt = provider.edit_mailbox(account, &edit).await?;
+            let made = provider.edit_mailbox(account, &edit);
+            let receipt =
+                changing(store, lease, provider.connection_info().capabilities, made).await?;
             Ok(receipt.mailbox)
         }
     }

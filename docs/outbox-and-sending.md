@@ -3,7 +3,7 @@
 Two pictures for a contributor's first hour: how a write gets from a host to a server, and why
 a message the user pressed Send on is never lost and never delivered twice. They describe what
 the code does; the contract, with every rule and its reason, is
-[`agent-guidance/store-and-sync.md`](agent-guidance/store-and-sync.md) → "The outbox" and "A send
+[`agent-guidance/store-and-sync.md`](agent-guidance/store-and-sync.md) → "The outbox" and "A write
 survives its process". Read that before changing anything shown here.
 
 ## The outbox

@@ -360,17 +360,18 @@ impl Engine {
     /// Recovers the outbox ops the previous process left in flight, returning how many.
     ///
     /// Call it at start-up beside [`abandon_sync_leases`](Self::abandon_sync_leases), before
-    /// any write or drain runs, when the previous process has ended. A send cut off before it
-    /// handed its message over is retried at once; one cut off after may already have been
-    /// delivered, so it awaits confirmation, where [`outbox`](Self::outbox) lists it, nothing
-    /// runs it again, and [`confirm_pending_op`](Self::confirm_pending_op) or its copy
-    /// appearing in a Sent mailbox resolves it. Any other write cut off may
-    /// have been made, so none is repeated: a draft save awaits confirmation too, and a change is
-    /// let go, for the next sync to show what the server holds.
+    /// any write or drain runs, when the previous process has ended. A write cut off before it was
+    /// handed to the server is due again at once. One cut off after may have been made, so nothing
+    /// repeats it. A send awaits confirmation, where [`outbox`](Self::outbox) lists it and
+    /// [`confirm_pending_op`](Self::confirm_pending_op) or its copy appearing in a Sent mailbox
+    /// resolves it; a draft save awaits confirmation too. Any other change is let go: it is not
+    /// listed, and the next sync shows what the server holds.
     ///
-    /// Without it nothing is lost: every write path recovers an attempt once its lease has
-    /// lapsed. It only saves waiting out that lease. Wrong about a worker that is still alive
-    /// (a background task of the same app), it still delivers nothing twice.
+    /// The number counts all of these. Which were let go is not told.
+    ///
+    /// Without this call the same is decided later: every write path recovers an attempt once its
+    /// lease has lapsed, and until then its resource is held. Wrong about a worker that is still
+    /// alive (a background task of the same app), it still delivers nothing twice.
     ///
     /// # Errors
     ///
@@ -382,10 +383,14 @@ impl Engine {
     /// Withdraws a queued op so it is never attempted, returning `None` when it was
     /// withdrawn and the reason when it could not be.
     ///
-    /// Refusal is not failure: an op under a live lease may be mid-round-trip, and one
+    /// Refusal is not failure: an op under a live lease may be mid-round-trip, and a send
     /// awaiting confirmation may already have been delivered. Neither can be called back,
-    /// so neither is withdrawn. A send that settled `Failed` is withdrawn here, which is how
-    /// a host dismisses it.
+    /// so neither is withdrawn. Two rows that nothing will run again are, which is how a host
+    /// dismisses them: a send that settled `Failed`, and a draft save awaiting confirmation (its
+    /// words go with it, and any copy the server stored stays there).
+    ///
+    /// Every op that waits on the withdrawn one is withdrawn with it: the keywords for a sent copy
+    /// that will now never exist.
     ///
     /// # Errors
     ///

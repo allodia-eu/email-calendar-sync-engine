@@ -44,6 +44,7 @@ use engine_core::{
     ids::AccountId,
     write::{IdempotencyKey, PendingOp, PendingOpId, PendingOutcome},
 };
+use engine_provider::{Capabilities, HandOver, ProviderResult, recording_changes};
 use engine_store::{
     ClaimRejection, LeaseRequest, LeasedPendingOp, OpLease, PendingOpClaim, PendingOpState, Store,
     StoreError, StoreRead, WorkerId,
@@ -57,6 +58,7 @@ pub use mail::{
 };
 pub use mailbox::{MailboxEditOutcome, edit_mailbox};
 pub use mailbox_plan::{MailboxChange, MailboxPlace};
+use submit::StoreHandOver;
 pub use submit::{SubmitOutcome, submit_mail};
 // Tokio's own `Instant`, so the wait's bound holds under a paused test clock too.
 use tokio::time::Instant;
@@ -161,6 +163,32 @@ pub(crate) async fn holding<S: Store, F: Future>(
         done = work => done,
         never = renew => match never {},
     }
+}
+
+/// Makes `call`, one write of a provider with `capabilities` that sends no message, with its
+/// hand-over recorded under `lease`: where the adapter says its first change leaves, or before
+/// the call for one that does not say
+/// ([`with_changes_recorded`](Capabilities::with_changes_recorded)).
+///
+/// A write cut off before the record is made again; one cut off after it may have been made, and
+/// is not (`engine_store::interrupted_outcome`).
+///
+/// # Errors
+///
+/// The provider's, or a retryable failure where the hand-over could not be recorded; the change
+/// was then not sent.
+async fn changing<S: Store, T>(
+    store: &S,
+    lease: &OpLease,
+    capabilities: Capabilities,
+    call: impl Future<Output = ProviderResult<T>>,
+) -> ProviderResult<T> {
+    let log = StoreHandOver { store, lease };
+    let hand_over = HandOver::new(&log);
+    if !capabilities.changes_recorded() {
+        hand_over.commit().await?;
+    }
+    recording_changes(&hand_over, call).await
 }
 
 /// Claims the op `op` describes, queuing it again where the last op of its key ended without the

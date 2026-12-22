@@ -12,6 +12,7 @@
 
 use core::fmt;
 
+use engine_http::Exchange;
 use serde_json::{Map, Value, json};
 
 /// The JMAP capability URNs a [`Request`] declares in its `using` set.
@@ -259,6 +260,22 @@ impl Request {
             call_id: call_id.clone(),
         });
         call_id
+    }
+
+    /// A query where every call is one of the standard methods that only read (RFC 8620 §5.1, §5.2,
+    /// §5.5, §5.6), or `Core/echo`. A method this does not know counts as one that changes
+    /// something.
+    pub(crate) fn exchange(&self) -> Exchange<'static> {
+        const READS: [&str; 5] = ["get", "changes", "query", "queryChanges", "getAvailability"];
+        let reads = self.calls.iter().all(|call| {
+            call.method == "Core/echo"
+                || (call.method.split_once('/')).is_some_and(|(_, verb)| READS.contains(&verb))
+        });
+        if reads {
+            Exchange::Query
+        } else {
+            Exchange::Ordinary
+        }
     }
 
     /// The request as the `{ using, methodCalls }` object that goes on the wire.

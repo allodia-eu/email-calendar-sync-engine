@@ -99,6 +99,7 @@ impl GraphCalendarProvider {
             client,
             display_zone,
             capabilities: Capabilities::none()
+                .with_changes_recorded()
                 .with_calendars()
                 .with_calendar_writes(WriteGuard::Enforced, GRAPH_OVERRIDE_SURVIVAL)
                 .with_calendar_rsvp(GRAPH_RSVP)

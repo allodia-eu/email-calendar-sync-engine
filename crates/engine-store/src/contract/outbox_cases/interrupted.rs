@@ -58,15 +58,18 @@ pub(in crate::contract) async fn an_op_the_previous_process_left_in_flight_is_re
     let handed = enqueue(PendingOpKind::MailSubmit, "send-handed-over").await;
     let connecting = enqueue(PendingOpKind::MailSubmit, "send-connecting").await;
     let edit = enqueue(PendingOpKind::MailEdit, "edit-1").await;
+    let unsent = enqueue(PendingOpKind::ContactCreate, "contact-connecting").await;
     let queued = enqueue(PendingOpKind::MailEdit, "edit-2").await;
 
     let handed_lease = claim(store, &account, handed, "dead-worker").await;
     store.record_hand_over(&handed_lease).await.unwrap();
     let connecting_lease = claim(store, &account, connecting, "dead-worker").await;
     let edit_lease = claim(store, &account, edit, "dead-worker").await;
+    store.record_hand_over(&edit_lease).await.unwrap();
+    let unsent_lease = claim(store, &account, unsent, "dead-worker").await;
 
     // The leases are still live: at start-up every lease belongs to a process that is gone.
-    assert_eq!(store.recover_interrupted_ops().await.unwrap(), 3);
+    assert_eq!(store.recover_interrupted_ops().await.unwrap(), 4);
     assert_eq!(
         store.recover_interrupted_ops().await.unwrap(),
         0,
@@ -99,9 +102,13 @@ pub(in crate::contract) async fn an_op_the_previous_process_left_in_flight_is_re
     );
     let unconfirmed = store.list_unconfirmed_sends(account.clone()).await.unwrap();
     assert_eq!(unconfirmed, [row(handed).clone()]);
-    // The send that never got that far is an ordinary retry with the attempt counted.
-    assert_eq!(row(connecting).state, PendingOpState::Pending);
-    assert_eq!(row(connecting).attempts, 1);
+    // A write that never got that far is an ordinary retry with the attempt counted, and keeps
+    // what it was to write.
+    for op in [connecting, unsent] {
+        assert_eq!(row(op).state, PendingOpState::Pending);
+        assert_eq!(row(op).attempts, 1);
+        assert!(!row(op).payload.is_null());
+    }
     // The edit may have reached the server, so nothing makes it again.
     assert!(rows.iter().all(|row| row.id != edit));
     assert_eq!(
@@ -117,7 +124,7 @@ pub(in crate::contract) async fn an_op_the_previous_process_left_in_flight_is_re
         class: FailureClass::Permanent,
         retry_after: None,
     };
-    for lease in [&connecting_lease, &edit_lease] {
+    for lease in [&connecting_lease, &edit_lease, &unsent_lease] {
         assert_eq!(
             store.mark_pending_op(lease, refused.clone()).await,
             Err(StoreError::StaleLease)

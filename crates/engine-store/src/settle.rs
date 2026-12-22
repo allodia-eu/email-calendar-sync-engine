@@ -202,46 +202,32 @@ pub fn record_outcome(
 
 /// What an attempt whose worker is gone is recorded as.
 ///
-/// For a send that turns on one fact: whether the attempt had recorded that it was handing the
-/// message over (`Store::record_hand_over`).
+/// That turns on one fact: whether the attempt had recorded that it was handing its write over
+/// (`Store::record_hand_over`).
 ///
-/// - A send that had **not** is a retryable failure, due at once. Nothing that could deliver it had
-///   been written, so closing the app while it connected costs a retry and nothing else.
+/// - An attempt that had **not** is a retryable failure, due at once. Nothing the server could act
+///   on had been written, so closing the app while it connected costs a retry and nothing else.
 /// - A send that **had** may be in front of its recipients. It awaits confirmation, which no claim
 ///   takes, exactly as a lost acknowledgement to the end of the message does.
-/// - Every other write records no hand-over, so its request may have reached the server and its
-///   outcome is unknown. Repeating it could undo what another client did since, or store a draft
-///   twice.
+/// - Any other write that **had** may have been made, so its outcome is unknown. Repeating it could
+///   undo what another client did since, or store a draft twice.
 #[must_use]
 pub fn interrupted_outcome(kind: PendingOpKind, handed_over: bool) -> PendingOutcome {
-    match kind {
-        PendingOpKind::MailSubmit if handed_over => PendingOutcome::NeedsConfirmation {
-            detail: "the attempt ended after the message was handed to the server, so whether it \
-                     was delivered is unknown"
-                .to_owned(),
-        },
-        PendingOpKind::MailSubmit => PendingOutcome::Failed {
+    if !handed_over {
+        return PendingOutcome::Failed {
             class: FailureClass::Retryable,
             retry_after: Some(engine_core::time::Duration::ZERO),
-        },
-        PendingOpKind::MailEdit
-        | PendingOpKind::MailReport
-        | PendingOpKind::MailDraftPut
-        | PendingOpKind::MailDraftDelete
-        | PendingOpKind::MailboxEdit
-        | PendingOpKind::MailLabelEdit
-        | PendingOpKind::CalendarCreate
-        | PendingOpKind::CalendarPatch
-        | PendingOpKind::CalendarDocument
-        | PendingOpKind::CalendarRsvp
-        | PendingOpKind::CalendarDelete
-        | PendingOpKind::ContactCreate
-        | PendingOpKind::ContactPatch
-        | PendingOpKind::ContactDelete => PendingOutcome::NeedsConfirmation {
-            detail: "the attempt ended before an answer was recorded, so whether the change was \
-                     made is unknown"
-                .to_owned(),
-        },
+        };
+    }
+    let detail = if kind == PendingOpKind::MailSubmit {
+        "the attempt ended after the message was handed to the server, so whether it was delivered \
+         is unknown"
+    } else {
+        "the attempt ended after the change was handed to the server, so whether it was made is \
+         unknown"
+    };
+    PendingOutcome::NeedsConfirmation {
+        detail: detail.to_owned(),
     }
 }
 

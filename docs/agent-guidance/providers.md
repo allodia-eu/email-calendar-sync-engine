@@ -623,7 +623,7 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   draft save and lets any other write go, but retries neither (`store-and-sync.md`).
 - **A submission records its hand-over immediately before its point of no return**, through
   the `HandOver` that `submit_email` receives, and writes the irreversible byte only once the
-  record succeeded (`store-and-sync.md` → "A send survives its process"). A
+  record succeeded (`store-and-sync.md` → "A write survives its process"). A
   `SubmissionReceipt` cannot be built without the proof `HandOver::commit` returns. The point
   is the latest byte without which the server cannot deliver, chosen per transport, and every
   earlier step is safe to repeat:
@@ -642,6 +642,20 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   A server acts on a request only once it has all of it, which is what makes the last piece,
   not the first, the line. A request with no body (none submits today) commits before it is
   sent.
+- **Every other write records its hand-over at the same place, once, before its first change.** The
+  outbox puts the record around the call (`recording_changes`), and the transport picks it up where
+  the bytes leave (`before_change`, `ChangeLog::current`), so no trait method carries it. It is
+  visible only while that call is polled, so an adapter makes its changes inside the call, never on
+  a task it spawned.
+
+  | Transport | Where | Not recorded |
+  |---|---|---|
+  | HTTP (`engine_http`) | before the last piece of the body of any `Exchange::Ordinary` whose method can change something; before the connect for one with no body, so a `DELETE` cut off while connecting counts as one that may have been made | `GET`, `HEAD`, `OPTIONS`, `PROPFIND`, `REPORT`, and an `Exchange::Query`: a JMAP request of reads alone, a blob upload |
+  | IMAP | before the command (`Connection::write_command`), and before the CRLF that ends an `APPEND` | every other command |
+
+  An adapter whose transports all do this says so (`Capabilities::with_changes_recorded`: all of
+  those here). For one that does not, the outbox records before it calls the adapter at all: safe,
+  and a write cut off while it connected is then never made again.
 - SMTP per-recipient acceptance/rejection before DATA must be represented.
 - Sent folder placement must reconcile by generated Message-ID.
 - Mail mutations (mark-read/flag, labels, move, delete) are one provider-neutral method, `edit_mail(account, &MailEdit) -> MailEditReceipt`, gated by the `mail_writes` capability (distinct from read `mail`, like `calendar_writes` vs `calendars`). `MailEdit` mirrors the independent mail axes (`modeling.md`): `SetKeywords{add,remove}` (the `$seen`/`$flagged` state, and a keyword label), `SetMailboxes{add,remove}` (filing in and out of mailboxes beside the current one: a Gmail label; JMAP too; refused by IMAP and Graph), `SetCategories{add,remove}` (Graph only; refused elsewhere), `MoveTo{destination, source}` (membership — and the mechanism behind a Trash "delete"; with a `source`, a multi-membership provider takes the message out of that mailbox alone and keeps its other mailboxes, so a Gmail move keeps the person's labels), and `Delete` (permanent). `MailEdit::set_labels` splits a change of `LabelId`s into one edit per axis. It is outbox-driven by `engine_sync::edit_mail`, exactly like the calendar writes. JMAP maps all three to one `Email/set` (keywords/mailboxIds patch or `destroy`); IMAP maps them to `UID STORE`, `UID MOVE`, and `UID STORE \Deleted` + `UID EXPUNGE`. A stale target (an IMAP UID under a changed `UIDVALIDITY`) is a `Conflict` → re-sync then retry. (Shape + capability + trait method **implemented** in `engine-provider`; the IMAP adapter implements it — `imap-smtp.md` — as does the JMAP adapter, folding all three edits onto one `Email/set` — `jmap.md`.)

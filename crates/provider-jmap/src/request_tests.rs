@@ -163,3 +163,19 @@ fn a_method_error_under_a_call_answers_whatever_name_is_asked() {
     ));
     assert_eq!(response.session_state(), None);
 }
+
+#[test]
+fn a_request_is_a_query_only_where_every_call_is_known_to_read() {
+    let exchange = |methods: &[&str]| {
+        let mut request = Request::new([capability::CORE]);
+        for method in methods {
+            request.invoke(*method, json!({}));
+        }
+        matches!(request.exchange(), Exchange::Query)
+    };
+    assert!(exchange(&["Email/query", "Email/get", "Core/echo"]));
+    assert!(exchange(&["Mailbox/changes", "Principal/getAvailability"]));
+    assert!(!exchange(&["Mailbox/get", "Email/set"]));
+    assert!(!exchange(&["Email/import"]));
+    assert!(!exchange(&["Vendor/doSomething"]));
+}

@@ -348,6 +348,8 @@ pub(crate) fn capabilities<S>(connection: &Connection<S>, smtp: bool) -> Capabil
     // no extra config — every IMAP session can issue them — so those capabilities are
     // unconditional, unlike submission which depends on a configured SMTP transport.
     let mut capabilities = Capabilities::none()
+        // Every changing command goes out through `transport_write` or `transport_append`.
+        .with_changes_recorded()
         .with_mail()
         .with_mail_writes()
         // All three registered keywords are expressible; whether the *server* stores them is a

@@ -1,18 +1,19 @@
-//! The point of no return of an HTTP submission: the last piece of its body.
+//! The point of no return of an HTTP write: the last piece of its body.
 //!
 //! A server acts on a request only once it has all of it, and the body is what it waits for:
-//! the head alone (method, path, `Content-Length`) delivers nothing. So the line a submission
+//! the head alone (method, path, `Content-Length`) does nothing. So the line a write
 //! crosses is the last piece of the body, and the hand-over is recorded immediately before it.
 //! Everything earlier is safe to repeat: the name lookup, the connect, the TLS handshake, the
 //! head and every piece but the last.
 //!
 //! reqwest asks for the body only on a connection that is established, so this also puts a
 //! process that ends while connecting, or while a large attachment is still going up, on the
-//! side of the line where the send is simply retried.
+//! side of the line where the write is simply made again. A write with no body (a `DELETE`) has
+//! nothing to hold back, so it is recorded before it is sent, its connect included.
 //!
 //! The record is the outbox's, which the body cannot reach (reqwest wants a `'static` body).
 //! So the body holds a [`Gate`] and parks on it, and the funnel that sends the request, which
-//! holds the [`HandOver`], commits it when the gate asks and opens or refuses the gate.
+//! holds the [`Record`], commits it when the gate asks and opens or refuses the gate.
 
 use core::{
     convert::Infallible,
@@ -20,8 +21,25 @@ use core::{
 };
 use std::sync::Mutex;
 
-use engine_provider::HandOver;
+use engine_provider::{ChangeLog, HandOver, ProviderError};
 use tokio::sync::Notify;
+
+/// What records that a request is about to be handed over.
+pub(crate) enum Record<'a> {
+    /// A send's own.
+    Send(&'a HandOver<'a>),
+    /// That of the write the request is part of.
+    Change(ChangeLog),
+}
+
+impl Record<'_> {
+    pub(crate) async fn commit(&self) -> Result<(), ProviderError> {
+        match self {
+            Self::Send(hand_over) => hand_over.commit().await.map(|_proof| ()),
+            Self::Change(log) => log.commit().await,
+        }
+    }
+}
 
 /// Where a submission's body waits for its hand-over to be recorded.
 #[derive(Debug, Default)]
@@ -50,7 +68,7 @@ pub(crate) struct Withheld;
 
 impl core::fmt::Display for Withheld {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("the end of the submission was withheld")
+        f.write_str("the end of the request was withheld")
     }
 }
 
@@ -93,12 +111,12 @@ impl Gate {
         }
     }
 
-    /// Commits `hand_over` when the body asks, and opens or refuses the gate. Never returns:
+    /// Commits `record` when the body asks, and opens or refuses the gate. Never returns:
     /// it runs beside the request and is dropped with it.
-    pub(crate) async fn drive(&self, hand_over: &HandOver<'_>) -> Infallible {
+    pub(crate) async fn drive(&self, record: &Record<'_>) -> Infallible {
         self.asked.notified().await;
-        match hand_over.commit().await {
-            Ok(_proof) => self.settle(State::Open),
+        match record.commit().await {
+            Ok(()) => self.settle(State::Open),
             Err(err) => self.settle(State::Refused(err.detail().to_owned())),
         }
         core::future::pending().await

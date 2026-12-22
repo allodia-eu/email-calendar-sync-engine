@@ -426,7 +426,9 @@ impl Session {
 
 /// Builds the engine capability set from a "does this account offer this URN?" predicate.
 fn build_capabilities(has: impl Fn(&str) -> bool) -> engine_provider::Capabilities {
-    let mut caps = engine_provider::Capabilities::none();
+    // Every call goes through one funnel, which knows a change from a query
+    // (`JmapClient::execute`).
+    let mut caps = engine_provider::Capabilities::none().with_changes_recorded();
     if has(capability::MAIL) {
         caps = caps.with_mail();
     }

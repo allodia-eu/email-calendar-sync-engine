@@ -28,7 +28,7 @@ use engine_store::{OpRejection, PendingOpState, Store, StoreRead, WorkerId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{enqueue_and_claim_again, holding, write_applied, write_failed};
+use super::{changing, enqueue_and_claim_again, holding, write_applied, write_failed};
 use crate::SyncError;
 
 /// What a stored-draft op carries, and what the drainer reads back out of it.
@@ -122,6 +122,12 @@ where
         request.replacing.as_ref(),
         &request.metadata,
     );
+    let put = changing(
+        store,
+        &leased.lease,
+        provider.connection_info().capabilities,
+        put,
+    );
     match holding(store, &leased.lease, ttl, put).await {
         Ok(receipt) => {
             write_applied(store, &leased, receipt.key.clone()).await?;
@@ -178,7 +184,12 @@ where
         store,
         &leased.lease,
         ttl,
-        provider.delete_draft(account, key),
+        changing(
+            store,
+            &leased.lease,
+            provider.connection_info().capabilities,
+            provider.delete_draft(account, key),
+        ),
     )
     .await
     {

@@ -86,20 +86,22 @@ fn a_parked_send_says_that_nothing_was_sent() {
 }
 
 #[test]
-fn an_interrupted_send_turns_on_whether_it_had_handed_over() {
+fn an_interrupted_write_turns_on_whether_it_had_handed_over() {
     let send = PendingOpKind::MailSubmit;
     assert!(matches!(
         interrupted_outcome(send, true),
         PendingOutcome::NeedsConfirmation { .. }
     ));
     // Not handed over: an ordinary retry, due at once.
-    let retry = interrupted_outcome(send, false);
-    let recorded = record_outcome(Some(send), 0, &retry, now()).unwrap();
-    assert_eq!(recorded.state, PendingOpState::Pending);
-    assert_eq!(recorded.next_attempt_at, Some(now()));
+    for kind in [send, PendingOpKind::MailEdit, PendingOpKind::ContactCreate] {
+        let retry = interrupted_outcome(kind, false);
+        let recorded = record_outcome(Some(kind), 0, &retry, now()).unwrap();
+        assert_eq!(recorded.state, PendingOpState::Pending);
+        assert_eq!(recorded.next_attempt_at, Some(now()));
+    }
 
-    // Any other write records no hand-over, so it may have been made: never again.
-    let edit = interrupted_outcome(PendingOpKind::MailEdit, false);
+    // Any other write that had may have been made: never again.
+    let edit = interrupted_outcome(PendingOpKind::MailEdit, true);
     let recorded = record_outcome(Some(PendingOpKind::MailEdit), 0, &edit, now()).unwrap();
     assert_eq!(recorded.state, PendingOpState::Cancelled);
     assert!(was_let_go(recorded.state, recorded.detail.as_deref()));

@@ -47,7 +47,9 @@ mod capability_contacts;
 mod capability_mailbox;
 mod capability_submission;
 mod capability_window;
+mod capability_write;
 mod cause;
+mod change_log;
 mod collection;
 mod connect_observer;
 mod connection;
@@ -105,6 +107,7 @@ pub use calendar_write::{
 pub use capability::Capabilities;
 pub use capability_calendar::{OverrideSurvival, RsvpControls};
 pub use cause::{CauseCode, CauseStatus, FailureCause, ReplyStatus};
+pub use change_log::{ChangeLog, before_change, recording_changes};
 pub use collection::{AddressBookCollections, CalendarCollections, NewAddressBook, NewCalendar};
 pub use connect_observer::{ConnectObserver, ConnectService, ConnectStep, IgnoreConnectSteps};
 pub use connection::{ConnectionInfo, HttpVersion, ObservedTlsVersion, TlsVersion};

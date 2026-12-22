@@ -94,7 +94,10 @@ impl GraphContactProvider {
     }
 
     fn new(client: GraphClient, source: GraphContactSource) -> Self {
-        let mut capabilities = Capabilities::none().with_contacts().with_contact_photos();
+        let mut capabilities = Capabilities::none()
+            .with_changes_recorded()
+            .with_contacts()
+            .with_contact_photos();
         if matches!(source, GraphContactSource::Personal(_)) {
             // A mailbox's own folders are what a delegate may be given (`crate::shared`); the
             // tenant's sources are the same whichever mailbox the client is rooted at.

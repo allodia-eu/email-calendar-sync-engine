@@ -1,6 +1,6 @@
 [package]
 name = "engine-provider"
-description = "Provider/transport trait surface for the PIM sync engine: a minimal, provider-neutral contract that adapters (JMAP now; IMAP/SMTP/CalDAV later) implement to return normalized SyncUpdate batches plus opaque cursors, expose capabilities, and classify failures. No network dependencies and no async runtime: only tokio's timer, which bounds an ask to a credential source on the host's own runtime; connections live in the provider crates."
+description = "Provider/transport trait surface for the PIM sync engine: a minimal, provider-neutral contract that adapters (JMAP now; IMAP/SMTP/CalDAV later) implement to return normalized SyncUpdate batches plus opaque cursors, expose capabilities, and classify failures. No network dependencies and no async runtime: only tokio's timer, which bounds an ask to a credential source on the host's own runtime, and its channels; connections live in the provider crates."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -41,8 +41,9 @@ serde_json = { workspace = true }
 # belongs to, so a hung token endpoint or broker cannot hang a dial or a request
 # (`credential::with_credential`). Not the workspace entry, whose `macros`, `rt` and
 # `rt-multi-thread` would pull a runtime into every crate that depends on this one: the timer
-# runs on whatever runtime the host already drives.
-tokio = { version = "1.52.3", default-features = false, features = ["time"] }
+# runs on whatever runtime the host already drives. `sync` is a channel alone, for the record a
+# write asks for from inside a transport (`change_log`).
+tokio = { version = "1.52.3", default-features = false, features = ["sync", "time"] }
 
 [features]
 # The import seam (`engine_provider::import`): storing an object that already exists, as it was.

@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use engine_provider::{HandOver, HandOverLog};
+use engine_provider::{HandOver, HandOverLog, recording_changes};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -228,4 +228,74 @@ async fn a_submission_with_no_body_records_its_hand_over_before_it_is_sent() {
     .unwrap();
 
     assert_eq!(log.seen.lock().unwrap().clone(), vec![(0, 0)]);
+}
+
+/// Sends `request` inside a write, and says what the server had when the write was recorded.
+async fn in_a_write(
+    server: &CountingServer,
+    request: reqwest::RequestBuilder,
+    exchange: Exchange<'_>,
+) -> Vec<(usize, usize)> {
+    let log = Watching::on(server, false);
+    let hand_over = HandOver::new(&log);
+    let retry = RetryConfig::default();
+    recording_changes(&hand_over, send_retrying(request, &retry, exchange))
+        .await
+        .unwrap();
+    log.seen.into_inner().unwrap()
+}
+
+#[tokio::test]
+async fn a_change_is_recorded_in_its_write_before_the_end_of_its_body() {
+    let server = CountingServer::start(vec![ACCEPTED]).await;
+    let request = client().put(&server.url).body("a contact");
+    let seen = in_a_write(&server, request, Exchange::Ordinary).await;
+    let total = server.bytes.load(Ordering::SeqCst);
+    let [(accepted, bytes)] = seen[..] else {
+        panic!("recorded once: {seen:?}")
+    };
+    assert_eq!(accepted, 1, "the connection was up before the record");
+    assert!(bytes < total, "{bytes} of {total}");
+}
+
+#[tokio::test]
+async fn a_change_with_no_body_is_recorded_before_it_is_sent() {
+    let server = CountingServer::start(vec![ACCEPTED]).await;
+    let request = client().delete(&server.url);
+    assert_eq!(
+        in_a_write(&server, request, Exchange::Ordinary).await,
+        [(0, 0)]
+    );
+}
+
+#[tokio::test]
+async fn a_read_within_a_write_records_nothing() {
+    let server = CountingServer::start(vec![ACCEPTED; 4]).await;
+    for method in ["GET", "PROPFIND", "REPORT"] {
+        let request = client().request(method.parse().unwrap(), &server.url);
+        let seen = in_a_write(&server, request, Exchange::Ordinary).await;
+        assert!(seen.is_empty(), "{method}: {seen:?}");
+    }
+    let query = client().post(&server.url).body("a query");
+    let seen = in_a_write(&server, query, Exchange::Query).await;
+    assert!(seen.is_empty(), "{seen:?}");
+}
+
+#[tokio::test]
+async fn a_change_that_cannot_be_recorded_is_withheld() {
+    let server = CountingServer::start(vec![ACCEPTED; 2]).await;
+    let log = Watching::on(&server, true);
+    let hand_over = HandOver::new(&log);
+    let retry = RetryConfig::default();
+    for request in [
+        client().put(&server.url).body("a contact"),
+        client().delete(&server.url),
+    ] {
+        let sending = send_retrying(request, &retry, Exchange::Ordinary);
+        let err = recording_changes(&hand_over, sending)
+            .await
+            .expect_err("withheld");
+        assert!(!err.may_have_been_received(), "{err}");
+        assert!(err.to_string().contains("disk full"), "{err}");
+    }
 }

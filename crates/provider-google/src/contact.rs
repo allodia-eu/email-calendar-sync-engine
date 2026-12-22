@@ -75,7 +75,10 @@ impl GoogleContactProvider {
     }
 
     fn new(client: GoogleClient, source: GoogleContactSource) -> Self {
-        let mut capabilities = Capabilities::none().with_contacts().with_contact_photos();
+        let mut capabilities = Capabilities::none()
+            .with_changes_recorded()
+            .with_contacts()
+            .with_contact_photos();
         if source == GoogleContactSource::Connections {
             capabilities = capabilities.with_contact_writes(WriteGuard::Enforced);
         }

@@ -80,6 +80,7 @@ impl GraphProvider {
             client,
             folder,
             capabilities: Capabilities::none()
+                .with_changes_recorded()
                 .with_mail()
                 .with_mail_writes()
                 // A message's whole RFC 5322 source, from `/messages/{id}/$value` (`crate::fetch`).

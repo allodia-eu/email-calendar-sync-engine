@@ -2,7 +2,7 @@
 //! the drainer.
 //!
 //! A send is never lost and never delivered twice, whatever happens to the process during it
-//! (`store-and-sync.md` → "A send survives its process"). Three things here make that so:
+//! (`store-and-sync.md` → "A write survives its process"). Three things here make that so:
 //!
 //! - the op is durable before anything else, so a send the process never got to is still queued;
 //! - the provider records the hand-over through the outbox immediately before the first byte that
@@ -61,8 +61,8 @@ pub struct SubmitOutcome {
 
 /// The outbox's record of a hand-over: [`Store::record_hand_over`] under the attempt's lease.
 pub(super) struct StoreHandOver<'a, S> {
-    store: &'a S,
-    lease: &'a OpLease,
+    pub(super) store: &'a S,
+    pub(super) lease: &'a OpLease,
 }
 
 #[async_trait::async_trait]

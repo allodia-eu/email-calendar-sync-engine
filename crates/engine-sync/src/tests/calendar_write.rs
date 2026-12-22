@@ -24,7 +24,7 @@ fn at(hour: u8) -> CalendarDateTime {
     )
 }
 
-fn draft(uid: &str) -> EventDraft {
+pub(super) fn draft(uid: &str) -> EventDraft {
     EventDraft::new(
         calendar(),
         Uid::new(uid).unwrap(),

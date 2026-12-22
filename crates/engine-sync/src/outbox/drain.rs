@@ -36,8 +36,8 @@ use engine_store::{
 
 pub use super::drain_report::{DrainOutcome, DrainReport, DrainedOp};
 use super::{
-    drafts::DraftPut, mailbox_plan::MailboxChange, record_failure, replaced::still_to_make,
-    submit::Attempt, write_applied,
+    changing, drafts::DraftPut, mailbox_plan::MailboxChange, record_failure,
+    replaced::still_to_make, submit::Attempt, write_applied,
 };
 use crate::SyncError;
 
@@ -275,20 +275,19 @@ where
     P: Provider,
     S: Store + StoreRead,
 {
+    let capabilities = provider.connection_info().capabilities;
     match write {
         Write::DraftPut => {
             let Some(request) = decode::<DraftPut>(store, leased).await? else {
                 return Ok(Ran::bare(undecodable("draft put")));
             };
-            match provider
-                .put_draft(
-                    account,
-                    &request.draft,
-                    request.replacing.as_ref(),
-                    &request.metadata,
-                )
-                .await
-            {
+            let put = provider.put_draft(
+                account,
+                &request.draft,
+                request.replacing.as_ref(),
+                &request.metadata,
+            );
+            match changing(store, &leased.lease, capabilities, put).await {
                 Ok(DraftReceipt { key, .. }) => {
                     write_applied(store, leased, key.clone()).await?;
                     // The key travels back in the report, because it is not necessarily
@@ -304,7 +303,8 @@ where
             let Some(key) = decode::<ProviderKey>(store, leased).await? else {
                 return Ok(Ran::bare(undecodable("draft delete")));
             };
-            match provider.delete_draft(account, &key).await {
+            let deleted = provider.delete_draft(account, &key);
+            match changing(store, &leased.lease, capabilities, deleted).await {
                 Ok(()) => {
                     write_applied(store, leased, key.clone()).await?;
                     Ok(Ran::keyed(DrainOutcome::Succeeded, key))
@@ -343,7 +343,8 @@ where
                 return Ok(Ran::bare(undecodable("mail edit")));
             };
             let edit = still_to_make(&edit, leased.op.state_edit.as_ref());
-            match provider.edit_mail(account, &edit).await {
+            let edited = provider.edit_mail(account, &edit);
+            match changing(store, &leased.lease, capabilities, edited).await {
                 Ok(receipt) => {
                     let edited = receipt.message_key.clone();
                     write_applied(store, leased, receipt.message_key).await?;
@@ -356,7 +357,8 @@ where
             let Some(report) = decode::<MessageReport>(store, leased).await? else {
                 return Ok(Ran::bare(undecodable("message report")));
             };
-            match provider.report_message(account, &report).await {
+            let reported = provider.report_message(account, &report);
+            match changing(store, &leased.lease, capabilities, reported).await {
                 Ok(receipt) => {
                     let reported = receipt.message_key.clone();
                     write_applied(store, leased, receipt.message_key).await?;

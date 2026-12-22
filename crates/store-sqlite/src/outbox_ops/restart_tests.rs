@@ -195,6 +195,33 @@ async fn an_op_in_flight_before_the_upgrade_recovers_safely() {
     assert_eq!(by_key("send-queued").attempts, 0);
 }
 
+/// A build that recorded the hand-over of a send alone claims an edit without a mark of any kind.
+/// Such an edit may have been made; one this build claimed and never handed over was not.
+#[tokio::test]
+async fn an_edit_in_flight_without_a_mark_may_have_been_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let store = SqliteStore::open(&path, clock()).unwrap();
+    let mut ops = Vec::new();
+    for name in ["unmarked", "never-handed-over"] {
+        let edit = op(PendingOpKind::MailEdit, name);
+        let id = store.enqueue_pending_op(account(), edit).await.unwrap();
+        claim(&store, id).await;
+        ops.push(id);
+    }
+    Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE pending_op SET handed_over = NULL WHERE id = 1", [])
+        .unwrap();
+    assert_eq!(store.recover_interrupted_ops().await.unwrap(), 2);
+    let state = |id| store.pending_op_state(id);
+    assert_eq!(
+        state(ops[0]).await.unwrap(),
+        Some(PendingOpState::Cancelled)
+    );
+    assert_eq!(state(ops[1]).await.unwrap(), Some(PendingOpState::Pending));
+}
+
 /// Two stores on one file, as an app and its background task hold it: however the claims
 /// interleave, exactly one of them leases the op, and after its lease lapses exactly one
 /// takes it again.

@@ -15,9 +15,10 @@ use engine_core::{
     membership::Memberships,
     time::{CalendarDateTime, UtcDateTime},
 };
-use engine_http::test_server::{SilentServer, held_until, reply, trickling};
+use engine_http::test_server::{SilentServer, held_until, reply, scripted, trickling};
 use engine_provider::{
-    ContactsProvider, EventDeletion, EventDraft, IgnoreConnectSteps, ProviderError,
+    ContactsProvider, EventDeletion, EventDraft, HandOver, HandOverLog, IgnoreConnectSteps,
+    ProviderError, recording_changes,
 };
 use tokio::net::TcpListener;
 
@@ -331,5 +332,42 @@ async fn a_card_write_the_server_refused_was_not_applied_and_a_server_error_leav
             .expect("bounded")
             .expect_err(status);
         assert_eq!(err.requires_confirmation(), unconfirmed, "{status}: {err}");
+    }
+}
+
+/// An outbox that can record nothing.
+struct FullDisk;
+
+#[async_trait]
+impl HandOverLog for FullDisk {
+    async fn record_hand_over(&self) -> Result<(), String> {
+        Err("disk full".to_owned())
+    }
+}
+
+/// Every write goes out only once the outbox has recorded that it is about to, so a process that
+/// ends before that finds a write to make and not one that may have been made.
+#[tokio::test]
+async fn a_write_that_cannot_be_recorded_never_reaches_the_server() {
+    let (base, seen) = scripted(vec![reply("201 Created", "text/plain", ""); 3]);
+    let contacts = contacts(&base).await;
+    let hand_over = HandOver::new(&FullDisk);
+    let card = async {
+        let created = contacts.create_contact(&account(), &card_draft()).await;
+        created.map(drop)
+    };
+    for outcome in [
+        recording_changes(&hand_over, create(&base)).await.map(drop),
+        recording_changes(&hand_over, delete(&base)).await,
+        recording_changes(&hand_over, card).await,
+    ] {
+        let err = outcome.expect_err("not recorded");
+        assert!(err.is_retryable(), "{err}");
+        assert!(!err.requires_confirmation(), "{err}");
+    }
+    // A request cut off before its end is one a server cannot act on.
+    for request in seen.lock().unwrap().iter() {
+        assert!(!request.contains("END:V"), "{request}");
+        assert!(!request.starts_with("DELETE"), "{request}");
     }
 }

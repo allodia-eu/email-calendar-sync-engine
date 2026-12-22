@@ -226,12 +226,12 @@ pub(in crate::contract) async fn a_dead_lease_holds_no_resource<S: Store + Store
         matches!(claim, PendingOpClaim::Leased(ref l) if l.id == later),
         "a dead lease must not hold the resource, got {claim:?}"
     );
-    // The abandoned edit may have been made, so it is let go, not run again.
+    // The abandoned edit handed nothing over, so it waits for its turn at the resource.
     assert_eq!(
         store.pending_op_state(abandoned).await.unwrap(),
-        Some(PendingOpState::Cancelled)
+        Some(PendingOpState::Pending)
     );
-    // A send that handed nothing over is claimable again itself, under a token that fences out
+    // An op that handed nothing over is claimable again itself, under a token that fences out
     // the driver that walked away with the old one. This is what unwedges an account: nothing
     // has to notice the abandoned op, the next attempt simply takes it.
     let retaken = store

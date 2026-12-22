@@ -3,9 +3,12 @@
 //! Both decide through `engine_store::record_outcome`, the rule every backend shares, so this
 //! file only says how the result lands in a row.
 
-use engine_core::{time::UtcDateTime, write::PendingOutcome};
+use engine_core::{
+    time::UtcDateTime,
+    write::{PendingOpKind, PendingOutcome},
+};
 use engine_store::{
-    LeftToDo, PendingOpState, Recorded, Result, interrupted_outcome, is_unproven_send,
+    FenceToken, LeftToDo, PendingOpState, Recorded, Result, interrupted_outcome, is_unproven_send,
     record_outcome, unproven_send,
 };
 use rusqlite::{Connection, Transaction};
@@ -15,6 +18,36 @@ use super::{
     row::{LoadedOp, load_in_flight_ops},
 };
 use crate::convert;
+
+/// What a claim puts in `handed_over` for every op but a send: this attempt will record its
+/// hand-over there, and has not. No attempt has this token, since a claim bumps it first.
+///
+/// A send needs no such mark. A build that recorded nothing for it is older than the column, and
+/// the migration that added it marked the sends then in flight.
+const UNSENT: u64 = 0;
+
+/// Puts op `id` in flight under `token` until `expiry`, its attempt marked [`UNSENT`].
+pub(super) fn take(
+    tx: &Transaction<'_>,
+    id: i64,
+    token: FenceToken,
+    expiry: UtcDateTime,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE pending_op
+            SET token = ?1, state = 'InFlight', lease_expiry = ?2,
+                handed_over = CASE WHEN kind = 'MailSubmit' THEN NULL ELSE ?3 END
+          WHERE id = ?4",
+        (
+            convert::generation_to_i64(token.get())?,
+            convert::instant_to_text(expiry),
+            convert::generation_to_i64(UNSENT)?,
+            id,
+        ),
+    )
+    .map_err(convert::backend)?;
+    Ok(())
+}
 
 impl LoadedOp {
     /// Where `outcome` would leave this op, without writing anything.
@@ -27,11 +60,20 @@ impl LoadedOp {
     /// in `Pending` where it holds no resource and the host can withdraw it.
     pub(super) fn interrupted(&self) -> PendingOutcome {
         match self.kind {
-            Some(kind) => interrupted_outcome(kind, self.handed_over.is_some()),
+            Some(kind) => interrupted_outcome(kind, self.may_have_left()),
             None => PendingOutcome::Failed {
                 class: engine_core::error::FailureClass::Retryable,
                 retry_after: None,
             },
+        }
+    }
+
+    /// Whether this op's attempt may have handed its write over: it recorded that it was about to,
+    /// or it began under a build that recorded it for a send alone and left no mark ([`UNSENT`]).
+    fn may_have_left(&self) -> bool {
+        match self.handed_over {
+            Some(mark) => mark != UNSENT,
+            None => self.kind != Some(PendingOpKind::MailSubmit),
         }
     }
 
