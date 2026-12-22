@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 use crate::{
     error::GoogleError, fetch::MAX_CONCURRENT_GETS, json::req_str, keyword_guard,
     named_labels::Labels, normalize::ALL_MAIL_ID, transport::GoogleClient,
+    write_outcome::unread_answer,
 };
 
 const LABELS: &str = "/gmail/v1/users/me/labels";
@@ -120,7 +121,7 @@ async fn create(
     parent: Option<&MailboxId>,
 ) -> ProviderResult<MailboxEditReceipt> {
     let full = joined(&prefix(all, parent)?, name);
-    // A retry after the first attempt landed meets the label it made.
+    // The label is there, by whoever made it: what was asked.
     if let Some(existing) = all.iter().find(|label| label.name == full) {
         return resolved(&existing.id);
     }
@@ -144,9 +145,9 @@ pub(crate) async fn create_named(
     let created = client
         .post(&client.url(LABELS), "application/json", encode(&body)?)
         .await
-        .map_err(name_refusal)?
-        .ok_or_else(|| GoogleError::protocol("labels.create returned no label"))?;
-    resolved(req_str(&created, "id")?)
+        .map_err(name_refusal)?;
+    let id = created.as_ref().and_then(|label| req_str(label, "id").ok());
+    resolved(id.ok_or_else(|| unread_answer("the label's answer named no label"))?)
 }
 
 /// Refuses removing a label whose subtree holds a keyword's; a label already gone is not refused.
@@ -253,13 +254,14 @@ async fn trash_subtree(
 
     for chunk in to_trash.chunks(BATCH_LIMIT) {
         let body = json!({ "ids": chunk, "addLabelIds": [trash.as_str()], "removeLabelIds": [] });
-        client
+        let sent = client
             .post(
                 &client.url(&format!("{MESSAGES}/batchModify")),
                 "application/json",
                 encode(&body)?,
             )
-            .await?;
+            .await;
+        GoogleError::optional_answer(sent)?;
     }
     remove_labels(client, &subtree).await?;
     Ok(MailboxEditReceipt::removed())
@@ -270,7 +272,7 @@ pub(crate) async fn delete(
     all: &[Label],
     target: &MailboxId,
 ) -> ProviderResult<MailboxEditReceipt> {
-    // Already gone is done: the op behind this is retried.
+    // Already gone is done.
     let Some(label) = all.iter().find(|l| l.id == target.as_str()) else {
         return Ok(MailboxEditReceipt::removed());
     };
@@ -367,15 +369,15 @@ fn system_label() -> ProviderError {
 /// `labels.patch` of the name; a label that has gone meanwhile is a conflict.
 pub(crate) async fn rename(client: &GoogleClient, id: &str, name: &str) -> ProviderResult<()> {
     let body = encode(&json!({ "name": name }))?;
-    match client
+    let sent = client
         .patch(
             &client.url(&format!("{LABELS}/{id}")),
             "application/json",
             None,
             body,
         )
-        .await
-    {
+        .await;
+    match GoogleError::readable(sent) {
         Ok(_) => Ok(()),
         Err(err) if is_not_found(&err) => {
             Err(err.carrying(ProviderError::conflict("the label is gone")))
@@ -386,7 +388,7 @@ pub(crate) async fn rename(client: &GoogleClient, id: &str, name: &str) -> Provi
 
 /// A `400 invalidArgument` from a label write: the only thing a create or rename sends that a
 /// server can find invalid is the name (too long, a reserved or system label's name, a control
-/// character), so that is what it refused.
+/// character), so that is what it refused. Anything else is as [`GoogleError::into_write_error`].
 pub(crate) fn name_refusal(err: GoogleError) -> ProviderError {
     match &err {
         GoogleError::Status {
@@ -396,7 +398,7 @@ pub(crate) fn name_refusal(err: GoogleError) -> ProviderError {
         } if reason == "invalidArgument" => err.carrying(ProviderError::refused_by_target(
             engine_provider::TargetRefusal::NameRefused,
         )),
-        _ => err.into(),
+        _ => err.into_write_error(),
     }
 }
 
@@ -409,7 +411,7 @@ pub(crate) async fn remove_labels(client: &GoogleClient, labels: &[&Label]) -> P
         {
             Ok(()) => {}
             Err(err) if is_not_found(&err) => {}
-            Err(err) => return Err(err.into()),
+            Err(err) => return Err(err.into_write_error()),
         }
     }
     Ok(())

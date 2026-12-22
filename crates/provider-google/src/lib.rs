@@ -89,6 +89,8 @@ mod contact_shape_tests;
 #[cfg(test)]
 mod contact_tests;
 #[cfg(test)]
+mod mail_write_outcome_tests;
+#[cfg(test)]
 mod message_detail_tests;
 #[cfg(test)]
 mod rules_fake;

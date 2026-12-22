@@ -40,7 +40,8 @@ Auth-Code+PKCE loopback flow and captures fixtures — the exact mirror of
   **rate limit** when its reason says so (`rateLimitExceeded`/`userRateLimitExceeded`/…)
   and an insufficient-permission **permanent** failure otherwise. `401`→auth, `409`/`412`
   →conflict, `410`→`NeedsResync` (Calendar's expired `syncToken`), `429`→rate limit,
-  `5xx`→retryable. People's expired `syncToken` is a `400 FAILED_PRECONDITION` whose
+  `5xx`→retryable for a read. A write answered with a `5xx` or a `408`, or whose answer was lost,
+  is unconfirmed and never repeated (`GoogleError::into_write_error`, `providers.md`). People's expired `syncToken` is a `400 FAILED_PRECONDITION` whose
   `ErrorInfo` reason is `EXPIRED_SYNC_TOKEN`, and is the one `400` that is `NeedsResync`.
 - **`base64url`** — the URL-safe base64 codec Gmail's `raw` message field uses **both
   ways** (`send` takes it, `get?format=raw` returns it). Unlike the other adapters, which
@@ -421,9 +422,10 @@ per user per minute, about 270 messages a minute, and IMAP bills nothing per mes
   recovers; a caller that ignores it sees the scope fail as it always did. The live suites
   here are callers of the second kind, which is why they still have to be run rested and one
   at a time — `tests/live_quota_throttle.rs` is the one that plays the host properly.
-- **A `404` from `drafts.delete` is a successful delete**, because the op behind it is
-  retryable and the second call names a draft the first one removed. (Graph needs a
-  second shape here; Gmail does not: it answers `404` for both cases.)
+- **A `404` from `drafts.delete`, and from `messages.delete`, is a successful delete.** (Graph
+  needs a second shape here; Gmail does not: it answers `404` for both cases.)
+- **A store answered without a readable draft `id` is unconfirmed**: the status says it was made,
+  and the id is the only key to it.
 - **The full `mail.google.com` scope covers the collection**, so no separate
   `gmail.compose` consent is needed. An account whose token lacks it fails at the call,
   which no capability could have predicted (`Scopes` above).
@@ -435,7 +437,7 @@ nesting lives in the name alone (above):
 
 | Edit | Gmail |
 |---|---|
-| create | `labels.create` named `<parent's full name>/<name>`; a label already of that name is the result, so a retry makes nothing twice |
+| create | `labels.create` named `<parent's full name>/<name>`; a label already of that name is the result |
 | rename / move | `labels.patch {name}` on the label **and every label beneath it**, those first and the folder last, so a cut-short attempt leaves the folder under its old name for the retry to finish. Every new name is checked against the list before anything is written: a clash found halfway would split the tree |
 | trash | Gmail cannot nest a label under `TRASH`. Each message in the subtree that is filed nowhere else goes to Trash (`messages.batchModify` `addLabelIds:["TRASH"]`, a thousand ids per call: `TRASH` is documented as manually applicable, and one call per thousand beats one `messages.trash` each against the query-cost quota), then `labels.delete` each label, deepest first, which unlinks it from every message. "Filed elsewhere" means `INBOX`, `SENT`, `DRAFT`, or a user label outside the subtree; `IMPORTANT`, the categories and the state labels are not places. `messages.list` leaves out Trash, so a retry resumes rather than repeats |
 | delete | `labels.delete` of the subtree, deepest first; a `404` is removed. Mail is not destroyed: Gmail keeps it in All Mail |
@@ -449,6 +451,11 @@ request, the label list included, and so is a name Gmail itself refuses (`400 in
 `live_mailbox_writes.rs`). A system label, a system parent and the synthetic archive home
 are refused as `InvalidState` too, after the label list is read and before any change is
 sent. A label gone from the list is a `Conflict`.
+
+**A tree is changed one label at a time.** A refusal for now (a rate limit) is retried, and the next
+attempt goes on from what is left. A step whose outcome is unknown ends the change and the engine
+does not run it again, so some labels may have the new name and others the old one; the next listing
+shows which.
 
 No create gives a label a role: Gmail's role folders are its system labels, which exist already,
 and a user label is never one. So `mailbox_create_role` is `false`, and a create that asks for a
@@ -471,7 +478,7 @@ characters (the limit above).
 | Change | Gmail |
 |---|---|
 | list | the `type: user` entries with `color.backgroundColor` and `color.textColor`; a label without a colour has none |
-| create | `labels.create` of the whole name with `color`; a user label of exactly that name in the colour asked for is the one created (a retry); a name another label has (a system label in any case, a user label differing in case or colour) is a `Conflict`, and so is Gmail's `409` |
+| create | `labels.create` of the whole name with `color`; a user label of exactly that name in the colour asked for is the one asked for; a name another label has (a system label in any case, a user label differing in case or colour) is a `Conflict`, and so is Gmail's `409` |
 | rename | `labels.patch {name}` of the label and every label beneath it, as a folder rename |
 | recolour | `labels.patch {color}`; `None` sends `"color": null` |
 | delete | `labels.delete` of the label **alone**: its sublabels stay, with their names (the folder pane's `MailboxEdit::Delete` still deletes the subtree); the mail stays in All Mail; a label already gone is deleted |
@@ -815,8 +822,8 @@ write suites leave every filter they did not create and the reply byte for byte 
    captured real-behavior findings (the `Message-ID` rewrite, the `/upload/`-only insert,
    the history-window `404`, IANA-native calendar times).
 
-Google occasionally answers a transient `500 backendError`; it classifies as `Retryable`,
-except on `messages.send`, where it needs confirming, and live-test cleanup is best-effort.
+Google occasionally answers a transient `500 backendError`; it is `Retryable` for a read, a write
+needs confirming, and live-test cleanup is best-effort.
 Push is **poll-first** — no Pub/Sub/webhook infra;
 when wanted, it slots behind the existing `Watch` seam (Gmail `users.watch`, Calendar
 `events.watch`).

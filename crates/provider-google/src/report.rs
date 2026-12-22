@@ -31,8 +31,9 @@ const SPAM_LABEL: &str = "SPAM";
 ///
 /// A classified [`ProviderError`](engine_provider::ProviderError) from the underlying
 /// `modify`: a stale target is a
-/// [`Conflict`](engine_core::error::FailureClass::Conflict); auth / rate-limit /
-/// retryable map from the HTTP status.
+/// [`Conflict`](engine_core::error::FailureClass::Conflict); auth and rate limit map from the
+/// HTTP status; one that needs confirming where the report may have been taken
+/// ([`GoogleError::into_write_error`]).
 pub(crate) async fn report_message(
     client: &GoogleClient,
     report: &MessageReport,
@@ -40,7 +41,7 @@ pub(crate) async fn report_message(
     let (add, remove) = label_delta(report)?;
     let body = serde_json::json!({ "addLabelIds": add, "removeLabelIds": remove });
     let body = serde_json::to_vec(&body).map_err(GoogleError::from)?;
-    client
+    let sent = client
         .post(
             &client.url(&format!(
                 "/gmail/v1/users/me/messages/{}/modify",
@@ -49,7 +50,8 @@ pub(crate) async fn report_message(
             "application/json",
             body,
         )
-        .await?;
+        .await;
+    GoogleError::optional_answer(sent)?;
     Ok(ReportReceipt::new(ProviderKey::clone(&report.target)))
 }
 

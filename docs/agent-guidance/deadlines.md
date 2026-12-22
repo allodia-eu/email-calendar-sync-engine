@@ -94,8 +94,8 @@ that never sends a message twice.
 | Graph | reads, deltas, `$value` | `stall`, then `reply` | `Retryable` |
 | Graph | every write but `sendMail` (`PATCH`, `POST`, `DELETE`) | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | Graph | `sendMail` | `stall`, then `submission` | `NeedsConfirmation` once it may have been received, `Retryable` before |
-| Google | Gmail, Calendar and People reads, Gmail writes, drafts, `messages.insert` | `stall`, then `reply` | `Retryable` |
-| Google | a Calendar or People create, patch, RSVP or delete | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
+| Google | Gmail, Calendar and People reads | `stall`, then `reply` | `Retryable` |
+| Google | every write but `messages.send` | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | Google | `messages.send` | `stall`, then `submission` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | CalDAV, CardDAV | `PROPFIND`, `REPORT`, `OPTIONS`, `GET` | `stall`, then `reply` | `Retryable` |
 | CalDAV, CardDAV | `PUT`, `DELETE`, a `PUT` the server schedules from included | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before (`caldav.md`) |
