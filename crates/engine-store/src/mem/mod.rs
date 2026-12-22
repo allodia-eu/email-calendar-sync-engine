@@ -277,6 +277,9 @@ struct OpCell {
     /// When the op reached a terminal state, once it has; set by the sweep that applies its
     /// state change ([`Inner::settle_state_edits`]).
     settled_at: Option<UtcDateTime>,
+    /// Whether the server has said what it holds since the op was let go, so its change is no
+    /// longer shown.
+    server_spoke: bool,
 }
 
 /// The whole store state, behind one mutex (a reference impl, not a throughput

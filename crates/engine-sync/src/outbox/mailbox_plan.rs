@@ -80,6 +80,17 @@ pub enum MailboxChange {
 }
 
 impl MailboxChange {
+    /// The folder the change is to, or `None` for a create.
+    #[must_use]
+    pub fn target(&self) -> Option<&MailboxId> {
+        match self {
+            Self::Create { .. } => None,
+            Self::Update { target, .. } | Self::Trash { target, .. } | Self::Delete { target } => {
+                Some(target)
+            }
+        }
+    }
+
     /// Checks the names this change would give a folder, before it is queued.
     ///
     /// # Errors

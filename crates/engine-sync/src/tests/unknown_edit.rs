@@ -18,13 +18,18 @@ const TTL: Duration = Duration::from_mins(1);
 
 /// A server that makes every change and whose answers never arrive, until `answers` is set.
 #[derive(Default)]
-struct Silent {
+pub(super) struct Silent {
     made: Mutex<Vec<String>>,
-    answers: AtomicBool,
+    pub(super) answers: AtomicBool,
+    /// Whether nothing reaches the server at all.
+    pub(super) offline: AtomicBool,
 }
 
 impl Silent {
     fn make(&self, what: impl Into<String>) -> ProviderResult<()> {
+        if self.offline.load(Ordering::SeqCst) {
+            return Err(ProviderError::retryable("no network"));
+        }
         self.made.lock().unwrap().push(what.into());
         if self.answers.load(Ordering::SeqCst) {
             return Ok(());
@@ -32,8 +37,13 @@ impl Silent {
         Err(ProviderError::needs_confirmation("the reply never came"))
     }
 
-    fn made(&self) -> Vec<String> {
+    pub(super) fn made(&self) -> Vec<String> {
         self.made.lock().unwrap().clone()
+    }
+
+    /// The account's one folder.
+    pub(super) fn folder() -> Mailbox {
+        mailbox("f1", "Old", None)
     }
 }
 
@@ -49,7 +59,7 @@ impl Provider for Silent {
         _cursor: Option<&SyncState>,
     ) -> ProviderResult<ScopeSync<Mailbox>> {
         Ok(ScopeSync::new(
-            SyncUpdate::snapshot(Vec::new(), BTreeSet::new()),
+            SyncUpdate::snapshot(vec![Self::folder()], BTreeSet::new()),
             SyncState::new("tree"),
         ))
     }
@@ -59,7 +69,7 @@ impl Provider for Silent {
         _account: &AccountId,
         edit: &MailEdit,
     ) -> ProviderResult<MailEditReceipt> {
-        self.make("edit")?;
+        self.make(format!("edit {edit:?}"))?;
         Ok(MailEditReceipt::new(edit.target().clone()))
     }
 
@@ -121,23 +131,23 @@ impl MailLabels for Silent {
     async fn change_label(
         &self,
         _account: &AccountId,
-        _change: &LabelChange,
+        change: &LabelChange,
     ) -> ProviderResult<LabelReceipt> {
-        self.make("label")?;
+        self.make(format!("label {change:?}"))?;
         Ok(LabelReceipt::new(None))
     }
 }
 
-fn red() -> LabelColour {
+pub(super) fn red() -> LabelColour {
     LabelColour::new(Rgb::new(0xe7, 0x48, 0x56))
 }
 
-fn store_and_clock() -> (SqliteStore<ManualClock>, ManualClock) {
+pub(super) fn store_and_clock() -> (SqliteStore<ManualClock>, ManualClock) {
     let clock = clock();
     (SqliteStore::open_in_memory(clock.clone()).unwrap(), clock)
 }
 
-fn target() -> ProviderKey {
+pub(super) fn target() -> ProviderKey {
     ProviderKey::new("m1").unwrap()
 }
 

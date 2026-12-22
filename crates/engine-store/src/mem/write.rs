@@ -179,7 +179,7 @@ impl<C: Clock> Store for MemStore<C> {
             &scope,
             &written,
             batch.observed_from,
-            batch.next_state.is_some(),
+            batch.ends_pass,
         );
         inner.settle_state_edits(now);
         Ok(applied)
@@ -271,6 +271,7 @@ impl<C: Clock> Store for MemStore<C> {
                 detail: None,
                 handed_over: None,
                 settled_at: None,
+                server_spoke: false,
             },
         );
         inner.idempotency.insert(idem, id);

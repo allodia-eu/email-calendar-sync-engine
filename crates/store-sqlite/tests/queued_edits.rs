@@ -1,8 +1,8 @@
 //! A store file with edits waiting in its outbox, as an engine at schema version 28 wrote it
 //! after a sync against the seeded harness (`tests/fixtures/README.md`).
 //!
-//! These tests hold the file to its manifest, so that a test about what a later engine does with
-//! the waiting edits starts from facts. They say nothing about which of them should run.
+//! These tests hold the file to its manifest, and check which of the waiting edits this engine
+//! still runs: none that would undo an edit the server has already made.
 
 use core::time::Duration;
 use std::path::{Path, PathBuf};
@@ -11,10 +11,13 @@ use engine_core::{
     error::FailureClass,
     ids::{AccountId, MailboxId, ProviderKey},
     sync::SyncScope,
-    write::{PendingOpId, PendingOpKind, StateEdit},
+    write::{PendingOpId, PendingOpKind, PendingOutcome, StateEdit},
 };
 use engine_provider::MailEdit;
-use engine_store::{LeaseRequest, ManualClock, PendingOpState, Store, StoreRead, WorkerId};
+use engine_store::{
+    ClaimRejection, LeaseRequest, ManualClock, PendingOpClaim, PendingOpState, Store, StoreRead,
+    WorkerId,
+};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use store_sqlite::SqliteStore;
@@ -104,10 +107,16 @@ fn the_manifest_names_the_ten_edits() {
     assert_eq!(named, edits());
 }
 
-/// Through the store: each waiting payload still reads as the edit it was, and each row stands
-/// where the attempt left it.
+/// Whether a later edit, which the server made, replaced waiting operation `op`: the flag taken off
+/// again, and the message moved elsewhere.
+fn is_replaced(op: &Value) -> bool {
+    [3, 4].contains(&op["op"].as_i64().expect("id"))
+}
+
+/// Through the store: each edit still to be made reads as the edit it was, and its row stands where
+/// the attempt left it.
 #[tokio::test]
-async fn the_outbox_lists_every_waiting_edit_and_can_still_read_it() {
+async fn the_outbox_lists_every_edit_still_to_be_made_and_can_still_read_it() {
     let dir = tempfile::tempdir().expect("temp dir");
     let manifest = manifest();
     let store = open(&copy(&dir));
@@ -117,6 +126,7 @@ async fn the_outbox_lists_every_waiting_edit_and_can_still_read_it() {
         .expect("outbox");
     let waiting = operations(&manifest, "Pending");
     assert_eq!(waiting.len(), 7);
+    let waiting: Vec<&Value> = waiting.into_iter().filter(|op| !is_replaced(op)).collect();
     assert_eq!(rows.len(), waiting.len());
     let edits = edits();
     for (row, op) in rows.iter().zip(waiting) {
@@ -141,6 +151,47 @@ async fn the_outbox_lists_every_waiting_edit_and_can_still_read_it() {
         let state = store.pending_op_state(id(op)).await.expect("state");
         assert_eq!(state, Some(PendingOpState::Succeeded), "{op}");
     }
+}
+
+/// A drain of the file claims, over time, every waiting edit but the two that a later one replaced
+/// before the file was written, and then the mark as unread once its opposite has gone out.
+#[tokio::test]
+async fn an_edit_a_later_one_replaced_never_runs() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let manifest = manifest();
+    let account = account(&manifest);
+    let store = open(&copy(&dir));
+    let request = || LeaseRequest::new(WorkerId::new("worker"), Duration::from_mins(5));
+    let claim = async |op: u64| {
+        store
+            .claim_pending_op(account.clone(), PendingOpId::new(op), request())
+            .await
+            .expect("claim")
+    };
+    let PendingOpClaim::Leased(read) = claim(10).await else {
+        panic!("the mark as read is due");
+    };
+    let made = PendingOutcome::Succeeded {
+        provider_key: ProviderKey::new("cqaaaaau").expect("key"),
+    };
+    store
+        .mark_pending_op(&read.lease, made)
+        .await
+        .expect("mark");
+
+    for op in [3, 4, 6] {
+        assert_eq!(
+            claim(op).await,
+            PendingOpClaim::Refused(ClaimRejection::Settled),
+            "{op}"
+        );
+    }
+    let left = store
+        .claim_pending_ops(account.clone(), request(), 10)
+        .await
+        .expect("claim");
+    let left: Vec<u64> = left.iter().map(|op| op.id.get()).collect();
+    assert_eq!(left, [1, 2, 5]);
 }
 
 /// The edit that `op` of the manifest is.

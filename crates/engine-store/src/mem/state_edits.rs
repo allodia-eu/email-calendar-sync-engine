@@ -16,7 +16,10 @@ use engine_core::{
 };
 
 use super::{Inner, ScopeCell, outbox::cancel_waiting_on};
-use crate::outbox::PendingOpState;
+use crate::{
+    outbox::PendingOpState,
+    replaced::{LeftToDo, is_replaceable, left_after, may_have_gone_out},
+};
 
 /// What the server last reported on one axis of one message, while a change to it is queued.
 pub(super) type ServerSetKey = (AccountId, ProviderKey, MembershipKind);
@@ -56,7 +59,7 @@ impl Inner {
         let let_go: Vec<(PendingOpId, StateEdit)> = self
             .ops
             .iter()
-            .filter(|(_, op)| op.account == *account && op.was_let_go())
+            .filter(|(_, op)| op.account == *account && op.awaits_the_server())
             .filter(|(_, op)| observed_from.is_none_or(|from| op.settled_at <= Some(from)))
             .filter_map(|(id, op)| Some((*id, op.op.state_edit.clone()?)))
             .collect();
@@ -112,7 +115,7 @@ impl Inner {
         op: PendingOpId,
         edit: &StateEdit,
     ) {
-        let forgotten = self.ops[&op].op.state_edit.is_none();
+        let forgotten = !self.ops[&op].awaits_the_server();
         let here =
             (self.scopes.get(scope)).is_some_and(|cell| cell.messages.contains_key(&edit.key));
         if forgotten || (!here && self.held_values(account, &edit.key, edit.kind).is_some()) {
@@ -123,9 +126,10 @@ impl Inner {
     }
 
     /// Stops showing the change of `op`, which was let go and which the server has since spoken on.
+    /// The op keeps its change, which still says what it replaced.
     fn forget(&mut self, op: PendingOpId) {
         if let Some(cell) = self.ops.get_mut(&op) {
-            cell.op.state_edit = None;
+            cell.server_spoke = true;
         }
     }
 
@@ -136,6 +140,7 @@ impl Inner {
     /// One sweep after every outbox transition, rather than a call at each of the paths that
     /// can settle an op (an outcome, a cancellation, a recovered attempt whose retries ran out).
     pub(super) fn settle_state_edits(&mut self, now: UtcDateTime) {
+        self.drop_what_was_replaced();
         let cancelled: Vec<(AccountId, PendingOpId)> = (self.ops.iter())
             .filter(|(_, op)| op.state == PendingOpState::Cancelled && op.settled_at.is_none())
             .map(|(id, op)| (op.account.clone(), *id))
@@ -157,6 +162,37 @@ impl Inner {
             .collect();
         for (account, edit, state) in newly {
             self.settle_state_edit(&account, &edit, state);
+        }
+    }
+
+    /// Takes off every waiting op what a newer one of the same thing has replaced
+    /// ([`left_after`]).
+    fn drop_what_was_replaced(&mut self) {
+        let mut left = Vec::new();
+        for (id, op) in &self.ops {
+            if op.state != PendingOpState::Pending || !is_replaceable(Some(op.op.kind)) {
+                continue;
+            }
+            let newer = self.ops.range(id..).skip(1).map(|(_, newer)| newer);
+            let newer = newer
+                .filter(|newer| {
+                    newer.account == op.account
+                        && newer.op.resource_key == op.op.resource_key
+                        && may_have_gone_out(newer.state, newer.detail.as_deref())
+                })
+                .map(|newer| (newer.op.kind, newer.op.state_edit.as_ref()));
+            left.push((
+                *id,
+                left_after(op.op.kind, op.op.state_edit.as_ref(), newer),
+            ));
+        }
+        for (id, left) in left {
+            let op = self.ops.get_mut(&id).expect("op present");
+            match left {
+                LeftToDo::All => {}
+                LeftToDo::Part(edit) => op.op.state_edit = Some(edit),
+                LeftToDo::Nothing => op.cancel(),
+            }
         }
     }
 
@@ -192,9 +228,9 @@ impl Inner {
     ) -> Vec<StateEdit> {
         let mut after_let_go = false;
         self.edits(account, key, kind, |op| {
-            after_let_go |= op.was_let_go();
+            after_let_go |= op.awaits_the_server();
             !op.state.is_terminal()
-                || op.was_let_go()
+                || op.awaits_the_server()
                 || (after_let_go && op.state == PendingOpState::Succeeded)
         })
     }

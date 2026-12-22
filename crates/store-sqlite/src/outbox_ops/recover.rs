@@ -5,12 +5,15 @@
 
 use engine_core::{time::UtcDateTime, write::PendingOutcome};
 use engine_store::{
-    PendingOpState, Recorded, Result, interrupted_outcome, is_unproven_send, record_outcome,
-    unproven_send,
+    LeftToDo, PendingOpState, Recorded, Result, interrupted_outcome, is_unproven_send,
+    record_outcome, unproven_send,
 };
 use rusqlite::{Connection, Transaction};
 
-use super::row::{LoadedOp, load_in_flight_ops};
+use super::{
+    replaced::{left_to, narrow, replaced},
+    row::{LoadedOp, load_in_flight_ops},
+};
 use crate::convert;
 
 impl LoadedOp {
@@ -43,9 +46,11 @@ impl LoadedOp {
     }
 
     /// Where this op must be moved before anyone decides about it: a dead attempt to what its
-    /// recovery records, an unproven send to where it is held. `None` if it stands as it is.
-    fn overdue(&self, now: UtcDateTime) -> Result<Option<Recorded>> {
+    /// recovery records, an unproven send to where it is held, an op that `left` says a newer one
+    /// replaced to withdrawn. `None` if it stands as it is.
+    fn overdue(&self, left: &LeftToDo, now: UtcDateTime) -> Result<Option<Recorded>> {
         match self.state {
+            PendingOpState::Pending if *left == LeftToDo::Nothing => Ok(Some(replaced(self))),
             PendingOpState::Pending if self.is_unproven() => Ok(Some(unproven_send(self.attempts))),
             PendingOpState::InFlight if self.is_dead(now) => self.recovered(now).map(Some),
             _ => Ok(None),
@@ -62,11 +67,11 @@ impl LoadedOp {
     }
 
     /// This op as a read shows it: as a write path will leave it before deciding, so a host never
-    /// sees a send stuck "in flight" under a worker that is gone, nor one as queued that no claim
+    /// sees a send stuck "in flight" under a worker that is gone, nor an op as queued that no claim
     /// will take. The move itself is durable only on a write path; a read runs on a reader
     /// connection.
-    pub(super) fn view(&self, now: UtcDateTime) -> Result<Recorded> {
-        if let Some(recorded) = self.overdue(now)? {
+    pub(super) fn view(&self, conn: &Connection, now: UtcDateTime) -> Result<Recorded> {
+        if let Some(recorded) = self.overdue(&left_to(conn, self)?, now)? {
             return Ok(recorded);
         }
         Ok(Recorded {
@@ -129,19 +134,24 @@ fn write(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime, recorded: Record
 }
 
 /// Brings `op` to where it stands before a claim or a host's verb decides about it: recovers a dead
-/// attempt, and holds a send an older build may have sent. Returns the state it moved
-/// to, or `None` if it stands as it was.
+/// attempt, holds a send an older build may have sent, and takes off what a newer op replaced.
+/// Says whether its state moved.
 pub(super) fn bring_up_to_date(
     tx: &Transaction<'_>,
-    op: &LoadedOp,
+    op: &mut LoadedOp,
     now: UtcDateTime,
-) -> Result<Option<PendingOpState>> {
-    let Some(recorded) = op.overdue(now)? else {
-        return Ok(None);
-    };
-    let state = recorded.state;
-    move_to(tx, op, now, recorded)?;
-    Ok(Some(state))
+) -> Result<bool> {
+    let left = left_to(tx, op)?;
+    if let Some(recorded) = op.overdue(&left, now)? {
+        let state = recorded.state;
+        move_to(tx, op, now, recorded)?;
+        op.state = state;
+        return Ok(true);
+    }
+    if let LeftToDo::Part(part) = left {
+        narrow(tx, op, part)?;
+    }
+    Ok(false)
 }
 
 /// Recovers `op`'s attempt, whether or not its lease has lapsed.

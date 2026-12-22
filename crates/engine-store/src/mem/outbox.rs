@@ -67,9 +67,10 @@ impl OpCell {
         interrupted_outcome(self.op.kind, self.handed_over.is_some())
     }
 
-    /// Whether this op was let go because nobody knows whether the server made its change.
-    pub(super) fn was_let_go(&self) -> bool {
-        was_let_go(self.state, self.detail.as_deref())
+    /// Whether this op was let go because nobody knows whether the server made its change, and the
+    /// server has not said since.
+    pub(super) fn awaits_the_server(&self) -> bool {
+        was_let_go(self.state, self.detail.as_deref()) && !self.server_spoke
     }
 
     /// Whether this op's attempt is gone: `InFlight` under a lease that has lapsed.
@@ -87,7 +88,7 @@ impl OpCell {
 
     /// Settles the op as withdrawn, fencing out a worker still holding its lease. It carries no
     /// detail, which tells a withdrawal from an op let go.
-    fn cancel(&mut self) {
+    pub(super) fn cancel(&mut self) {
         self.token = self.token.bump();
         self.state = PendingOpState::Cancelled;
         self.lease_expiry = None;

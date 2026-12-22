@@ -11,6 +11,7 @@ mod label_edits;
 mod let_go;
 mod lifecycle;
 mod queue;
+mod replaced;
 
 pub(super) use self::{
     claim::{
@@ -57,5 +58,9 @@ pub(super) use self::{
         a_retryable_failure_comes_back_when_its_backoff_elapses,
         a_retryable_failure_settles_once_its_attempts_run_out,
         the_host_verbs_refuse_what_they_cannot_act_on,
+    },
+    replaced::{
+        a_newer_change_takes_only_its_own_values, a_newer_op_replaces_what_it_repeats,
+        an_older_change_never_runs_over_a_newer_one,
     },
 };

@@ -15,7 +15,9 @@ use engine_core::{
 use engine_provider::{LabelChange, LabelReceipt, Provider, ProviderError};
 use engine_store::{LabelRewrite, LeasedPendingOp, Store, StoreRead, WorkerId};
 
-use super::{enqueue_and_claim, holding, record_failure, write_applied};
+use super::{
+    enqueue_and_claim, holding, record_failure, replaced::withdraw_replaced, write_applied,
+};
 use crate::{SyncError, labels::refresh_labels};
 
 /// The resource every change to one account's labels serialises on.
@@ -121,9 +123,11 @@ pub(super) async fn run<P, S>(
 ) -> Result<Result<Applied, ProviderError>, SyncError>
 where
     P: Provider,
-    S: Store,
+    S: Store + StoreRead,
 {
-    match attempt(provider, account, change).await {
+    let answer = attempt(provider, account, change).await;
+    withdraw_replaced(store, account, leased, change, &answer).await;
+    match answer {
         Ok(LabelReceipt { label, .. }) => {
             // The account has the change: a store that cannot record it is `Unrecorded`, not a
             // store error that says nothing was applied.

@@ -23,7 +23,7 @@ use engine_core::{
     ids::{AccountId, MailboxId, MessageIdHeader, ProviderKey},
     mail::{Message, StoredContent},
     sync::{Keyed, SyncScope, SyncUpdate},
-    write::{PendingOpId, PendingOpKind},
+    write::PendingOpId,
 };
 use engine_provider::Draft;
 use engine_store::{
@@ -112,7 +112,8 @@ where
 /// The search runs when a send is parked and on every mail pass while one waits, so the copy it
 /// looks for was stored since the last of those. This is far more than are sent between two
 /// passes, and it keeps the read at the same cost however large Sent is: the read walks the
-/// folder's index from the newest message and stops.
+/// folder's index from the newest message and stops. The store has no index by `Message-ID`, so a
+/// copy older than these is not found, and the send waits for the host's answer.
 const NEWEST_IN_SENT: usize = 500;
 
 /// Settles the account's sends awaiting confirmation whose copy the store already holds in Sent
@@ -186,12 +187,7 @@ where
     S: StoreRead + ?Sized,
 {
     let mut awaiting = HashMap::new();
-    for row in store.list_pending_ops(account.clone()).await? {
-        if row.kind != Some(PendingOpKind::MailSubmit)
-            || row.state != PendingOpState::NeedsConfirmation
-        {
-            continue;
-        }
+    for row in store.list_unconfirmed_sends(account.clone()).await? {
         // A payload this build cannot read stays listed for the host to answer; it is not
         // evidence of anything here.
         let Ok(draft) = serde_json::from_value::<Draft>(row.payload) else {

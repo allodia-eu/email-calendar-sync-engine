@@ -14,8 +14,12 @@ use engine_core::{
 pub struct DrainReport {
     /// The ops this pass attempted, in the order it took them.
     pub attempted: Vec<DrainedOp>,
-    /// Ops left for a later pass: not yet due, serialized behind another op, or of a kind
-    /// this pass does not dispatch. None of them was leased.
+    /// Unsettled ops this pass left alone: not yet due, serialized behind another op, awaiting an
+    /// answer only the host has, or of a kind this pass does not dispatch. None of them was
+    /// leased.
+    ///
+    /// An op that waits for another to succeed is not counted: the other one is, unless it was
+    /// refused for good, and then nothing runs either until the host acts on it.
     pub deferred: usize,
 }
 

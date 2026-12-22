@@ -151,6 +151,13 @@ macro_rules! reads_through {
                     self.$inner.list_pending_ops(account).await
                 }
 
+                async fn list_unconfirmed_sends(
+                    &self,
+                    account: AccountId,
+                ) -> Result<Vec<PendingOpRow>> {
+                    self.$inner.list_unconfirmed_sends(account).await
+                }
+
                 async fn index_row_counts(
                     &self,
                     scope: &SyncScope,

@@ -319,6 +319,14 @@ pub struct ApplyBatch<'a, T: SyncObject> {
     /// so the next sync re-runs from it (idempotently) rather than skipping the
     /// un-applied pages.
     pub next_state: Option<&'a SyncState>,
+    /// Whether this commit ends its pass: with it, the pass has reported everything the server had
+    /// to say about the scope.
+    ///
+    /// A message no commit of the pass wrote has then not changed, which is the server's word on a
+    /// change to it that was let go. A cursor does not say so: a streaming pass records one with
+    /// each page. Set where a cursor is given at once, and for a streaming pass on its last commit
+    /// ([`ending_pass`](Self::ending_pass)).
+    pub ends_pass: bool,
     /// When the pass that read these objects began reading the server, or `None` for "as of
     /// now".
     ///
@@ -371,10 +379,18 @@ impl<'a, T: SyncObject> ApplyBatch<'a, T> {
             reconcile,
             recipient_observations: &[],
             next_state,
+            ends_pass: next_state.is_some(),
             observed_from: None,
             collection_tag: None,
             fetch_window: None,
         }
+    }
+
+    /// Says whether this commit ends its pass ([`ends_pass`](Self::ends_pass)).
+    #[must_use]
+    pub fn ending_pass(mut self, ends: bool) -> Self {
+        self.ends_pass = ends;
+        self
     }
 
     /// Records when the pass that read these objects began reading the server

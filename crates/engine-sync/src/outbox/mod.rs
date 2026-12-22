@@ -26,6 +26,7 @@ mod label;
 mod mail;
 mod mailbox;
 mod mailbox_plan;
+mod replaced;
 mod sent_keywords;
 mod submit;
 

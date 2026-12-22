@@ -30,13 +30,14 @@ use engine_provider::{
     Draft, DraftReceipt, LabelChange, MailEdit, MessageReport, Provider, SentCopy,
 };
 use engine_store::{
-    LeaseRequest, LeasedPendingOp, PendingOpClaim, PendingOpRow, PendingOpState, Store, StoreError,
-    StoreRead, WorkerId,
+    ClaimRejection, LeaseRequest, LeasedPendingOp, PendingOpClaim, PendingOpRow, PendingOpState,
+    Store, StoreError, StoreRead, WorkerId,
 };
 
 pub use super::drain_report::{DrainOutcome, DrainReport, DrainedOp};
 use super::{
-    drafts::DraftPut, mailbox_plan::MailboxChange, record_failure, submit::Attempt, write_applied,
+    drafts::DraftPut, mailbox_plan::MailboxChange, record_failure, replaced::still_to_make,
+    submit::Attempt, write_applied,
 };
 use crate::SyncError;
 
@@ -69,18 +70,24 @@ where
 
     for row in queue {
         let Some(op) = dispatchable(&row) else {
-            report.deferred += 1;
+            report.deferred += usize::from(!row.state.is_terminal());
             continue;
         };
         let req = LeaseRequest::new(worker.clone(), ttl);
         // Targeted: this pass leases exactly the op it is about to run. A refusal is the
         // store's answer that the op is not this pass's to take (still backing off, or
         // serialized behind a live write), not a failure.
-        let PendingOpClaim::Leased(leased) =
-            store.claim_pending_op(account.clone(), row.id, req).await?
-        else {
-            report.deferred += 1;
-            continue;
+        let leased = match store.claim_pending_op(account.clone(), row.id, req).await? {
+            PendingOpClaim::Leased(leased) => leased,
+            // Settled since the queue was read, or behind an op that is counted itself where any
+            // pass will still run it.
+            PendingOpClaim::Refused(ClaimRejection::Settled | ClaimRejection::DependencyUnmet) => {
+                continue;
+            }
+            PendingOpClaim::Refused(_) => {
+                report.deferred += 1;
+                continue;
+            }
         };
         let ran = super::holding(
             store,
@@ -335,6 +342,7 @@ where
             let Some(edit) = decode::<MailEdit>(store, leased).await? else {
                 return Ok(Ran::bare(undecodable("mail edit")));
             };
+            let edit = still_to_make(&edit, leased.op.state_edit.as_ref());
             match provider.edit_mail(account, &edit).await {
                 Ok(receipt) => {
                     let edited = receipt.message_key.clone();

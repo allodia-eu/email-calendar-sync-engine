@@ -1,8 +1,8 @@
 //! The host's verbs on an op it did not claim: withdraw it, hurry it, confirm it.
 //!
 //! Each loads the op, brings it up to date first (a dead attempt recovered, a send an older build
-//! may have sent held), and only then decides, so a send that may have been handed over is never
-//! withdrawn or sent again as if it had not.
+//! may have sent held, an op a newer one replaced withdrawn), and only then decides, so a send that
+//! may have been handed over is never withdrawn or sent again as if it had not.
 
 use engine_core::{ids::AccountId, time::UtcDateTime, write::PendingOpId};
 use engine_store::{
@@ -30,7 +30,7 @@ fn host_verb(
     let Some(mut op) = load_one_op(&tx, account.as_str(), id)? else {
         return Ok(Some(OpRejection::Unknown));
     };
-    if bring_up_to_date(&tx, &op, now)?.is_some() {
+    if bring_up_to_date(&tx, &mut op, now)? {
         op = load_one_op(&tx, account.as_str(), id)?.expect("the op was just loaded");
     }
     let refusal = act(&tx, &op)?;

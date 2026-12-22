@@ -258,3 +258,24 @@ async fn a_withdrawn_send_leaves_no_keywords_waiting() {
     assert_eq!(refusal, None);
     assert_eq!(store.list_pending_ops(account()).await.unwrap(), []);
 }
+
+/// A send refused for good waits for its user, and the keywords for its copy wait for the send:
+/// neither is work a later pass will find.
+#[tokio::test]
+async fn a_send_refused_for_good_leaves_no_work_to_defer() {
+    let provider = FakeMail::new(vec![], vec![])
+        .keeping_keywords_after_the_send()
+        .failing(Fault::PermanentSubmit);
+    let (store, _) = drain::store_and_clock();
+    refused(&provider, &store, "tag-9@test.local").await;
+    let rows = store.list_pending_ops(account()).await.unwrap();
+    let states: Vec<PendingOpState> = rows.iter().map(|row| row.state).collect();
+    assert_eq!(states, [PendingOpState::Failed, PendingOpState::Pending]);
+
+    let report = drain_outbox(&provider, &store, &account(), worker(), TTL)
+        .await
+        .unwrap();
+
+    assert!(report.is_idle());
+    assert_eq!(report.deferred, 0);
+}

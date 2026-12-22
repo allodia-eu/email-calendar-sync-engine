@@ -20,12 +20,14 @@ use engine_core::{
     write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_provider::{Provider, ProviderError};
-use engine_store::{LeasedPendingOp, Store, WorkerId};
+use engine_store::{LeasedPendingOp, Store, StoreRead, WorkerId};
 
 use super::{
     enqueue_and_claim, holding,
     mailbox_plan::{MailboxChange, Plan, plan},
-    record_failure, write_applied,
+    record_failure,
+    replaced::withdraw_replaced,
+    write_applied,
 };
 use crate::SyncError;
 
@@ -74,7 +76,7 @@ pub async fn edit_mailbox<P, S>(
 ) -> Result<MailboxEditOutcome, SyncError>
 where
     P: Provider,
-    S: Store,
+    S: Store + StoreRead,
 {
     change
         .validate()
@@ -122,9 +124,11 @@ pub(super) async fn run<P, S>(
 ) -> Result<Result<Option<MailboxId>, ProviderError>, SyncError>
 where
     P: Provider,
-    S: Store,
+    S: Store + StoreRead,
 {
-    match attempt(provider, account, change).await {
+    let answer = attempt(provider, account, change).await;
+    withdraw_replaced(store, account, leased, change, &answer).await;
+    match answer {
         Ok(mailbox) => {
             write_applied(store, leased, settled_key(change, mailbox.as_ref())).await?;
             Ok(Ok(mailbox))

@@ -16,8 +16,8 @@
 //! A change whose op was let go (`engine_store::was_let_go`: nobody knows whether the server made
 //! it) stays shown until the server says, so it neither flickers back nor outlives what the server
 //! holds. The first pass that began after it was let go is that word, whether it writes the message
-//! or, finishing, has nothing to report for it: the message then shows the server set, and the op
-//! forgets its change (`pending_op.keyword_edit`).
+//! or, finishing, has nothing to report for it: the message then shows the server set, and the
+//! change is shown no more ([`forget`]).
 //!
 //! Each axis ([`MembershipKind`]: keywords, the mailboxes a message is filed in, categories) has a
 //! server set of its own, and a change to one never rewrites another.
@@ -27,16 +27,26 @@
 
 use std::collections::BTreeSet;
 
-use engine_core::{
-    mail::{Keyword, MailFlags},
-    search_index::MembershipKind,
-    time::UtcDateTime,
-    write::StateEdit,
-};
+use engine_core::{search_index::MembershipKind, time::UtcDateTime, write::StateEdit};
 use engine_store::{PendingOpState, Result, was_let_go};
 use rusqlite::{OptionalExtension, Transaction};
 
-use crate::{convert, derived_ops::replace_kind, sql};
+use self::rows::{
+    drop_server_set, held_values, row_values, scope_row_account, server_set, show, store_server_set,
+};
+use crate::{convert, sql};
+
+mod rows;
+
+/// What an apply knows of the pass it belongs to.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PassRead {
+    /// When the pass began reading the server. A change accepted after it may be missing from what
+    /// the pass read; `None` reads as "now", so no accepted change is re-applied.
+    pub(crate) observed_from: Option<UtcDateTime>,
+    /// Whether this commit ends it, so a message no commit of it wrote has not changed.
+    pub(crate) ends: bool,
+}
 
 /// Shows `edit`, just queued by one of `account`'s ops.
 pub(crate) fn queued(tx: &Transaction<'_>, account: &str, edit: &StateEdit) -> Result<()> {
@@ -45,6 +55,10 @@ pub(crate) fn queued(tx: &Transaction<'_>, account: &str, edit: &StateEdit) -> R
     let Some(held) = held_values(tx, account, key, kind)? else {
         return Ok(());
     };
+    // The change just queued is the newest, and not shown yet.
+    let earlier = shown_ops(tx, account, key, kind)?;
+    let earlier = earlier.split_last().map_or(&[][..], |(_, earlier)| earlier);
+    trust_what_was_read(tx, account, edit, &held, earlier)?;
     let server = if let Some(server) = server_set(tx, account, key, kind)? {
         server
     } else {
@@ -61,20 +75,56 @@ pub(crate) fn queued(tx: &Transaction<'_>, account: &str, edit: &StateEdit) -> R
     )
 }
 
+/// Makes `held`, what the message of `edit` shows, the server's word where it is not what `shown`,
+/// the changes shown until now, make of the recorded server set.
+///
+/// An earlier version of the engine has then used the store in between: its sync wrote what the
+/// server reported, passing over the changes let go, which it does not know, and leaving a server
+/// set it no longer needed. So nothing is left to show of those changes, and the set is out of
+/// date unless the queued changes, which that version does know, explain what is shown.
+fn trust_what_was_read(
+    tx: &Transaction<'_>,
+    account: &str,
+    edit: &StateEdit,
+    held: &BTreeSet<String>,
+    shown: &[ShownOp],
+) -> Result<()> {
+    let (key, kind) = (edit.key.as_str(), edit.kind);
+    let Some(server) = server_set(tx, account, key, kind)? else {
+        return Ok(());
+    };
+    let explains = |edits: &[ShownOp]| {
+        let made = StateEdit::shown(&server, edits.iter().map(|op| &op.edit));
+        // A message is never shown in no mailbox at all (`show`).
+        made == *held || (kind == MembershipKind::Mailbox && made.is_empty())
+    };
+    if explains(shown) {
+        return Ok(());
+    }
+    for op in shown.iter().filter(|op| op.let_go) {
+        forget(tx, op.id)?;
+    }
+    let queued = shown_ops(tx, account, key, kind)?;
+    let queued: Vec<ShownOp> = queued
+        .into_iter()
+        .filter(|op| shown.iter().any(|earlier| earlier.id == op.id))
+        .collect();
+    if queued.is_empty() && !explains(&queued) {
+        store_server_set(tx, account, key, kind, held)?;
+    }
+    Ok(())
+}
+
 /// Re-applies the queued changes to the messages a sync just wrote in `scope_key`, on the axes it
 /// wrote for each ([`DerivedWrite::state_written`](engine_store::DerivedWrite::state_written)): an
 /// axis the sync did not speak for still shows the queued change, and its server set stays.
-///
-/// `observed_from` is when the pass began reading the server; a change accepted after it may be
-/// missing from what the pass read. `None` reads as "now", so no accepted change is re-applied.
-/// `finished` is whether this commit ends the pass, so a message it did not write has not changed.
 pub(crate) fn synced(
     tx: &Transaction<'_>,
     scope_key: &str,
     written: &[(&engine_core::ids::ProviderKey, Vec<MembershipKind>)],
-    observed_from: Option<UtcDateTime>,
-    finished: bool,
+    pass: PassRead,
 ) -> Result<()> {
+    let observed_from = pass.observed_from;
     if !any_to_show(tx, observed_from)? {
         return Ok(());
     }
@@ -116,7 +166,7 @@ pub(crate) fn synced(
             }
         }
     }
-    if finished {
+    if pass.ends {
         for (op, edit) in let_go {
             unreported(tx, scope_key, op, &edit)?;
         }
@@ -129,14 +179,7 @@ pub(crate) fn synced(
 /// the pass did write is forgotten by now, and a message another scope holds is that scope's.
 fn unreported(tx: &Transaction<'_>, scope_key: &str, op: i64, edit: &StateEdit) -> Result<()> {
     let key = edit.key.as_str();
-    let forgotten = sql::query_opt(
-        tx,
-        "SELECT 1 FROM pending_op WHERE id = ?1 AND keyword_edit IS NOT NULL",
-        [op],
-        |row| row.get::<_, i64>(0),
-    )?
-    .is_none();
-    if forgotten {
+    if is_forgotten(tx, op)? {
         return Ok(());
     }
     let account = if let Some(account) = scope_row_account(tx, scope_key, key)? {
@@ -156,6 +199,10 @@ fn unreported(tx: &Transaction<'_>, scope_key: &str, op: i64, edit: &StateEdit) 
         }
         account
     };
+    if let Some(held) = held_values(tx, &account, key, edit.kind)? {
+        let shown = shown_ops(tx, &account, key, edit.kind)?;
+        trust_what_was_read(tx, &account, edit, &held, &shown)?;
+    }
     forget(tx, op)?;
     settled(tx, &account, edit, PendingOpState::Cancelled)
 }
@@ -190,25 +237,45 @@ pub(crate) fn settled(
     )
 }
 
-/// The changes shown on top of `key`'s server set on `kind`, in the order they were queued: those
-/// unsettled, and those let go. A change let go is followed by any accepted since: it was made
-/// earlier, so it may not cover a later one.
+/// The changes of [`shown_ops`].
 fn shown_edits(
     tx: &Transaction<'_>,
     account: &str,
     key: &str,
     kind: MembershipKind,
 ) -> Result<Vec<StateEdit>> {
+    let ops = shown_ops(tx, account, key, kind)?;
+    Ok(ops.into_iter().map(|op| op.edit).collect())
+}
+
+/// An op whose change is shown.
+struct ShownOp {
+    id: i64,
+    edit: StateEdit,
+    /// Whether it was let go, rather than still waiting or since accepted.
+    let_go: bool,
+}
+
+/// The changes shown on top of `key`'s server set on `kind`, in the order they were queued: those
+/// unsettled, and those let go. A change let go is followed by any accepted since: it was made
+/// earlier, so it may not cover a later one.
+fn shown_ops(
+    tx: &Transaction<'_>,
+    account: &str,
+    key: &str,
+    kind: MembershipKind,
+) -> Result<Vec<ShownOp>> {
     let mut stmt = tx
         .prepare(
-            "SELECT state, detail, keyword_edit FROM pending_op
+            "SELECT state, detail, keyword_edit, id FROM pending_op
               WHERE account = ?1 AND keyword_edit IS NOT NULL
                 AND (state IN ('Pending', 'InFlight', 'NeedsConfirmation')
-                     OR (state = 'Cancelled' AND detail IS NOT NULL)
+                     OR (state = 'Cancelled' AND detail IS NOT NULL AND next_attempt_at IS NULL)
                      OR (state = 'Succeeded'
                          AND id > (SELECT min(id) FROM pending_op
                                     WHERE account = ?1 AND keyword_edit IS NOT NULL
-                                      AND state = 'Cancelled' AND detail IS NOT NULL)))
+                                      AND state = 'Cancelled' AND detail IS NOT NULL
+                                      AND next_attempt_at IS NULL)))
               ORDER BY id",
         )
         .map_err(convert::backend)?;
@@ -218,23 +285,25 @@ fn shown_edits(
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
             ))
         })
         .map_err(convert::backend)?;
-    let (mut edits, mut after_let_go) = (Vec::new(), false);
+    let (mut ops, mut after_let_go) = (Vec::new(), false);
     for row in rows {
-        let (state, detail, edit) = row.map_err(convert::backend)?;
+        let (state, detail, edit, id) = row.map_err(convert::backend)?;
         let edit: StateEdit = serde_json::from_str(&edit).map_err(convert::backend)?;
         if edit.key.as_str() != key || edit.kind != kind {
             continue;
         }
         let state = convert::parse_state(&state)?;
-        after_let_go |= was_let_go(state, detail.as_deref());
+        let let_go = was_let_go(state, detail.as_deref());
+        after_let_go |= let_go;
         if state != PendingOpState::Succeeded || after_let_go {
-            edits.push(edit);
+            ops.push(ShownOp { id, edit, let_go });
         }
     }
-    Ok(edits)
+    Ok(ops)
 }
 
 /// The changes of `scope_key`'s account that were let go before a pass that began at
@@ -249,6 +318,7 @@ fn let_go_before(
             "SELECT id, keyword_edit FROM pending_op
               WHERE account = (SELECT account FROM sync_scope WHERE scope_key = ?1)
                 AND keyword_edit IS NOT NULL AND state = 'Cancelled' AND detail IS NOT NULL
+                AND next_attempt_at IS NULL
                 AND (?2 IS NULL OR settled_at <= ?2)
               ORDER BY id",
         )
@@ -268,13 +338,27 @@ fn let_go_before(
 }
 
 /// Stops showing the change of `op`, which was let go and which the server has since spoken on.
+///
+/// The op keeps its change, which still says what it replaced of an older op. The mark is
+/// `next_attempt_at`, which means nothing else on an op that is settled.
 fn forget(tx: &Transaction<'_>, op: i64) -> Result<()> {
     sql::execute(
         tx,
-        "UPDATE pending_op SET keyword_edit = NULL WHERE id = ?1",
+        "UPDATE pending_op SET next_attempt_at = settled_at WHERE id = ?1",
         [op],
     )?;
     Ok(())
+}
+
+/// Whether the change of `op`, which was let go, is no longer shown ([`forget`]).
+fn is_forgotten(tx: &Transaction<'_>, op: i64) -> Result<bool> {
+    let shown = sql::query_opt(
+        tx,
+        "SELECT 1 FROM pending_op WHERE id = ?1 AND next_attempt_at IS NULL",
+        [op],
+        |row| row.get::<_, i64>(0),
+    )?;
+    Ok(shown.is_none())
 }
 
 /// The changes to `key`'s `kind` the server accepted after `since`, in the order they were queued.
@@ -328,7 +412,7 @@ fn any_to_show(tx: &Transaction<'_>, since: Option<UtcDateTime>) -> Result<bool>
             "SELECT 1 FROM pending_op
               WHERE keyword_edit IS NOT NULL
                 AND (state IN ('Pending', 'InFlight', 'NeedsConfirmation')
-                     OR (state = 'Cancelled' AND detail IS NOT NULL))
+                     OR (state = 'Cancelled' AND detail IS NOT NULL AND next_attempt_at IS NULL))
               LIMIT 1",
             [],
             |row| row.get(0),
@@ -342,154 +426,4 @@ fn any_to_show(tx: &Transaction<'_>, since: Option<UtcDateTime>) -> Result<bool>
         return Ok(false);
     };
     Ok(!accepted_after(tx, None, since)?.is_empty())
-}
-
-fn server_set(
-    tx: &Transaction<'_>,
-    account: &str,
-    key: &str,
-    kind: MembershipKind,
-) -> Result<Option<BTreeSet<String>>> {
-    let stored: Option<String> = tx
-        .query_row(
-            "SELECT vals FROM server_state
-              WHERE account = ?1 AND provider_key = ?2 AND kind = ?3",
-            (account, key, convert::membership_kind_text(kind)),
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(convert::backend)?;
-    stored
-        .map(|json| serde_json::from_str(&json).map_err(convert::backend))
-        .transpose()
-}
-
-fn drop_server_set(
-    tx: &Transaction<'_>,
-    account: &str,
-    key: &str,
-    kind: MembershipKind,
-) -> Result<()> {
-    sql::execute(
-        tx,
-        "DELETE FROM server_state WHERE account = ?1 AND provider_key = ?2 AND kind = ?3",
-        (account, key, convert::membership_kind_text(kind)),
-    )?;
-    Ok(())
-}
-
-fn store_server_set(
-    tx: &Transaction<'_>,
-    account: &str,
-    key: &str,
-    kind: MembershipKind,
-    values: &BTreeSet<String>,
-) -> Result<()> {
-    let json = serde_json::to_string(values).map_err(convert::backend)?;
-    sql::execute(
-        tx,
-        "INSERT INTO server_state (account, provider_key, kind, vals) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(account, provider_key, kind) DO UPDATE SET vals = excluded.vals",
-        (account, key, convert::membership_kind_text(kind), json),
-    )?;
-    Ok(())
-}
-
-/// What one of `account`'s rows for `key` holds on `kind`, or `None` when the store holds none.
-fn held_values(
-    tx: &Transaction<'_>,
-    account: &str,
-    key: &str,
-    kind: MembershipKind,
-) -> Result<Option<BTreeSet<String>>> {
-    let scope: Option<String> = tx
-        .query_row(
-            "SELECT scope_key FROM message WHERE account = ?1 AND provider_key = ?2 LIMIT 1",
-            (account, key),
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(convert::backend)?;
-    scope
-        .map(|scope| row_values(tx, &scope, key, kind))
-        .transpose()
-}
-
-fn scope_row_account(tx: &Transaction<'_>, scope_key: &str, key: &str) -> Result<Option<String>> {
-    tx.query_row(
-        "SELECT account FROM message WHERE scope_key = ?1 AND provider_key = ?2",
-        (scope_key, key),
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(convert::backend)
-}
-
-fn row_values(
-    tx: &Transaction<'_>,
-    scope_key: &str,
-    key: &str,
-    kind: MembershipKind,
-) -> Result<BTreeSet<String>> {
-    let mut stmt = tx
-        .prepare(
-            "SELECT value FROM membership
-              WHERE scope_key = ?1 AND provider_key = ?2 AND kind = ?3",
-        )
-        .map_err(convert::backend)?;
-    let values = stmt
-        .query_map(
-            (scope_key, key, convert::membership_kind_text(kind)),
-            |row| row.get::<_, String>(0),
-        )
-        .map_err(convert::backend)?;
-    values
-        .collect::<rusqlite::Result<_>>()
-        .map_err(convert::backend)
-}
-
-/// Writes `values` as what every one of `account`'s rows for `key` shows on `kind`: its
-/// memberships of that kind, and for the keyword axis the `flags` bitfield beside them, the two
-/// places a message's keywords live. A message is always filed somewhere, so a change that would
-/// leave it in no mailbox is not shown: where it lands (a Gmail message with no label left is in
-/// the archive) is the next sync's to say.
-fn show(
-    tx: &Transaction<'_>,
-    account: &str,
-    key: &str,
-    kind: MembershipKind,
-    values: &BTreeSet<String>,
-) -> Result<()> {
-    if kind == MembershipKind::Mailbox && values.is_empty() {
-        return Ok(());
-    }
-    let flags = (kind == MembershipKind::Keyword).then(|| {
-        let keywords: BTreeSet<Keyword> = values
-            .iter()
-            .filter_map(|value| Keyword::new(value.as_str()).ok())
-            .collect();
-        i64::from(MailFlags::from_keywords(&keywords).bits())
-    });
-    let values: Vec<String> = values.iter().cloned().collect();
-    let scopes: Vec<String> = {
-        let mut stmt = tx
-            .prepare("SELECT scope_key FROM message WHERE account = ?1 AND provider_key = ?2")
-            .map_err(convert::backend)?;
-        let rows = stmt
-            .query_map((account, key), |row| row.get::<_, String>(0))
-            .map_err(convert::backend)?;
-        rows.collect::<rusqlite::Result<_>>()
-            .map_err(convert::backend)?
-    };
-    for scope in scopes {
-        if let Some(flags) = flags {
-            sql::execute(
-                tx,
-                "UPDATE message SET flags = ?3 WHERE scope_key = ?1 AND provider_key = ?2",
-                (scope.as_str(), key, flags),
-            )?;
-        }
-        replace_kind(tx, &scope, key, kind, &values)?;
-    }
-    Ok(())
 }

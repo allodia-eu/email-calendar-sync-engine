@@ -15,7 +15,8 @@ use engine_provider::{MailEdit, MessageReport, Provider};
 use engine_store::{ClaimRejection, PendingOpState, Store, StoreRead, WorkerId};
 
 use super::{
-    claim_waiting, enqueue_and_claim, holding, record_failure, write_applied, write_failed,
+    claim_waiting, enqueue_and_claim, holding, record_failure, replaced::still_to_make,
+    write_applied, write_failed,
 };
 use crate::SyncError;
 
@@ -172,7 +173,15 @@ where
         }
     };
 
-    match holding(store, &leased.lease, ttl, provider.edit_mail(account, edit)).await {
+    let edit = still_to_make(edit, leased.op.state_edit.as_ref());
+    match holding(
+        store,
+        &leased.lease,
+        ttl,
+        provider.edit_mail(account, &edit),
+    )
+    .await
+    {
         Ok(receipt) => {
             write_applied(store, &leased, receipt.message_key.clone()).await?;
             Ok(MailEditSent::Applied(MailEditOutcome {

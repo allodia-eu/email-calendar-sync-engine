@@ -33,10 +33,11 @@ use crate::convert;
 mod host;
 mod read;
 mod recover;
+mod replaced;
 mod row;
 
 pub(crate) use host::{cancel, confirm, retry_now};
-pub(crate) use read::{list_pending_ops, pending_op_state};
+pub(crate) use read::{list_pending_ops, list_unconfirmed_sends, pending_op_state};
 pub(crate) use recover::{recover_dead, recover_interrupted};
 
 /// Opens an outbox write transaction holding the write lock from its first statement.
@@ -162,9 +163,7 @@ pub(crate) fn claim(
     recover_dead(&tx, account.as_str(), now)?;
     let mut ops = load_account_ops(&tx, account.as_str())?;
     for op in &mut ops {
-        if let Some(state) = bring_up_to_date(&tx, op, now)? {
-            op.state = state;
-        }
+        bring_up_to_date(&tx, op, now)?;
     }
 
     // Dependency lookup and the set of resources held by an op in flight, every one of
@@ -264,9 +263,7 @@ fn claim_one_in(
     let Some(mut op) = load_one_op(tx, account.as_str(), id)? else {
         return Ok(PendingOpClaim::Refused(ClaimRejection::Unknown));
     };
-    if let Some(state) = bring_up_to_date(tx, &op, now)? {
-        op.state = state;
-    }
+    bring_up_to_date(tx, &mut op, now)?;
     // The batch claim's own predicate: `Pending` and due. A kind-less row is unrunnable and
     // reads as unknown work.
     match op.state {

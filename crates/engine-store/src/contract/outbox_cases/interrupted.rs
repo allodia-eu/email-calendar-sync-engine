@@ -97,6 +97,8 @@ pub(in crate::contract) async fn an_op_the_previous_process_left_in_flight_is_re
             .is_some_and(|detail| !detail.is_empty()),
         "a host needs something to say about the send it cannot vouch for"
     );
+    let unconfirmed = store.list_unconfirmed_sends(account.clone()).await.unwrap();
+    assert_eq!(unconfirmed, [row(handed).clone()]);
     // The send that never got that far is an ordinary retry with the attempt counted.
     assert_eq!(row(connecting).state, PendingOpState::Pending);
     assert_eq!(row(connecting).attempts, 1);

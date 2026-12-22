@@ -22,6 +22,7 @@ mod list_order;
 pub mod mem;
 mod outbox;
 mod read;
+mod replaced;
 mod schema_status;
 mod settle;
 mod source;
@@ -49,6 +50,7 @@ pub use outbox::{
     PendingOpRow, PendingOpState, retry_delay,
 };
 pub use read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, StoreRead};
+pub use replaced::{LeftToDo, is_replaceable, left_after, left_to_do, may_have_gone_out};
 pub use schema_status::SchemaStatus;
 pub use settle::{
     Recorded, interrupted_outcome, is_held_when_unknown, is_unproven_send, is_withdrawable,

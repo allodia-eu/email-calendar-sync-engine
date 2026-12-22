@@ -14,7 +14,7 @@ use engine_core::{
     sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
     version::CollectionTag,
-    write::PendingOpId,
+    write::{PendingOpId, PendingOpKind},
 };
 use serde_json::Value;
 
@@ -443,6 +443,24 @@ pub trait StoreRead: Send + Sync {
     ///
     /// Returns `StoreError::Backend` on a backend failure.
     async fn list_pending_ops(&self, account: AccountId) -> Result<Vec<PendingOpRow>>;
+
+    /// `account`'s sends awaiting confirmation: the rows of
+    /// [`list_pending_ops`](Self::list_pending_ops) of that kind and state.
+    ///
+    /// Every mail pass asks this, so a backend that can leaves the payloads of the other ops
+    /// unread: a draft waiting to be saved or sent carries its attachments.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn list_unconfirmed_sends(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
+        let mut rows = self.list_pending_ops(account).await?;
+        rows.retain(|row| {
+            row.kind == Some(PendingOpKind::MailSubmit)
+                && row.state == PendingOpState::NeedsConfirmation
+        });
+        Ok(rows)
+    }
 
     /// The counts of derived index rows currently stored for an object, across
     /// every derived kind. Zero for an absent or fully-tombstoned object.
