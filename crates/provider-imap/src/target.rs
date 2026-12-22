@@ -40,6 +40,33 @@ where
     Ok((mailbox, uid, selected))
 }
 
+/// [`select_target`] for a change to the message itself, which the mailbox must still hold.
+///
+/// A server ignores a UID it does not have, and answers a `UID STORE`, `UID MOVE` or `UID EXPUNGE`
+/// of one with `OK` (RFC 9051 §6.4.9). So the UID is asked for first: a change to a message that
+/// another client moved or removed would else be reported as made. One that leaves between the two
+/// commands is still missed.
+///
+/// # Errors
+///
+/// As [`select_target`], and [`ProviderError::conflict`] if the message is no longer there.
+pub(crate) async fn select_message<'k, S>(
+    connection: &mut Connection<S>,
+    key: &'k ProviderKey,
+) -> ProviderResult<(&'k str, u32, SelectData)>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let (mailbox, uid, selected) = select_target(connection, key).await?;
+    let held = connection.uid_search(&format!("UID {uid}")).await?;
+    if !held.contains(&uid) {
+        return Err(ProviderError::conflict(format!(
+            "the message is no longer in {mailbox}: re-sync before retrying"
+        )));
+    }
+    Ok((mailbox, uid, selected))
+}
+
 /// [`select_target`] for a read: the mailbox is opened read-only (`EXAMINE`), so the peek takes
 /// no write-intent open, leaves `\Recent` untouched and works on a read-only folder, and it is
 /// not opened at all when the session already has it open (`crate::transport_select`). Returns

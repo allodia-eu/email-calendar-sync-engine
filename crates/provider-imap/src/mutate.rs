@@ -17,7 +17,8 @@
 //! key's mailbox is `SELECT`ed and its returned `UIDVALIDITY` is checked against the
 //! key's: a mismatch means the UID space was renumbered and every prior key is
 //! stale, so the edit is a [`ProviderError::conflict`] (the caller re-syncs, then
-//! retries) rather than a blind write against the wrong message.
+//! retries) rather than a blind write against the wrong message. So is an edit of a message the
+//! mailbox no longer holds, which the server would answer `OK` without doing anything.
 
 use engine_provider::{MailEdit, MailEditReceipt, ProviderError, ProviderResult};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -25,7 +26,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::{
     error::{ImapError, ImapResult},
     mail::keyword_to_flag,
-    target::{reject_control_chars, select_target},
+    target::{reject_control_chars, select_message, select_target},
     transport::Connection,
 };
 
@@ -39,7 +40,8 @@ use crate::{
 ///   mailbox names cannot, and admitting `CR`/`LF`/`NUL` would let it inject a second command into
 ///   the protocol stream.
 /// - [`ProviderError::conflict`] if the target mailbox's `UIDVALIDITY` has changed since the key
-///   was synthesized (the key is stale; re-sync before editing).
+///   was synthesized, or the mailbox no longer holds the message (the key is stale; re-sync before
+///   editing).
 /// - One that needs confirming ([`ProviderError::requires_confirmation`]) where a command's answer
 ///   was lost, or a later command of the edit failed after an earlier one was carried out.
 /// - A classified [`ProviderError`] from the underlying IMAP command otherwise.
@@ -56,10 +58,19 @@ where
             "IMAP files a message in one folder and keeps its labels as keywords",
         ));
     }
+    if let MailEdit::MoveTo { destination, .. } = edit {
+        reject_control_chars(destination.as_str())?;
+    }
     // Resolve + SELECT the key's own mailbox (a move's source, a delete's home,
-    // read-write since this mutates) and guard `UIDVALIDITY` — shared with the read
+    // read-write since this mutates) and guard `UIDVALIDITY`: shared with the read
     // path so the stale-key and CR/LF-injection guards cannot drift apart.
-    let (_mailbox, uid, _selected) = select_target(connection, key).await?;
+    let (_mailbox, uid, _selected) = match edit {
+        // Nothing to change, so nothing to be missing.
+        MailEdit::SetKeywords { add, remove, .. } if add.is_empty() && remove.is_empty() => {
+            select_target(connection, key).await?
+        }
+        _ => select_message(connection, key).await?,
+    };
 
     let set = uid.to_string();
     match edit {
@@ -80,7 +91,6 @@ where
         }
         MailEdit::SetMailboxes { .. } | MailEdit::SetCategories { .. } => {}
         MailEdit::MoveTo { destination, .. } => {
-            reject_control_chars(destination.as_str())?;
             connection.uid_move(&set, destination.as_str()).await?;
         }
         MailEdit::Delete { .. } => {

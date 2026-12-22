@@ -1068,6 +1068,15 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   was renumbered and every prior key is stale, so the edit is a **`Conflict`** (the
   caller re-syncs, then retries) rather than a blind write against the wrong message.
   An unparseable target key is `InvalidState` (rejected before any command).
+- **A UID the mailbox no longer holds is a `Conflict`.** A server ignores a UID it does not have
+  and answers `UID STORE`, `UID MOVE` and `UID EXPUNGE` of it with `OK` (RFC 9051 §6.4.9; Stalwart
+  and both Dovecots do), so an edit or a report of a message that was moved would be recorded as
+  made. `target::select_message` asks `UID SEARCH UID <uid>` after the `SELECT` and before the first
+  change; the round trip is the cost, and a message that leaves between the two is still missed. A
+  draft's removal does not ask: a draft that is gone is what it wants.
+  So a change of keywords made after a move that waited would be lost, and the outbox makes it
+  first (`store-and-sync.md`, "Ops on one resource"). A permanent delete asked for behind a move
+  that waits is made after it, and is a `Conflict`: the message stays where it was moved.
 - **Once a changing command is being sent, only its tagged `NO` or `BAD` says it was not done.**
   `UID STORE`, `UID MOVE`, `UID EXPUNGE`, `CREATE`, `RENAME` and `DELETE` go through
   `Connection::write_command`: a connection that fails, a `BYE`, a silence and a line that is no
@@ -1724,6 +1733,10 @@ behaviour broke; if the answer is none, the test is not proving what it claims.
   verb of several commands loses the completion of a later one in a case of its own. The
   cases are shared with JMAP (`provider-jmap/tests/lost_answer/edits.rs`), one test per server and
   fault.
+- **Live, changes that waited (`tests/live_imap_waiting_writes.rs`, the `import` feature):** two
+  changes of one message queued offline and drained, on every configured server: where it ends, and
+  what it carries. The cases are shared with JMAP (`provider-jmap/tests/waiting_writes`). A second
+  test makes every change to a message that has left and expects a `Conflict`.
 - **Live, per dialect (`tests/live_imap_rev1.rs`, `tests/live_imap_rev2.rs`):** only what
   one dialect can show, looped over the servers speaking it. rev1: a modified-UTF-7 name
   decoded into the identity, and a `SELECT` by that decoded identity reaching the mailbox

@@ -24,7 +24,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     mutate::after,
-    target::{reject_control_chars, select_target},
+    target::{reject_control_chars, select_message},
     transport::Connection,
 };
 
@@ -52,8 +52,8 @@ const fn keywords_for(verdict: ReportVerdict) -> (&'static str, &'static [&'stat
 ///   control character, or the target mailbox does not keep the verdict keyword (by
 ///   `PERMANENTFLAGS`) — the report is refused rather than written into a flag the server will
 ///   discard.
-/// - [`ProviderError::conflict`] if the target mailbox's `UIDVALIDITY` has moved (the key is stale;
-///   re-sync, then retry).
+/// - [`ProviderError::conflict`] if the target mailbox's `UIDVALIDITY` has moved, or the mailbox no
+///   longer holds the message (the key is stale; re-sync, then retry).
 /// - One that needs confirming ([`ProviderError::requires_confirmation`]) where a command's answer
 ///   was lost, or a later one failed once the keyword was set.
 /// - A classified [`ProviderError`] from the underlying command otherwise.
@@ -67,7 +67,7 @@ where
     let key = &report.target;
     let destination = report.destination.as_str();
     reject_control_chars(destination)?;
-    let (mailbox, uid, selected) = select_target(connection, key).await?;
+    let (mailbox, uid, selected) = select_message(connection, key).await?;
 
     let (set, clear) = keywords_for(report.verdict);
     let verdict = Keyword::new(set).expect("a report verdict keyword is a valid keyword");
