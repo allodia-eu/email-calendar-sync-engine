@@ -1,0 +1,36 @@
+{"scope_key":"{\"CardDavAddressBook\":{\"account\":\"dav\",\"address_book\":\"/dav/card/alice@test.local/default/\"}}","account":"dav","cursor":"dav1:urn:stalwart:davsync:17"}
+{"scope_key":"{\"CardDavAddressBookList\":{\"account\":\"dav\"}}","account":"dav","cursor":"carddav-address-book-list"}
+{"scope_key":"{\"DavCollection\":{\"account\":\"dav\",\"collection\":\"/dav/cal/alice@test.local/default/\"}}","account":"dav","cursor":"dav1:urn:stalwart:davsync:16"}
+{"scope_key":"{\"DavCollection\":{\"account\":\"dav\",\"collection\":\"/remote.php/dav/calendars/alice/%C3%A9quipe%20A/\"}}","account":"dav","cursor":"dav1:ctag:\"3145\""}
+{"scope_key":"{\"DavCollectionList\":{\"account\":\"dav\"}}","account":"dav","cursor":"caldav-calendar-list"}
+{"scope_key":"{\"GmailLabelList\":{\"account\":\"gmail\"}}","account":"gmail","cursor":"gmail-labels"}
+{"scope_key":"{\"GmailMessages\":{\"account\":\"gmail\"}}","account":"gmail","cursor":"987654"}
+{"scope_key":"{\"GmailMessages\":{\"account\":\"gmail-backfill\"}}","account":"gmail-backfill","cursor":"backfill;h=987654;l=INBOX;p=09876543210987654321"}
+{"scope_key":"{\"GmailMessages\":{\"account\":\"gmail-over-imap\"}}","account":"gmail-over-imap","cursor":"imap;a=1.4392.715194.4100;s=2.12.715001.3;t=-"}
+{"scope_key":"{\"GoogleCalendar\":{\"account\":\"google\",\"calendar\":\"team@example.com\"}}","account":"google","cursor":"v1;CPDAlvWDx70CEPDAlvWDx70CGAU="}
+{"scope_key":"{\"GoogleCalendarList\":{\"account\":\"google\"}}","account":"google","cursor":"google-calendars"}
+{"scope_key":"{\"GoogleContactGroups\":{\"account\":\"google\"}}","account":"google","cursor":"google-groups-snapshot"}
+{"scope_key":"{\"GoogleContactSourceList\":{\"account\":\"google\"}}","account":"google","cursor":"google-contact-sources"}
+{"scope_key":"{\"GoogleContacts\":{\"account\":\"google\"}}","account":"google","cursor":"EKDAlvWDx70C"}
+{"scope_key":"{\"GoogleDirectoryPeople\":{\"account\":\"google\"}}","account":"google","cursor":"EKDAlvWDx70E"}
+{"scope_key":"{\"GoogleOtherContacts\":{\"account\":\"google\"}}","account":"google","cursor":"EKDAlvWDx70D"}
+{"scope_key":"{\"GraphCalendar\":{\"account\":\"graph\",\"calendar\":\"AAMkAGI2TGuLCAL=\"}}","account":"graph","cursor":"utc-series https://graph.microsoft.com/v1.0/me/calendars/AAMkAGI2TGuLCAL=/calendarView/delta?$deltatoken=Y2Fs"}
+{"scope_key":"{\"GraphCalendarList\":{\"account\":\"graph\"}}","account":"graph","cursor":"graph-calendars"}
+{"scope_key":"{\"GraphContactFolderList\":{\"account\":\"graph\"}}","account":"graph","cursor":"graph-contact-folders"}
+{"scope_key":"{\"GraphContacts\":{\"account\":\"graph\",\"address_book\":\"AAMkAGI2TGuLCON=\"}}","account":"graph","cursor":"https://graph.microsoft.com/v1.0/me/contactFolders/AAMkAGI2TGuLCON=/contacts/delta?$deltatoken=Y29u"}
+{"scope_key":"{\"GraphContacts\":{\"account\":\"graph\",\"address_book\":\"graph-personal-root\"}}","account":"graph","cursor":"https://graph.microsoft.com/v1.0/me/contacts/delta?$deltatoken=Y29u"}
+{"scope_key":"{\"GraphDirectoryUsers\":{\"account\":\"graph\"}}","account":"graph","cursor":"https://graph.microsoft.com/v1.0/users/delta?$deltatoken=Y29u"}
+{"scope_key":"{\"GraphFolder\":{\"account\":\"graph\",\"folder\":\"AAMkAGI2TGuLAAA=\"}}","account":"graph","cursor":"https://graph.microsoft.com/v1.0/me/mailFolders('AAMkAGI2TGuLAAA=')/messages/delta?$deltatoken=bWFpbA"}
+{"scope_key":"{\"GraphFolderList\":{\"account\":\"graph\"}}","account":"graph","cursor":"graph-folders"}
+{"scope_key":"{\"GraphOrgContacts\":{\"account\":\"graph\"}}","account":"graph","cursor":"https://graph.microsoft.com/v1.0/contacts/delta?$deltatoken=Y29u"}
+{"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"INBOX\"}}","account":"imap","cursor":"v1782900000;n4392;g1;m715194045007;r"}
+{"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Projets/Été \\\"2026\\\"\\\\Überblick\"}}","account":"imap","cursor":"v1782900001;n900;g1;b450"}
+{"scope_key":"{\"ImapMailboxList\":{\"account\":\"imap\"}}","account":"imap","cursor":"imap-folders"}
+{"scope_key":"{\"JmapType\":{\"account\":\"jmap\",\"data_type\":\"AddressBook\"}}","account":"jmap","cursor":"sabcdw"}
+{"scope_key":"{\"JmapType\":{\"account\":\"jmap\",\"data_type\":\"Calendar\"}}","account":"jmap","cursor":"sabcdu"}
+{"scope_key":"{\"JmapType\":{\"account\":\"jmap\",\"data_type\":\"CalendarEvent\"}}","account":"jmap","cursor":"sabcdv"}
+{"scope_key":"{\"JmapType\":{\"account\":\"jmap\",\"data_type\":\"ContactCard\"}}","account":"jmap","cursor":"sabcdx"}
+{"scope_key":"{\"JmapType\":{\"account\":\"jmap\",\"data_type\":\"Email\"}}","account":"jmap","cursor":"sabcdr"}
+{"scope_key":"{\"JmapType\":{\"account\":\"jmap\",\"data_type\":\"Mailbox\"}}","account":"jmap","cursor":"sabcdq"}
+{"scope_key":"{\"JmapType\":{\"account\":\"jmap-widening\",\"data_type\":\"Email\"}}","account":"jmap-widening","cursor":"since=2026-04-01\ndeeper=* Archive\ndeeper=2020-01-01 Sent\\\\Old\ndeeper=2025-04-01 \\ntarget\ndeeper=* \\ntarget Archive\ndeeper=2020-01-01 \\ntarget Sent\\\\Old\ndeeper=* \\nbegun\nsabcdt"}
+{"scope_key":"{\"JmapType\":{\"account\":\"jmap-window\",\"data_type\":\"Email\"}}","account":"jmap-window","cursor":"since=2026-04-01\ndeeper=* Archive\ndeeper=2020-01-01 Sent\\\\Old\nsabcds"}

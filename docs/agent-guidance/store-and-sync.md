@@ -169,6 +169,11 @@ is an enum, not a single id:
 
 Consequences that the orchestrator must not paper over:
 
+- **A scope's stored key is its JSON, and those bytes are pinned.** SQLite finds a cursor by
+  them, so a renamed variant, a reordered or a new field makes every scope of that shape one the
+  store has never seen, and its account is fetched again. `store-sqlite`'s `stored_scopes.rs`
+  holds every shape an adapter constructs to recorded bytes; a change that must move a key is a
+  migration that rewrites it, as v26 does for DAV hrefs.
 - **Lease cardinality differs by provider.** A JMAP account syncs under a few
   coarse leases (one per type); an IMAP and a Graph account under many fine leases
   (one per mailbox/folder). Do not assume a fixed fan-out per account.

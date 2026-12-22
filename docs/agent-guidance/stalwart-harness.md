@@ -649,6 +649,19 @@ account list. In short: `docker compose up -d --wait` (self-bootstraps + seeds,
 healthy when ready), export `STALWART_*`, and
 `cargo test -p stalwart-harness --test smoke --test smoke_shared_stores`.
 
+### Recording a store file
+
+`store-sqlite`'s tests open a store file an engine wrote after a sync against this harness
+(`crates/store-sqlite/tests/fixtures/README.md` says what it holds). Its recorder is an ignored
+test, so no suite above runs it. It plants its own messages in the seeded account (subject marker
+`queuededits`), destroys them when it ends, and clears what an interrupted run left before it
+starts:
+
+```sh
+STALWART_HTTP_ADDR=127.0.0.1:18080 \
+  cargo test -p provider-jmap --test record_queued_edits -- --ignored
+```
+
 ## Gotchas observed against the live server
 
 - **Bootstrap is JSON-via-API, not TOML.** A mounted `config.toml` is rejected

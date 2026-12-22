@@ -1,5 +1,16 @@
 # Recorded store files
 
+What an earlier engine wrote, kept so that a later one can be held to it. Each is frozen once the
+engine moves on: a change to its recorder, or to the engine, leaves the file as it is.
+
+| File | Holds | Recorded by |
+| --- | --- | --- |
+| `dav_before_href_migration.db` | DAV rows in the servers' own spellings, schema 25 | `dav_world_record.rs` |
+| `stored_scopes.jsonl` | the stored key and cursor of every sync scope | `stored_scopes.rs` |
+| `queued_edits.db`, `queued_edits.json` | a synced mail account with edits waiting in its outbox, schema 28 | `provider-jmap/tests/record_queued_edits.rs`, from the Stalwart harness |
+
+## `dav_before_href_migration.db`
+
 `dav_before_href_migration.db` (with its `.blobs` directory) is a store written by the engine at
 schema version 25, the last before the step that gives every CalDAV and CardDAV href one
 spelling. `dav_href_upgrade.rs` opens it and checks what the step made of it.
@@ -21,3 +32,50 @@ cargo test -p store-sqlite --test dav_world_record -- --ignored
 
 A later commit that changes `dav_world` leaves this file as it is: the file is the bytes an
 earlier build wrote, which is the point of keeping it.
+
+## `stored_scopes.jsonl`
+
+One `sync_scope` row a line: `scope_key`, `account` and `cursor` as the columns hold them (JSON
+escaping is exact, so the strings give back the bytes). There is a row for every shape of scope an
+adapter constructs, with a cursor in a form that adapter writes. The ids and tokens are made up.
+JMAP's `Thread` and `EmailSubmission` are not among them, because nothing syncs them.
+
+`stored_scopes.rs` fails when the store writes other bytes, when a store holding these rows no
+longer resumes from them, and when a shape has no row. **A difference is not fixed by recording
+again**: a key that changed means every account of every host is fetched afresh. Record again only
+to add a row, and check that the diff only adds lines:
+
+```sh
+cargo test -p store-sqlite --test stored_scopes -- --ignored
+```
+
+## `queued_edits.db`
+
+A JMAP account synced from the seeded Stalwart harness, with six messages of the recorder's own.
+`queued_edits.json` names the engine revision, the schema version and the server image, lists every
+operation with the edit, how it was produced and where it stands, and gives the server's mailboxes
+and the six messages as they were when the file was closed. The store's mail cursor is the state
+the server was in then.
+
+| Case | Waiting | Succeeded after it | On the server |
+| --- | --- | --- | --- |
+| delete, filed elsewhere too | 1: permanent delete | | in Trash and Projects |
+| delete, in Trash only | 2: permanent delete | | in Trash |
+| keyword change replaced by a newer one | 3: flag | 7: unflag | not flagged |
+| move replaced by a newer one | 4: Inbox to Archive | 8: Inbox to Projects | in Projects |
+| move, then a mark as read | 5: Inbox to Archive | 9: mark read | in Inbox, read |
+| edit and its opposite, both waiting | 6: mark unread; 10: mark read | | read |
+
+Operations 1 to 6 were sent over a cut connection and stand after one attempt, due at their
+`next_attempt_at`. Operation 10 was never attempted, so it is due at once: at an instant before the
+others' `next_attempt_at`, it runs first. A succeeded edit keeps its row and loses its payload; the
+manifest has what it was.
+
+`queued_edits.rs` holds the file to the manifest. To record it (this replaces both files, with new
+ids; it refuses an engine that writes another schema version, or one whose sources are not those of
+the `main` commit it is based on):
+
+```sh
+STALWART_HTTP_ADDR=127.0.0.1:18080 \
+  cargo test -p provider-jmap --test record_queued_edits -- --ignored
+```
