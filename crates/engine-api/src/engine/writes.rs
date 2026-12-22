@@ -103,8 +103,9 @@ impl Engine {
     /// Removes the stored draft `key` through the outbox: the user discarded it, or it
     /// has been sent and the copy in Drafts would otherwise linger.
     ///
-    /// A draft that is already gone settles as done rather than failing, so a removal
-    /// that is retried after a lost response does not park forever.
+    /// A draft that is already gone settles as done rather than failing: that is the state asked
+    /// for. A removal whose answer was lost is not made again; the next sync shows whether the
+    /// draft is still there.
     ///
     /// # Errors
     ///
@@ -209,7 +210,7 @@ impl Engine {
     ///
     /// [`MailEditSent::Applied`] carries the resolved message key; the next
     /// [`Engine::sync_mail`] reconciles the rest of the stored message. A refusal the outbox will
-    /// retry (offline, rate limited, a timeout, another write to the message still in flight) is
+    /// retry (offline, rate limited, another write to the message still in flight) is
     /// not an error but [`MailEditSent::Queued`]: the op waits for [`Engine::drain_outbox`], and a
     /// keyword change stays shown meanwhile.
     ///
@@ -309,9 +310,13 @@ impl Engine {
     /// of its own: the reachability signal is the host's, and a poll from here would wake a
     /// dead network on a battery.
     ///
-    /// A provider failure is not an error. It is recorded against its own op — retryable
-    /// classes park for a later pass, the rest settle — and reported in the
+    /// A provider failure is not an error. It is recorded against its own op (retryable
+    /// classes park for a later pass, the rest settle) and reported in the
     /// [`DrainReport`], so one bad recipient does not stop the rest of the queue going out.
+    /// A write the server may have made without saying so is
+    /// [`AwaitingConfirmation`](crate::DrainOutcome::AwaitingConfirmation) and never attempted
+    /// again: a send and a draft save stay in [`outbox`](Self::outbox) until they are resolved,
+    /// and any other change is let go, for the next sync to show what the server holds.
     ///
     /// # Errors
     ///
@@ -341,7 +346,9 @@ impl Engine {
     /// ([`cancel_pending_op`](Self::cancel_pending_op)).
     ///
     /// An op whose attempt died with its process is shown as its recovery will leave it, so
-    /// nothing is listed as in flight under a worker that is gone.
+    /// nothing is listed as in flight under a worker that is gone. A send that an earlier version
+    /// of the engine attempted and left waiting may have been delivered, so it is shown, and held,
+    /// as one awaiting confirmation.
     ///
     /// # Errors
     ///
@@ -357,8 +364,9 @@ impl Engine {
     /// handed its message over is retried at once; one cut off after may already have been
     /// delivered, so it awaits confirmation, where [`outbox`](Self::outbox) lists it, nothing
     /// runs it again, and [`confirm_pending_op`](Self::confirm_pending_op) or its copy
-    /// appearing in a Sent mailbox resolves it. Every other write retries as a retryable
-    /// failure does.
+    /// appearing in a Sent mailbox resolves it. Any other write cut off may
+    /// have been made, so none is repeated: a draft save awaits confirmation too, and a change is
+    /// let go, for the next sync to show what the server holds.
     ///
     /// Without it nothing is lost: every write path recovers an attempt once its lease has
     /// lapsed. It only saves waiting out that lease. Wrong about a worker that is still alive

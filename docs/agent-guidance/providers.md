@@ -619,8 +619,8 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   `502`/`504` and a lost answer are still "may be stored".
 - **An unknown write is never repeated by the engine.** A host has to tell a person either "not
   saved" or "not confirmed", and only the adapter knows which is true; `ApiError::may_have_applied`
-  is the host's one question (`engine-api.md`), and the outbox settles such an op rather than
-  retrying it (`store-and-sync.md`).
+  is the host's one question (`engine-api.md`), and the outbox holds a send or a
+  draft save and lets any other write go, but retries neither (`store-and-sync.md`).
 - **A submission records its hand-over immediately before its point of no return**, through
   the `HandOver` that `submit_email` receives, and writes the irreversible byte only once the
   record succeeded (`store-and-sync.md` → "A send survives its process"). A

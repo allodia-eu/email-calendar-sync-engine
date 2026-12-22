@@ -477,9 +477,8 @@ facade"*).
   `ApiError::may_have_applied()`: `true` for a `ProviderError` that
   `requires_confirmation` (the outcome is unknown) and for `SyncError::Unrecorded` (applied,
   not recorded), `false` for every other failure, which means the write was not applied
-  (`providers.md`). For a calendar, contact, rule or automatic-reply write and a send it means the
-  same on every provider, so a host never asks which one it was; a server error answers `true`. Mail and folder edits do not classify a
-  lost answer, so for them `false` does not mean "not applied". A failed read of one item asks
+  (`providers.md`). It means the same for every write on every provider, so a host never asks which
+  one it was; a server error answers `true`. A failed read of one item asks
   `ApiError::item_unavailable()`: `true` only for a `ProviderError::item_unavailable`, an item
   the provider stored but can never serve, so a host may stop asking for it. Any other
   permanent failure may be about the account or the request, and says nothing about the item.
