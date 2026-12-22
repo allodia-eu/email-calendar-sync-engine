@@ -23,14 +23,14 @@ fn a_normalizer_version_change_clears_sync_cursors() {
     crate::migrations::migrate(&mut conn).unwrap();
 
     // A synced scope carries a cursor; reconciling at the same version keeps it.
-    super::reconcile_normalizer_version(&conn, 1).unwrap();
+    super::reconcile_normalizer_version(&mut conn, 1).unwrap();
     conn.execute(
         "INSERT INTO sync_scope (scope_key, account, token, cursor, collection_tag)
          VALUES ('s', 'a', 1, 'c1', 't1')",
         [],
     )
     .unwrap();
-    super::reconcile_normalizer_version(&conn, 1).unwrap();
+    super::reconcile_normalizer_version(&mut conn, 1).unwrap();
     let cursor: Option<String> = conn
         .query_row(
             "SELECT cursor FROM sync_scope WHERE scope_key = 's'",
@@ -47,7 +47,7 @@ fn a_normalizer_version_change_clears_sync_cursors() {
     // A bump clears the cursor, so the next sync re-snapshots + re-normalizes, and the
     // collection tag with it: a calendar whose tag has not moved is otherwise skipped as
     // unchanged, and keeps the old projection.
-    super::reconcile_normalizer_version(&conn, 2).unwrap();
+    super::reconcile_normalizer_version(&mut conn, 2).unwrap();
     let (cursor, tag): (Option<String>, Option<String>) = conn
         .query_row(
             "SELECT cursor, collection_tag FROM sync_scope WHERE scope_key = 's'",
@@ -57,6 +57,68 @@ fn a_normalizer_version_change_clears_sync_cursors() {
         .unwrap();
     assert_eq!(cursor, None, "a version bump clears cursors");
     assert_eq!(tag, None, "a version bump clears collection tags");
+}
+
+/// Two openers of one store both find an older normalizer version; the first records the new one
+/// and syncs a scope before the second gets to write.
+#[test]
+fn a_second_opener_keeps_the_cursors_synced_since_the_first_recorded_the_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let mut first = rusqlite::Connection::open(&path).unwrap();
+    crate::migrations::migrate(&mut first).unwrap();
+    let mut second = rusqlite::Connection::open(&path).unwrap();
+    assert!(!super::normalizer_version_is(&first, 2).unwrap());
+    assert!(!super::normalizer_version_is(&second, 2).unwrap());
+
+    super::record_normalizer_version(&mut first, 2).unwrap();
+    first
+        .execute(
+            "INSERT INTO sync_scope (scope_key, account, token, cursor, lease_expiry)
+             VALUES ('s', 'a', 5, 'c1', '2099-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    super::record_normalizer_version(&mut second, 2).unwrap();
+
+    assert_eq!(
+        cursor_token_lease(&first),
+        (
+            Some("c1".to_owned()),
+            5,
+            Some("2099-01-01T00:00:00Z".to_owned())
+        )
+    );
+}
+
+/// A newer build may upgrade the store after an older one has checked its schema. The older one
+/// then neither clears the cursors nor records its own normalizer version over the newer one's.
+#[test]
+fn an_older_build_leaves_the_normalizer_version_of_a_store_a_newer_one_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let mut newer = rusqlite::Connection::open(&path).unwrap();
+    let schema = crate::migrations::migrate(&mut newer).unwrap().version;
+    let mut older = rusqlite::Connection::open(&path).unwrap();
+
+    newer
+        .execute_batch(&format!("PRAGMA user_version = {};", schema + 1))
+        .unwrap();
+    newer
+        .execute_batch(
+            "INSERT INTO meta (key, value) VALUES ('normalizer_version', '3');
+             INSERT INTO sync_scope (scope_key, account, token, cursor)
+             VALUES ('s', 'a', 5, 'c1');",
+        )
+        .unwrap();
+    let refused = super::reconcile_normalizer_version(&mut older, 2).unwrap_err();
+
+    assert!(
+        refused.to_string().contains("newer than this build"),
+        "{refused}"
+    );
+    assert_eq!(cursor_token_lease(&newer), (Some("c1".to_owned()), 5, None));
+    assert!(super::normalizer_version_is(&newer, 3).unwrap());
 }
 
 /// A scope mid-sync: a cursor plus a live lease under fencing token 5.

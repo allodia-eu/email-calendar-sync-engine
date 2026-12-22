@@ -68,7 +68,7 @@ use std::{path::Path, sync::Arc};
 use engine_core::sync::SyncScope;
 use engine_search::{CalendarQuery, MailQuery, SearchResults};
 use engine_store::{Clock, Result, SchemaStatus};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use crate::{
     blob::BlobArea,
@@ -118,10 +118,19 @@ impl<C: Clock> SqliteStore<C> {
     /// Opens (creating if absent) a file-backed store at `path`, driven by
     /// `clock`. File databases run in WAL mode with a large mmap window.
     ///
+    /// Several openers may open one path at once, a new one or one an older build left. One waits
+    /// for another's schema upgrade for as long as that commits a step every five seconds.
+    ///
     /// # Errors
     ///
     /// Returns [`engine_store::StoreError::Backend`] if the database cannot be
-    /// opened or the schema cannot be created.
+    /// opened or the schema cannot be created. The class is retryable for every cause, and a
+    /// retry helps with one of these two:
+    ///
+    /// - "database is locked": another connection held the lock for five seconds, such as one
+    ///   schema step over a large store. The store is whole, and a later open succeeds.
+    /// - "newer than this build": a newer build upgraded the store. This does not pass with a
+    ///   retry: only a build that knows the schema opens the store.
     pub fn open(path: impl AsRef<Path>, clock: C) -> Result<Self> {
         let path = path.as_ref();
         // Open the database first: an unusable path must fail here, before we would
@@ -145,7 +154,7 @@ impl<C: Clock> SqliteStore<C> {
     ) -> Result<Self> {
         pool::tune(&conn, path.is_some())?;
         let schema = migrations::migrate(&mut conn)?;
-        reconcile_normalizer_version(&conn, engine_store::NORMALIZER_VERSION)?;
+        reconcile_normalizer_version(&mut conn, engine_store::NORMALIZER_VERSION)?;
         // After the migration, so a reader never sees a schema mid-step.
         let readers = match path {
             Some(path) => pool::open_readers(path)?,
@@ -341,7 +350,15 @@ fn clear_one_cursor(conn: &Connection, scope_key: &str) -> Result<()> {
 /// mismatch (including a pre-V4 database with no row) it clears the sync cursors so the
 /// next sync re-normalizes everything, then records `current`. See
 /// [`engine_store::NORMALIZER_VERSION`].
-fn reconcile_normalizer_version(conn: &Connection, current: u32) -> Result<()> {
+fn reconcile_normalizer_version(conn: &mut Connection, current: u32) -> Result<()> {
+    if normalizer_version_is(conn, current)? {
+        return Ok(());
+    }
+    record_normalizer_version(conn, current)
+}
+
+/// Whether the store's objects were normalized by version `current`.
+fn normalizer_version_is(conn: &Connection, current: u32) -> Result<bool> {
     let stored: Option<String> = conn
         .query_row(
             "SELECT value FROM meta WHERE key = 'normalizer_version'",
@@ -350,17 +367,34 @@ fn reconcile_normalizer_version(conn: &Connection, current: u32) -> Result<()> {
         )
         .optional()
         .map_err(backend)?;
-    if stored.as_deref() == Some(current.to_string().as_str()) {
+    Ok(stored.as_deref() == Some(current.to_string().as_str()))
+}
+
+/// Clears the sync cursors and records `current`, unless another opener of the store has done both
+/// since this one looked: clearing again would only fence off a pass started since then and fetch
+/// everything once more.
+///
+/// # Errors
+///
+/// Refuses a store whose schema a newer build has moved past this one's since it was opened. The
+/// normalizer version there is the newer build's, and recording an older one would clear its
+/// cursors now and again when it next opens the store.
+fn record_normalizer_version(conn: &mut Connection, current: u32) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(backend)?;
+    migrations::refuse_newer(&tx)?;
+    if normalizer_version_is(&tx, current)? {
         return Ok(());
     }
-    clear_sync_cursors(conn)?;
-    conn.execute(
+    clear_sync_cursors(&tx)?;
+    tx.execute(
         "INSERT INTO meta (key, value) VALUES ('normalizer_version', ?1)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         [current.to_string()],
     )
     .map_err(backend)?;
-    Ok(())
+    tx.commit().map_err(backend)
 }
 
 #[cfg(test)]

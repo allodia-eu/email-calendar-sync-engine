@@ -1650,9 +1650,36 @@ nothing on an ordinary launch and prints `7 → 9` exactly when that is the answ
 question. A store found *ahead* of the build is refused at open rather than reported, since
 reading it could misinterpret a shape this build does not know.
 
+### Several openers of one file
+
+Threads, or an app and its background task, may open one path at once: a new file, or one an
+older build left. Whatever opening does once per file is therefore decided under the lock it
+writes with, never on what was read before it:
+
+- **A schema step** takes the write lock (`BEGIN IMMEDIATE`), reads `user_version` again and is
+  left out if another opener applied it. An opener that applied no step reports no
+  `migrated_from`. A store already current is opened without the write lock, so an open does not
+  wait for a sync that is committing.
+- **The normalizer version** is compared again under the lock, so a second opener does not clear
+  the cursors a first one's sync has written since. The schema version is read there too: an
+  older build does not record its normalizer version in a store a newer one has upgraded.
+- **The switch to WAL** is tried again on `SQLITE_BUSY` (`pool::enter_wal`): the busy timeout
+  does not cover it on a file not yet in WAL.
+
+A whole upgrade may take longer than the five-second busy timeout, and an opener waiting for it
+may never get the lock between two steps: SQLite polls for a lock and keeps no queue. An opener
+whose wait runs out therefore reads `user_version` again, which needs no lock in WAL. If it
+moved, the opener waits anew, and if the store is current it goes on without the lock. Only five
+seconds without a committed step, one long data step say, fail the open, with
+`StoreError::Backend` ("database is locked"), whose class is retryable. Each step commits whole
+or not at all, so the store is then at some version, and the next open goes on from there.
+
+The refusal of a store newer than the build is a `StoreError::Backend` too and so has the same
+class, but it does not pass with a retry: only a build that knows the schema opens the store.
+
 ### A migration that moves data pins its SQL to its own version
 
-No step needs this today — `Migration` is DDL only — but the rule is why. A step's data move runs
+Most steps are DDL only; v10, v18 and v26 also move data (`Migration::filled`). A data move runs
 against the schema **as of that step**, and the live write path moves on, so a backfill must write
 its own SQL rather than borrow `derived_ops`. Sharing the live upsert means a later migration
 silently breaks an earlier one's backfill: adding columns in one step broke the backfill written
