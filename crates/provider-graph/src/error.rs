@@ -408,7 +408,7 @@ mod tests {
         // not left needing confirmation.
         let failure = GraphError::Credential(ProviderError::retryable("the broker is down"));
         assert_eq!(failure.failure_class(), FailureClass::Retryable);
-        assert!(!failure.leaves_outcome_unknown());
+        assert!(!failure.may_have_been_applied());
         let neutral = failure.into_submission_error();
         assert_eq!(neutral.class(), FailureClass::Retryable);
         assert_eq!(

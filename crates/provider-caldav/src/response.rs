@@ -87,8 +87,8 @@ impl HttpResponse {
     /// For a write (`PUT`/`DELETE`): the new `ETag` (if the server sent one) on a
     /// `2xx`, or a classified error otherwise — `412` becomes a
     /// [`FailureClass::Conflict`](engine_core::error::FailureClass::Conflict) so a
-    /// precondition failure is refetched, not blindly retried (`error.rs`), and a gateway's
-    /// `502`/`504` leaves the write unconfirmed (`CalDavError::after_write`).
+    /// precondition failure is refetched, not blindly retried (`error.rs`), and a server error
+    /// leaves the write unconfirmed (`CalDavError::after_write`).
     pub(crate) fn into_write_etag(self) -> Result<Option<String>, CalDavError> {
         if (200..300).contains(&self.status) {
             Ok(self.etag)

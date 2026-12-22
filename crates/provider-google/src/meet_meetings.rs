@@ -12,7 +12,9 @@ use engine_core::calendar::{
 use engine_provider::{MeetingRequest, MeetingService, ProviderResult};
 use serde_json::Value;
 
-use crate::{error::GoogleError, json::opt_str, transport::GoogleClient};
+use crate::{
+    error::GoogleError, json::opt_str, transport::GoogleClient, write_outcome::unread_answer,
+};
 
 /// What a Meet meeting attached to an event is called there.
 const LABEL: &str = "Google Meet";
@@ -43,9 +45,10 @@ impl MeetingService for MeetMeetings {
         let answer = self
             .client
             .post(&url, "application/json", b"{}".to_vec())
-            .await?
-            .ok_or_else(|| GoogleError::protocol("spaces.create answered without a space"))?;
-        Ok(conference(&answer)?)
+            .await
+            .map_err(GoogleError::into_write_error)?
+            .ok_or_else(|| unread_answer("spaces.create answered without a space"))?;
+        conference(&answer).map_err(|err| unread_answer(&err.to_string()).with_source(err))
     }
 
     async fn delete_meeting(&self, _meeting: &Conference) -> ProviderResult<()> {

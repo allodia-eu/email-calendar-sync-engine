@@ -31,45 +31,34 @@ impl JmapError {
         }
     }
 
-    /// Whether this error, ending a request that must not be repeated, leaves unknown whether
-    /// the server carried it out: everything
-    /// [`leaves_outcome_unknown`](Self::leaves_outcome_unknown) names, and any status that can
-    /// follow a request carried out ([`engine_http::may_follow_acceptance`]), unless its body
-    /// states that the request was refused.
-    pub(crate) fn may_have_been_applied(&self) -> bool {
-        match self {
-            Self::Status { status, body, .. } => {
-                engine_http::may_follow_acceptance(*status) && !states_refusal(body)
-            }
-            _ => self.leaves_outcome_unknown(),
-        }
-    }
-
-    /// What this error means as the end of a `/set` that changes a calendar or a contact:
-    /// [`Unconfirmed`](Self::Unconfirmed) where the change may have been applied, and itself
-    /// where it was not.
-    ///
-    /// It may have been when the request may have reached the server and the exchange then
-    /// failed; when a gateway answered `502` or `504`, which says the server behind it gave
-    /// no answer; when the answer cannot be read, or carries no response to the call; and on
-    /// the method error `serverPartialFail`, which RFC 8620 §3.6.2 defines as some of the
-    /// changes having been made (it is not a `SetError` type). A refusal the answer states (any
-    /// other method error or `SetError`, any other status) is the server's own, and the change
-    /// was not made.
+    /// What this error means as the end of a `/set` that changes anything else:
+    /// [`Unconfirmed`](Self::Unconfirmed) where the change may have been applied
+    /// ([`may_have_been_applied`](Self::may_have_been_applied)), and itself where it was not. An
+    /// unconfirmed change is never repeated: a repeat would undo whatever was changed since.
     pub(crate) fn after_write(self) -> Self {
-        if self.leaves_outcome_unknown() {
+        if self.may_have_been_applied() {
             Self::Unconfirmed(Box::new(self))
         } else {
             self
         }
     }
 
-    /// Whether this error, ending a calendar or contact change, leaves unknown whether it was
-    /// made ([`after_write`](Self::after_write) says when).
-    fn leaves_outcome_unknown(&self) -> bool {
+    /// Whether this error, ending a request that changes something, leaves unknown whether the
+    /// server carried it out.
+    ///
+    /// It does when the request may have reached the server and the exchange then failed; on a
+    /// status that can follow a request carried out ([`engine_http::may_follow_acceptance`]),
+    /// unless its body states that the request was refused; when the answer cannot be read, or
+    /// carries no response to the call; and on the method error `serverPartialFail`, which
+    /// RFC 8620 §3.6.2 defines as some of the changes having been made (it is not a `SetError`
+    /// type). A refusal the answer states (any other method error or `SetError`, any other
+    /// status) is the server's own, and nothing was changed.
+    pub(crate) fn may_have_been_applied(&self) -> bool {
         match self {
             Self::Transport(err) => err.may_have_been_received(),
-            Self::Status { status, .. } => engine_http::gateway_without_answer(*status),
+            Self::Status { status, body, .. } => {
+                engine_http::may_follow_acceptance(*status) && !states_refusal(body)
+            }
             Self::Json(_) | Self::Protocol(_) | Self::MissingResponse(_) => true,
             Self::Method { error_type, .. } => error_type == "serverPartialFail",
             Self::Set { .. }

@@ -123,33 +123,33 @@ async fn a_write_whose_connection_never_completes_was_not_applied() {
     drop(listener);
 }
 
-/// A gateway's `502`/`504` says the server behind it gave no answer, and a success that does
-/// not say what it made is no answer either; every other status is the server's own refusal.
+/// The answers that can follow a write the server carried out: a server error says nothing about
+/// what was done before it, a gateway can give a timeout for a request it had passed on, and
+/// nothing here follows a redirect.
+const OPEN: [&str; 6] = [
+    "500 Internal Server Error",
+    "502 Bad Gateway",
+    "503 Service Unavailable",
+    "504 Gateway Timeout",
+    "408 Request Timeout",
+    "303 See Other",
+];
+
+/// A success that does not say what it made is no answer to a create; a `4xx` is the server's
+/// own refusal.
 #[tokio::test]
-async fn only_an_answer_nobody_gave_leaves_a_write_unconfirmed() {
-    for (status, body, class) in [
-        ("502 Bad Gateway", "{}", None),
-        ("504 Gateway Timeout", "{}", None),
+async fn only_an_answer_that_refuses_says_a_create_was_not_made() {
+    for (status, body, class) in OPEN.map(|status| (status, "{}", None)).into_iter().chain([
         ("201 Created", "not json", None),
         ("201 Created", "", None),
         ("201 Created", "{}", None),
-        (
-            "500 Internal Server Error",
-            "{}",
-            Some(FailureClass::Retryable),
-        ),
-        (
-            "503 Service Unavailable",
-            "{}",
-            Some(FailureClass::Retryable),
-        ),
         ("403 Forbidden", "{}", Some(FailureClass::Permanent)),
         (
             "412 Precondition Failed",
             "{}",
             Some(FailureClass::Conflict),
         ),
-    ] {
+    ]) {
         for contact in [false, true] {
             let server = SilentServer::start(vec![reply(status, "application/json", body)]).await;
             let err = if contact {
@@ -269,6 +269,35 @@ async fn an_unreadable_body_matters_only_where_the_answer_is_needed() {
             }
         }
     }
+}
+
+/// Every change to something that exists, on an answer that does not say whether it was made.
+#[tokio::test]
+async fn an_answer_that_refuses_nothing_leaves_every_change_unconfirmed() {
+    let mut wrong = Vec::new();
+    for status in OPEN {
+        let server = SilentServer::start(vec![reply(status, "application/json", "{}"); 8]).await;
+        let mut outcomes = changes_answered(server.url()).await;
+        outcomes.push(("delete", delete(server.url()).await));
+        outcomes.push(("automatic reply", set_reply(server.url()).await));
+        for (what, outcome) in outcomes {
+            let unconfirmed = outcome.is_err_and(|err| err.requires_confirmation());
+            if !unconfirmed {
+                wrong.push(format!("{status}: {what}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+async fn set_reply(base: &str) -> Result<(), ProviderError> {
+    use engine_provider::{Vacation, VacationPrecondition};
+
+    let new = engine_core::vacation::VacationResponse::default();
+    crate::GraphProvider::new(client(base), "inbox".try_into().unwrap())
+        .set_vacation(&account(), VacationPrecondition::Unconditional, &new)
+        .await
+        .map(drop)
 }
 
 /// An identity the server answered with but that cannot be read keeps why, as the source.

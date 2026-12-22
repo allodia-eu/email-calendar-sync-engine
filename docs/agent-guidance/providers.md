@@ -586,47 +586,40 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   `.`; a JMAP, Graph or Gmail submission once its request may have been received) must
   enter `NeedsConfirmation`; never blind-retry. A timeout there is the same case
   (`deadlines.md`).
-- **A send or a mail import is refused only where the answer says so.** Once its request may
-  have been received, a status that can follow a request carried out
+- **A write is refused only where the answer says so.** Once its request may have been
+  received, a status that can follow a request carried out
   (`engine_http::may_follow_acceptance`: any `5xx`, a `408`, an unfollowed `3xx`) and any answer
   that cannot be read is `ProviderError::needs_confirmation`: the server can have carried the
-  request out and failed afterwards, and a repeat is a second message. Any other status is a
-  refusal and keeps its class, however little of its body arrived. A body under one of the open
-  statuses counts as a refusal only where the protocol defines it as one, because a refusal read
-  wrongly sends twice and an unknown read wrongly only asks:
+  request out and failed afterwards. Any other status is a refusal and keeps its class, however
+  little of its body arrived, and so does a request that was never received whole
+  (`SendError::may_have_been_received`): a connect or handshake that did not complete, or an
+  answer given before the server had all of it. A body under one of the open statuses counts as
+  a refusal only where the protocol defines it as one, because a refusal read wrongly repeats the
+  write and an unknown read wrongly only asks:
 
-  | Adapter | Where | A body that states a refusal under an open status | Unknown beyond an open status and a lost answer |
+  | Adapter | Where | A refusal under an open status | Unknown beyond an open status and a lost answer |
   |---|---|---|---|
-  | JMAP, send and import | `JmapError::into_submission_error`, `after_import` | a request-level problem type of RFC 8620 §3.6.1 (`limit`, `notRequest`, `notJSON`, `unknownCapability`): no call ran | a body that is not a JMAP response, a missing call, `serverPartialFail`, an object named in neither map or created without an id |
-  | Graph `sendMail` | `GraphError::into_submission_error` | none: a message answered `ApplicationThrottled` has been reported delivered (`graph.md`) | a success whose body stops short or is not JSON; an empty one is its documented answer |
-  | Gmail `messages.send` | `GoogleError::into_submission_error` | none: Google documents its rate limits under `403` and `429` only | a success whose body stops short, is not JSON or is empty |
-  | IMAP `APPEND` import | `AppendFailure` | none: only a tagged `NO` or `BAD` refuses | any other end once the closing CRLF may have left |
+  | JMAP | `JmapError::into_submission_error` (a send), `after_import`, `after_write` through `executor::write` (everything else) | a request-level problem type of RFC 8620 §3.6.1 (`limit`, `notRequest`, `notJSON`, `unknownCapability`): no call ran | a body that is not a JMAP response, a missing call, `serverPartialFail`, an object named in neither map or created without an id |
+  | Graph | `GraphError::into_submission_error` (`sendMail`), `into_write_error`, `unread_answer`, `optional_answer` | none: a message answered `ApplicationThrottled` has been reported delivered (`graph.md`) | a success whose body the adapter needs and that is absent, stops short or does not read; `sendMail`'s documented answer is empty |
+  | Google | `GoogleError::into_submission_error` (`messages.send`), `into_write_error`, `unread_answer`, `optional_answer` | none: Google documents its rate limits under `403` and `429` only | a success whose body the adapter needs and that is absent, stops short or does not read |
+  | CalDAV, CardDAV | `CalDavError::after_write`, from `DavClient::send_write` and `HttpResponse::into_write_etag` | `501`, a method the server does not do (RFC 9110 §15.6.2); `507`, a representation it cannot store (RFC 4918 §11.5) | nothing: a write needs only its status and `ETag` header, so a lost body changes nothing |
+  | IMAP `APPEND` | `AppendFailure` | none: only a tagged `NO` or `BAD` refuses | any other end once the closing CRLF may have left |
   | SMTP | `smtp::Disposition` | not HTTP: a `4xx` or `5xx` reply to the end of the message is the server's refusal | a reply that never came or does not parse |
 
-  A request the server answered before it had all of it was not carried out, whatever the status
-  (`SendError::may_have_been_received`). What the request does before it can make a message (the
-  JMAP context read, a blob upload) keeps its own class: a `5xx` there is retried.
-- **A calendar or contact write whose outcome is unknown is
-  `ProviderError::needs_confirmation`; every other write failure means it was not applied.**
-  A host has to tell a person either "not saved" or "not confirmed", and only the adapter
-  knows which is true. Unknown means the request may have reached the server and no answer
-  of the server's own came back: a transport failure where
-  `SendError::may_have_been_received` is `true` (a reply that never came included), a
-  gateway's `502`/`504` (`engine_http::gateway_without_answer`), or a success whose answer the adapter needed and could not read.
-  Not unknown: a connect, handshake or request that never completed, and any other status,
-  which is taken as the server's own refusal (a `5xx` as much as a `4xx`, unlike a send or an
-  import). Each adapter classifies where the exchange happens, never earlier, so a validation
-  or a read before the write keeps its own class:
+  JMAP's `serverFail` is a refusal: RFC 8620 §3.6.2 says it made no changes. Each adapter
+  classifies where the exchange happens, never earlier, so a validation, a read or an upload
+  before the write keeps its own class, and a `5xx` there is retried. A rule the account stores
+  one by one says it per rule (`RuleWriteFailure::outcome_unknown`), and only for the rule's own
+  request, not for a lookup before it.
 
-  | Adapter | Where | Beyond the transport and the gateway statuses |
-  |---|---|---|
-  | CalDAV, CardDAV | `DavClient::send_write`, `HttpResponse::into_write_etag` (`CalDavError::Unconfirmed`) | nothing: a write needs only its status and `ETag` header, so a lost body changes nothing |
-  | JMAP | `executor::write`, `JmapError::after_write` (`JmapError::Unconfirmed`) | an answer that is not JSON or lacks the call; `serverPartialFail` (RFC 8620 §3.6.2: some of the changes were made); a `/set` answer naming the object in neither of its maps |
-  | Graph, Google | `into_write_error`, `unread_answer`, `optional_answer` | a create's success with no body, no id, or a body that is not JSON, and a series patch's echo that is not JSON; a contact patch, an occurrence patch and an RSVP need only their status |
-
-  `serverFail` is not unknown: RFC 8620 §3.6.2 says it made no changes. The outbox settles
-  such an op rather than retrying it (`store-and-sync.md`), and `ApiError::may_have_applied`
-  is the host's one question (`engine-api.md`).
+  **One write is safe to repeat all the same:** a CalDAV or CardDAV import's `PUT` only creates,
+  at a name derived from the `UID`, so a server error there stays retryable
+  (`CalDavError::after_import`) and the next attempt stores the object or finds it. A gateway's
+  `502`/`504` and a lost answer are still "may be stored".
+- **An unknown write is never repeated by the engine.** A host has to tell a person either "not
+  saved" or "not confirmed", and only the adapter knows which is true; `ApiError::may_have_applied`
+  is the host's one question (`engine-api.md`), and the outbox settles such an op rather than
+  retrying it (`store-and-sync.md`).
 - **A submission records its hand-over immediately before its point of no return**, through
   the `HandOver` that `submit_email` receives, and writes the irreversible byte only once the
   record succeeded (`store-and-sync.md` → "A send survives its process"). A

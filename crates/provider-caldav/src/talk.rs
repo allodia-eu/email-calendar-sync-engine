@@ -104,7 +104,7 @@ impl TalkMeetings {
             retry.clone().labelled("talk"),
             engine_provider::EndpointLimits::new().with_max_subjects(1),
         )
-        .map_err(unanswered)?
+        .map_err(|cause| Changes::Nothing.unanswered(cause))?
         .bind_gated(source, gate);
         Self::on(http, url.as_str())
     }
@@ -153,7 +153,14 @@ impl TalkMeetings {
 
     /// Sends `request` with the account's credential, answering the reply's status and its OCS
     /// `data`, or `None` for 404.
-    async fn send(&self, request: RequestBuilder) -> ProviderResult<Option<Value>> {
+    ///
+    /// A request that `changes` something and gets no answer that refuses it may have been carried
+    /// out, and says so (`CalDavError::after_write`).
+    async fn send(
+        &self,
+        request: RequestBuilder,
+        changes: Changes,
+    ) -> ProviderResult<Option<Value>> {
         let sent = self
             .http
             .send(
@@ -164,7 +171,7 @@ impl TalkMeetings {
             )
             .await
             .map_err(|err: CalDavError| match err {
-                CalDavError::Transport(cause) => unanswered(cause),
+                CalDavError::Transport(cause) => changes.unanswered(cause),
                 other => {
                     let detail = format!("Talk: {other}");
                     other.into_provider_error(detail)
@@ -172,15 +179,18 @@ impl TalkMeetings {
             })?;
         let status = sent.status().as_u16();
         let wait = sent.stated_wait();
-        let body = sent.text().await.map_err(unanswered)?;
+        let body = sent
+            .text()
+            .await
+            .map_err(|cause| changes.unanswered(cause))?;
         if status == 404 {
             return Ok(None);
         }
         if !(200..300).contains(&status) {
-            return Err(refused(status, body, wait));
+            return Err(changes.refused(status, body, wait));
         }
         let value: Value = serde_json::from_str(&body)
-            .map_err(|_| ProviderError::permanent("Talk answered without JSON"))?;
+            .map_err(|_| changes.unread("Talk answered without JSON"))?;
         Ok(Some(
             value.pointer("/ocs/data").cloned().unwrap_or(Value::Null),
         ))
@@ -195,7 +205,7 @@ impl TalkMeetings {
     /// What the server's capabilities say about making a conversation; `None` without Talk.
     async fn capabilities(&self) -> ProviderResult<Option<Rules>> {
         let data = self
-            .send(self.request(Method::GET, CAPABILITIES))
+            .send(self.request(Method::GET, CAPABILITIES), Changes::Nothing)
             .await?
             .unwrap_or(Value::Null);
         Ok(rules(&data))
@@ -244,11 +254,14 @@ impl MeetingService for TalkMeetings {
             body["password"] = json!(password);
         }
         let data = self
-            .send(self.request(Method::POST, ROOMS).json(&body))
+            .send(
+                self.request(Method::POST, ROOMS).json(&body),
+                Changes::Something,
+            )
             .await?
             .ok_or_else(|| ProviderError::permanent("the server has no Talk"))?;
         let token = created(&data)
-            .ok_or_else(|| ProviderError::permanent("Talk answered without a conversation"))?;
+            .ok_or_else(|| Changes::Something.unread("Talk answered without a conversation"))?;
         conference(&self.link(token), password)
     }
 
@@ -259,8 +272,8 @@ impl MeetingService for TalkMeetings {
             .ok_or_else(|| {
                 ProviderError::invalid_state("the meeting is no Talk conversation on this server")
             })?;
-        self.send(self.request(Method::DELETE, &format!("{ROOMS}/{token}")))
-            .await?;
+        let request = self.request(Method::DELETE, &format!("{ROOMS}/{token}"));
+        self.send(request, Changes::Something).await?;
         Ok(())
     }
 }
@@ -320,18 +333,47 @@ fn conference(link: &str, password: Option<&str>) -> ProviderResult<Conference> 
     })
 }
 
-/// Talk's refusal of a request, classified as a CalDAV status is.
-fn refused(status: u16, body: String, wait: Option<core::time::Duration>) -> ProviderError {
-    let detail = format!("Talk HTTP {status}");
-    CalDavError::status(status, body)
-        .with_retry_after(wait)
-        .into_provider_error(detail)
+/// Whether a request changes something at the server.
+#[derive(Clone, Copy)]
+enum Changes {
+    Nothing,
+    Something,
 }
 
-/// A request that never got Talk's answer.
-fn unanswered(cause: engine_http::SendError) -> ProviderError {
-    let detail = format!("Talk transport error: {cause}");
-    CalDavError::Transport(cause).into_provider_error(detail)
+impl Changes {
+    /// Talk's answer with a `status` that is no success, classified as a CalDAV one is.
+    fn refused(
+        self,
+        status: u16,
+        body: String,
+        wait: Option<core::time::Duration>,
+    ) -> ProviderError {
+        let detail = format!("Talk HTTP {status}");
+        self.ending(CalDavError::status(status, body).with_retry_after(wait))
+            .into_provider_error(detail)
+    }
+
+    /// A request that never got Talk's answer.
+    fn unanswered(self, cause: engine_http::SendError) -> ProviderError {
+        let detail = format!("Talk transport error: {cause}");
+        self.ending(CalDavError::Transport(cause))
+            .into_provider_error(detail)
+    }
+
+    /// A success that does not say what it did.
+    fn unread(self, detail: &str) -> ProviderError {
+        match self {
+            Self::Nothing => ProviderError::permanent(detail),
+            Self::Something => ProviderError::needs_confirmation(detail),
+        }
+    }
+
+    fn ending(self, err: CalDavError) -> CalDavError {
+        match self {
+            Self::Nothing => err,
+            Self::Something => err.after_write(),
+        }
+    }
 }
 
 #[cfg(test)]

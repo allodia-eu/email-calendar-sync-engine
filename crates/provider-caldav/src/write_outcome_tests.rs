@@ -157,26 +157,40 @@ async fn a_refused_port_was_not_applied() {
     assert!(!err.requires_confirmation(), "{err}");
 }
 
-/// A gateway's `502`/`504` says the server behind it gave no answer; every other status is
-/// the server's own, so the write did not happen.
+/// A server error says nothing about what was done before it, a gateway can give a timeout for a
+/// request it had passed on, and a redirect left over is not followed. Two `5xx` are refusals by
+/// definition: `501`, a method the server does not do (RFC 9110 §15.6.2), and `507`, a
+/// representation it cannot store (RFC 4918 §11.5).
 #[tokio::test]
-async fn only_a_gateway_with_no_answer_leaves_a_write_unconfirmed() {
+async fn only_an_answer_that_refuses_says_a_write_was_not_applied() {
     for (status, class) in [
+        ("500 Internal Server Error", None),
         ("502 Bad Gateway", None),
+        ("503 Service Unavailable", None),
         ("504 Gateway Timeout", None),
-        ("500 Internal Server Error", Some(FailureClass::Retryable)),
+        ("408 Request Timeout", None),
+        ("303 See Other", None),
+        ("501 Not Implemented", Some(FailureClass::Permanent)),
+        ("507 Insufficient Storage", Some(FailureClass::Retryable)),
+        ("423 Locked", Some(FailureClass::Retryable)),
         ("403 Forbidden", Some(FailureClass::Permanent)),
         ("412 Precondition Failed", Some(FailureClass::Conflict)),
     ] {
-        let server = SilentServer::start(vec![reply(status, "text/plain", "")]).await;
-        let err = create(server.url()).await.expect_err(status);
-        assert_eq!(
-            err.requires_confirmation(),
-            class.is_none(),
-            "{status}: {err}"
-        );
-        if let Some(class) = class {
-            assert_eq!(err.class(), class, "{status}: {err}");
+        for verb in ["PUT", "DELETE"] {
+            let server = SilentServer::start(vec![reply(status, "text/plain", ""); 3]).await;
+            let outcome = if verb == "PUT" {
+                create(server.url()).await.map(drop)
+            } else {
+                delete(server.url()).await
+            };
+            let err = outcome.expect_err(status);
+            let expected = class.unwrap_or(FailureClass::InvalidState);
+            assert_eq!(err.class(), expected, "{verb} {status}: {err}");
+            assert_eq!(
+                err.requires_confirmation(),
+                class.is_none(),
+                "{verb} {status}: {err}"
+            );
         }
     }
 }
@@ -303,10 +317,11 @@ async fn a_card_write_whose_reply_never_comes_may_have_been_applied() {
 }
 
 #[tokio::test]
-async fn a_card_write_the_server_refused_was_not_applied_and_a_gateway_leaves_it_open() {
+async fn a_card_write_the_server_refused_was_not_applied_and_a_server_error_leaves_it_open() {
     for (status, unconfirmed) in [
         ("412 Precondition Failed", false),
-        ("500 Internal Server Error", false),
+        ("500 Internal Server Error", true),
+        ("503 Service Unavailable", true),
         ("504 Gateway Timeout", true),
     ] {
         let server = SilentServer::start(vec![reply(status, "text/plain", "")]).await;

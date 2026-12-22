@@ -667,9 +667,9 @@ write read, leaves that rule where it is, as it was, and the receipt says so:
 it. Graph and Gmail do this (Graph's proven offline with its fake, no live Graph write run for it;
 Gmail's live); the question "is the rule as read still there" has one answer,
 `engine_provider::RuleListing::left_as_read`, which both call. A rule whose write may have landed
-(an outcome-unknown failure: a timeout, a gateway's `502` or `504`) is not named, since its edit
-may have applied; on Gmail that is conservative, since a failure before the filter was sent (a
-forwarding or label read) leaves the filter read certainly untouched. The base check is one answer too: a base is the listing read when its version is
+(an outcome-unknown failure: a timeout, a server error) is not named, since its edit may have
+applied. A failure before the rule was sent (a folder, forwarding or label lookup) is not one: the
+rule read is certainly untouched. The base check is one answer too: a base is the listing read when its version is
 that of its raw form as the adapter parses it (`RuleListing::of_base`), so a host that re-encoded
 the raw form is still understood, and the listing read now is compared with it by version
 (`RuleListing::unchanged_since`). A rule written anew whose old copy

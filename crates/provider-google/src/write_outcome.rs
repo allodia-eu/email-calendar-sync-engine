@@ -16,38 +16,28 @@ impl GoogleError {
         self.confirming(unknown, "the message may have been sent")
     }
 
-    /// Whether this error, ending a request that must not be repeated, leaves unknown whether
-    /// the server carried it out: everything
-    /// [`leaves_outcome_unknown`](Self::leaves_outcome_unknown) names, and any status that can
-    /// follow a request carried out ([`engine_http::may_follow_acceptance`]).
+    /// What this error is as the failure of any other write: the class it always has, which means
+    /// the write was not applied, except where it may have been
+    /// ([`may_have_been_applied`](Self::may_have_been_applied)). That one is never repeated: a
+    /// repeat would undo whatever was changed since.
+    pub(crate) fn into_write_error(self) -> ProviderError {
+        let unknown = self.may_have_been_applied();
+        self.confirming(unknown, "the change may have been applied")
+    }
+
+    /// Whether this error, ending a request that changes something, leaves unknown whether the
+    /// server carried it out: the exchange failed after the request may have reached the server,
+    /// the status can follow a request carried out ([`engine_http::may_follow_acceptance`]), or a
+    /// success arrived whose body cannot be read. Any other status is a refusal, and a connect or
+    /// handshake that never completed sent nothing.
     ///
     /// No reason is read. Google documents its rate limits under `403` and `429`, which refuse
     /// whatever the reason says; under a server error a reason says what went wrong and not what
     /// was done by then.
-    fn may_have_been_applied(&self) -> bool {
-        match self {
-            Self::Status { status, .. } => engine_http::may_follow_acceptance(*status),
-            _ => self.leaves_outcome_unknown(),
-        }
-    }
-
-    /// What this error is as the failure of a calendar or contact write: the class it always
-    /// has, which means the write was not applied, except where it may have been
-    /// ([`leaves_outcome_unknown`](Self::leaves_outcome_unknown)).
-    pub(crate) fn into_write_error(self) -> ProviderError {
-        let unknown = self.leaves_outcome_unknown();
-        self.confirming(unknown, "the change may have been applied")
-    }
-
-    /// Whether this error, ending a request that changes something, leaves unknown whether it
-    /// did: the exchange failed after the request may have reached the server, a gateway's
-    /// `502` or `504` says the server behind it gave no answer rather than that it refused,
-    /// or a success arrived whose body cannot be read. Every other status is the server's own
-    /// answer, and a connect or handshake that never completed sent nothing.
-    pub(crate) fn leaves_outcome_unknown(&self) -> bool {
+    pub(crate) fn may_have_been_applied(&self) -> bool {
         match self {
             Self::Transport(err) => err.may_have_been_received(),
-            Self::Status { status, .. } => engine_http::gateway_without_answer(*status),
+            Self::Status { status, .. } => engine_http::may_follow_acceptance(*status),
             Self::Json(_) => true,
             // Nothing was sent, or what was sent was refused with a `401`, which says the
             // request was not processed.
@@ -87,7 +77,7 @@ impl GoogleError {
     }
 }
 
-/// A calendar or contact write the server said it performed, in an answer that does not say
+/// A write the server said it performed, in an answer that does not say
 /// what it performed: a success with no body, or one missing the identity the caller needs.
 /// The write may have been applied, so it needs confirming
 /// (`ProviderError::needs_confirmation`).

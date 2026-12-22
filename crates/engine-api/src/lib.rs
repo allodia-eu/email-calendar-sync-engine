@@ -294,15 +294,15 @@ impl ApiError {
 
     /// Whether a write that failed **may have been applied** all the same.
     ///
-    /// `true` where the request may have reached the server and no answer of the server's
-    /// own came back: the reply was lost or never came, a gateway answered for a server that
-    /// gave none, or the answer could not be read. After a send, also `true` for any server
-    /// error that does not state a refusal. Also `true` where the server applied the
+    /// `true` where the request may have reached the server and no answer refuses it: the reply
+    /// was lost or never came, it could not be read, or it was a server error, which says that
+    /// something failed and not what was done by then. Also `true` where the server applied the
     /// write and only recording that locally failed. `false` means it was not applied: the
     /// server refused it, the request never reached the server, or the call failed before
     /// sending anything.
     ///
-    /// The same answer on every provider for a calendar or contact write and for a send, so a
+    /// The same answer on every provider for a calendar, contact, rule or automatic-reply write and
+    /// for a send, so a
     /// host can say "not confirmed" rather than "not saved" without asking which provider it
     /// was. Do not repeat the write to find out: a create would be made twice. The next sync
     /// shows what the server holds.

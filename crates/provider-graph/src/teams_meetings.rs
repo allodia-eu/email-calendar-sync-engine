@@ -98,7 +98,7 @@ impl MeetingService for TeamsMeetings {
             match self.client.delete(&url, None).await {
                 Ok(()) => {}
                 Err(err) if is_not_found(&err) => {}
-                Err(err) => return Err(err.into()),
+                Err(err) => return Err(err.into_write_error()),
             }
         }
         Ok(())

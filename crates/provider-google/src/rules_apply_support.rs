@@ -75,7 +75,7 @@ impl Write<'_> {
         }
         let verified = match self.verified().await {
             Ok(verified) => verified,
-            Err(err) => return Err(self.ended_by(failure(source, &err), err)),
+            Err(err) => return Err(self.ended_by(unsent_after(source, &err), err)),
         };
         let positions = action_positions(given, planned);
         let mut kept = Vec::with_capacity(written.actions.len());
@@ -175,10 +175,19 @@ pub(crate) fn named_keywords(rule: &MailRule) -> BTreeSet<Keyword> {
         .collect()
 }
 
-/// A request's failure for the rule handed in at `source`, by class, and whether it may have
-/// landed.
+/// The failure of the request that writes the rule handed in at `source`, by class, and whether
+/// it may have landed.
 pub(crate) fn failure(source: usize, err: &GoogleError) -> RuleWriteFailure {
     with_outcome(
+        RuleWriteFailure::new(FailedRule::Written(source), err.failure_class()),
+        err,
+    )
+}
+
+/// The failure of a request a rule needed first (a lookup of what it names): the rule handed in at
+/// `source` was not sent, whatever became of that request.
+pub(crate) fn unsent_after(source: usize, err: &GoogleError) -> RuleWriteFailure {
+    with_credential(
         RuleWriteFailure::new(FailedRule::Written(source), err.failure_class()),
         err,
     )
@@ -187,11 +196,15 @@ pub(crate) fn failure(source: usize, err: &GoogleError) -> RuleWriteFailure {
 /// `failed`, with what `err` says beyond its class: whether the change may have landed, and
 /// whether no credential could be had for it.
 pub(crate) fn with_outcome(failed: RuleWriteFailure, err: &GoogleError) -> RuleWriteFailure {
-    let failed = if err.leaves_outcome_unknown() {
+    let failed = with_credential(failed, err);
+    if err.may_have_been_applied() {
         failed.outcome_unknown()
     } else {
         failed
-    };
+    }
+}
+
+fn with_credential(failed: RuleWriteFailure, err: &GoogleError) -> RuleWriteFailure {
     match err {
         GoogleError::Credential(source) if source.is_credential_failure() => {
             failed.credential_failure()

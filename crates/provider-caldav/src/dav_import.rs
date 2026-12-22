@@ -36,7 +36,7 @@ pub(crate) enum PutAnswer {
     /// The server refused a second object with the `UID`, naming the holder where it did and
     /// where the name reads.
     HeldBy(Option<DavHref>),
-    /// Anything else, classified as a write's answer (`CalDavError::after_write`): turn it
+    /// Anything else, classified as an import's answer (`CalDavError::after_import`): turn it
     /// into the caller's error with `CalDavError::refused_write`.
     Failed(CalDavError),
 }
@@ -63,7 +63,7 @@ pub(crate) async fn read_put(
     }
     let failed = CalDavError::status(response.status, response.body)
         .with_retry_after(response.retry_after)
-        .after_write();
+        .after_import();
     if response.status == 412 && failed.failure_class() == FailureClass::Conflict {
         return PutAnswer::NameTaken;
     }

@@ -116,7 +116,7 @@ fn a_rule_not_kept_that_names_a_rule_still_there_is_left_as_read() {
         listing.left_as_read(&rules, &outcomes, &[], 2, |_, index| index != 0),
         Vec::<usize>::new()
     );
-    // A write that may have landed (a timeout, a gateway's `502` or `504`) may have applied the
+    // A write that may have landed (a timeout, a server error) may have applied the
     // edit: the rule is not named as left as read. A refusal is the server's own answer, and is.
     let unknown =
         RuleWriteFailure::new(FailedRule::Written(0), FailureClass::Retryable).outcome_unknown();

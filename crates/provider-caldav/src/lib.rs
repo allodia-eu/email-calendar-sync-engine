@@ -103,6 +103,7 @@ mod transport;
 #[cfg(feature = "import")]
 mod uid_listing;
 mod write;
+mod write_outcome;
 mod write_refusal;
 
 #[cfg(test)]

@@ -427,3 +427,23 @@ async fn a_source_that_fails_is_a_credential_failure_and_nothing_is_sent() {
     );
     assert!(seen.lock().unwrap().is_empty());
 }
+
+/// A conversation may have been made where no answer refuses it: repeating the creation makes a
+/// second one, so it is never offered as a plain retry.
+#[tokio::test]
+async fn an_answer_that_refuses_nothing_leaves_a_conversation_unconfirmed() {
+    for (answer, unconfirmed) in [
+        (http("500 Internal Server Error", "{}"), true),
+        (http("503 Service Unavailable", "{}"), true),
+        (http("201 Created", "{}"), true),
+        (http("201 Created", "not json"), true),
+        (
+            http("429 Too Many Requests\r\nRetry-After: 3600", "{}"),
+            false,
+        ),
+    ] {
+        let (server, _) = mock_server_capturing(vec![http("200 OK", CAPABILITIES), answer.clone()]);
+        let err = talk(&server).create_meeting(&request()).await.unwrap_err();
+        assert_eq!(err.requires_confirmation(), unconfirmed, "{answer}: {err}");
+    }
+}
