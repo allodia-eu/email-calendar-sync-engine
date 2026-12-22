@@ -162,7 +162,8 @@ pub trait Store: Send + Sync {
 
     /// Recovers every op left `InFlight`, live lease or not, as
     /// [`interrupted_outcome`](crate::interrupted_outcome) says, and bumps its fencing token so
-    /// the worker that held it cannot record under its old lease. Ops nobody held are untouched.
+    /// the worker that held it cannot record under its old lease. An op nobody held is touched only
+    /// where a newer one replaced it ([`left_to_do`](crate::left_to_do)): it is settled, uncounted.
     ///
     /// The outbox's half of [`abandon_sync_leases`](Store::abandon_sync_leases), with the
     /// same contract: call it at process start-up, when the host knows the workers that held
@@ -183,12 +184,12 @@ pub trait Store: Send + Sync {
     /// Returns `StoreError::Backend` on a backend failure.
     async fn recover_interrupted_ops(&self) -> Result<usize>;
 
-    /// Records, under `lease`, that its attempt is about to hand the message over: the last
-    /// durable write before the first byte that could deliver it.
+    /// Records, under `lease`, that its attempt is about to hand its write over: the last
+    /// durable write before the first byte that could deliver a message or make a change.
     ///
     /// The recovery of a dead attempt turns on this record
-    /// ([`interrupted_outcome`](crate::interrupted_outcome)): without it the send goes back to
-    /// `Pending` and is retried, with it the send awaits confirmation. A provider reaches it
+    /// ([`interrupted_outcome`](crate::interrupted_outcome)): without it the write goes back to
+    /// `Pending` and is retried, with it the write may have been made. A provider reaches it
     /// only through `engine_provider::HandOver`, and must not write the irreversible byte when
     /// it fails. Recording it twice under one lease is a no-op.
     ///
@@ -261,6 +262,9 @@ pub trait Store: Send + Sync {
     /// tail. Leasing exactly the op named also leases nothing a caller will not
     /// resolve.
     ///
+    /// Claimed [in the turn of an older op](LeaseRequest::in_turn_of), it is held back by the ops
+    /// queued before that one alone. Every other rule stands.
+    ///
     /// # Errors
     ///
     /// Returns `StoreError::Backend` on a backend failure. A refusal is not an error:
@@ -292,6 +296,12 @@ pub trait Store: Send + Sync {
     /// a conflict or an auth failure needs recomputation or a human, and backing off
     /// changes neither.
     ///
+    /// A [`NeedsConfirmation`](PendingOutcome::NeedsConfirmation) outcome holds a send or a draft
+    /// save, and lets any other op go: it settles as
+    /// [`Cancelled`](crate::PendingOpState::Cancelled) with the detail kept, and takes the ops
+    /// that wait on it with it ([`is_held_when_unknown`](crate::is_held_when_unknown)). A state
+    /// change it carried stays shown until a sync that began later says what the server holds.
+    ///
     /// # Errors
     ///
     /// Returns `StoreError::StaleLease` if the op was re-claimed (its token is
@@ -308,7 +318,12 @@ pub trait Store: Send + Sync {
     ///
     /// A send that settled `Failed` is withdrawn the same way: it is listed until the host
     /// sends it again or withdraws it. An `InFlight` op whose lease has lapsed is recovered
-    /// first, so one that may have been handed over is refused as awaiting confirmation.
+    /// first, so one that may have been handed over is refused as awaiting confirmation. A draft
+    /// save held because its outcome is unknown can be withdrawn: a later save, or the draft's
+    /// removal, makes it pointless ([`is_withdrawable`](crate::is_withdrawable)).
+    ///
+    /// Every op still waiting on it (`depends_on`) is withdrawn with it, however far down the
+    /// chain: none of them could ever be claimed.
     ///
     /// The row itself stays: it is the `(account, idempotency_key)` record that makes
     /// enqueuing idempotent, and deleting one re-arms a replay of that write.
@@ -346,12 +361,12 @@ pub trait Store: Send + Sync {
         op: PendingOpId,
     ) -> Result<Option<OpRejection>>;
 
-    /// Resolves a send parked in
+    /// Resolves a send, or a draft save, held in
     /// [`NeedsConfirmation`](crate::PendingOpState::NeedsConfirmation) with what the host
     /// learned ([`Confirmation`]), returning `None` when it took effect.
     ///
-    /// The only way out of `NeedsConfirmation` besides its copy syncing back into a Sent
-    /// mailbox, and the one a user reaches: "it was sent" settles it, "it was not" sends it
+    /// The only way out of `NeedsConfirmation` for a send, besides its copy syncing back into a
+    /// Sent mailbox, and the one a user reaches: "it was sent" settles it, "it was not" sends it
     /// again. Withdrawing it is refused (`cancel_pending_op`), because it may already be in front
     /// of its recipients. An `InFlight` op whose lease has lapsed is recovered first.
     ///

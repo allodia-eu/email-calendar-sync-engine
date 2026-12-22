@@ -23,9 +23,10 @@ use serde_json::{Map, Value, json};
 use crate::{
     cal_conference_write, cal_id,
     cal_invite::{draft_attendees, merge_attendees},
-    error::{GoogleError, unread_answer},
+    error::GoogleError,
     json::opt_str,
     transport::{GoogleClient, encode_query_value},
+    write_outcome::unread_answer,
 };
 
 /// The Google Calendar v3 events collection for a calendar.
@@ -215,16 +216,18 @@ fn build_rsvp(rsvp: &EventRsvp) -> Value {
 }
 
 /// Deletes `deletion.event` via `DELETE …/events/{id}`, guarded by the ETag it was read
-/// at. An event that is **already gone** is success — the delete is idempotent — and
-/// Google signals gone as either `404` **or** `410 Gone` (a re-delete of an
-/// already-deleted event). A stale `If-Match` on an event that still exists (modified
-/// out from under the caller) is a `412` [`Conflict`](engine_core::error::FailureClass::Conflict),
-/// surfaced so the caller refetches — not swallowed as idempotent.
-/// One **occurrence** is deleted the same way, at a *derived* id — see [`occurrence_id`] —
-/// so finding it costs no round trip. The guard cannot travel with it: `deletion.guard` is
-/// the *series'* ETag, and the occurrence is a separate resource with a revision of its own,
-/// so sending it would fail the precondition on an occurrence nobody had touched. An
-/// occurrence delete is therefore unconditional.
+/// at. An event that is **already gone** is success (the delete is idempotent), and
+/// Google signals gone as a `404` naming `notFound` or a `410` naming `deleted` (a re-delete of an
+/// already-deleted event), and no other answer counts ([`GoogleError::says_gone`]). A stale
+/// `If-Match` on an event that still exists (modified out from under the caller) is a `412`
+/// [`Conflict`](engine_core::error::FailureClass::Conflict), surfaced so the caller refetches and
+/// not swallowed as idempotent.
+///
+/// One **occurrence** is deleted the same way, at a *derived* id ([`occurrence_id`]), so finding it
+/// costs no round trip. The guard cannot travel with it: `deletion.guard` is the *series'* ETag,
+/// and the occurrence is a separate resource with a revision of its own, so sending it would fail
+/// the precondition on an occurrence nobody had touched. An occurrence delete is therefore
+/// unconditional.
 pub(crate) async fn delete_event(
     client: &GoogleClient,
     deletion: &EventDeletion,
@@ -248,10 +251,8 @@ pub(crate) async fn delete_event(
         )
         .await
     {
-        Ok(())
-        | Err(GoogleError::Status {
-            status: 404 | 410, ..
-        }) => Ok(()),
+        Ok(()) => Ok(()),
+        Err(gone) if gone.says_gone() => Ok(()),
         Err(other) => Err(other.into_write_error()),
     }
 }

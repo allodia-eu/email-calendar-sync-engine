@@ -28,7 +28,8 @@ pub struct Recorded {
     pub next_attempt_at: Option<UtcDateTime>,
     /// How the attempt failed, if it did.
     pub failure_class: Option<FailureClass>,
-    /// The detail an ambiguous outcome carries.
+    /// The detail an ambiguous outcome carries, or what a parked send is marked with
+    /// ([`is_unproven_send`]).
     pub detail: Option<String>,
     /// Whether the attempt's hand-over record stays on the op.
     ///
@@ -50,11 +51,91 @@ pub fn settles_on_attempts(kind: Option<PendingOpKind>) -> bool {
     kind != Some(PendingOpKind::MailSubmit)
 }
 
+/// Whether an op of `kind` whose outcome is unknown is held until someone says what became of it.
+///
+/// A send and a draft save are: each is words the user wrote, and the op may be the only copy of
+/// them. No claim takes a held op, so nothing repeats it on its own. Every other write is let go
+/// ([`PendingOpState::Cancelled`], with the detail kept): the next sync shows what the server
+/// holds, and the user can make the change again.
+#[must_use]
+pub fn is_held_when_unknown(kind: Option<PendingOpKind>) -> bool {
+    match kind {
+        None | Some(PendingOpKind::MailSubmit | PendingOpKind::MailDraftPut) => true,
+        Some(_) => false,
+    }
+}
+
+/// Whether an op that reads `state` and `detail` was let go because nobody knows whether the
+/// server made its change, rather than withdrawn by the host, which leaves no detail.
+#[must_use]
+pub fn was_let_go(state: PendingOpState, detail: Option<&str>) -> bool {
+    state == PendingOpState::Cancelled && detail.is_some()
+}
+
+/// Whether the host may withdraw an op of `kind` in `state`: one still queued, a send that settled
+/// `Failed`, or a draft save held because its outcome is unknown, which a later save of the draft
+/// or its removal makes pointless. A send held for that reason may be in front of its recipients,
+/// so only an answer resolves it.
+#[must_use]
+pub fn is_withdrawable(kind: Option<PendingOpKind>, state: PendingOpState) -> bool {
+    match state {
+        PendingOpState::Pending => true,
+        PendingOpState::Failed => stays_listed(kind, state),
+        PendingOpState::NeedsConfirmation => kind == Some(PendingOpKind::MailDraftPut),
+        PendingOpState::InFlight | PendingOpState::Succeeded | PendingOpState::Cancelled => false,
+    }
+}
+
+/// What a send parked by a failure is marked with: the attempt certainly delivered nothing.
+const NOTHING_WAS_SENT: &str = "the server did not take the message";
+
+/// Whether an attempted send that has not settled lacks the word that its last failure delivered
+/// nothing, so that it must be held rather than sent.
+///
+/// [`record_outcome`] marks every send it parks. A build that parked a send without the mark did so
+/// after a server error too, which can follow a delivery, and its row does not say which failure it
+/// was. A send queued again by the host's own decision keeps no retryable class, and one never
+/// attempted has no attempt behind it: neither is held.
+///
+/// Nor is a send whose **one** attempt was throttled: that build used the class only where the
+/// server had refused the request, or the sign-in before it. After two attempts it says nothing of
+/// the first.
+#[must_use]
+pub fn is_unproven_send(
+    kind: Option<PendingOpKind>,
+    attempts: u32,
+    failure_class: Option<FailureClass>,
+    detail: Option<&str>,
+) -> bool {
+    kind == Some(PendingOpKind::MailSubmit)
+        && attempts > 0
+        && !(attempts == 1 && failure_class == Some(FailureClass::RateLimited))
+        && failure_class.is_some_and(FailureClass::is_retryable)
+        && detail.is_none()
+}
+
+/// Where an op for which [`is_unproven_send`] holds stands, after the `attempts` it has made.
+#[must_use]
+pub fn unproven_send(attempts: u32) -> Recorded {
+    Recorded {
+        state: PendingOpState::NeedsConfirmation,
+        attempts,
+        next_attempt_at: None,
+        failure_class: None,
+        detail: Some(
+            "an earlier attempt failed without a record of whether the message had been sent"
+                .to_owned(),
+        ),
+        keeps_hand_over: false,
+    }
+}
+
 /// Records `outcome` on an op of `kind` that had made `attempts_before` attempts, at `now`.
 ///
 /// A retryable failure parks the op in `Pending` with a backoff from [`retry_delay`]; every
 /// other failure, and a retryable one that has spent its attempts where
-/// [`settles_on_attempts`] says it can, settles it as `Failed`.
+/// [`settles_on_attempts`] says it can, settles it as `Failed`. An unknown outcome is never
+/// repeated: it holds the op or lets it go ([`is_held_when_unknown`]).
 ///
 /// # Errors
 ///
@@ -95,63 +176,58 @@ pub fn record_outcome(
                 attempts,
                 next_attempt_at,
                 failure_class: Some(*class),
-                detail: None,
+                detail: (parks && kind == Some(PendingOpKind::MailSubmit))
+                    .then(|| NOTHING_WAS_SENT.to_owned()),
                 keeps_hand_over: false,
             }
         }
-        PendingOutcome::NeedsConfirmation { detail } => Recorded {
-            state: PendingOpState::NeedsConfirmation,
-            attempts,
-            next_attempt_at: None,
-            failure_class: None,
-            detail: Some(detail.clone()),
-            keeps_hand_over: true,
-        },
+        PendingOutcome::NeedsConfirmation { detail } => {
+            let held = is_held_when_unknown(kind);
+            Recorded {
+                state: if held {
+                    PendingOpState::NeedsConfirmation
+                } else {
+                    PendingOpState::Cancelled
+                },
+                attempts,
+                next_attempt_at: None,
+                failure_class: None,
+                detail: Some(detail.clone()),
+                keeps_hand_over: held,
+            }
+        }
     };
     Ok(recorded)
 }
 
 /// What an attempt whose worker is gone is recorded as.
 ///
-/// Whatever its own failure would be, and for a send that turns on one fact: whether the
-/// attempt had recorded that it was handing the message over (`Store::record_hand_over`).
+/// That turns on one fact: whether the attempt had recorded that it was handing its write over
+/// (`Store::record_hand_over`).
 ///
-/// - A send that had **not** is a retryable failure, due at once. Nothing that could deliver it had
-///   been written, so closing the app while it connected costs a retry and nothing else.
+/// - An attempt that had **not** is a retryable failure, due at once. Nothing the server could act
+///   on had been written, so closing the app while it connected costs a retry and nothing else.
 /// - A send that **had** may be in front of its recipients. It awaits confirmation, which no claim
 ///   takes, exactly as a lost acknowledgement to the end of the message does.
-/// - Every other write is the retryable failure a timeout is: it parks, comes back after the
-///   backoff, and settles once its attempts run out, so an op that takes the process down every
-///   time it runs stops eventually.
+/// - Any other write that **had** may have been made, so its outcome is unknown. Repeating it could
+///   undo what another client did since, or store a draft twice.
 #[must_use]
 pub fn interrupted_outcome(kind: PendingOpKind, handed_over: bool) -> PendingOutcome {
-    match kind {
-        PendingOpKind::MailSubmit if handed_over => PendingOutcome::NeedsConfirmation {
-            detail: "the attempt ended after the message was handed to the server, so whether it \
-                     was delivered is unknown"
-                .to_owned(),
-        },
-        PendingOpKind::MailSubmit => PendingOutcome::Failed {
+    if !handed_over {
+        return PendingOutcome::Failed {
             class: FailureClass::Retryable,
             retry_after: Some(engine_core::time::Duration::ZERO),
-        },
-        PendingOpKind::MailEdit
-        | PendingOpKind::MailReport
-        | PendingOpKind::MailDraftPut
-        | PendingOpKind::MailDraftDelete
-        | PendingOpKind::MailboxEdit
-        | PendingOpKind::MailLabelEdit
-        | PendingOpKind::CalendarCreate
-        | PendingOpKind::CalendarPatch
-        | PendingOpKind::CalendarDocument
-        | PendingOpKind::CalendarRsvp
-        | PendingOpKind::CalendarDelete
-        | PendingOpKind::ContactCreate
-        | PendingOpKind::ContactPatch
-        | PendingOpKind::ContactDelete => PendingOutcome::Failed {
-            class: FailureClass::Retryable,
-            retry_after: None,
-        },
+        };
+    }
+    let detail = if kind == PendingOpKind::MailSubmit {
+        "the attempt ended after the message was handed to the server, so whether it was delivered \
+         is unknown"
+    } else {
+        "the attempt ended after the change was handed to the server, so whether it was made is \
+         unknown"
+    };
+    PendingOutcome::NeedsConfirmation {
+        detail: detail.to_owned(),
     }
 }
 

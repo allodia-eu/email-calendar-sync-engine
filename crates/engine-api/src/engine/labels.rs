@@ -104,7 +104,9 @@ impl Engine {
     /// # Errors
     ///
     /// Returns [`ApiError::Sync`] if the provider keeps no labels, the change is refused or it
-    /// fails; a retryable failure leaves it queued, a conflict settles it.
+    /// fails; a retryable failure leaves it queued, a conflict settles it. An error that
+    /// [`is_queued`](ApiError::is_queued) is no failure: an older change of the labels goes first,
+    /// and the next drain makes this one.
     pub async fn edit_label<P: Provider>(
         &self,
         provider: &P,

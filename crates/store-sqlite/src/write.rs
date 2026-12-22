@@ -72,7 +72,10 @@ impl<C: Clock> Store for SqliteStore<C> {
             collection_tag: batch.collection_tag.map(|tag| tag.as_str().to_owned()),
             fetch_window: batch.fetch_window,
         });
-        let observed_from = batch.observed_from;
+        let pass = crate::state_edits::PassRead {
+            observed_from: batch.observed_from,
+            ends: batch.ends_pass,
+        };
         let now = self.clock.now();
         self.call(move |conn| {
             scope_ops::apply(
@@ -85,7 +88,7 @@ impl<C: Clock> Store for SqliteStore<C> {
                 &observations,
                 contact_scope,
                 next_state.as_ref(),
-                observed_from,
+                pass,
                 now,
             )
         })
@@ -168,8 +171,7 @@ impl<C: Clock> Store for SqliteStore<C> {
     ) -> Result<PendingOpClaim> {
         let now = self.clock.now();
         let expiry = expiry_after(now, req.ttl)?;
-        let owner = req.owner;
-        self.call(move |conn| outbox_ops::claim_one(conn, &account, op, &owner, now, expiry))
+        self.call(move |conn| outbox_ops::claim_one(conn, &account, op, &req, now, expiry))
             .await
     }
 

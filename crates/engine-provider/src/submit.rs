@@ -389,6 +389,22 @@ pub struct SubmissionReceipt {
 }
 
 impl SubmissionReceipt {
+    /// What a [placeholder key](Self::placeholder_key) starts with; the sent `Message-ID`
+    /// follows.
+    pub const PLACEHOLDER: &'static str = "sent:";
+
+    /// The key a sent copy goes by while the server has named none: derived from the
+    /// `Message-ID` it was sent under, by which the copy is found once it syncs back.
+    ///
+    /// # Panics
+    ///
+    /// Never: the prefix alone makes the key a valid one.
+    #[must_use]
+    pub fn placeholder_key(message_id: &MessageIdHeader) -> ProviderKey {
+        ProviderKey::new(format!("{}{}", Self::PLACEHOLDER, message_id.as_str()))
+            .expect("a prefixed key is never empty")
+    }
+
     /// Records a submission whose sent copy **was** filed in the account's Sent folder.
     ///
     /// `handed_over` is the proof the attempt recorded its hand-over ([`HandOver`]): a

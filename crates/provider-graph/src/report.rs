@@ -56,9 +56,10 @@ const fn report_action(verdict: ReportVerdict) -> &'static str {
 /// # Errors
 ///
 /// A classified [`ProviderError`]: the underlying status classification for a non-2xx
-/// (a `400` for a rejected action is `Permanent`, `429` a rate limit, `5xx`
-/// retryable), or [`ProviderError::invalid_state`] if the action returned `200` with a
-/// status other than `Success`.
+/// (a `400` for a rejected action is `Permanent`, `429` a rate limit), one that needs
+/// confirming where the report may have been taken ([`GraphError::into_write_error`]), or
+/// [`ProviderError::invalid_state`] if the action returned `200` with a status other than
+/// `Success`.
 pub(crate) async fn report_message(
     client: &GraphClient,
     report: &MessageReport,
@@ -70,13 +71,14 @@ pub(crate) async fn report_message(
         // happens, and the neutral contract promises the message is filed.
         "IsMessageMoveRequested": true,
     });
-    let response = client
+    let sent = client
         .post(
             &client.beta_url(&path),
             "application/json",
             serde_json::to_vec(&body).map_err(GraphError::from)?,
         )
-        .await?;
+        .await;
+    let response = GraphError::optional_answer(sent)?;
     check_reported(response.as_ref())?;
     Ok(ReportReceipt::new(ProviderKey::clone(&report.target)))
 }

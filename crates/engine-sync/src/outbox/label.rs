@@ -13,9 +13,9 @@ use engine_core::{
     write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_provider::{LabelChange, LabelReceipt, Provider, ProviderError};
-use engine_store::{LabelRewrite, LeasedPendingOp, Store, StoreRead, WorkerId};
+use engine_store::{LabelRewrite, LeasedPendingOp, OpLease, Store, StoreRead, WorkerId};
 
-use super::{enqueue_and_claim, record_failure, write_applied};
+use super::{changing, holding, record_failure, turns::claim_in_turn, unclaimable, write_applied};
 use crate::{SyncError, labels::refresh_labels};
 
 /// The resource every change to one account's labels serialises on.
@@ -43,14 +43,16 @@ pub struct LabelEditOutcome {
 /// [`edit_mailbox`](super::edit_mailbox). Before anything is queued, a change the account's
 /// labels cannot hold ([`LabelChange::check`]) is refused, and so is a create or a rename onto
 /// a name another label of a listed account already has, ignoring case, as a conflict. A
-/// retryable failure parks the op for [`drain_outbox`](super::drain_outbox).
+/// retryable failure parks the op for [`drain_outbox`](super::drain_outbox). A waiting change that
+/// this one replaces, the same label's older name say, is withdrawn.
 ///
 /// # Errors
 ///
 /// Returns [`SyncError::Provider`] if the provider keeps no labels, refuses the change before
-/// it is queued, or fails it (after recording it); [`SyncError::Store`] on a store failure
-/// before the provider is asked; [`SyncError::Unrecorded`] if the account applied the change
-/// and the outcome could not be recorded; or [`SyncError::Outbox`] if the change cannot be
+/// it is queued, or fails it (after recording it); [`SyncError::Queued`] if it waits behind an
+/// earlier change to the account's labels, for the next drain; [`SyncError::Store`] on a store
+/// failure before the provider is asked; [`SyncError::Unrecorded`] if the account applied the
+/// change and the outcome could not be recorded; or [`SyncError::Outbox`] if the change cannot be
 /// encoded or the just-enqueued op is not claimable.
 pub async fn edit_label<P, S>(
     provider: &P,
@@ -76,21 +78,15 @@ where
     let idempotency_key =
         IdempotencyKey::new(idempotency).map_err(|e| SyncError::Outbox(e.to_string()))?;
     let resource = ResourceKey::new(LIST_RESOURCE).map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let leased = enqueue_and_claim(
-        store,
-        account,
-        worker,
-        ttl,
-        PendingOp::new(
-            idempotency_key,
-            PendingOpKind::MailLabelEdit,
-            resource,
-            payload,
-        ),
-    )
-    .await?;
+    let kind = PendingOpKind::MailLabelEdit;
+    let op = PendingOp::new(idempotency_key, kind, resource.clone(), payload);
+    let op = store.enqueue_pending_op(account.clone(), op).await?;
+    let leased = claim_in_turn(store, account, worker, ttl, op, &resource)
+        .await?
+        .map_err(|reason| unclaimable(op, kind, reason))?;
 
-    match run(provider, store, account, &leased, change).await? {
+    let made = run(provider, store, account, &leased, change);
+    match holding(store, &leased.lease, ttl, made).await? {
         Ok(applied) => Ok(LabelEditOutcome {
             op: leased.id,
             label: applied.label,
@@ -120,9 +116,9 @@ pub(super) async fn run<P, S>(
 ) -> Result<Result<Applied, ProviderError>, SyncError>
 where
     P: Provider,
-    S: Store,
+    S: Store + StoreRead,
 {
-    match attempt(provider, account, change).await {
+    match attempt(provider, store, account, &leased.lease, change).await {
         Ok(LabelReceipt { label, .. }) => {
             // The account has the change: a store that cannot record it is `Unrecorded`, not a
             // store error that says nothing was applied.
@@ -136,7 +132,11 @@ where
             Ok(Ok(Applied { label, refreshed }))
         }
         Err(err) => {
-            record_failure(store, leased, &err).await?;
+            let recorded = record_failure(store, leased, &err).await;
+            // A store failure must not say that a change that may have been made was not.
+            if !err.requires_confirmation() {
+                recorded?;
+            }
             Ok(Err(err))
         }
     }
@@ -165,14 +165,17 @@ async fn bring_up_to_date<P: Provider, S: Store>(
 }
 
 /// Checks the change against what the account holds now, then sends it.
-async fn attempt<P: Provider>(
+async fn attempt<P: Provider, S: Store>(
     provider: &P,
+    store: &S,
     account: &AccountId,
+    lease: &OpLease,
     change: &LabelChange,
 ) -> Result<LabelReceipt, ProviderError> {
     let labels = provider.mail_labels().ok_or_else(unsupported)?;
     change.check(&labels.label_support(account))?;
-    labels.change_label(account, change).await
+    let made = labels.change_label(account, change);
+    changing(store, lease, provider.connection_info().capabilities, made).await
 }
 
 fn unsupported() -> ProviderError {

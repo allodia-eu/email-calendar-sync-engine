@@ -20,6 +20,9 @@ const LOGIN_OK: &str = "a1 OK LOGIN ok\r\n";
 /// A `SELECT` whose `UIDVALIDITY` matches the keys below (`v7`).
 const SELECT_V7: &str = "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] v\r\na2 OK [READ-WRITE] done\r\n";
 
+/// The answer that the mailbox still holds UID 42.
+const HELD: &str = "* SEARCH 42\r\na3 OK SEARCH done\r\n";
+
 /// The provider key for INBOX UID 42 under UIDVALIDITY 7.
 fn target() -> ProviderKey {
     ProviderKey::new("imap:v7:u42@INBOX").unwrap()
@@ -35,7 +38,7 @@ async fn logged_in(server: Vec<u8>) -> (Connection<MockStream>, crate::mock::Rec
 
 #[tokio::test]
 async fn mark_read_selects_then_stores_seen() {
-    let server = script(&[GREETING, LOGIN_OK, SELECT_V7, "a3 OK STORE done\r\n"]);
+    let server = script(&[GREETING, LOGIN_OK, SELECT_V7, HELD, "a4 OK STORE done\r\n"]);
     let (mut conn, recorded) = logged_in(server).await;
 
     let edit = MailEdit::mark_seen(target(), true);
@@ -45,20 +48,20 @@ async fn mark_read_selects_then_stores_seen() {
     let sent = written(&recorded);
     assert!(sent.contains("a2 SELECT \"INBOX\""), "{sent}");
     assert!(
-        sent.contains("a3 UID STORE 42 +FLAGS.SILENT (\\Seen)"),
+        sent.contains("a4 UID STORE 42 +FLAGS.SILENT (\\Seen)"),
         "{sent}"
     );
 }
 
 #[tokio::test]
 async fn mark_unread_stores_a_minus_seen() {
-    let server = script(&[GREETING, LOGIN_OK, SELECT_V7, "a3 OK STORE done\r\n"]);
+    let server = script(&[GREETING, LOGIN_OK, SELECT_V7, HELD, "a4 OK STORE done\r\n"]);
     let (mut conn, recorded) = logged_in(server).await;
 
     let edit = MailEdit::mark_seen(target(), false);
     edit_mail(&mut conn, &edit).await.unwrap();
     assert!(
-        written(&recorded).contains("a3 UID STORE 42 -FLAGS.SILENT (\\Seen)"),
+        written(&recorded).contains("a4 UID STORE 42 -FLAGS.SILENT (\\Seen)"),
         "{}",
         written(&recorded)
     );
@@ -66,13 +69,13 @@ async fn mark_unread_stores_a_minus_seen() {
 
 #[tokio::test]
 async fn flag_stores_a_plus_flagged() {
-    let server = script(&[GREETING, LOGIN_OK, SELECT_V7, "a3 OK STORE done\r\n"]);
+    let server = script(&[GREETING, LOGIN_OK, SELECT_V7, HELD, "a4 OK STORE done\r\n"]);
     let (mut conn, recorded) = logged_in(server).await;
 
     let edit = MailEdit::set_flagged(target(), true);
     edit_mail(&mut conn, &edit).await.unwrap();
     assert!(
-        written(&recorded).contains("a3 UID STORE 42 +FLAGS.SILENT (\\Flagged)"),
+        written(&recorded).contains("a4 UID STORE 42 +FLAGS.SILENT (\\Flagged)"),
         "{}",
         written(&recorded)
     );
@@ -84,8 +87,9 @@ async fn set_keywords_with_both_sides_issues_two_stores() {
         GREETING,
         LOGIN_OK,
         SELECT_V7,
-        "a3 OK STORE done\r\n",
+        HELD,
         "a4 OK STORE done\r\n",
+        "a5 OK STORE done\r\n",
     ]);
     let (mut conn, recorded) = logged_in(server).await;
 
@@ -98,11 +102,11 @@ async fn set_keywords_with_both_sides_issues_two_stores() {
 
     let sent = written(&recorded);
     assert!(
-        sent.contains("a3 UID STORE 42 +FLAGS.SILENT (\\Seen)"),
+        sent.contains("a4 UID STORE 42 +FLAGS.SILENT (\\Seen)"),
         "{sent}"
     );
     assert!(
-        sent.contains("a4 UID STORE 42 -FLAGS.SILENT (\\Flagged)"),
+        sent.contains("a5 UID STORE 42 -FLAGS.SILENT (\\Flagged)"),
         "{sent}"
     );
 }
@@ -129,7 +133,7 @@ async fn set_keywords_with_both_sides_empty_is_a_select_only_no_op() {
 
 #[tokio::test]
 async fn move_issues_a_quoted_uid_move() {
-    let server = script(&[GREETING, LOGIN_OK, SELECT_V7, "a3 OK MOVE done\r\n"]);
+    let server = script(&[GREETING, LOGIN_OK, SELECT_V7, HELD, "a4 OK MOVE done\r\n"]);
     let (mut conn, recorded) = logged_in(server).await;
 
     let edit = MailEdit::move_to(target(), MailboxId::try_from("Archive").unwrap());
@@ -137,7 +141,7 @@ async fn move_issues_a_quoted_uid_move() {
     // The receipt carries the source key (the destination copy reconciles on sync).
     assert_eq!(receipt.message_key, target());
     assert!(
-        written(&recorded).contains("a3 UID MOVE 42 \"Archive\""),
+        written(&recorded).contains("a4 UID MOVE 42 \"Archive\""),
         "{}",
         written(&recorded)
     );
@@ -149,10 +153,12 @@ async fn delete_stores_deleted_then_uid_expunges() {
         GREETING,
         LOGIN_OK,
         SELECT_V7,
-        "a3 OK STORE done\r\n",
-        "a4 OK EXPUNGE done\r\n",
+        HELD,
+        "a4 OK STORE done\r\n",
+        "a5 OK EXPUNGE done\r\n",
     ]);
     let (mut conn, recorded) = logged_in(server).await;
+    conn.negotiated = crate::capability::Negotiated::from_capabilities(&["UIDPLUS".to_owned()]);
 
     let edit = MailEdit::delete(target());
     let receipt = edit_mail(&mut conn, &edit).await.unwrap();
@@ -160,10 +166,10 @@ async fn delete_stores_deleted_then_uid_expunges() {
 
     let sent = written(&recorded);
     assert!(
-        sent.contains("a3 UID STORE 42 +FLAGS.SILENT (\\Deleted)"),
+        sent.contains("a4 UID STORE 42 +FLAGS.SILENT (\\Deleted)"),
         "{sent}"
     );
-    assert!(sent.contains("a4 UID EXPUNGE 42"), "{sent}");
+    assert!(sent.contains("a5 UID EXPUNGE 42"), "{sent}");
 }
 
 #[tokio::test]
@@ -224,7 +230,7 @@ async fn a_move_destination_with_crlf_is_rejected_before_the_wire() {
 
 #[tokio::test]
 async fn a_custom_keyword_passes_through_as_a_bare_atom() {
-    let server = script(&[GREETING, LOGIN_OK, SELECT_V7, "a3 OK STORE done\r\n"]);
+    let server = script(&[GREETING, LOGIN_OK, SELECT_V7, HELD, "a4 OK STORE done\r\n"]);
     let (mut conn, recorded) = logged_in(server).await;
 
     let edit = MailEdit::SetKeywords {
@@ -234,7 +240,7 @@ async fn a_custom_keyword_passes_through_as_a_bare_atom() {
     };
     edit_mail(&mut conn, &edit).await.unwrap();
     assert!(
-        written(&recorded).contains("a3 UID STORE 42 +FLAGS.SILENT (project-x)"),
+        written(&recorded).contains("a4 UID STORE 42 +FLAGS.SILENT (project-x)"),
         "{}",
         written(&recorded)
     );

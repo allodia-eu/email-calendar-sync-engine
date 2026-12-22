@@ -25,13 +25,13 @@ use std::{
 };
 
 use bytes::Bytes;
-use engine_provider::{Deadlines, HandOver};
+use engine_provider::{ChangeLog, Deadlines, HandOver};
 use http_body::{Frame, SizeHint};
 use tokio::time::Instant;
 
 use crate::{
-    error::{Reached, SendError},
-    hand_over::{Gate, Withheld},
+    error::{Reached, SendError, may_follow_acceptance},
+    hand_over::{Gate, Record, Withheld},
 };
 
 /// What a request is, which decides how long its reply may take once it has been sent.
@@ -39,8 +39,12 @@ use crate::{
 #[non_exhaustive]
 pub enum Exchange<'a> {
     /// Any request that does not submit a message: its reply gets
-    /// [`Deadlines::reply`].
+    /// [`Deadlines::reply`]. One whose method can change something is recorded in the write it
+    /// is part of ([`ChangeLog`]) before the last piece of its body goes, as a submission is.
     Ordinary,
+    /// As [`Ordinary`](Self::Ordinary), for a request that changes nothing though its method
+    /// could (a JMAP query is a `POST`): it is never recorded.
+    Query,
     /// A request that submits a message for delivery (a JMAP `EmailSubmission/set`, a Graph
     /// `sendMail`, a Gmail `messages.send`): its reply gets [`Deadlines::submission`],
     /// because a reply that never comes leaves the send ambiguous, and the last piece of its
@@ -49,12 +53,27 @@ pub enum Exchange<'a> {
 }
 
 impl Exchange<'_> {
+    /// Where `request` must be recorded before the server can act on it, if anywhere.
+    fn record(&self, request: &reqwest::Request) -> Option<Record<'_>> {
+        match self {
+            Self::Submission(hand_over) => Some(Record::Send(hand_over)),
+            Self::Ordinary if changes(request.method()) => ChangeLog::current().map(Record::Change),
+            Self::Ordinary | Self::Query => None,
+        }
+    }
+
     fn reply(self) -> Duration {
         match self {
-            Self::Ordinary => Deadlines::STANDARD.reply(),
+            Self::Ordinary | Self::Query => Deadlines::STANDARD.reply(),
             Self::Submission(_) => Deadlines::STANDARD.submission(),
         }
     }
+}
+
+/// Whether a request by `method` can change anything: any but the safe ones, which include the
+/// reads of `WebDAV` (RFC 9110 §9.2.1, RFC 4918 §9.1, RFC 3253 §3.6).
+fn changes(method: &reqwest::Method) -> bool {
+    !(method.is_safe() || matches!(method.as_str(), "PROPFIND" | "REPORT"))
 }
 
 /// The reqwest client builder every HTTP adapter starts from: the host's trust policy, as
@@ -164,7 +183,7 @@ impl Progress {
 /// A request body handed over [`PIECE`] by piece, recording each piece reqwest takes.
 ///
 /// Its size is exact, so reqwest sends the same `Content-Length` it would for the bytes. A
-/// submission's body holds its last piece back until the [`Gate`] opens.
+/// recorded request's body holds its last piece back until the [`Gate`] opens.
 struct Pieces {
     rest: Bytes,
     progress: Arc<Progress>,
@@ -235,22 +254,23 @@ fn track(request: &mut reqwest::Request, gated: bool) -> (Arc<Progress>, Option<
 
 /// Sends `request` and waits for the head of its response, giving up on a server that goes
 /// quiet: [`stall`](Deadlines::stall) between pieces of the body, then the bound `exchange`
-/// names for the reply. A submission's hand-over is committed before the last piece of its
+/// names for the reply. A write is recorded ([`Record`]) before the last piece of its
 /// body, or before the request at all when it has no body to hold back.
+///
+/// A reply that leaves open whether a change was made ([`may_follow_acceptance`]) is a failure
+/// that was never received where it came before the request was whole.
 pub(crate) async fn send_bounded(
     client: &reqwest::Client,
     mut request: reqwest::Request,
     exchange: Exchange<'_>,
 ) -> Result<reqwest::Response, SendError> {
-    let hand_over = match exchange {
-        Exchange::Submission(hand_over) => Some(hand_over),
-        Exchange::Ordinary => None,
-    };
-    let (progress, gate) = track(&mut request, hand_over.is_some());
-    let gate = match (hand_over, gate) {
-        (Some(hand_over), Some(gate)) => Some((hand_over, gate)),
-        (Some(hand_over), None) => {
-            hand_over
+    let record = exchange.record(&request);
+    let changes = !request.method().is_safe();
+    let (progress, gate) = track(&mut request, record.is_some());
+    let gate = match (record, gate) {
+        (Some(record), Some(gate)) => Some((record, gate)),
+        (Some(record), None) => {
+            record
                 .commit()
                 .await
                 .map_err(|err| SendError::withheld(err.detail().to_owned()))?;
@@ -260,7 +280,7 @@ pub(crate) async fn send_bounded(
     };
     let drive = async {
         match &gate {
-            Some((hand_over, gate)) => gate.drive(hand_over).await,
+            Some((record, gate)) => gate.drive(record).await,
             None => core::future::pending().await,
         }
     };
@@ -282,10 +302,15 @@ pub(crate) async fn send_bounded(
             never = drive => match never {},
         }
     };
-    if head.is_ok() {
-        stepped();
+    let head = head?;
+    stepped();
+    let status = head.status().as_u16();
+    // Which only matters to a request that changes something: the reply says nothing about
+    // whether it was carried out, and this does.
+    if changes && may_follow_acceptance(status) && progress.reached() == Reached::NotWhole {
+        return Err(SendError::early(status));
     }
-    head
+    Ok(head)
 }
 
 /// Resolves once `progress` has stood still for longer than its phase allows.
@@ -314,21 +339,18 @@ async fn quiet(progress: &Progress, reply: Duration) -> SendError {
 /// # Errors
 ///
 /// [`SendError`], a timeout once `quiet` passes. The response head had arrived, so the
-/// request is always one the server may have received.
+/// request is one the server may have received, unless that head refused it.
 pub async fn chunk_within(
     response: &mut reqwest::Response,
     quiet: Duration,
 ) -> Result<Option<Bytes>, SendError> {
+    let status = response.status().as_u16();
     match tokio::time::timeout(quiet, response.chunk()).await {
         Ok(read) => {
             stepped();
-            read.map_err(|err| SendError::http(err, Reached::Possibly))
+            read.map_err(|err| SendError::body(err, status))
         }
-        Err(_) => Err(SendError::silent(
-            "the server sent nothing",
-            quiet,
-            Reached::Possibly,
-        )),
+        Err(_) => Err(SendError::silent_body(quiet, status)),
     }
 }
 
@@ -339,8 +361,9 @@ pub(crate) async fn drain(response: &mut reqwest::Response) -> Result<Vec<u8>, S
         let chunk = if armed() {
             chunk_within(response, Deadlines::STANDARD.stall()).await?
         } else {
+            let status = response.status().as_u16();
             let read = response.chunk().await;
-            read.map_err(|err| SendError::http(err, Reached::Possibly))?
+            read.map_err(|err| SendError::body(err, status))?
         };
         let Some(chunk) = chunk else {
             return Ok(body);

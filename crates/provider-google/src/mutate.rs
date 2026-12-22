@@ -56,8 +56,9 @@ const UNTOUCHABLE_ON_MOVE: &[&str] = &["SENT", "DRAFT", "CHAT", "UNREAD", "STARR
 /// # Errors
 ///
 /// A classified [`ProviderError`](engine_provider::ProviderError): a stale target is a
-/// [`Conflict`](engine_core::error::FailureClass::Conflict); auth/rate-limit/retryable
-/// map from the HTTP status.
+/// [`Conflict`](engine_core::error::FailureClass::Conflict); auth and rate limit map from the
+/// HTTP status; one that needs confirming where the edit may have been made
+/// ([`GoogleError::into_write_error`]).
 pub(crate) async fn edit(
     client: &GoogleClient,
     edit: &MailEdit,
@@ -85,9 +86,12 @@ pub(crate) async fn edit(
         MailEdit::MoveTo { destination, .. } => move_to(client, key, destination, named).await?,
         MailEdit::Delete { .. } => {
             // Permanent delete (past Trash), enabled by the full mail.google.com scope.
-            client
-                .delete(&client.url(&messages_path(key)), None)
-                .await?;
+            // A message that is gone is deleted.
+            match client.delete(&client.url(&messages_path(key)), None).await {
+                Ok(()) => {}
+                Err(gone) if gone.says_gone() => {}
+                Err(other) => return Err(other.into_write_error()),
+            }
         }
     }
     Ok(MailEditReceipt::new(key.clone()))
@@ -109,7 +113,7 @@ async fn move_to(
     key: &ProviderKey,
     destination: &MailboxId,
     named: &NamedLabels,
-) -> Result<(), GoogleError> {
+) -> ProviderResult<()> {
     if destination.as_str() == TRASH_LABEL {
         return trash(client, key).await;
     }
@@ -142,7 +146,7 @@ async fn move_out_of(
     key: &ProviderKey,
     source: &MailboxId,
     destination: &MailboxId,
-) -> Result<(), GoogleError> {
+) -> ProviderResult<()> {
     if destination.as_str() == TRASH_LABEL {
         return trash(client, key).await;
     }
@@ -167,15 +171,15 @@ async fn move_out_of(
 }
 
 /// `POST`s `messages.trash`: the message goes to Trash and keeps its labels.
-async fn trash(client: &GoogleClient, key: &ProviderKey) -> Result<(), GoogleError> {
-    client
+async fn trash(client: &GoogleClient, key: &ProviderKey) -> ProviderResult<()> {
+    let sent = client
         .post(
             &client.url(&format!("{}/trash", messages_path(key))),
             "application/json",
             b"{}".to_vec(),
         )
-        .await?;
-    Ok(())
+        .await;
+    GoogleError::optional_answer(sent).map(|_| ())
 }
 
 /// `POST`s `messages.modify` with the given label deltas (a no-op when both are empty).
@@ -184,20 +188,20 @@ async fn modify(
     key: &ProviderKey,
     add: &[&str],
     remove: &[&str],
-) -> Result<(), GoogleError> {
+) -> ProviderResult<()> {
     let body = serde_json::json!({
         "addLabelIds": add,
         "removeLabelIds": remove,
     });
     let body = serde_json::to_vec(&body).map_err(GoogleError::from)?;
-    client
+    let sent = client
         .post(
             &client.url(&format!("{}/modify", messages_path(key))),
             "application/json",
             body,
         )
-        .await?;
-    Ok(())
+        .await;
+    GoogleError::optional_answer(sent).map(|_| ())
 }
 
 /// The label deltas for a keyword change, translating the keyword axis to Gmail's state

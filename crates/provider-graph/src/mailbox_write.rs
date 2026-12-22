@@ -42,6 +42,7 @@ use crate::{
     fetch::well_known_id,
     json::{opt_str, req_str, wrap_id},
     transport::GraphClient,
+    write_outcome::unread_answer,
 };
 
 /// The well-known name of the folder that holds the top level of the tree.
@@ -88,8 +89,7 @@ pub(crate) async fn edit_mailbox(
     }
 }
 
-/// Creates `name` inside `parent`, or finds the folder of that name a previous attempt
-/// already made.
+/// Creates `name` inside `parent`, or finds the folder of that name already there.
 async fn create(
     client: &GraphClient,
     name: &str,
@@ -106,10 +106,10 @@ async fn create(
         )
         .await
     {
-        Ok(created) => folder_id(created.as_ref()),
+        Ok(created) => folder_id(created.as_ref())
+            .map_err(|_| unread_answer("the folder's answer named no folder")),
         Err(err) if name_taken(&err) => match child_named(client, parent, name).await? {
-            // The op behind this is retried, and a retry meets the folder the first
-            // attempt made: that is the create having succeeded.
+            // The folder is there, by whoever made it: what was asked.
             Some(existing) => Ok(existing),
             // Taken by a name differing only in case, which is not the folder asked for.
             None => Err(conflict(err, "a folder of that name already exists there")),
@@ -131,23 +131,24 @@ async fn relocate(
         .await
     {
         Ok(doc) => doc,
-        Err(err) if is_not_found(&err) => return Err(conflict(err, "the folder is gone")),
+        Err(err) if err.says_item_gone() => return Err(conflict(err, "the folder is gone")),
         Err(err) => return Err(err.into()),
     };
 
-    if req_str(&current, "displayName")? != name {
+    let renames = req_str(&current, "displayName")? != name;
+    if renames {
         let request = json!({ "displayName": name });
         let body = serde_json::to_vec(&request).map_err(GraphError::from)?;
-        client
+        let sent = client
             .patch(&client.url(&path), "application/json", None, body)
-            .await
-            .map_err(|err| {
-                if refuses_name(&err, &request) {
-                    name_refusal(err, &request)
-                } else {
-                    refusal(err, "the destination already holds a folder of that name")
-                }
-            })?;
+            .await;
+        GraphError::readable(sent).map_err(|err| {
+            if refuses_name(&err, &request) {
+                name_refusal(err, &request)
+            } else {
+                refusal(err, "the destination already holds a folder of that name")
+            }
+        })?;
     }
 
     if opt_str(&current, "parentFolderId") == Some(destination.as_str()) {
@@ -155,34 +156,41 @@ async fn relocate(
     }
     let body = serde_json::to_vec(&json!({ "destinationId": destination.as_str() }))
         .map_err(GraphError::from)?;
-    let moved = client
+    let sent = client
         .post(
             &client.url(&format!("{path}/move")),
             "application/json",
             body,
         )
-        .await
-        .map_err(|err| refusal(err, "the folder could not be moved there"))?;
-    match moved {
-        Some(doc) => folder_id(Some(&doc)),
-        None => Ok(target.clone()),
-    }
+        .await;
+    let moved = GraphError::readable(sent).map_err(|err| {
+        let refused = refusal(err, "the folder could not be moved there");
+        if renames {
+            // It has the new name by now, so the change must not be made again from its start.
+            refused.after_a_step_was_made()
+        } else {
+            refused
+        }
+    })?;
+    // The status says it moved, and a folder's id is constant: an answer without one changes
+    // nothing.
+    let answered = moved.as_ref().and_then(|doc| folder_id(Some(doc)).ok());
+    Ok(answered.unwrap_or_else(|| target.clone()))
 }
 
 /// Removes `target` for good; one already gone is the state asked for.
-async fn delete(client: &GraphClient, target: &MailboxId) -> Result<(), GraphError> {
-    match client
+async fn delete(client: &GraphClient, target: &MailboxId) -> ProviderResult<()> {
+    let sent = client
         .post(
             &client.url(&format!("/mailFolders/{}/permanentDelete", target.as_str())),
             "application/json",
             Vec::new(),
         )
-        .await
-    {
-        Ok(_) => Ok(()),
-        Err(err) if is_not_found(&err) => Ok(()),
-        Err(err) => Err(err),
+        .await;
+    if sent.as_ref().is_err_and(GraphError::says_item_gone) {
+        return Ok(());
     }
+    GraphError::optional_answer(sent).map(|_| ())
 }
 
 /// The folder called exactly `name` directly inside `parent`, reading every page.
@@ -228,10 +236,11 @@ fn folder_id(doc: Option<&Value>) -> ProviderResult<MailboxId> {
 ///
 /// Matched on the documented-by-convention code as well as the status, since a duplicate
 /// that came back as a `400` would otherwise read as a permanent failure. Not observed
-/// against a live mailbox yet.
+/// against a live mailbox yet. Under a server error the code is no refusal.
 fn name_taken(err: &GraphError) -> bool {
     matches!(err, GraphError::Status { status: 409, .. })
         || matches!(err, GraphError::Status { code: Some(code), .. } if code == "ErrorFolderExists")
+            && !err.may_have_been_applied()
 }
 
 /// Whether `err` answers `request`, which carries nothing but a folder's name, with the `400`
@@ -253,20 +262,16 @@ fn name_refusal(err: GraphError, request: &Value) -> ProviderError {
             "the server refused the folder's name",
         ))
     } else {
-        err.into()
+        err.into_write_error()
     }
 }
 
-/// Whether Graph answered that the folder, or any item, is not there.
-pub(crate) fn is_not_found(err: &GraphError) -> bool {
-    matches!(err, GraphError::Status { status: 404, .. })
-        || matches!(err, GraphError::Status { code: Some(code), .. } if code == "ErrorItemNotFound")
-}
-
-/// A write that met a folder gone or a name taken is a conflict; anything else keeps the
-/// status classification.
+/// A write that met a folder gone or a name taken is a conflict; anything else is as
+/// [`GraphError::into_write_error`].
 fn refusal(err: GraphError, taken: &str) -> ProviderError {
-    if is_not_found(&err) {
+    if err.may_have_been_applied() {
+        err.into_write_error()
+    } else if err.says_item_gone() {
         conflict(err, "the folder is gone")
     } else if name_taken(&err) {
         conflict(err, taken)

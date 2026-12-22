@@ -47,7 +47,9 @@ mod capability_contacts;
 mod capability_mailbox;
 mod capability_submission;
 mod capability_window;
+mod capability_write;
 mod cause;
+mod change_log;
 mod collection;
 mod connect_observer;
 mod connection;
@@ -84,6 +86,7 @@ mod rule_write_ending;
 mod server_text;
 mod shared;
 mod sources;
+mod steps;
 mod stream;
 mod stream_update;
 mod submit;
@@ -105,6 +108,7 @@ pub use calendar_write::{
 pub use capability::Capabilities;
 pub use capability_calendar::{OverrideSurvival, RsvpControls};
 pub use cause::{CauseCode, CauseStatus, FailureCause, ReplyStatus};
+pub use change_log::{ChangeLog, before_change, recording_changes};
 pub use collection::{AddressBookCollections, CalendarCollections, NewAddressBook, NewCalendar};
 pub use connect_observer::{ConnectObserver, ConnectService, ConnectStep, IgnoreConnectSteps};
 pub use connection::{ConnectionInfo, HttpVersion, ObservedTlsVersion, TlsVersion};
@@ -153,6 +157,7 @@ pub use rule_write_ending::RuleWriteEnding;
 pub use server_text::{JsonFault, ServerText};
 pub use shared::{SharedAccount, SharedAccounts, StoreDomains};
 pub use sources::{SourceStream, one_at_a_time};
+pub use steps::Steps;
 pub use stream::{EmailChunk, EmailStream, PassMode, split_page};
 pub use submit::{
     ContentIdError, ContentIdHeader, Draft, DraftAttachment, DraftAttachmentDisposition,

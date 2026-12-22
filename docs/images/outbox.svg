@@ -98,13 +98,13 @@
 <text x="252" y="417" class="body ink">Done. It leaves the queue, and the drain report says what it became</text>
 <text x="252" y="437" class="body ink">(its provider key).</text>
 <rect x="52" y="462" width="105" height="24" rx="12" class="blue-solid"/><text x="104.5" y="478.5" class="badge on-solid" text-anchor="middle">Retry later</text>
-<text x="252" y="479" class="body ink">A dropped connection, a <tspan class="code">503</tspan>, a rate limit. Back to Pending with a backoff:</text>
+<text x="252" y="479" class="body ink">No connection, a rate limit, a refusal for now. Back to Pending with a backoff:</text>
 <text x="252" y="499" class="body ink">30 s doubling to 30 min, or the server's own <tspan class="code">Retry-After</tspan>. Other writes give</text>
 <text x="252" y="519" class="body ink">up after 8 attempts; a send never does.</text>
 <rect x="52" y="544" width="158" height="24" rx="12" class="amber-solid"/><text x="131.0" y="560.5" class="badge on-solid" text-anchor="middle">Needs confirmation</text>
-<text x="252" y="561" class="body ink">Sends only: it may already be in front of its recipients. Parked, never</text>
-<text x="252" y="581" class="body ink">retried blindly, until its copy in Sent, the host, or the attempt itself</text>
-<text x="252" y="601" class="body ink">settles it.</text>
+<text x="252" y="561" class="body ink">The server may have done it, and no answer says so. Never retried blindly.</text>
+<text x="252" y="581" class="body ink">A send or a draft save is held until its copy, the host or a later save settles</text>
+<text x="252" y="601" class="body ink">it. Any other change is let go: the next sync shows what the server holds.</text>
 <rect x="52" y="626" width="67" height="24" rx="12" class="red-solid"/><text x="85.5" y="642.5" class="badge on-solid" text-anchor="middle">Failed</text>
 <text x="252" y="643" class="body ink">A conflict, a bad login, a permanent refusal: waiting would not help.</text>
 <text x="252" y="663" class="body ink">A failed send stays listed, for the user to send again or delete.</text>

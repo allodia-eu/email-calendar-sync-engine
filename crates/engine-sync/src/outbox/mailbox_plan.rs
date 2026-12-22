@@ -80,6 +80,48 @@ pub enum MailboxChange {
 }
 
 impl MailboxChange {
+    /// The folder the change is to, or `None` for a create.
+    #[must_use]
+    pub fn target(&self) -> Option<&MailboxId> {
+        match self {
+            Self::Create { .. } => None,
+            Self::Update { target, .. } | Self::Trash { target, .. } | Self::Delete { target } => {
+                Some(target)
+            }
+        }
+    }
+
+    /// This change with what the waiting changes to its folder that it takes the place of,
+    /// `older` (oldest first), asked for besides: a rename keeps a move's destination, and a move
+    /// a rename's name.
+    ///
+    /// A name or a parent that is as the folder was seen is one its user left alone. Where both
+    /// are, the change takes back what was asked for before it.
+    pub(crate) fn over<'a>(&'a self, older: impl IntoIterator<Item = &'a Self>) -> Self {
+        let Self::Update { target, seen, .. } = self else {
+            return self.clone();
+        };
+        let mut place = seen.clone();
+        for change in older.into_iter().chain([self]) {
+            let Self::Update { name, parent, .. } = change else {
+                continue;
+            };
+            let (renamed, moved) = (*name != seen.name, *parent != seen.parent);
+            if renamed || !moved {
+                place.name.clone_from(name);
+            }
+            if moved || !renamed {
+                place.parent.clone_from(parent);
+            }
+        }
+        Self::Update {
+            target: target.clone(),
+            seen: seen.clone(),
+            name: place.name,
+            parent: place.parent,
+        }
+    }
+
     /// Checks the names this change would give a folder, before it is queued.
     ///
     /// # Errors

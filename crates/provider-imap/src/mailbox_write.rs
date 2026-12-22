@@ -15,8 +15,8 @@
 //! A create may give the folder a role: `CREATE … (USE (\Archive))` (RFC 6154 §3), only where
 //! the server advertises `CREATE-SPECIAL-USE`, and only for a role with an attribute. Anything
 //! else is refused before a command is sent. A refusal is told apart by the folder list, never
-//! by the server's prose: a folder of that name already there with the role is the retry of a
-//! create that landed; one without the role, or a `[USEATTR]` refusal while another folder of
+//! by the server's prose: a folder of that name already there with the role is the one
+//! asked for; one without the role, or a `[USEATTR]` refusal while another folder of
 //! the store holds the role, is a conflict; a `[USEATTR]` with no holder is a role this server
 //! will not give. A server may also take the role from another folder, or let two folders
 //! share it (RFC 6154 §3): that is its choice, and the create succeeds.
@@ -33,7 +33,9 @@ use engine_provider::{
 use tokio::io::{AsyncRead, AsyncWrite};
 
 mod refused;
+mod removal;
 use refused::{Refused, parent_path, refusal};
+use removal::{delete_subtree, empty_into_trash};
 
 use crate::{
     error::ImapError, store::MailStore, target::reject_control_chars, transport::Connection,
@@ -256,7 +258,7 @@ fn child_path(
 
 /// `CREATE`s the folder at `path`, with the special-use `attribute` where a role was asked for.
 ///
-/// A folder already at `path` is the retry of a create that landed, so it is not created again,
+/// A folder already at `path` is the one asked for, so it is not created again,
 /// unless a role was asked for and it lacks it. A folder made with a role is listed once more
 /// to see that it has it; where it does not, it is subscribed as any create's folder is and
 /// named in [`CreateRoleError::NotKept`]. The same holds for one
@@ -280,7 +282,11 @@ where
         Ok(()) => match attribute {
             None => Ok(()),
             // Success is read, not assumed: one `LIST` of the new folder, its roles asked for.
-            Some(attribute) => match Tree::read_matching(connection, path).await?.get(path) {
+            Some(attribute) => match Tree::read_matching(connection, path)
+                .await
+                .map_err(ProviderError::after_a_step_was_made)?
+                .get(path)
+            {
                 Some(made) if made.has_attribute(attribute) => Ok(()),
                 // The one refusal with a side effect: the folder is there without the role, so
                 // it is finished as any create finishes it, and named, never deleted.
@@ -358,7 +364,7 @@ where
         connection.quoted_name(from),
         connection.quoted_name(to)
     );
-    if let Err(err) = connection.command(&command).await {
+    if let Err(err) = connection.write_command(&command).await {
         let delimiter = tree.delimiter(Some(from));
         let in_place =
             parent_path(from, delimiter.as_deref()) == parent_path(to, delimiter.as_deref());
@@ -376,59 +382,6 @@ where
         let now = format!("{to}{}", &moved.path[from.len()..]);
         unsubscribe(connection, &moved.path).await;
         subscribe(connection, &now).await;
-    }
-    Ok(())
-}
-
-/// Moves every message of `target` and each folder beneath it into `trash`, then removes
-/// the emptied folders: what trashing a folder comes to where Trash cannot hold one.
-async fn empty_into_trash<S>(
-    connection: &mut Connection<S>,
-    tree: &Tree,
-    target: &str,
-    trash: &str,
-) -> ProviderResult<()>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
-{
-    let Some(_) = tree.get(target) else {
-        return Err(ProviderError::conflict("the folder is gone"));
-    };
-    let delimiter = tree.delimiter(Some(target));
-    for folder in tree.subtree(target, delimiter.as_deref()) {
-        if !folder.selectable() {
-            continue;
-        }
-        let selected = connection.select(&folder.path).await?;
-        if selected.exists > 0 {
-            connection.uid_move("1:*", trash).await?;
-        }
-    }
-    delete_subtree(connection, tree, target).await
-}
-
-/// `DELETE`s `target` and every folder beneath it, deepest first. A folder already gone
-/// is not an error: a retry meets what the first attempt removed.
-async fn delete_subtree<S>(
-    connection: &mut Connection<S>,
-    tree: &Tree,
-    target: &str,
-) -> ProviderResult<()>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
-{
-    // Leave nothing selected that is about to go: not every server deletes the mailbox a
-    // session has open.
-    connection.examine("INBOX").await?;
-    let delimiter = tree.delimiter(Some(target));
-    for folder in tree.subtree(target, delimiter.as_deref()) {
-        let command = format!("DELETE {}", connection.quoted_name(&folder.path));
-        match connection.command(&command).await {
-            Ok(_) => {}
-            Err(err) if carries_code(&err, "NONEXISTENT") => {}
-            Err(err) => return Err(err.into()),
-        }
-        unsubscribe(connection, &folder.path).await;
     }
     Ok(())
 }

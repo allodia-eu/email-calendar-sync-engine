@@ -239,7 +239,8 @@ async fn an_invalid_properties_naming_more_than_the_name_is_not_a_refusal_of_the
 async fn a_silently_dropped_update_is_never_a_success() {
     let dropped = answer("Mailbox/set", &json!({ "updated": {} }));
     let (result, _) = edit(vec![dropped], &rename("i", "x", None)).await;
-    assert_eq!(result, Err(FailureClass::Conflict));
+    // It may have been changed or not, so it is no refusal either.
+    assert_eq!(result, Err(FailureClass::InvalidState));
 }
 
 /// `work` holding `w2024` holding `q1`, plus `other` beside them.

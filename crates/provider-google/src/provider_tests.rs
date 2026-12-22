@@ -9,6 +9,7 @@ use engine_core::{
     membership::Memberships,
     sync::SyncUpdate,
 };
+use engine_http::test_server::{answering, reply};
 use futures_util::StreamExt;
 
 use super::*;
@@ -353,6 +354,25 @@ async fn setting_a_name_patches_the_send_as_resource_and_nothing_else() {
     assert_eq!(body["displayName"], "Alice Smith");
     // Naming `sendAsEmail` would ask Gmail to change which address the alias is.
     assert_eq!(body.as_object().unwrap().len(), 1, "{body}");
+}
+
+#[tokio::test]
+async fn a_name_set_with_no_answer_to_say_so_needs_confirming() {
+    for (answer, unknown) in [
+        (reply("500 Internal Server Error", "text/plain", ""), true),
+        (reply("200 OK", "application/json", "{"), false),
+    ] {
+        let (base, _requests) = answering(move |_| answer.clone());
+        let client = GoogleClient::with_base("tok", base, tls(), &retry(), &user_agent()).unwrap();
+        let alice = SenderIdentityId::new("alice@example.com");
+        let set = GmailProvider::new(client)
+            .set_sender_name(&account(), &alice, "Alice Smith")
+            .await;
+        match set {
+            Ok(()) => assert!(!unknown),
+            Err(err) => assert!(unknown && err.requires_confirmation(), "{err:?}"),
+        }
+    }
 }
 
 #[test]

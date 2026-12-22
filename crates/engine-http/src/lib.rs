@@ -22,8 +22,9 @@
 //!   of them backing off by an identical amount retry in lockstep and throttle again.
 //! - **`429` is retried whatever the method.** The reply means the request was refused, not that it
 //!   was applied, so replaying it cannot duplicate anything.
-//! - **`503` is retried only for an idempotent method.** There the outcome is genuinely unknown,
-//!   and a replayed `POST` is a message sent twice.
+//! - **`503` is retried only for a request that changes nothing.** There the outcome is genuinely
+//!   unknown: a replayed `POST` is a message sent twice, and a replayed `PUT` or `DELETE` undoes
+//!   what another client did in between.
 //!
 //! # Reporting
 //!
@@ -77,7 +78,7 @@ pub use challenge::{asks_for, challenge_schemes, credential_scheme, offered_sche
 pub use classify::{StatusAlone, Throttle, ThrottleClassifier};
 pub use deadline::{Exchange, chunk_within, client};
 pub use endpoint::HttpEndpoint;
-pub use error::{SendError, gateway_without_answer};
+pub use error::{SendError, gateway_without_answer, may_follow_acceptance};
 pub use gate::{GatePermit, RequestGate};
 pub use observed::ObservedConnection;
 pub use observer::{IgnoreThrottles, ThrottleEvent, ThrottleObserver};
@@ -94,6 +95,8 @@ mod classify_send_tests;
 mod gate_tests;
 #[cfg(test)]
 mod pace_tests;
+#[cfg(test)]
+mod refusal_tests;
 #[cfg(test)]
 mod send_test_support;
 #[cfg(test)]

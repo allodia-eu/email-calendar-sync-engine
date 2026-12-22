@@ -349,6 +349,39 @@ fn an_upload_that_answers_nothing_for_a_blob_did_not_store_its_message() {
     assert_eq!(err.class(), FailureClass::Retryable);
 }
 
+/// Whether an upload that is not accounted for made its blob is not known, so the import's own
+/// answer decides: only its refusal says the message was not stored.
+#[test]
+fn an_upload_not_accounted_for_leaves_the_answer_to_the_import() {
+    let a = message("1", &["x"]);
+    let entries = [inline(0, &a)];
+    let nowhere = || uploaded(&[], &json!({}));
+    let partial = || json!(["error", { "type": "serverPartialFail" }, "0"]);
+    for answers in [
+        json!([nowhere()]),
+        json!([nowhere(), ["Email/import", {}, "1"]]),
+        json!([nowhere(), ["error", { "type": "serverPartialFail" }, "1"]]),
+        json!([partial(), ["Email/import", {}, "1"]]),
+        json!([]),
+    ] {
+        let read = read_answer(&answers, &entries);
+        let err = read[0].as_ref().unwrap_err();
+        assert!(err.requires_confirmation(), "{answers}: {err}");
+    }
+    let refused = json!(["Email/import", { "notCreated": { "m0": { "type": "tooLarge" } } }, "1"]);
+    for answers in [
+        json!([nowhere(), refused]),
+        json!([partial(), refused]),
+        json!([refused]),
+    ] {
+        let read = read_answer(&answers, &entries);
+        assert!(
+            read[0].as_ref().unwrap_err().is_item_unavailable(),
+            "{answers}"
+        );
+    }
+}
+
 #[test]
 fn an_unusable_created_id_may_have_stored_the_message() {
     let a = message("1", &["x"]);

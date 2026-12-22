@@ -26,7 +26,6 @@ use crate::{
     error::GraphError,
     json::{req_str, wrap_id},
     mail_cursor,
-    mailbox_write::is_not_found,
     normalize::{
         FOLDER_EXPAND, MESSAGE_EXPAND, RECORD_ROLES, WELL_KNOWN_ROLES, apply_roles,
         folder_from_json, message_from_json, message_select, well_known_folder_id,
@@ -49,7 +48,7 @@ pub(crate) async fn folders(client: &GraphClient) -> Result<Vec<Mailbox>, GraphE
     // failing the whole folder list. A records folder may also be refused to the caller.
     let lookups = (WELL_KNOWN_ROLES
         .iter()
-        .map(|known| (known, is_not_found as Absent)))
+        .map(|known| (known, GraphError::is_not_found as Absent)))
     .chain(
         RECORD_ROLES
             .iter()
@@ -127,7 +126,7 @@ type Absent = fn(&GraphError) -> bool;
 /// [`RECORD_ROLES`]: a standard role's `403` is the caller's grant falling short of the
 /// mailbox, which the listing reports rather than hides.
 fn absent_or_withheld(err: &GraphError) -> bool {
-    is_not_found(err)
+    err.is_not_found()
         || matches!(err, GraphError::Status { status: 403, .. })
         || matches!(err, GraphError::Status { code: Some(code), .. } if code == "ErrorAccessDenied")
 }

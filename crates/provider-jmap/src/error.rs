@@ -119,6 +119,14 @@ pub enum JmapError {
     /// attempt is a complete answer to store. Carries the type name; the next pass tries again.
     #[error("{0}/query kept changing while it was paged")]
     Unsettled(String),
+    /// A message to delete for good is in other mailboxes and not in the account's Trash: it was
+    /// taken out since the delete was asked for. Nothing was done to it.
+    #[error("message '{0}' is not in Trash")]
+    NotInTrash(String),
+    /// The account changed between every read of a message's mailboxes and the write decided on
+    /// it, so the server refused each write. Nothing was done; a later attempt can succeed.
+    #[error("the account kept changing while message '{0}' was to be changed")]
+    Overtaken(String),
 
     /// A `/set` that may have been applied: its request may have reached the server and no
     /// answer of the server's own about the object came back. Becomes
@@ -187,7 +195,8 @@ impl JmapError {
         Self::Session(detail.into())
     }
 
-    /// Builds a [`JmapError::Set`] from a rejected object id and its `SetError` type.
+    /// Builds a [`JmapError::Set`] from a rejected object id and its `SetError` type, for tests.
+    #[cfg(test)]
     pub(crate) fn set(object_id: impl Into<String>, error_type: impl Into<String>) -> Self {
         Self::Set {
             object_id: object_id.into(),
@@ -220,82 +229,6 @@ impl JmapError {
             if error_type == "invalidProperties" && *properties == ["uid"])
     }
 
-    /// What this error is as the failure of a submission: the class it always has, except
-    /// for an exchange that failed after the request may have reached the server. That one
-    /// may have sent the message, so it needs confirming and is never retried
-    /// (`ProviderError::needs_confirmation`).
-    ///
-    /// Two more are the same case. A gateway's `502` or `504` says the server behind it gave
-    /// no answer, not that it refused; every other status is the server's own answer. And a
-    /// `200` whose body cannot be read is an answer nobody can read.
-    pub(crate) fn into_submission_error(self) -> ProviderError {
-        let lost = match &self {
-            Self::Transport(err) => err.may_have_been_received(),
-            Self::Status { status, .. } => engine_http::gateway_without_answer(*status),
-            Self::Json(_) | Self::Protocol(_) | Self::MissingResponse(_) => true,
-            _ => false,
-        };
-        if lost {
-            let detail = format!("{self}; the message may have been sent");
-            self.carrying(ProviderError::needs_confirmation(detail))
-        } else {
-            self.into()
-        }
-    }
-
-    /// What this error is as the failure to read a submission's answer, after the server
-    /// may have acted on it: a refusal the answer states (a `SetError`, a method error) keeps
-    /// its class, and an answer that cannot be read leaves the send ambiguous.
-    pub(crate) fn into_answer_error(self) -> ProviderError {
-        match &self {
-            Self::Set { .. } | Self::Method { .. } => self.into(),
-            _ => {
-                let detail = format!("{self}; the message may have been sent");
-                self.carrying(ProviderError::needs_confirmation(detail))
-            }
-        }
-    }
-
-    /// What this error means as the end of a `/set` that changes a calendar or a contact:
-    /// [`Unconfirmed`](Self::Unconfirmed) where the change may have been applied, and itself
-    /// where it was not.
-    ///
-    /// It may have been when the request may have reached the server and the exchange then
-    /// failed; when a gateway answered `502` or `504`, which says the server behind it gave
-    /// no answer; when the answer cannot be read, or carries no response to the call; and on
-    /// the method error `serverPartialFail`, which RFC 8620 §3.6.2 defines as some of the
-    /// changes having been made (it is not a `SetError` type). A refusal the answer states (any
-    /// other method error or `SetError`, any other status) is the server's own, and the change
-    /// was not made.
-    pub(crate) fn after_write(self) -> Self {
-        let unknown = match &self {
-            Self::Transport(err) => err.may_have_been_received(),
-            Self::Status { status, .. } => engine_http::gateway_without_answer(*status),
-            Self::Json(_) | Self::Protocol(_) | Self::MissingResponse(_) => true,
-            Self::Method { error_type, .. } => error_type == "serverPartialFail",
-            Self::Set { .. }
-            | Self::Session(_)
-            | Self::Credential(_)
-            | Self::Refused(_)
-            | Self::UidHeld(_)
-            | Self::Unsettled(_)
-            | Self::Unconfirmed(_) => false,
-        };
-        if unknown {
-            Self::Unconfirmed(Box::new(self))
-        } else {
-            self
-        }
-    }
-
-    /// A `/set` answer that names `target` in neither of the maps that would say what became
-    /// of it (RFC 8620 §5.3 requires one of them), so the change may or may not have been made.
-    pub(crate) fn unanswered(target: &str, done: &str, refused: &str) -> Self {
-        Self::Unconfirmed(Box::new(Self::protocol(format!(
-            "the answer named '{target}' in neither {done} nor {refused}"
-        ))))
-    }
-
     /// The engine-neutral class this protocol error maps to.
     #[must_use]
     pub fn failure_class(&self) -> FailureClass {
@@ -312,8 +245,8 @@ impl JmapError {
             Self::Method { error_type, .. } => method_class(error_type),
             Self::Credential(source) => source.class(),
             Self::Set { error_type, .. } => set_error_class(error_type),
-            Self::UidHeld(_) => FailureClass::Conflict,
-            Self::Unsettled(_) => FailureClass::Retryable,
+            Self::UidHeld(_) | Self::NotInTrash(_) => FailureClass::Conflict,
+            Self::Unsettled(_) | Self::Overtaken(_) => FailureClass::Retryable,
             // Never retried as it stands: the first attempt may have landed.
             Self::Unconfirmed(_) => FailureClass::InvalidState,
         }

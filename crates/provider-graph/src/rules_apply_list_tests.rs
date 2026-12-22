@@ -152,10 +152,10 @@ async fn a_failed_move_is_reported_and_no_other_rule_is_lost() {
     let receipt = replace(&client, &base, &rules).await.unwrap();
     assert_eq!(
         receipt.failures,
-        vec![RuleWriteFailure::new(
-            FailedRule::Written(0),
-            FailureClass::Retryable
-        )]
+        vec![
+            RuleWriteFailure::new(FailedRule::Written(0), FailureClass::Retryable)
+                .outcome_unknown()
+        ]
     );
     assert_eq!(receipt.outcomes[0].kept, Kept::Reduced);
     assert_eq!(state.lock().unwrap().names(), ["a", "b", "c"]);
@@ -220,10 +220,10 @@ async fn a_failed_delete_after_the_create_shows_the_duplicate_on_the_rules_outco
     let receipt = replace(&client, &base, &dropping(&base)).await.unwrap();
     assert_eq!(
         receipt.failures,
-        vec![RuleWriteFailure::new(
-            FailedRule::Removed(0),
-            FailureClass::Retryable
-        )]
+        vec![
+            RuleWriteFailure::new(FailedRule::Removed(0), FailureClass::Retryable)
+                .outcome_unknown()
+        ]
     );
     assert_eq!(receipt.outcomes[0].kept, Kept::Reduced);
     assert_eq!(

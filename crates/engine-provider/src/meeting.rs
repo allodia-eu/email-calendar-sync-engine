@@ -29,6 +29,8 @@ pub trait MeetingService: Send + Sync {
     /// # Errors
     ///
     /// The service's refusal or a transport failure, classified as any provider error is.
+    /// [`requires_confirmation`](crate::ProviderError::requires_confirmation) where the meeting may
+    /// have been made and the service keeps no key to find it by: trying again makes another.
     async fn create_meeting(&self, request: &MeetingRequest) -> ProviderResult<Conference>;
 
     /// Deletes a meeting this service made, named by a conference as an event holds it: the

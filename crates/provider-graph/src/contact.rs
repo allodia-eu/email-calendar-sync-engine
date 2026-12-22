@@ -20,9 +20,8 @@ use engine_provider::{
 use serde_json::Value;
 
 use crate::{
-    contact_normalize, contact_photo, contact_write,
-    error::{GraphError, unread_answer},
-    transport::GraphClient,
+    contact_normalize, contact_photo, contact_write, error::GraphError, transport::GraphClient,
+    write_outcome::unread_answer,
 };
 
 const ROOT_BOOK: &str = "graph-personal-root";
@@ -95,7 +94,10 @@ impl GraphContactProvider {
     }
 
     fn new(client: GraphClient, source: GraphContactSource) -> Self {
-        let mut capabilities = Capabilities::none().with_contacts().with_contact_photos();
+        let mut capabilities = Capabilities::none()
+            .with_changes_recorded()
+            .with_contacts()
+            .with_contact_photos();
         if matches!(source, GraphContactSource::Personal(_)) {
             // A mailbox's own folders are what a delegate may be given (`crate::shared`); the
             // tenant's sources are the same whichever mailbox the client is rooted at.
@@ -421,7 +423,8 @@ impl ContactsProvider for GraphContactProvider {
     async fn delete_contact(&self, _account: &AccountId, base: &ContactCard) -> ProviderResult<()> {
         require_personal(&self.source)?;
         match self.client.delete(&self.item_url(&base.id), None).await {
-            Ok(()) | Err(GraphError::Status { status: 404, .. }) => Ok(()),
+            Ok(()) => Ok(()),
+            Err(gone) if gone.says_item_gone() => Ok(()),
             Err(error) => Err(error.into_write_error()),
         }
     }

@@ -559,20 +559,21 @@ sharing both is listed by each under the same handle.
   it**, so a guard cannot be
   hand-assembled stale. A failed precondition is `412` → `FailureClass::Conflict`, recovered
   by refetch and re-apply, **never a blind retry** (`error.rs`). `PUT` and `DELETE` are
-  **idempotent HTTP methods** (RFC 7231 §4.2.2), and the precondition makes a retry
-  self-correcting: a retried create `412`s if the first landed, a retried patch `412`s once
-  the ETag moved, and a retried delete sees the resource already gone. So a lost-response
-  retry would be **safe**, but nothing makes one: a write whose request may have reached the
+  **idempotent HTTP methods** (RFC 7231 §4.2.2), and the precondition stops most repeats: a
+  repeated create `412`s if the first landed, and a repeated patch once the ETag moved. **That does
+  not make a repeat safe**, and nothing makes one: an object deleted or moved between the two
+  attempts is created again, and a server that ignores the guard overwrites what was edited in
+  between. A write whose request may have reached the
   server and whose reply was lost, or never came within the `reply` bound, may have been
   applied, and is `needs_confirmation` (`CalDavError::Unconfirmed`, `providers.md`), as is a
-  gateway's `502`/`504`. The classification is in `DavClient::send_write`, the one place a
+  server error other than `501` and `507`; an import's `PUT` is no exception. The classification is in `DavClient::send_write`, the one place a
   write meets the network, and in `into_write_etag`. What a refusal answered is `ProviderError::cause()` (`providers.md`, "What a refusal answered"). A write's status is its whole answer:
   the new `ETag` rides in a header, so a body lost after the status leaves the reply as the
   status says.
 - **`DELETE` is idempotent: already-gone is success.** A `DELETE` whose resource is
   **already absent** (`404`/`410`) resolves as `Ok` (RFC 7231 §4.3.5), not a `Permanent`
-  error — so re-running a delete whose response was lost (the first one landed) succeeds
-  rather than reporting a spurious failure. A `412` (the resource still exists but its ETag
+  error: another client was first. The engine does not repeat a delete on the strength of it; one
+  whose response was lost needs confirming, as every write does. A `412` (the resource still exists but its ETag
   moved) remains a genuine `If-Match` conflict, surfaced for refetch.
 - **A patch rewrites the stored `RawIcal`, never a re-serialized projection**
   (`calendar-semantics.md`, `modeling.md`): so properties the lossy JSCalendar projection

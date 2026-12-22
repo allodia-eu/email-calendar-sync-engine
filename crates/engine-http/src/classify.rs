@@ -69,8 +69,8 @@ impl Throttle {
 /// need it: `403` for Google, `400` for JMAP and DAV. Saying yes to `200` would buffer every page
 /// the adapter ever fetches.
 ///
-/// A reply the status alone already classifies — a `429`, or a `503` on an idempotent
-/// request — is waited out before this is consulted, and is never buffered. This is
+/// A reply the status alone already classifies (a `429`, or a `503` on a request that
+/// changes nothing) is waited out before this is consulted, and is never buffered. This is
 /// **additive**: it can turn a reply that was being handed back into one that is waited out,
 /// and it can never do the reverse.
 pub trait ThrottleClassifier: Send + Sync {

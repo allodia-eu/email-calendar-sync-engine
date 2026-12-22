@@ -290,7 +290,7 @@ async fn the_number_the_server_named_is_not_the_number_we_waited() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_503_is_waited_out_for_a_get_and_never_for_a_post() {
+async fn a_503_is_waited_out_for_a_read_and_never_for_a_write() {
     let (url, served) = scripted(vec![
         Reply("503 Service Unavailable", "", ""),
         Reply("200 OK", "", ""),
@@ -301,20 +301,24 @@ async fn a_503_is_waited_out_for_a_get_and_never_for_a_post() {
         .expect("sent");
     assert_eq!(served.load(Ordering::SeqCst), 2);
 
-    let (post_url, post_served) = scripted(vec![Reply("503 Service Unavailable", "", "")]);
-    let response = send_retrying(
-        client().post(&post_url).body("x"),
-        &retry,
-        Exchange::Ordinary,
-    )
-    .await
-    .expect("sent");
-    assert_eq!(response.status().as_u16(), 503);
-    assert_eq!(
-        post_served.load(Ordering::SeqCst),
-        1,
-        "a replayed POST on a 503 is a message sent twice",
-    );
+    for method in [
+        reqwest::Method::POST,
+        reqwest::Method::PATCH,
+        reqwest::Method::PUT,
+        reqwest::Method::DELETE,
+    ] {
+        let (url, served) = scripted(vec![Reply("503 Service Unavailable", "", "")]);
+        let request = client().request(method.clone(), &url).body("x");
+        let response = send_retrying(request, &retry, Exchange::Ordinary)
+            .await
+            .expect("sent");
+        assert_eq!(response.status().as_u16(), 503, "{method}");
+        assert_eq!(
+            served.load(Ordering::SeqCst),
+            1,
+            "{method}: a write that may have been made is not made again",
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

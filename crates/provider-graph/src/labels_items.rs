@@ -8,11 +8,11 @@
 //! `If-Match` of its read with only that name changed. A name matches ignoring case.
 //!
 //! **Resumable by construction.** Nothing is remembered between runs: the query finds the items
-//! still carrying the name, so a run cut short is finished by running again, and an item changed
-//! meanwhile is read again rather than overwritten (`412`).
+//! still carrying the name, so a run cut short is finished by asking for it again, and an item
+//! changed meanwhile is read again rather than overwritten (`412`).
 
 use engine_core::mail::Category;
-use engine_provider::{ProviderError, ProviderResult};
+use engine_provider::{ProviderError, ProviderResult, Steps};
 use serde_json::{Value, json};
 
 use crate::{
@@ -29,16 +29,18 @@ const ATTEMPTS: usize = 3;
 /// The items a page asks for at a time.
 const PAGE: usize = 100;
 
-/// Replaces `old` with `new` on every item carrying `old`, or takes it off when `new` is `None`.
+/// Replaces `old` with `new` on every item carrying `old`, or takes it off when `new` is `None`,
+/// noting every item written in `steps`.
 ///
 /// # Errors
 ///
 /// The first failed request, or a retryable error for an item that kept changing; the items
-/// already written stay written, and another run finishes the rest.
+/// already written stay written. A write that may have been made ends the run unconfirmed.
 pub(crate) async fn retag(
     client: &GraphClient,
     old: &str,
     new: Option<&str>,
+    steps: &mut Steps,
 ) -> ProviderResult<()> {
     for collection in collections(client).await? {
         let url = format!(
@@ -49,7 +51,7 @@ pub(crate) async fn retag(
         // page link past its neighbour.
         let items = client.all_values(&url, "items carrying a category").await?;
         for item in &items {
-            write(client, &collection, item, old, new).await?;
+            write(client, &collection, item, old, new, steps).await?;
         }
     }
     Ok(())
@@ -133,6 +135,7 @@ async fn write(
     listed: &Value,
     old: &str,
     new: Option<&str>,
+    steps: &mut Steps,
 ) -> ProviderResult<()> {
     let id =
         opt_str(listed, "id").ok_or_else(|| ProviderError::permanent("a listed item had no id"))?;
@@ -143,7 +146,7 @@ async fn write(
         if opt_str(&item, "@odata.etag").is_none() {
             item = match client.get(&format!("{url}?$select=id,categories")).await {
                 Ok(read) => read,
-                Err(GraphError::Status { status: 404, .. }) => return Ok(()),
+                Err(gone) if gone.says_item_gone() => return Ok(()),
                 Err(other) => return Err(other.into()),
             };
         }
@@ -156,14 +159,18 @@ async fn write(
             ));
         };
         let body = json!({ "categories": categories }).to_string().into_bytes();
-        match client
+        let sent = client
             .patch(&url, "application/json", Some(etag), body)
-            .await
-        {
-            // Written, or gone since it was listed: nothing left to change.
-            Ok(_) | Err(GraphError::Status { status: 404, .. }) => return Ok(()),
+            .await;
+        match GraphError::readable(sent) {
+            Ok(_) => {
+                steps.made();
+                return Ok(());
+            }
+            // Gone since it was listed: nothing left to change.
+            Err(gone) if gone.says_item_gone() => return Ok(()),
             Err(GraphError::Status { status: 412, .. }) => item = Value::Null,
-            Err(other) => return Err(other.into()),
+            Err(other) => return Err(other.into_write_error()),
         }
     }
     Err(ProviderError::retryable(

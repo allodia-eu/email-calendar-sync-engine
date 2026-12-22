@@ -19,7 +19,7 @@ use engine_core::{
     mail::{EmailAddress, Importance, Message, MessageMetadata},
     sync::SyncUpdate,
 };
-use engine_provider::{Draft, MailEdit, Provider};
+use engine_provider::{Draft, Provider};
 use provider_jmap::{Credentials, JmapConfig, JmapProvider};
 use stalwart_harness::{Harness, ScratchAccount};
 
@@ -64,9 +64,10 @@ async fn find(provider: &JmapProvider, message_id: &MessageIdHeader) -> Option<M
     }
 }
 
+/// Destroys `message` wherever it is filed; deleting it as a person does takes it from Trash only.
 async fn remove(provider: &JmapProvider, message: &Message) {
     provider
-        .edit_mail(&account(), &MailEdit::delete(message.id.key().clone()))
+        .delete_draft(&account(), message.id.key())
         .await
         .expect("cleanup delete");
 }

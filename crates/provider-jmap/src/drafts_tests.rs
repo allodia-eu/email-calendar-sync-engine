@@ -33,14 +33,16 @@ fn set_arguments(request: &Value, index: usize) -> &Value {
 }
 
 #[tokio::test]
-async fn saving_again_creates_the_new_message_and_destroys_the_old() {
+async fn saving_again_creates_the_new_message_then_destroys_the_old() {
     let (p, executor) = recording(vec![
         fixture("drafts_mailbox_get.json"),
         json!({
             "methodResponses": [["Email/set", {
-                "created": { "draft": { "id": "eaaaaanew" } },
-                "destroyed": ["eaaaaaold"]
+                "created": { "draft": { "id": "eaaaaanew" } }
             }, "0"]]
+        }),
+        json!({
+            "methodResponses": [["Email/set", { "destroyed": ["eaaaaaold"] }, "0"]]
         }),
     ]);
 
@@ -59,9 +61,10 @@ async fn saving_again_creates_the_new_message_and_destroys_the_old() {
     assert_eq!(key.as_str(), "eaaaaanew");
     let requests = executor.requests.lock().unwrap();
     let set = set_arguments(&requests[1], 0);
-    // One method call carries both halves, so RFC 8620 §5.3's create-then-destroy order
-    // is what removes the old copy: the server never holds neither.
-    assert_eq!(set["destroy"], json!(["eaaaaaold"]));
+    // The destroy waits for the answer that names the new message.
+    assert!(set.get("destroy").is_none());
+    let removal = set_arguments(&requests[2], 0);
+    assert_eq!(removal["destroy"], json!(["eaaaaaold"]));
     assert_eq!(
         set["create"]["draft"]["keywords"],
         json!({ "$draft": true, "$seen": true })

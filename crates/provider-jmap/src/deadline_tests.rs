@@ -272,8 +272,8 @@ async fn a_hand_over_that_cannot_be_recorded_never_completes_the_submitting_requ
     );
 }
 
-/// After the hand-over, a gateway with no answer and an answer nobody can read leave the send
-/// ambiguous; a `SetError` the server states is its own refusal.
+/// After the hand-over, a server error and an answer nobody can read leave the send ambiguous; a
+/// `SetError` the server states is its own refusal.
 #[tokio::test]
 async fn an_answer_that_cannot_be_read_asks_and_a_stated_refusal_does_not() {
     let refused = r#"{"methodResponses":[["Email/set",{"created":{"draft":{"id":"e9"}}},"0"],["EmailSubmission/set",{"notCreated":{"sub":{"type":"forbiddenFrom"}}},"1"]]}"#;
@@ -284,7 +284,7 @@ async fn an_answer_that_cannot_be_read_asks_and_a_stated_refusal_does_not() {
         ("200 OK", "not json", true),
         ("200 OK", missing, true),
         ("200 OK", refused, false),
-        ("503 Service Unavailable", "{}", false),
+        ("503 Service Unavailable", "{}", true),
     ] {
         let server = SilentServer::start(vec![
             reply("200 OK", "application/json", SESSION),

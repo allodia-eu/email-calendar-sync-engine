@@ -243,7 +243,8 @@ impl Transport {
                     .post(url)
                     .header(reqwest::header::CONTENT_TYPE, content_type.to_owned())
                     .body(bytes),
-                Exchange::Ordinary,
+                // A blob nothing refers to yet is no change to the account.
+                Exchange::Query,
             )
             .await?;
         read_json(resp).await

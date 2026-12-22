@@ -21,8 +21,8 @@ each over its own `GraphClient` on the same token. The mail layers:
   engine-neutral `FailureClass`. Graph error bodies are a documented
   `{ "error": { "code", "message" } }` envelope; the `code` is captured for
   diagnostics, the HTTP status drives classification (`401`→auth, `429`→rate
-  limit, `410 Gone`→`NeedsResync` for an expired delta token, `5xx`→retryable).
-  What a host reads of a refusal is `ProviderError::cause()`, never the body (`providers.md`, "What a refusal answered").
+  limit, `410 Gone`→`NeedsResync` for an expired delta token, `5xx`→retryable
+  for a read; a write is below, "Mail edits"). What a host reads of a refusal is `ProviderError::cause()`, never the body (`providers.md`, "What a refusal answered").
 - **`json`/`normalize`** — pure `serde_json::Value` → `Mailbox`/`Message`,
   unit-tested against captured fixtures.
 - **`transport`** — a `GraphTransport` seam over bearer HTTP. `HttpTransport`
@@ -274,13 +274,23 @@ Its hand-over is recorded before the last piece of that body, the point of no re
   `Message-ID`-derived placeholder key (`sent:<Message-ID>`, mirroring IMAP's
   no-`UIDPLUS` filing key) and echoes the `Message-ID`; the real sent object
   reconciles by `Message-ID` when Sent Items next syncs. A malformed MIME body is the
-  documented `400 ErrorMimeContentInvalidBase64String` (permanent); `401`/`429`/`5xx`
-  classify as auth/rate-limit/retryable through the shared status mapping.
+  documented `400 ErrorMimeContentInvalidBase64String` (permanent); `401` and `429`
+  classify as auth and rate limit through the shared status mapping.
 - **A `sendMail` that loses its answer needs confirming.** It goes through
   `GraphClient::submit`, which waits the `submission` bound for the `202`. Once the request
   may have reached Graph, a failure (a timeout or a dropped connection) is
   `ProviderError::needs_confirmation`, never a retry; before it (connect, handshake, a body
-  Graph stopped taking) it is `Retryable` (`deadlines.md`).
+  Graph stopped taking) it is `Retryable` (`deadlines.md`). A `5xx` or a `408` needs confirming
+  too (`providers.md`), whatever code it names: neither `ErrorServerBusy`, nor a `507`, nor a
+  throttle says that the message stayed. A sender has reported messages delivered although
+  `sendMail` answered `ApplicationThrottled`, `CommandConcurrencyLimitReached` or `UnknownError`
+  (<https://learn.microsoft.com/en-us/answers/questions/5629476/graph-api-sendmail-succeeds-but-guzzle-throws-requ>).
+  The sent copy settles it when Sent Items syncs.
+- ⚠️ **The same report casts doubt on a `429` to `sendMail`.** It names the code and not the
+  status, and `ApplicationThrottled` is what Graph's `429` carries. The send funnel replays a `429` whatever the method
+  (`http-throttling.md`), because a `429` says the request was turned away; nothing captured here
+  shows Exchange sending a message it answered `429` for. A duplicate that follows a `429` is the
+  evidence that would change this.
 - **Live-verified.** A self-addressed send against the real account is confirmed to
   come back into the Inbox carrying the *exact* pre-generated `Message-ID` — proving
   Graph preserves it in the MIME form (`tests/live_provider.rs`, gated on
@@ -297,9 +307,9 @@ advertise `sent_copy_keywords` (`crate::categories`).
 - **After the send, never inside it, and not while the send waits.** `sendMail` answers `202`
   and files the copy a moment later, with no id, so the adapter keeps nothing within the send:
   the receipt's `sent_copy_kept` is empty and the adapter advertises
-  `sent_copy_keywords_deferred`. The outbox then records a `MailEdit::SetKeywords` on the copy's
-  `sent:<Message-ID>` placeholder key (`engine-sync`'s `record_deferred_keywords`), and the drainer
-  applies it. The adapter resolves a placeholder by looking the copy up in Sent Items by the
+  `sent_copy_keywords_deferred`. The outbox queues a `MailEdit::SetKeywords` on the copy's
+  `sent:<Message-ID>` placeholder key behind the send (`engine-sync`'s `sent_keywords`), and the
+  drainer applies it once the send is known to have gone, however that was found out. The adapter resolves a placeholder by looking the copy up in Sent Items by the
   `internetMessageId` the MIME carried (`$filter=internetMessageId eq '<…>'`; a live mailbox shows
   it within about three seconds), answers **retryable** while it is not there, so the outbox tries
   again on its own backoff, and gives it the category with a `PATCH {categories}` that keeps any
@@ -351,9 +361,12 @@ palette is those 25). Names match ignoring case. No name length is limited: Grap
   every contact folder, children included).** Each collection is asked
   `$filter=categories/any(c:c eq '…')&$select=id,categories` (a quote in the name doubled), read to
   its end, then each item is written back with only that name changed under its `@odata.etag`
-  (`412` reads the item again, three times at most; `404` is an item gone). The filter works on all
+  (`412` reads the item again, three times at most; `404 ErrorItemNotFound` is an item gone). The filter works on all
   three kinds (live).
-- **Resumable.** Nothing is remembered: a retry re-queries and finds only the items still carrying
+- **Any failure after the first change ends the run unconfirmed**, a refusal and a failed read
+  included, and the engine does not run it again (`Steps`, `providers.md`): the label is left on
+  some items and off others, which a listing shows, and the user may make the change again.
+- **Made again, it goes on from what is left.** Nothing is remembered: it re-queries and finds only the items still carrying
   the old name, a create that meets the same name in the same colour is the label it made, and an
   entry already gone is deleted. A rename onto a name another label has in another colour is
   `Conflict`; in the **same** colour the adapter cannot tell it from its own half-made rename and
@@ -361,8 +374,8 @@ palette is those 25). Names match ignoring case. No name length is limited: Grap
   queues one. A change of case alone (`A` to `a`) is refused as `InvalidState`: Microsoft keeps
   names ignoring case, so it is the same label.
 - **Where it stops.** The new entry exists before the sweep starts, so a rename that fails midway
-  leaves both names in the list until a retry; a delete strips first, so a failed delete leaves the
-  entry as it was. An item that keeps changing is `Retryable` after three reads. A listing of
+  leaves both names in the list until it is made again; a delete strips first, so a failed delete leaves the
+  entry as it was. An item that keeps changing is `Retryable` after three reads, where nothing was changed before it. A listing of
   calendars or contact folders answered `403` or `404` is skipped: the account cannot reach those
   items, so it can change none. An item answered without an `@odata.etag` is read again, and never
   written without one.
@@ -431,7 +444,9 @@ assumed (`tests/live_drafts.rs`). Graph advertises `mail_drafts`.
 - **A `PATCH` that 404s means the draft was deleted from another device**, and the save
   stores a fresh copy rather than failing: losing what the user still has open would be
   the worse answer. A `PATCH` that fails any other way propagates, so a throttled save
-  does not quietly become a second draft.
+  does not quietly become a second draft. Once the `PATCH` was made, a failure among the
+  attachments leaves the save unconfirmed (`ProviderError::after_a_step_was_made`): repeating it
+  would write the words over whatever was changed since.
 - **Graph preserves the `Message-ID` we wrote**, through the MIME create and through the
   rewrite (live-verified). Gmail does **not** (`google.md`), so the header is a usable
   join between a host's own copy and the stored draft here and not there.
@@ -445,19 +460,18 @@ assumed (`tests/live_drafts.rs`). Graph advertises `mail_drafts`.
 
   | call | on a message that is not there | code |
   |---|---|---|
-  | `POST …/permanentDelete` (retried) | `404` | `ErrorItemNotFound` |
+  | `POST …/permanentDelete` (again) | `404` | `ErrorItemNotFound` |
   | `DELETE /me/messages/{id}` on an already-moved message | `403` | `ErrorCannotDeleteObject` |
 
-  The `404` is the shape this verb meets in practice; the `403` is recorded here too
-  because `mutate.rs` observed the same code from the purge path during the retention
-  window, and a retryable op must not park on either. Both bodies are pinned as fixtures
-  (`tests/fixtures/error/draft_delete_*.json`). The match is on the error **code**, not
-  the status: a genuine permission failure is also a `403` and must still surface.
-- **This treats the `403` differently from `MailEdit::Delete`, deliberately.** There the
-  caller asked for irreversible removal of the user's mail, and a message still sitting in
-  Purges has not had that done to it, so the ambiguity is reported and the outbox resolves
-  it. Here the caller asked only that the draft stop being in Drafts, which a previous
-  attempt already achieved.
+  The `404` is the shape this verb meets in practice; the `403` was observed from the purge path
+  too, during the retention window. For a draft both mean done (`drafts::already_gone`). **For
+  `MailEdit::Delete` only the `404` does**: `ErrorCannotDeleteObject` can also mean that the message
+  may not be deleted, and a person who asked for its destruction must not be told it is gone while it
+  stays. Both bodies are pinned as fixtures (`tests/fixtures/error/draft_delete_*.json`). The match
+  is on the error **code**, not the status (`GraphError::says_item_gone`): a permission failure is
+  also a `403`, and `404 MailboxNotEnabledForRESTAPI` and `404 ErrorInvalidUser` are about the
+  mailbox, not the item. The same check decides "already gone" for folders, events, contacts,
+  categories and attachments.
 
 ## Mail writes (mark-read/flag, move, delete)
 
@@ -500,10 +514,13 @@ shapes (Graph models mail state as typed properties, not a keyword set):
   `permanentDelete`, not `DELETE /messages/{id}` (which only soft-deletes to Deleted
   Items). The bodyless `POST` **must** send `Content-Length: 0` or Graph returns `411
   Length Required` (reqwest omits the header for an empty body, so the transport sets it).
-  An already-gone message (`404`) is idempotent success; the ambiguous re-delete Graph
-  answers with `403 ErrorCannotDeleteObject` (the purged item lingers, still `GET`-able by
-  id during retention) **propagates**, left to the outbox's `NeedsConfirmation` — the same
-  shape as the calendar delete.
+  A message that is not there (`404 ErrorItemNotFound`) is success; `403 ErrorCannotDeleteObject`
+  is reported, although a purged item can answer it too while it lingers (above).
+- **An edit whose answer was lost, or is a `5xx` or a `408`, is unconfirmed and never repeated**
+  (`GraphError::into_write_error`), and so is every other mail write: reports, drafts, folders,
+  categories and the master list. Where only the status matters, a success whose body does not read
+  is done (`optional_answer`); a draft or folder create needs the id its body names, so one without
+  it is unconfirmed. A folder renamed and then not moved is unconfirmed too, whatever stopped it.
 
 **Live-verified.** `tests/live_provider.rs` sends a self-addressed message, then
 mark-reads + flags it (asserting the re-sync reflects both keywords), moves it to Archive
@@ -531,8 +548,7 @@ are account-level, so any folder-bound provider makes them.
 - **`Delete` is `permanentDelete`**, which removes the folder and its items and does not
   place the folder in Purges; the docs leave `DELETE` saying only that the folder is
   deleted, and Outlook's own delete is a move to Deleted Items, which `Trash` already is.
-  `permanentDelete` is served on the global cloud only. A `404` is success: the op behind
-  it is retried.
+  `permanentDelete` is served on the global cloud only. A `404 ErrorItemNotFound` is success.
 - **No create gives a folder a role.** Graph's role folders are its well-known folders
   (`archive`, `sentitems`, … and `msgfolderroot`), which every mailbox has; no request makes
   another or names an existing folder as one. So `mailbox_create_role` is `false` and a create
@@ -553,7 +569,7 @@ are account-level, so any folder-bound provider makes them.
   `error/folder_save_property_error.json` holds the code alone.
 - **A duplicate create is answered with the existing folder**: on `409` or
   `ErrorFolderExists` the parent's `childFolders` is read and a folder of **exactly** that
-  name is the success a retry meets. One differing only in case is a `Conflict`, as are a
+  name is the folder asked for. One differing only in case is a `Conflict`, as are a
   `404` on an update or trash and a duplicate on a rename or move.
 
 **Live verification is pending.** The offline tests assert every request's method, path and
@@ -891,7 +907,7 @@ column of `docs/design/filters-and-out-of-office.md` §5; what follows is what t
 - **An edit that is not kept does not apply.** A rule the plan does not keep, or whose write
   failed, leaves the rule it was read as where it is, as it was, and the receipt names it
   (`RulesReceipt::left_as_read`); nothing is removed for it. A rule whose write may have landed
-  (a timeout, a gateway's `502` or `504`) is not named there: its edit may have applied. Before this the writer removed the
+  (a timeout, a server error) is not named there: its edit may have applied. Before this the writer removed the
   rule a not-kept edit was read as. Proven offline with the Graph fake (`rules_apply_tests.rs`);
   no live Graph write was run for it. A rule written anew whose old copy could not be removed is
   `LossReason::LeftBeside`: both run until the old one goes.

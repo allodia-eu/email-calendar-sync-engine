@@ -16,7 +16,6 @@
 //! `Bcc` record while no recipient can see it. This is only the provider side effect;
 //! durability and idempotency are the caller's outbox (`engine-sync`).
 
-use engine_core::ids::ProviderKey;
 use engine_provider::{Draft, HandOver, ProviderResult, SubmissionReceipt};
 use time::OffsetDateTime;
 
@@ -32,7 +31,8 @@ use crate::transport::GraphClient;
 ///
 /// A classified [`ProviderError`](engine_provider::ProviderError): an assembly failure
 /// (a header value carrying CR/LF/NUL) is permanent; a `400 ErrorMimeContentInvalidBase64String`
-/// is permanent; `401`/`429`/`5xx` classify as auth/rate-limit/retryable.
+/// is permanent; `401` and `429` classify as auth and rate limit. A lost or unreadable answer
+/// needs confirming, and so does a `5xx` unless its code is a throttle (`crate::write_outcome`).
 pub(crate) async fn send(
     client: &GraphClient,
     draft: &Draft,
@@ -45,8 +45,8 @@ pub(crate) async fn send(
     let mime = engine_rfc5322::assemble_filed_message(draft, OffsetDateTime::now_utc())?;
     // sendMail MIME format: the whole message as a base64 `text/plain` body.
     let body = engine_rfc5322::base64_encode(&mime).into_bytes();
-    // Once it may have reached Graph the message may have been sent, so a failure from then
-    // on needs confirming rather than retrying.
+    // Once it may have reached Graph the message may have been sent, so a failure from then on
+    // needs confirming rather than retrying, unless the answer refuses the send.
     client
         .submit(&client.url("/sendMail"), "text/plain", body, hand_over)
         .await
@@ -54,7 +54,8 @@ pub(crate) async fn send(
     // Recorded by the request that just went out; this only fetches the proof.
     let handed_over = hand_over.commit().await?;
     Ok(SubmissionReceipt::filed(
-        sent_placeholder_key(draft),
+        // `sendMail` returns no id, so this stands in until the copy syncs back from Sent Items.
+        SubmissionReceipt::placeholder_key(&draft.message_id),
         draft.message_id.clone(),
         &handed_over,
     ))
@@ -89,14 +90,6 @@ fn check_from_matches_principal(client: &GraphClient, draft: &Draft) -> Provider
         "this client sends from the mailbox it is bound to, and the draft is from another; \
          bind a client to the mailbox the message is from",
     ))
-}
-
-/// The placeholder key for the sent copy — `sent:<Message-ID>` — mirroring IMAP's
-/// no-`UIDPLUS` filing key. `sendMail` returns no id, so this stands in until the sent
-/// message syncs back from Sent Items and reconciles by `Message-ID`.
-fn sent_placeholder_key(draft: &Draft) -> ProviderKey {
-    ProviderKey::new(format!("sent:{}", draft.message_id.as_str()))
-        .expect("a Message-ID-derived placement key is never empty")
 }
 
 #[cfg(test)]

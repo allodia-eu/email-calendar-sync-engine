@@ -197,10 +197,7 @@ async fn destroy_removes_the_event() {
 
 #[tokio::test]
 async fn destroying_an_already_gone_event_is_idempotent_success() {
-    // The desired end state already holds. Treating `notFound` as a failure here would make
-    // a retry of a delete whose response was lost report a hard error — and the outbox's
-    // "a recovery retry is safe" promise depends on this, exactly as CalDAV's does on
-    // treating a `404`/`410` as success.
+    // The state asked for already holds, as with a `404`/`410` on CalDAV: another client was first.
     let p = provider(vec![set_response(
         &json!({ "notDestroyed": { EVENT: { "type": "notFound" } } }),
     )]);

@@ -165,8 +165,9 @@ no body, so no fixture).
     — but a bodyless `POST` **must** send `Content-Length: 0` or Graph returns
     `411 Length Required` (reqwest omits the header for an empty body, so the transport sets
     it). A re-delete of an already-purged message is `403 ErrorCannotDeleteObject`, **not** a
-    clean `404` (the item lingers in Purges, still `GET`-able by id during retention); delete
-    idempotency keys on `404` only, mirroring the calendar re-delete (Finding 9).
+    clean `404` (the item lingers in Purges, still `GET`-able by id during retention). That
+    code also covers a message that may not be deleted, so only `404 ErrorItemNotFound` counts
+    as already gone, mirroring the calendar re-delete (Finding 9).
 
 15. **A draft is stored from MIME and rewritten as JSON, and the second is what a re-save
     uses.** `POST /me/messages` with `Content-Type: text/plain` and the base64 MIME body
@@ -191,11 +192,10 @@ no body, so no fixture).
     `POST …/permanentDelete` on a purged draft answers `404 ErrorItemNotFound`; the soft
     `DELETE /me/messages/{id}` on a message it already moved answers
     `403 ErrorCannotDeleteObject`, the same code Finding 14 records from the purge path during
-    retention. A draft delete accepts **both** — it is driven by a retryable op, and either
-    means the draft is not there — while `MailEdit::Delete` still propagates the `403`,
-    because that caller asked for irreversible removal and a message in Purges has not had it.
-    Matching is on the error `code`, never the bare `403`, so a real permission failure still
-    surfaces.
+    retention. A draft delete accepts **both**, since either means the draft is not there,
+    while `MailEdit::Delete` propagates the `403`, because that caller asked for irreversible
+    removal and the code does not say it happened. Matching is on the error `code`, never the bare
+    status, so a permission failure and a mailbox that cannot be opened still surface.
 
 ## Calendar fixtures (`calendar/`)
 

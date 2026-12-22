@@ -252,10 +252,9 @@ async fn apply_update(
 /// (RFC 8984 §4.3.3).
 ///
 /// An event that is **already gone** is a success, not an error. A `notFound` on a destroy
-/// means the desired end state already holds, so a retry of a delete whose response was lost
-/// resolves cleanly — the same idempotent-delete contract CalDAV gets from treating
-/// `404`/`410` as success, and what makes the outbox's "a recovery retry is safe" promise
-/// true here.
+/// means the desired end state already holds, as a `404`/`410` does on CalDAV. That makes asking
+/// again harmless, not safe to do unasked: a delete whose response was lost needs confirming and
+/// is never repeated by the engine, since the event may have been changed by then.
 ///
 /// # Errors
 ///

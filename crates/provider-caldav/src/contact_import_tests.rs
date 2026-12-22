@@ -174,8 +174,11 @@ async fn a_taken_name_is_an_earlier_attempt_and_a_refused_card_is_never_taken() 
         assert!(refused.is_item_unavailable(), "{refused:?}");
         assert!(!refused.detail().contains("vCard object"));
     }
-    let (answer, _) = import_one(CARD, vec![ok(PROPS), ok(NONE_HELD), status(504, "")]).await;
-    assert!(answer.unwrap_err().requires_confirmation());
+    for code in [500, 503, 504] {
+        let refusal = status(code, "");
+        let (answer, _) = import_one(CARD, vec![ok(PROPS), ok(NONE_HELD), refusal]).await;
+        assert!(answer.unwrap_err().requires_confirmation(), "{code}");
+    }
 }
 
 #[tokio::test]

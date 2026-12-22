@@ -15,7 +15,7 @@
 //! The filed-assembly variant keeps the `Bcc` header on the stored Sent copy.
 
 use engine_core::{ids::ProviderKey, mail::MessageMetadata};
-use engine_provider::{Draft, HandOver, ProviderResult, SubmissionReceipt};
+use engine_provider::{Draft, HandOver, ProviderError, ProviderResult, SubmissionReceipt};
 use time::OffsetDateTime;
 
 use crate::{base64url, error::GoogleError, named_labels::Labels, transport::GoogleClient};
@@ -28,8 +28,9 @@ use crate::{base64url, error::GoogleError, named_labels::Labels, transport::Goog
 /// # Errors
 ///
 /// A classified [`ProviderError`](engine_provider::ProviderError): an assembly failure (a
-/// header value carrying CR/LF/NUL) is permanent; `401`/`429`/`5xx` classify as
-/// auth/rate-limit/retryable.
+/// header value carrying CR/LF/NUL) is permanent, and `401` and `429` classify as auth and rate
+/// limit. A lost, empty or unreadable answer needs confirming, and so does a `5xx` unless its
+/// reason is a rate limit (`crate::write_outcome`).
 pub(crate) async fn send(
     client: &GoogleClient,
     draft: &Draft,
@@ -41,8 +42,8 @@ pub(crate) async fn send(
     let mime = engine_rfc5322::assemble_filed_message(draft, OffsetDateTime::now_utc())?;
     let raw = base64url::encode(&mime);
     let body = serde_json::to_vec(&serde_json::json!({ "raw": raw })).map_err(GoogleError::from)?;
-    // Once it may have reached Gmail the message may have been sent, so a failure from then
-    // on needs confirming rather than retrying.
+    // Once it may have reached Gmail the message may have been sent, so a failure from then on
+    // needs confirming rather than retrying, unless the answer refuses the send.
     let response = client
         .submit(
             &client.url("/gmail/v1/users/me/messages/send"),
@@ -54,9 +55,14 @@ pub(crate) async fn send(
         .map_err(GoogleError::into_submission_error)?;
     // Recorded by the request that just went out; this only fetches the proof.
     let handed_over = hand_over.commit().await?;
-    let key = sent_key(response.as_ref(), draft);
+    let Some(response) = response else {
+        return Err(ProviderError::needs_confirmation(
+            "the answer to the send was empty; the message may have been sent",
+        ));
+    };
+    let key = sent_key(&response, draft);
     // A placeholder key addresses nothing Gmail knows, so there is no copy to label.
-    let kept = if key.as_str().starts_with("sent:") {
+    let kept = if key.as_str().starts_with(SubmissionReceipt::PLACEHOLDER) {
         std::collections::BTreeSet::new()
     } else {
         labels.tag_sent_copy(client, &key, draft).await
@@ -69,19 +75,16 @@ pub(crate) async fn send(
 
 /// The sent copy's provider key: the `id` Gmail returns in the `send` response (Gmail,
 /// unlike SMTP, assigns and reveals it immediately). Falls back to a `Message-ID`-derived
-/// placeholder if the response carried no usable one.
+/// placeholder if the answer reads but carries no usable one.
 ///
 /// Never fails: Gmail has accepted the message by the time this runs, and a send reported
 /// as failed after it was delivered is one the user sends again.
-fn sent_key(response: Option<&serde_json::Value>, draft: &Draft) -> ProviderKey {
+fn sent_key(response: &serde_json::Value, draft: &Draft) -> ProviderKey {
     response
-        .and_then(|r| r.get("id"))
+        .get("id")
         .and_then(serde_json::Value::as_str)
         .and_then(|id| ProviderKey::new(id).ok())
-        .unwrap_or_else(|| {
-            ProviderKey::new(format!("sent:{}", draft.message_id.as_str()))
-                .expect("a Message-ID-derived placement key is never empty")
-        })
+        .unwrap_or_else(|| SubmissionReceipt::placeholder_key(&draft.message_id))
 }
 
 #[cfg(test)]

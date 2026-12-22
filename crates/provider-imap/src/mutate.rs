@@ -5,6 +5,9 @@
 //! stays a thin lock-and-call. It maps the provider-neutral edits onto IMAP:
 //! `SetKeywords` → `UID STORE ±FLAGS.SILENT`, `MoveTo` → `UID MOVE` (RFC 6851),
 //! `Delete` → `UID STORE +FLAGS (\Deleted)` then `UID EXPUNGE` (UIDPLUS, RFC 4315).
+//! A server without `UID EXPUNGE` has no command that removes one message and no other, so there
+//! a `Delete` is refused before anything is sent: marking the message alone would leave it to be
+//! destroyed by whichever client expunges the folder next, after the edit was reported as failed.
 //! `SetMailboxes` and `SetCategories` are refused before anything is sent: a message is in one
 //! folder, and its labels are keywords.
 //! The target mailbox comes from the message key, not the provider's bound mailbox,
@@ -14,14 +17,16 @@
 //! key's mailbox is `SELECT`ed and its returned `UIDVALIDITY` is checked against the
 //! key's: a mismatch means the UID space was renumbered and every prior key is
 //! stale, so the edit is a [`ProviderError::conflict`] (the caller re-syncs, then
-//! retries) rather than a blind write against the wrong message.
+//! retries) rather than a blind write against the wrong message. So is an edit of a message the
+//! mailbox no longer holds, which the server would answer `OK` without doing anything.
 
 use engine_provider::{MailEdit, MailEditReceipt, ProviderError, ProviderResult};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
+    error::{ImapError, ImapResult},
     mail::keyword_to_flag,
-    target::{reject_control_chars, select_target},
+    target::{reject_control_chars, select_message, select_target},
     transport::Connection,
 };
 
@@ -35,8 +40,11 @@ use crate::{
 ///   mailbox names cannot, and admitting `CR`/`LF`/`NUL` would let it inject a second command into
 ///   the protocol stream.
 /// - [`ProviderError::conflict`] if the target mailbox's `UIDVALIDITY` has changed since the key
-///   was synthesized (the key is stale; re-sync before editing).
-/// - A classified [`ProviderError`] from the underlying IMAP command on failure.
+///   was synthesized, or the mailbox no longer holds the message (the key is stale; re-sync before
+///   editing).
+/// - One that needs confirming ([`ProviderError::requires_confirmation`]) where a command's answer
+///   was lost, or a later command of the edit failed after an earlier one was carried out.
+/// - A classified [`ProviderError`] from the underlying IMAP command otherwise.
 pub(crate) async fn edit_mail<S>(
     connection: &mut Connection<S>,
     edit: &MailEdit,
@@ -50,10 +58,19 @@ where
             "IMAP files a message in one folder and keeps its labels as keywords",
         ));
     }
+    if let MailEdit::MoveTo { destination, .. } = edit {
+        reject_control_chars(destination.as_str())?;
+    }
     // Resolve + SELECT the key's own mailbox (a move's source, a delete's home,
-    // read-write since this mutates) and guard `UIDVALIDITY` — shared with the read
+    // read-write since this mutates) and guard `UIDVALIDITY`: shared with the read
     // path so the stale-key and CR/LF-injection guards cannot drift apart.
-    let (_mailbox, uid, _selected) = select_target(connection, key).await?;
+    let (_mailbox, uid, _selected) = match edit {
+        // Nothing to change, so nothing to be missing.
+        MailEdit::SetKeywords { add, remove, .. } if add.is_empty() && remove.is_empty() => {
+            select_target(connection, key).await?
+        }
+        _ => select_message(connection, key).await?,
+    };
 
     let set = uid.to_string();
     match edit {
@@ -64,27 +81,64 @@ where
                     .await?;
             }
             if !remove.is_empty() {
-                connection
+                let removed = connection
                     .uid_store(&set, &flags_item('-', remove.iter()))
-                    .await?;
+                    .await;
+                removed.map_err(|err| after(!add.is_empty(), err))?;
             }
             // Both sides empty is a no-op (no STORE issued); the receipt still
             // resolves the pending op.
         }
         MailEdit::SetMailboxes { .. } | MailEdit::SetCategories { .. } => {}
         MailEdit::MoveTo { destination, .. } => {
-            reject_control_chars(destination.as_str())?;
             connection.uid_move(&set, destination.as_str()).await?;
         }
         MailEdit::Delete { .. } => {
-            connection
-                .uid_store(&set, "+FLAGS.SILENT (\\Deleted)")
-                .await?;
-            connection.uid_expunge(&set).await?;
+            delete_uids(connection, &set).await?;
         }
     }
 
     Ok(MailEditReceipt::new(key.clone()))
+}
+
+/// Deletes the messages `set` names in the open mailbox: `\Deleted`, then `UID EXPUNGE`.
+///
+/// # Errors
+///
+/// [`ProviderError::invalid_state`], with nothing sent, on a server that has no `UID EXPUNGE`;
+/// a classified [`ProviderError`] otherwise. Once they are marked, any failure needs confirming: a
+/// second attempt would mark a message somebody has undeleted since, and destroy it.
+pub(crate) async fn delete_uids<S>(connection: &mut Connection<S>, set: &str) -> ProviderResult<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    if !connection.negotiated.may_expunge_by_uid() {
+        return Err(ProviderError::invalid_state(
+            "this server cannot delete one message for good: it has no UID EXPUNGE",
+        ));
+    }
+    mark_deleted(connection, set).await?;
+    let expunged = connection.uid_expunge(set).await;
+    expunged.map_err(|err| after(true, err))
+}
+
+/// Marks the messages `set` names in the open mailbox `\Deleted`, leaving them there.
+pub(crate) async fn mark_deleted<S>(connection: &mut Connection<S>, set: &str) -> ImapResult<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    connection.uid_store(set, "+FLAGS.SILENT (\\Deleted)").await
+}
+
+/// `err` as the outcome of an edit whose earlier command was carried out where `changed`: the edit
+/// is part made, and starting it again would undo what others did meanwhile.
+pub(crate) fn after(changed: bool, err: ImapError) -> ProviderError {
+    let err = ProviderError::from(err);
+    if changed {
+        err.after_a_step_was_made()
+    } else {
+        err
+    }
 }
 
 /// Builds a `±FLAGS.SILENT (<flags>)` STORE item from a set of keywords, with `sign`

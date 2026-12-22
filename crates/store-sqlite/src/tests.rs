@@ -214,7 +214,7 @@ async fn a_file_store_reads_through_a_connection_that_cannot_write() {
 async fn a_pre_v14_row_is_listed_and_cancellable_but_never_claimed() {
     use engine_core::{
         ids::{AccountId, ProviderKey},
-        write::PendingOpId,
+        write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
     };
     use engine_store::{
         ClaimRejection, LeaseRequest, PendingOpClaim, PendingOpState, Store, StoreRead, WorkerId,
@@ -280,12 +280,28 @@ async fn a_pre_v14_row_is_listed_and_cancellable_but_never_claimed() {
         []
     );
 
+    // It holds nothing back either: a new edit of its message goes out.
+    let edit = PendingOp::new(
+        IdempotencyKey::new("edit").unwrap(),
+        PendingOpKind::MailEdit,
+        ResourceKey::new("mail:imap:v1:u42@INBOX").unwrap(),
+        serde_json::Value::Null,
+    );
+    let edit = store
+        .enqueue_pending_op(account.clone(), edit)
+        .await
+        .unwrap();
+    let request = LeaseRequest::new(WorkerId::new("driver"), core::time::Duration::from_mins(5));
+    let claim = store.claim_pending_op(account.clone(), edit, request).await;
+    assert!(matches!(claim, Ok(PendingOpClaim::Leased(_))), "{claim:?}");
+
     // And a host can clear it, which is the only way it ever leaves the queue.
     assert_eq!(
         store.cancel_pending_op(account.clone(), op).await.unwrap(),
         None
     );
-    assert_eq!(store.list_pending_ops(account).await.unwrap(), []);
+    let left = store.list_pending_ops(account).await.unwrap();
+    assert_eq!(left.iter().map(|row| row.id).collect::<Vec<_>>(), [edit]);
 }
 
 /// A pre-v14 row an older build left `InFlight` under a lease that has since lapsed: no claim

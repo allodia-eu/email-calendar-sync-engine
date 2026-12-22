@@ -167,8 +167,9 @@ same label. **Delete takes the keyword off every message carrying it**: `Email/q
 comes back **empty** (a server may clamp `limit` without saying so), then `Email/set` with
 `keywords/<kw>: null`, `maxObjectsInSet` messages to a call, every batch run. A `notFound` is a
 message gone meanwhile and counts as done, `forbidden` (a read-only shared mailbox) is left as it
-is, and any other `SetError` fails the delete once every batch has run. A second delete finds
-nothing to change. A keyword the protocol uses itself (`$seen`, `$junk`, `junk`, ...) is no label:
+is, and any other refusal, of a message or of a whole batch, fails the delete once every batch has
+run; a batch that got no answer ends it there. Once a message lost the keyword, or may have, the
+failure needs confirming (`Steps`, `providers.md`). A second delete finds nothing to change. A keyword the protocol uses itself (`$seen`, `$junk`, `junk`, ...) is no label:
 `LabelChange::check` refuses it. Live:
 `tests/live_keyword_labels.rs` (two probes in different mailboxes lose the keyword, a control keeps
 its own, all stay).
@@ -222,7 +223,8 @@ account with neither could send no message, so it imports nothing.
   and Stalwart then fails the whole `Email/import` with `invalidResultReference`. Only that
   error says the other messages of the call were not stored, so only then are they answered
   retryable; any other failure of the call (a `serverPartialFail`, a missing answer) says they
-  may be. Stalwart refuses a malformed `Blob/upload` as a whole method (`invalidArguments`,
+  may be. An upload that names a blob in neither map, or is missing or partly done, refuses
+  nothing: the import's own answer decides. Stalwart refuses a malformed `Blob/upload` as a whole method (`invalidArguments`,
   captured in `email_import_blob_refused_response.json`), so then every message of the call
   carries that refusal.
 - **The upload quota is a throttle that ends the batch.** A blob's `overQuota` from `Blob/upload`
@@ -230,8 +232,9 @@ account with neither could send no message, so it imports nothing.
   and so is a `429` from the `uploadUrl`. Either reaches every message after it, as a refused
   credential does: the uploads stop, nothing more is sent, and every message not yet answered
   is `engine_provider::import::not_sent`, which carries the wait.
-- **A request that fails whole ends the batch.** Its messages are answered by whether it may have
-  reached the server, and every later message by `not_sent`. An upload that fails stored no
+- **A request that fails whole ends the batch.** Its messages may be stored
+  (`requires_confirmation`) where it may have reached the server and no refusal came back, a
+  `5xx` included (`providers.md`), and every later message by `not_sent`. An upload that fails stored no
   message, whatever the transport says. A failure's detail names its status or method error,
   never the server's text.
 - **The import cursor is the account's `Email` state**, read in one request beside a
@@ -752,12 +755,12 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   "it cannot" recorded without it is the #93 mistake — and it means the protocol's answer
   to editing a draft is deliberately a new object, not an oversight. Graph and Gmail both
   rewrite in place; JMAP does not, and no advertised capability changes it.
-- **So a re-save is a create and a destroy, in one method call, which is stronger than the
-  other adapters manage.** The `Email/set` carries both, and RFC 8620 §5.3 fixes the order
-  within a `Set` as create, then update, then destroy — so the replacement exists before
-  the copy it supersedes goes, and no caller can observe a window holding neither. The key
-  still **moves**. Proven against Stalwart in `provider-jmap/tests/live_drafts.rs`, which
-  fails if the `destroy` is dropped.
+- **So a re-save is a create and then a destroy, in two requests.** One `Email/set` can carry
+  both, but RFC 8620 §5.3 judges each object by itself: a server may refuse the create (`overQuota`,
+  `tooLarge`, `invalidProperties`) and carry out the destroy beside it, which leaves neither copy.
+  The destroy therefore follows only an answer that names the new message, and its failure does not
+  fail the save: at worst there are two drafts. The key still **moves**. Proven against Stalwart in
+  `provider-jmap/tests/live_drafts.rs`, which fails if the `destroy` is dropped.
 - **A new object does not mean new bytes: the replacement references the blobs the stored
   draft already carries.** An attachment is addressed by `blobId`, and an `Email/set`
   create may reference one the account already holds, so re-saving a draft with a large
@@ -774,8 +777,7 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
     not visible from a synced `Message`. A live test can assert the attachment survived a
     re-save; how many uploads it cost is counted in the offline suite.
 - **A `destroy` the server reports `notFound` is a successful delete**, because the op
-  behind it is retryable and the second call names a message the first one destroyed.
-  Any other `SetError` surfaces classified.
+  message is gone, which is what was asked. Any other `SetError` surfaces classified.
 - **An account with no Drafts mailbox is `Permanent`, not retryable.** No amount of
   waiting grows one, and the caller has to keep the draft itself. The role is resolved
   per save rather than cached, for the same reason the send path resolves it.
@@ -889,17 +891,45 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   keyword may legally contain `/` and `~`), `SetMailboxes` → `mailboxIds/<id>` patches
   (the message is filed in or taken out of those mailboxes and stays in the rest;
   live-verified on Stalwart, `tests/live_mailbox_writes.rs`), `SetCategories` refused
-  before sending (JMAP has no categories: a label is a keyword), `MoveTo` → a `mailboxIds` **replacement**
-  (the message ends up in exactly the destination — the neutral meaning of a move and
-  the single-membership common case), `Delete` → a `destroy`. A JMAP id is
+  before sending (JMAP has no categories: a label is a keyword), `MoveTo` with a `source` →
+  `mailboxIds/<id>` patches, so the message leaves the source and stays in its other mailboxes;
+  without one, a `mailboxIds` **replacement**, so it ends up in exactly the destination. A JMAP id is
   account-global and **stable across a move**, so the receipt key is unchanged and the
   next sync reconciles the new membership (contrast IMAP, which synthesizes a new
   `(mailbox, UIDVALIDITY, UID)` key). A per-object `SetError` (RFC 8620 §5.3)
   classifies through `FailureClass` — `notFound`/`stateMismatch` → `Conflict`
-  (re-sync, then retry), matching the IMAP stale-target contract — and a target the
-  server silently drops is treated as a `notFound` conflict, never a false success.
+  (re-sync, then retry), matching the IMAP stale-target contract; on a `destroy`, `notFound` is
+  done. **Every mail write goes through `executor::write`** (edits, reports, drafts, folders,
+  label deletes, an identity's name), so one whose answer was lost, or names the target in
+  neither map, is unconfirmed and never repeated (`providers.md`).
   The `mail_writes` capability is advertised whenever the account exposes mail and is
   not `isReadOnly`. Outbox-mediated by `engine-sync::edit_mail` (`crate::mutate`).
+- **`MailEdit::Delete` is decided from the server's mailboxes when it runs** (`crate::mail_delete`),
+  because a `destroy` takes the message from every mailbox, the local copy may be behind, and a
+  delete can wait in the outbox for days. One request reads the message's `mailboxIds` and the
+  account's roles; the write follows from them:
+
+  | The server has the message | The delete |
+  |---|---|
+  | in Trash and in other mailboxes | takes it out of Trash (`mailboxIds/<trash>: null`) |
+  | in Trash alone | destroys it |
+  | in other mailboxes only | does nothing: `JmapError::NotInTrash`, a `Conflict` |
+  | nowhere | is done |
+  | anywhere, in an account without a Trash | destroys it |
+
+  The write carries that read's `state` as `ifInState`, so a mailbox added in between has the server
+  refuse it (`stateMismatch`) and the mailboxes are read again, five times at most; then the delete
+  is `JmapError::Overtaken`, `Retryable`, and the outbox tries later. The state is the account's, so
+  any other change to its mail costs a read too. The guard does not hold between two calls that
+  overlap on Stalwart (STALWART-18). A caller that wants a stored draft gone uses `delete_draft`,
+  which destroys. Live: `tests/live_delete_memberships.rs`, with a second client filing the message
+  between the read and the write; `tests/delete_memberships.rs` also drains the deletes an earlier
+  engine left waiting.
+- **Two moves that wait would file the message twice.** A move takes a message out of the `source`
+  it names, so a second one asked for before the first was made, and made after it, would leave the
+  first one's destination in the set. The outbox makes the second alone (`store-and-sync.md`, "Ops
+  on one resource"). One asked for once the first is on its way or made, from a host that has not
+  synced since, still adds (#519), and so can the last of three (#518). Live: `tests/live_waiting_writes.rs`.
 - **Folder writes (`edit_mailbox`).** One `Mailbox/set` per edit (`crate::mailbox_write`):
   `Create` → `create` with `isSubscribed: true`; `Update` and `Trash` → an `update` of
   `name` + `parentId` (trashing is a move under Trash, so the mail and subfolders go with
@@ -908,12 +938,12 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   with children (`mailboxHasChild`). Mailbox ids survive rename and move, so every receipt
   but a create's names the id it was given. Stalwart's answers, measured and pinned in
   `mailbox_set_refusals_response.json`: a sibling of the same name is `alreadyExists` **with
-  an `existingId`** (a create resolves to it, since the op is retried; an update is a
+  an `existingId`** (a create resolves to it: the folder asked for is there; an update is a
   `Conflict`); a missing parent and a parent inside the folder are both `invalidProperties`
   (only the cycle names `parentId`), classified `Conflict` unless the error names `name`
   alone; a missing target is `notFound`. Stalwart applies a `destroy` list in array order;
-  RFC 8620 does not promise that, so a server that reorders would refuse the parent until a
-  retry. Names are the server's to judge (RFC 8621 §2 asks only for a non-empty Net-Unicode
+  RFC 8620 does not promise that, so a server that reorders would refuse the parent. A destroy that
+  took some of the tree and refused the rest needs confirming (`Steps`, `providers.md`). Names are the server's to judge (RFC 8621 §2 asks only for a non-empty Net-Unicode
   name): the adapter refuses none itself, a trash's included, and an `invalidProperties`
   naming exactly `["name"]` is `InvalidState` with
   `TargetRefusal::NameRefused` (Stalwart's length limit, live on a create and a rename).
@@ -928,7 +958,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   server reported and would be a guess on another. A created mailbox's role is read back: from
   `created` where the server echoed it (RFC 8620 §5.3 has it echo only what it set or changed,
   so usually not), else one `Mailbox/get` of that id's `role`; a mailbox without it is
-  `CreateRoleError::NotKept`. RFC 8621 allows one mailbox per role, so a refusal
+  `CreateRoleError::NotKept`, and a read that fails leaves the create unconfirmed, since the
+  mailbox is made by then. RFC 8621 allows one mailbox per role, so a refusal
   (`alreadyExists`, or `invalidProperties` naming `role`) is read against a `Mailbox/get` of
   `name`, `parentId` and `role`, never against the server's `description`: the folder
   `existingId` names (first, since a server may normalise the name), else the one of that name
@@ -952,9 +983,14 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   before it (connect, handshake, a body the server stopped taking) it is `Retryable`. The
   context read and the blob uploads before it fail as they always did (`deadlines.md`).
   That request is the point of no return, and its hand-over is recorded before the last
-  piece of its body (`providers.md`). A `502`/`504`, an unreadable body and a response
-  missing the call are lost answers and need confirming; a `SetError` is the server's
-  refusal and keeps its class.
+  piece of its body (`providers.md`). A `5xx`, a `408`, an unreadable body, a response missing the
+  submission and a `serverPartialFail` need confirming too. A `SetError`, any other method error
+  (RFC 8620 §3.6.2: nothing changed) and a request-level problem (§3.6.1: nothing ran), under a
+  `5xx` included, are refusals and keep their class.
+  A refused submission whose draft was created has that draft destroyed again
+  (`submit::remove_unsent`): the outbox keeps the send and its next attempt creates the message
+  anew, so each refusal would otherwise leave a draft nobody wrote. Where that call fails too, the
+  draft stays.
 - **Push (EventSource → `Watch`).** `JmapWatcher` holds a **dedicated** long-lived
   `text/event-stream` connection to the session `eventSourceUrl` (RFC 8620 §7.3;
   opened `types=Email,Mailbox&closeafter=no&ping=<secs>`), parses the Server-Sent
@@ -1105,8 +1141,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   it; `patch_event` → an `update` PatchObject; `delete_event` → a `destroy`. The
   `calendar_writes` capability is advertised whenever the account exposes calendars and is
   not `isReadOnly`, exactly as `mail_writes` is.
-  - **An answer that does not say what became of the object is unconfirmed**, not a
-    `notFound` conflict: one naming the object in neither `created`/`notCreated` (nor the
+  - **An answer that does not say what became of the object is unconfirmed**, on every `/set`, and
+    not a `notFound` conflict: one naming the object in neither `created`/`notCreated` (nor the
     update and destroy pairs), one that is not JSON or lacks the call, and
     `serverPartialFail` (`JmapError::after_write`). A conflict would send a host to refetch
     and create again, and the first create may exist. `ContactCard/set` follows the same
@@ -1155,12 +1191,9 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
     `locations` to point into, so `locations/1` is an `invalidPatch` (RFC 8620 §5.3),
     measured on Stalwart.
   - **A destroy of an already-gone event is success**, not a `notFound` error: the desired
-    end state holds, which is what makes an outbox retry of a delete whose response was lost
-    safe (the same contract CalDAV gets from treating `404`/`410` as success).
+    end state holds (the same contract CalDAV gets from treating `404`/`410` as success).
   - **`updated: {id: null}` is an acknowledgement**, and a target the server mentions in
     *neither* the applied nor the failed map is unconfirmed (above), never a silent success.
-    (Both hard-won on the `Email/set` path, where the second is still a `notFound` conflict;
-    see **Mail writes**.)
   - There is **no whole-document write verb**: a JSCalendar object is not a file whose bytes
     the client owns, so `Provider::put_event` stays unimplemented here even though the
     adapter advertises `calendar_writes` — that capability covers the neutral spine, not the

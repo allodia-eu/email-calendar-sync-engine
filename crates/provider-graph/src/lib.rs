@@ -89,6 +89,7 @@ mod submit;
 mod teams_meetings;
 mod transport;
 mod vacation;
+mod write_outcome;
 
 #[cfg(test)]
 mod cal_export_tests;
@@ -99,7 +100,13 @@ mod contact_tests;
 #[cfg(test)]
 mod labels_fake;
 #[cfg(test)]
+mod mail_write_outcome_tests;
+#[cfg(test)]
 mod rules_fake;
+#[cfg(test)]
+mod send_outcome_tests;
+#[cfg(test)]
+mod stored_cursor_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]

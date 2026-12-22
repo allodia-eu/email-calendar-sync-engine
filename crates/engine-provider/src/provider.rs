@@ -28,7 +28,8 @@ use crate::{
 /// [`ScopeSync`]. The matching `*_scope` accessor names the [`SyncScope`] the
 /// orchestrator claims and applies under, so callers do not hard-code a provider's
 /// scope granularity. Adapters own protocol pagination, batching, retries, and
-/// quirks; the store owns atomic application.
+/// quirks; the store owns atomic application. A write that failed after the server may have made it
+/// answers [`ProviderError::needs_confirmation`], never a retryable class.
 #[async_trait]
 pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync {
     /// Everything this adapter learned about its connection once it was established:
@@ -161,8 +162,8 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
     /// an interrupted send is retried or must be confirmed turns on that record, so marking
     /// late can send a message twice, and marking early only asks the user about one that had
     /// not gone. After the commit, an error is a definitive refusal only when the server
-    /// answered one; a reply that never came, or a connection lost before it, is
-    /// [`ProviderError::needs_confirmation`].
+    /// stated one; a reply that never came or cannot be read, a connection lost before it, or an
+    /// HTTP `5xx` that states no refusal is [`ProviderError::needs_confirmation`].
     ///
     /// # Errors
     ///
@@ -236,10 +237,8 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
     /// Removes a stored draft: the user discarded it, or it has been sent and the copy
     /// in Drafts would otherwise linger.
     ///
-    /// **Implementations must treat an absent draft as success.** It sits behind a
-    /// retryable op, so it will be called again on a draft the first call removed, and
-    /// "no such message" is the state the caller asked for. An adapter that reported it
-    /// as a failure would park the op and retry forever.
+    /// **Implementations must treat an absent draft as success.** "No such message" is the
+    /// state the caller asked for, whoever removed it.
     ///
     /// # Errors
     ///

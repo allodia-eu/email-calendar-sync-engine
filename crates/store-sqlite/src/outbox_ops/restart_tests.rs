@@ -147,8 +147,8 @@ async fn a_lapsed_lease_is_recovered_after_a_restart_without_the_start_up_call()
 }
 
 /// A send in flight under a build that recorded no hand-over cannot prove it stopped short of
-/// the server, so after the upgrade it awaits confirmation; anything else in flight is retried
-/// as before, and what nobody held is untouched.
+/// the server, so after the upgrade it awaits confirmation; anything else in flight is let go,
+/// and what nobody held is untouched.
 #[tokio::test]
 async fn an_op_in_flight_before_the_upgrade_recovers_safely() {
     let dir = tempfile::tempdir().unwrap();
@@ -186,9 +186,40 @@ async fn an_op_in_flight_before_the_upgrade_recovers_safely() {
         by_key("send-in-flight").state,
         PendingOpState::NeedsConfirmation
     );
-    assert_eq!(by_key("edit-in-flight").state, PendingOpState::Pending);
+    assert!(
+        rows.iter()
+            .all(|row| row.idempotency_key.as_str() != "edit-in-flight"),
+        "the edit may have been made, so it is let go"
+    );
     assert_eq!(by_key("send-queued").state, PendingOpState::Pending);
     assert_eq!(by_key("send-queued").attempts, 0);
+}
+
+/// A build that recorded the hand-over of a send alone claims an edit without a mark of any kind.
+/// Such an edit may have been made; one this build claimed and never handed over was not.
+#[tokio::test]
+async fn an_edit_in_flight_without_a_mark_may_have_been_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let store = SqliteStore::open(&path, clock()).unwrap();
+    let mut ops = Vec::new();
+    for name in ["unmarked", "never-handed-over"] {
+        let edit = op(PendingOpKind::MailEdit, name);
+        let id = store.enqueue_pending_op(account(), edit).await.unwrap();
+        claim(&store, id).await;
+        ops.push(id);
+    }
+    Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE pending_op SET handed_over = NULL WHERE id = 1", [])
+        .unwrap();
+    assert_eq!(store.recover_interrupted_ops().await.unwrap(), 2);
+    let state = |id| store.pending_op_state(id);
+    assert_eq!(
+        state(ops[0]).await.unwrap(),
+        Some(PendingOpState::Cancelled)
+    );
+    assert_eq!(state(ops[1]).await.unwrap(), Some(PendingOpState::Pending));
 }
 
 /// Two stores on one file, as an app and its background task hold it: however the claims

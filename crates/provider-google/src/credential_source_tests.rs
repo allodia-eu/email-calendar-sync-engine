@@ -315,7 +315,7 @@ fn a_credential_failure_keeps_the_class_its_source_gave() {
     // left needing confirmation.
     let failure = GoogleError::Credential(ProviderError::retryable("the broker is down"));
     assert_eq!(failure.failure_class(), FailureClass::Retryable);
-    assert!(!failure.leaves_outcome_unknown());
+    assert!(!failure.may_have_been_applied());
     let neutral = ProviderError::from(failure);
     assert_eq!(neutral.class(), FailureClass::Retryable);
     assert_eq!(

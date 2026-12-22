@@ -37,6 +37,9 @@ const SELECT_FIXED_FLAGS: &str = "* 8 EXISTS\r\n\
      * OK [UIDVALIDITY 7] UIDs valid\r\n\
      a2 OK [READ-WRITE] SELECT completed\r\n";
 
+/// The answer that the mailbox still holds UID 42.
+const HELD: &str = "* SEARCH 42\r\na3 OK SEARCH done\r\n";
+
 fn target() -> ProviderKey {
     ProviderKey::new("imap:v7:u42@INBOX").unwrap()
 }
@@ -58,9 +61,10 @@ async fn a_junk_report_stores_the_keyword_clears_its_opposite_then_moves() {
         GREETING,
         LOGIN_OK,
         SELECT_ALLOWS_KEYWORDS,
-        "a3 OK STORE done\r\n",
+        HELD,
         "a4 OK STORE done\r\n",
-        "a5 OK MOVE done\r\n",
+        "a5 OK STORE done\r\n",
+        "a6 OK MOVE done\r\n",
     ]);
     let (mut conn, recorded) = logged_in(server).await;
 
@@ -73,14 +77,14 @@ async fn a_junk_report_stores_the_keyword_clears_its_opposite_then_moves() {
 
     let sent = written(&recorded);
     assert!(
-        sent.contains("a3 UID STORE 42 +FLAGS.SILENT ($Junk)"),
+        sent.contains("a4 UID STORE 42 +FLAGS.SILENT ($Junk)"),
         "{sent}"
     );
     assert!(
-        sent.contains("a4 UID STORE 42 -FLAGS.SILENT ($NotJunk)"),
+        sent.contains("a5 UID STORE 42 -FLAGS.SILENT ($NotJunk)"),
         "{sent}"
     );
-    assert!(sent.contains("a5 UID MOVE 42 \"Junk\""), "{sent}");
+    assert!(sent.contains("a6 UID MOVE 42 \"Junk\""), "{sent}");
 }
 
 #[tokio::test]
@@ -89,9 +93,10 @@ async fn a_not_junk_report_is_the_inverse_and_files_back_to_the_inbox() {
         GREETING,
         LOGIN_OK,
         SELECT_ALLOWS_KEYWORDS,
-        "a3 OK STORE done\r\n",
+        HELD,
         "a4 OK STORE done\r\n",
-        "a5 OK MOVE done\r\n",
+        "a5 OK STORE done\r\n",
+        "a6 OK MOVE done\r\n",
     ]);
     let (mut conn, recorded) = logged_in(server).await;
 
@@ -101,11 +106,11 @@ async fn a_not_junk_report_is_the_inverse_and_files_back_to_the_inbox() {
 
     let sent = written(&recorded);
     assert!(
-        sent.contains("a3 UID STORE 42 +FLAGS.SILENT ($NotJunk)"),
+        sent.contains("a4 UID STORE 42 +FLAGS.SILENT ($NotJunk)"),
         "{sent}"
     );
     assert!(
-        sent.contains("a4 UID STORE 42 -FLAGS.SILENT ($Junk $Phishing)"),
+        sent.contains("a5 UID STORE 42 -FLAGS.SILENT ($Junk $Phishing)"),
         "{sent}"
     );
 }
@@ -116,9 +121,10 @@ async fn phishing_stores_its_own_keyword() {
         GREETING,
         LOGIN_OK,
         SELECT_ALLOWS_KEYWORDS,
-        "a3 OK STORE done\r\n",
+        HELD,
         "a4 OK STORE done\r\n",
-        "a5 OK MOVE done\r\n",
+        "a5 OK STORE done\r\n",
+        "a6 OK MOVE done\r\n",
     ]);
     let (mut conn, recorded) = logged_in(server).await;
 
@@ -126,7 +132,7 @@ async fn phishing_stores_its_own_keyword() {
         .await
         .unwrap();
     assert!(
-        written(&recorded).contains("a3 UID STORE 42 +FLAGS.SILENT ($Phishing)"),
+        written(&recorded).contains("a4 UID STORE 42 +FLAGS.SILENT ($Phishing)"),
         "{}",
         written(&recorded)
     );
@@ -140,8 +146,9 @@ async fn a_report_into_the_message_s_own_mailbox_does_not_move_it() {
         GREETING,
         LOGIN_OK,
         SELECT_ALLOWS_KEYWORDS,
-        "a3 OK STORE done\r\n",
+        HELD,
         "a4 OK STORE done\r\n",
+        "a5 OK STORE done\r\n",
     ]);
     let (mut conn, recorded) = logged_in(server).await;
 
@@ -158,7 +165,7 @@ async fn a_report_into_the_message_s_own_mailbox_does_not_move_it() {
 async fn a_server_that_forbids_new_keywords_is_refused_not_silently_dropped() {
     // The whole point of parsing PERMANENTFLAGS: this server would answer the STORE
     // with a plain OK and keep nothing.
-    let server = script(&[GREETING, LOGIN_OK, SELECT_FIXED_FLAGS]);
+    let server = script(&[GREETING, LOGIN_OK, SELECT_FIXED_FLAGS, HELD]);
     let (mut conn, recorded) = logged_in(server).await;
 
     let err = report_message(&mut conn, &report(ReportVerdict::Junk, "Junk"))
@@ -189,8 +196,9 @@ async fn a_server_that_names_the_verdict_keyword_takes_the_report_without_a_star
         GREETING,
         LOGIN_OK,
         names_junk,
-        "a3 OK STORE done\r\n",
+        HELD,
         "a4 OK STORE done\r\n",
+        "a5 OK STORE done\r\n",
     ]);
     let (mut conn, recorded) = logged_in(server).await;
 

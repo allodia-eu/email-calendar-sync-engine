@@ -12,7 +12,7 @@ configures once and every provider inherits.
 | Reply | Retried | Why |
 |---|---|---|
 | `429` | every method | The request was refused, not performed. A replay cannot duplicate it. |
-| `503` | idempotent methods only | The server may have applied it and failed on the way back. A replayed `POST` is a message sent twice. |
+| `503` | a request that changes nothing (`GET`, `HEAD`, `OPTIONS`) | The server may have applied it and failed on the way back. A replayed `POST` is a message sent twice, and a replayed `PUT` or `DELETE` takes back what another client did in between. |
 | a status the **adapter** recognises | as if it were a `429` | Two servers signal a throttle with something else, and each already knows it. See "When the status is not the answer". |
 | everything else | no | Including `5xx`: a failed pass is repeated by the sync above, and a blind retry of a write is not safe. |
 
@@ -339,7 +339,7 @@ day and would end with four providers' error vocabularies in one `match` in the 
 
 Three properties hold the design together:
 
-- **It is additive.** The status rule runs first and alone, so a `429` or an idempotent `503`
+- **It is additive.** The status rule runs first and alone, so a `429`, or a read's `503`,
   is waited out on exactly the path it always was. A classifier can turn a reply that was being
   handed back into one that is waited out, and can never do the reverse.
 - **Bodies are read only where the adapter asked.** `reads_body_of(status)` is consulted before
@@ -434,7 +434,7 @@ account, which is what that sentence looks like in practice.
   acted is unknowable from this layer, and the sync pass above already repeats a failed pass.
   What the funnel does report is whether the request may have been received, which keeps a
   submission from being sent twice (`deadlines.md`).
-- `Method::is_idempotent` answers `false` for the WebDAV extension methods, so a `503` on
+- `Method::is_safe` answers `false` for the WebDAV extension methods, so a `503` on
   `PROPFIND`/`REPORT` is not retried even though their own RFCs say a replay is safe.
   Conservative in the safe direction.
 - **JMAP's method-level `rateLimit`/`overQuota` are out of reach of all this.** They arrive

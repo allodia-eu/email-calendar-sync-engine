@@ -12,7 +12,7 @@
 //! identity by matching an address, never by taking the first.
 
 use engine_core::mail::EmailAddress;
-use engine_provider::{SenderIdentity, SenderIdentityId};
+use engine_provider::{ProviderResult, SenderIdentity, SenderIdentityId};
 use serde_json::{Value, json};
 
 use crate::{
@@ -39,11 +39,16 @@ pub(crate) async fn list(client: &GoogleClient) -> Result<Vec<SenderIdentity>, G
 /// The identity handle is the send-as address, which is also the resource's path
 /// segment. It is percent-encoded rather than spliced raw: an address may legally carry
 /// characters (`+`, `/`) that would otherwise reshape the path.
+///
+/// # Errors
+///
+/// A classified [`ProviderError`](engine_provider::ProviderError), needing confirmation where the
+/// name may have been set.
 pub(crate) async fn set_name(
     client: &GoogleClient,
     identity: &SenderIdentityId,
     name: &str,
-) -> Result<(), GoogleError> {
+) -> ProviderResult<()> {
     let url = client.url(&format!(
         "{SEND_AS}/{}",
         encode_query_value(identity.as_str())
@@ -51,10 +56,8 @@ pub(crate) async fn set_name(
     // `displayName` alone. A `PATCH` naming `sendAsEmail` would ask Gmail to change
     // which address the alias *is*, which is a different act from renaming the sender.
     let body = json!({ "displayName": name }).to_string().into_bytes();
-    client
-        .patch(&url, "application/json", None, body)
-        .await
-        .map(|_| ())
+    let sent = client.patch(&url, "application/json", None, body).await;
+    GoogleError::optional_answer(sent).map(|_| ())
 }
 
 /// Normalizes one `SendAs` resource.

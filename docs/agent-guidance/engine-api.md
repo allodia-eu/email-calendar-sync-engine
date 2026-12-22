@@ -217,12 +217,14 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   preserving cursors, so a cold backfill resumes from its last committed checkpoint
   immediately instead of waiting for the fixed `LEASE_TTL` or clearing state. This
   is not a normal `Busy` recovery path for live in-process contention.
-  `Engine::recover_interrupted_ops` is its outbox half and is called beside it. A send the
-  dead process left in flight is retried at once when it had not yet handed its message to
-  the server, and awaits confirmation when it had; every other write retries as a retryable
-  failure (`engine_store::interrupted_outcome`, `store-and-sync.md` → "A send survives its
-  process"). Without it nothing is lost: every write path recovers an attempt once its lease
-  has lapsed, and this only saves waiting the lease out.
+  `Engine::recover_interrupted_ops` is its outbox half and is called beside it. A write the
+  dead process left in flight is due again at once when it had not yet been handed to the
+  server. One that had may have been made, so it is not repeated: a send or a draft save awaits
+  confirmation, and any other change is let go (`engine_store::interrupted_outcome`,
+  `store-and-sync.md` → "A write survives its process"). The call returns how many it recovered,
+  not which: `outbox` lists those that are due or held, and the next sync shows what became of a
+  change that was let go. Without the call the same is decided later, by whichever write path
+  meets the attempt once its lease has lapsed.
 - **The outbox answers for every send until the host does.** `Engine::outbox` lists what has
   not settled and every send that settled `Failed`, payload included (`queued_draft`), so a
   message that could not be sent stays in front of the user. A host offers three verbs on a
@@ -231,6 +233,68 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   awaiting confirmation, `confirm_pending_op` with `Confirmation::Delivered` ("it was sent")
   or `NotDelivered` ("send it again"). A send whose copy syncs into a Sent mailbox is
   confirmed without asking.
+- **What a host says about a write nobody can vouch for** depends on what it was:
+  - **Awaiting confirmation is not always a send.** Read the row's `kind` before asking "was this
+    sent?". A `MailDraftPut` there is a draft whose words may be in the outbox alone. It is not
+    queued: nothing saves it until someone decides, so the question is "save again or give up?".
+    `NotDelivered` saves it again (at worst a second draft), `cancel_pending_op` gives it up,
+    `Delivered` says it was found on the server, and the next save of the same draft replaces it
+    without asking.
+  - **Any other change is let go.** The call that made it fails with `ApiError::may_have_applied`,
+    or a drain reports `AwaitingConfirmation` for it, and from then on `outbox` does not list it.
+    A keyword, label or category stays shown until a sync says what the server holds, and may then
+    change back by itself. Nothing is to be retried: the user looks, and makes the change again if
+    it is missing.
+  - **An older change a newer one replaced is withdrawn** without being sent, and leaves `outbox`
+    too: a folder renamed twice while offline gets its last name alone, a message moved twice out of
+    one mailbox goes to the last one alone. That is no failure. A drain lists them in
+    `DrainReport::withdrawn` (`WithdrawnOp` has every case), and such a pass is not idle.
+- **A write can be queued behind an older one.** Writes to one message, draft, folder tree or label
+  list are made in the order they were asked for, so one asked for while an older one waits is not
+  sent at once. `edit_mail` answers `MailEditSent::Queued`; every other mail write, a send included,
+  fails with an error whose `ApiError::is_queued()` is `true`. It is no failure and must not be
+  asked for again: the next `drain_outbox` makes both. Drain once the network is back, before new
+  writes pile up behind the old ones. The op id both answers carry is that of the write asked for.
+  What it waits behind is the oldest row of `outbox` with the same `resource_key`: `next_attempt_at`
+  says until when, `failure_class` why. After a throttle that can be as long as the server asked for;
+  `retry_pending_op_now` tries sooner, `cancel_pending_op` gives it up.
+- **What a host has to handle around writes**, in one list:
+  - *Queued.* `MailEditSent::Queued`, or an error whose `ApiError::is_queued()` is `true`, from
+    `submit_mail`, `put_draft`, `report_message`, `edit_mailbox` and `edit_label`. `SyncError` is
+    `non_exhaustive`: a host that matches `SyncError::Outbox(_)` as "queued" reads `Queued` as a
+    refusal, so ask `is_queued()`.
+  - *Awaiting confirmation that is not a send.* Look at the row's `kind`: a draft save is held too,
+    and its question is "save again or give up?".
+  - *A change let go.* `ApiError::may_have_applied()`: not listed, not retried, shown by the next sync.
+  - *Withdrawn work.* Take the ops in `DrainReport::withdrawn` off any list of what is to be sent;
+    `is_idle()` is `false` when there are any. A write made at once withdraws the same ones and
+    names none, and a pass that ends in an error has no report, so read `outbox` again after either.
+  - *The newer change refused.* A message or a label then has neither change: the older was
+    withdrawn before the newer was sent. Say that nothing was changed, and show what the next sync
+    brings. For a folder the older change is still made, by the next drain.
+  - *A report withdrawn by a move.* Junk reported while offline, then moved: the message is moved and
+    the provider is never told the verdict.
+  - *Moves in a chain.* A→B waits and B→C is asked for: both are made. The message ends in C on
+    JMAP, Gmail and Graph. On IMAP the second is a `Conflict` and the message stays in B, because
+    the first gave it a new key; "not junk" and then a move out of the Inbox ends in the Inbox. On
+    JMAP and Gmail A→B, B→C, A→D ends in C and D (#518).
+  - *A second move of a message whose first is on its way, or not synced yet.* Sync before offering
+    it. The host still names the old place: on JMAP and Gmail a move out of it leaves the message in
+    both destinations, on IMAP it is a `Conflict` (#519).
+  - *Recovery.* `recover_interrupted_ops` returns a count of what it recovered, made or not; `outbox`
+    shows what is due or held.
+  - *Permanent delete on IMAP without UIDPLUS* fails as `InvalidState` before anything is sent: move
+    the message to Trash instead.
+  - *A change to a message that is no longer there* is a `Conflict` on JMAP and IMAP (on IMAP also
+    where it only left the folder its key names) and `Permanent` on Gmail and Graph. Nothing was
+    changed: sync, and ask again on the key the message has now, if it has one. A permanent delete of
+    a message that is gone is done instead, except on IMAP, which cannot tell gone from moved.
+  - *Permanent delete on JMAP* takes the message out of Trash alone while it is filed elsewhere too,
+    and is a `Conflict` if it has left Trash. IMAP deletes it from the folder its key names, and is a
+    `Conflict` where it has left that; Gmail and Graph delete it wherever it is.
+  - *A move with a source* (`MailEdit::move_from`) keeps the message's other mailboxes; *without one*
+    (`MailEdit::move_to`) the destination replaces them all. "Delete" that is to put a message in
+    Trash everywhere is a move without a source.
 - **A call the runtime cancelled is not a failure.** When a host drops the engine's runtime
   with work queued, each store call that never ran fails with `StoreError::ShuttingDown`,
   and `ApiError::is_shutting_down()` says so, so a host reports the process ending rather
@@ -294,11 +358,12 @@ Step 6 lands in small, tested slices. Order and status:
    moved out of, so a Gmail move keeps its labels) and returns a `MailEditSent`: `Applied(MailEditOutcome)`
    (resolved key + op id), or `Queued` when the server refused for now and the outbox
    will retry. Only a refusal that settles the op (e.g. a stale-target `Conflict`, or the
-   last attempt) surfaces as `ApiError::Sync`. It is `Engine::queue_mail_edit` then
+   last attempt), or an edit that may have been made and is never repeated, surfaces as `ApiError::Sync`. It is `Engine::queue_mail_edit` then
    `Engine::send_mail_edit`, which a host calls separately to show the edit first: a
    change of keywords, label mailboxes or categories is in every read of the message from
    the moment it is queued, and is
-   taken back only when refused for good (`store-and-sync.md`). `Engine::create_calendar_event` / `patch_calendar_event` /
+   taken back only when refused for good, or by the sync after one whose answer was lost
+   (`store-and-sync.md`). `Engine::create_calendar_event` / `patch_calendar_event` /
    `delete_calendar_event` ride the same outbox for calendar mutations — a caller-minted
    idempotency key plus an `EventDraft` (the event you want), or the event **as you read
    it** plus a `PatchTarget` + `EventPatch` (what changed, and on which occurrence), or an
@@ -474,9 +539,9 @@ facade"*).
   `ApiError::may_have_applied()`: `true` for a `ProviderError` that
   `requires_confirmation` (the outcome is unknown) and for `SyncError::Unrecorded` (applied,
   not recorded), `false` for every other failure, which means the write was not applied
-  (`providers.md`). For a calendar or contact write and a send it is the same answer on every
-  provider, so a host never asks which one it was. Mail and folder edits do not classify a
-  lost answer, so for them `false` does not mean "not applied". A failed read of one item asks
+  (`providers.md`). It means the same for every write on every provider, so a host never asks which
+  one it was; a server error answers `true`. `ApiError::is_queued()` tells apart the one "not
+  applied" that needs no message: the write waits its turn in the outbox. A failed read of one item asks
   `ApiError::item_unavailable()`: `true` only for a `ProviderError::item_unavailable`, an item
   the provider stored but can never serve, so a host may stop asking for it. Any other
   permanent failure may be about the account or the request, and says nothing about the item.

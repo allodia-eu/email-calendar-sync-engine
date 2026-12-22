@@ -69,15 +69,23 @@ where
         // but counted once, so progress never runs past its total.
         let mut counted: BTreeSet<ProviderKey> = BTreeSet::new();
         let mut fetched = 0usize;
+        let mut cut_short = false;
         loop {
             let awaited = Instant::now();
             let next = self.keep_alive.around(stream.next()).await;
             timing.add_fetching(awaited);
-            // A clean end: an additive pass has committed and checkpointed its final chunk.
+            // A clean end: an additive pass has committed and checkpointed its final chunk. Only
+            // now does it speak for the mail it did not report, unless changes were left unread; a
+            // widening reads older mail alone, and speaks for none.
             let Some(item) = next else {
-                return Ok(Drained::Ended);
+                return if widening || cut_short {
+                    Ok(Drained::Ended)
+                } else {
+                    self.end_pass().await
+                };
             };
             let chunk = item?;
+            cut_short = chunk.is_cut_short();
             let count = chunk
                 .changed
                 .iter()
@@ -97,7 +105,9 @@ where
             }
             timing.add_deriving(projected);
             let stored = Instant::now();
-            let applied = self.apply(&update, &derived, advance_to.as_ref()).await;
+            let applied = self
+                .apply(&update, &derived, advance_to.as_ref(), is_reconcile_final)
+                .await;
             timing.add_storing(stored);
             match applied {
                 Ok(mut applied) => {
@@ -127,12 +137,23 @@ where
         }
     }
 
+    /// Says in a commit of its own that the pass has reported all there was, the cursor left where
+    /// its last chunk put it.
+    async fn end_pass(&self) -> Result<Drained, SyncError> {
+        let update = SyncUpdate::delta(Vec::new(), Vec::new());
+        match self.apply(&update, &derive_messages(&[]), None, true).await {
+            Ok(_) => Ok(Drained::Ended),
+            Err(SyncError::Store(StoreError::StaleLease)) => Ok(Drained::Stale),
+            Err(other) => Err(other),
+        }
+    }
+
     /// Moves the stored cursor to `cursor` alone, in a commit of its own: how a widening records
     /// that its band ended.
     pub(crate) async fn record(&mut self, cursor: SyncState) -> Result<Drained, SyncError> {
         let update = SyncUpdate::delta(Vec::new(), Vec::new());
         let derived = derive_messages(&[]);
-        match self.apply(&update, &derived, Some(&cursor)).await {
+        match self.apply(&update, &derived, Some(&cursor), false).await {
             Ok(_) => {
                 self.left = Some(cursor);
                 Ok(Drained::Ended)
@@ -147,6 +168,7 @@ where
         update: &SyncUpdate<Message>,
         derived: &engine_store::DerivedWrite,
         advance_to: Option<&SyncState>,
+        ends_pass: bool,
     ) -> Result<SyncApplied, SyncError> {
         let (store, account, scope) = (self.store, self.account, self.scope);
         let observations =
@@ -154,6 +176,7 @@ where
         let confirmed =
             sent_copies::reconciliations(store, account, scope, update, self.sent).await?;
         let batch = ApplyBatch::with_cursor(update, derived, &confirmed, advance_to)
+            .ending_pass(ends_pass)
             .with_recipient_observations(&observations);
         let batch = crate::read_since(batch, self.lease, self.req);
         Ok(store.apply_sync_update(self.lease, batch).await?)

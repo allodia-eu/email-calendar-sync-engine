@@ -184,3 +184,38 @@ async fn submit_mail_reports_the_keywords_the_filed_copy_carries() {
         std::collections::BTreeSet::from([keyword])
     );
 }
+
+/// Pressing Send again on a message whose first send awaits confirmation, or has gone, sends
+/// nothing, and the answer still says that the message may be in front of its recipients.
+#[tokio::test]
+async fn sending_again_what_may_have_gone_says_so() {
+    for (first, delivered) in [
+        (
+            FakeMail::new(vec![], vec![]).failing(Fault::AmbiguousSubmit),
+            false,
+        ),
+        (FakeMail::new(vec![], vec![]), true),
+    ] {
+        let store = SqliteStore::open_in_memory(clock()).unwrap();
+        let (account, draft) = (account(), draft("again-1@test.local"));
+        let send = |provider| {
+            submit_mail(
+                provider,
+                &store,
+                &account,
+                worker(),
+                Duration::from_mins(1),
+                &draft,
+            )
+        };
+        assert_eq!(send(&first).await.is_ok(), delivered);
+
+        let again = FakeMail::new(vec![], vec![]);
+        let err = send(&again).await.expect_err("not sent twice");
+
+        assert!(
+            matches!(&err, crate::SyncError::Provider(err) if err.requires_confirmation()),
+            "delivered {delivered}: {err}"
+        );
+    }
+}

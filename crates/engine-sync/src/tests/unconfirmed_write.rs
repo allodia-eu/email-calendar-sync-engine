@@ -230,7 +230,7 @@ async fn an_unconfirmed_write_reaches_the_caller_and_settles_its_op() {
 
     for (key, err) in every_write(&provider, &store).await {
         assert_unconfirmed(key, err);
-        // Settled, not parked for a retry: a replay of a create the server may already hold
+        // Let go, not parked for a retry: a replay of a create the server may already hold
         // would make it twice.
         let op = store
             .enqueue_pending_op(
@@ -246,7 +246,7 @@ async fn an_unconfirmed_write_reaches_the_caller_and_settles_its_op() {
             .unwrap();
         assert_eq!(
             store.pending_op_state(op).await.unwrap(),
-            Some(PendingOpState::Failed),
+            Some(PendingOpState::Cancelled),
             "{key}"
         );
     }

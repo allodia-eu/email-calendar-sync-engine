@@ -121,8 +121,8 @@ async fn create(
         .iter()
         .find(|label| label.name.to_lowercase() == name.to_lowercase())
     {
-        // The label an earlier attempt of this create made has the name and the colour asked
-        // for; anything else is somebody else's.
+        // One with the name and the colour asked for is the label asked for; anything else is
+        // somebody else's.
         let same =
             |a: &Option<LabelColour>| a.map(|c| c.background) == colour.map(|c| c.background);
         if !existing.user || existing.name != name || !same(&existing.colour) {
@@ -152,20 +152,18 @@ async fn recolour(
 ) -> ProviderResult<()> {
     let label = find(all, target)?;
     let body = labels_write::encode(&json!({ "color": wire(colour)? }))?;
-    match client
+    let sent = client
         .patch(
             &client.url(&format!("/gmail/v1/users/me/labels/{}", label.id)),
             "application/json",
             None,
             body,
         )
-        .await
-    {
+        .await;
+    match GoogleError::readable(sent) {
         Ok(_) => Ok(()),
-        Err(GoogleError::Status { status: 404, .. }) => {
-            Err(ProviderError::conflict("the label is gone"))
-        }
-        Err(other) => Err(other.into()),
+        Err(gone) if gone.says_gone() => Err(ProviderError::conflict("the label is gone")),
+        Err(other) => Err(other.into_write_error()),
     }
 }
 

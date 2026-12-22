@@ -36,7 +36,7 @@ pub(super) async fn claim<S: Store>(
 /// A process that dies with ops in flight leaves them `InFlight`, and start-up recovery takes
 /// each one down the path its own failure would. A send turns on its hand-over record: one that
 /// never recorded it cannot have been delivered and is retried at once, one that did awaits
-/// confirmation, which no claim takes. Anything else retries as a retryable failure does. The
+/// confirmation, which no claim takes. Anything else may have been made and is let go. The
 /// dead workers are fenced, except the right of the attempt that handed a send over to say what
 /// became of it, and an op nobody held is untouched.
 pub(in crate::contract) async fn an_op_the_previous_process_left_in_flight_is_recovered<
@@ -58,15 +58,18 @@ pub(in crate::contract) async fn an_op_the_previous_process_left_in_flight_is_re
     let handed = enqueue(PendingOpKind::MailSubmit, "send-handed-over").await;
     let connecting = enqueue(PendingOpKind::MailSubmit, "send-connecting").await;
     let edit = enqueue(PendingOpKind::MailEdit, "edit-1").await;
+    let unsent = enqueue(PendingOpKind::ContactCreate, "contact-connecting").await;
     let queued = enqueue(PendingOpKind::MailEdit, "edit-2").await;
 
     let handed_lease = claim(store, &account, handed, "dead-worker").await;
     store.record_hand_over(&handed_lease).await.unwrap();
     let connecting_lease = claim(store, &account, connecting, "dead-worker").await;
     let edit_lease = claim(store, &account, edit, "dead-worker").await;
+    store.record_hand_over(&edit_lease).await.unwrap();
+    let unsent_lease = claim(store, &account, unsent, "dead-worker").await;
 
     // The leases are still live: at start-up every lease belongs to a process that is gone.
-    assert_eq!(store.recover_interrupted_ops().await.unwrap(), 3);
+    assert_eq!(store.recover_interrupted_ops().await.unwrap(), 4);
     assert_eq!(
         store.recover_interrupted_ops().await.unwrap(),
         0,
@@ -97,13 +100,21 @@ pub(in crate::contract) async fn an_op_the_previous_process_left_in_flight_is_re
             .is_some_and(|detail| !detail.is_empty()),
         "a host needs something to say about the send it cannot vouch for"
     );
-    // The send that never got that far is an ordinary retry with the attempt counted.
-    assert_eq!(row(connecting).state, PendingOpState::Pending);
-    assert_eq!(row(connecting).attempts, 1);
-    // The edit is a retryable failure: parked with the attempt counted.
-    assert_eq!(row(edit).state, PendingOpState::Pending);
-    assert_eq!(row(edit).attempts, 1);
-    assert_eq!(row(edit).failure_class, Some(FailureClass::Retryable));
+    let unconfirmed = store.list_unconfirmed_sends(account.clone()).await.unwrap();
+    assert_eq!(unconfirmed, [row(handed).clone()]);
+    // A write that never got that far is an ordinary retry with the attempt counted, and keeps
+    // what it was to write.
+    for op in [connecting, unsent] {
+        assert_eq!(row(op).state, PendingOpState::Pending);
+        assert_eq!(row(op).attempts, 1);
+        assert!(!row(op).payload.is_null());
+    }
+    // The edit may have reached the server, so nothing makes it again.
+    assert!(rows.iter().all(|row| row.id != edit));
+    assert_eq!(
+        store.pending_op_state(edit).await.unwrap(),
+        Some(PendingOpState::Cancelled)
+    );
     // The op nobody held is exactly as it was.
     assert_eq!(row(queued).state, PendingOpState::Pending);
     assert_eq!(row(queued).attempts, 0);
@@ -113,7 +124,7 @@ pub(in crate::contract) async fn an_op_the_previous_process_left_in_flight_is_re
         class: FailureClass::Permanent,
         retry_after: None,
     };
-    for lease in [&connecting_lease, &edit_lease] {
+    for lease in [&connecting_lease, &edit_lease, &unsent_lease] {
         assert_eq!(
             store.mark_pending_op(lease, refused.clone()).await,
             Err(StoreError::StaleLease)
@@ -123,15 +134,7 @@ pub(in crate::contract) async fn an_op_the_previous_process_left_in_flight_is_re
             Err(StoreError::StaleLease)
         );
     }
-    for op in [connecting, edit] {
-        assert!(matches!(
-            store
-                .claim_pending_op(account.clone(), op, lease_request("next-worker", 300))
-                .await
-                .unwrap(),
-            PendingOpClaim::Leased(_)
-        ));
-    }
+    claim(store, &account, connecting, "next-worker").await;
 
     // The attempt that handed the send over is the one party that knows what became of it,
     // so its answer still lands: a process suspended mid-send that resumes and hears back.

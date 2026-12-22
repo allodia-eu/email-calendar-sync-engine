@@ -129,7 +129,7 @@ If product pressure changes the order, the domain model tests still need JMAP an
 
   That is the whole reason this is one verb rather than a create and an update: the difference is real, it is not a capability a host could usefully branch on, and the engine absorbing it is the engine doing its job. Gmail's key is a **draft** id and its synced message carries a different one, which is safe only because these two verbs are the sole consumers of what `put_draft` returns.
   - **Rewrite in place wherever the transport allows it, and send only what changed.** A saved draft is saved *repeatedly*, so the cost that matters is the second and hundredth save, not the first. Creating a replacement and removing the original costs two requests, moves the key, and makes the draft jump to the top of the Drafts folder every time. Graph and Gmail can rewrite instead, and Graph goes further: an attachment is a resource of its own there, so a draft that gains or loses one sends just that attachment and keeps its message. Re-uploading every attachment on every save, or replacing the message to change one, is the thing to design out: a draft with a large file attached should not get more expensive each time it is saved. Where a transport *must* replace the message, the attachments can still be carried over: a JMAP replacement references the `blobId`s the stored draft already holds rather than sending the bytes again.
-  - **Where it is two calls, the new copy comes first, and a failed removal does not fail the save.** The order decides which way a partial failure falls: append-then-remove leaves the user two drafts, remove-then-append can leave them none, and for a message nobody has sent a duplicate is recoverable while a loss is not. Returning an error after the new copy is stored would be worse still, because the caller retries and appends another.
+  - **Where it is two calls, the new copy comes first, and a failed removal does not fail the save.** The order decides which way a partial failure falls: append-then-remove leaves the user two drafts, remove-then-append can leave them none, and for a message nobody has sent a duplicate is recoverable while a loss is not. Returning an error after the new copy is stored would be worse still, because the caller retries and appends another. **Two calls means two requests**, even where the protocol takes both in one: a JMAP server judges the create and the destroy of one `Email/set` separately, and can refuse the first and make the second. A create whose answer was lost removes nothing.
   - **A draft's keywords are the whole set it should carry, answered per save** (`DraftReceipt::kept`, gated by `draft_keywords`), mirroring a Sent copy's (`sent_copy_metadata`): a request, never a reason to fail the save. Each transport keeps them where it keeps any keyword, and the read-back is the same path every synced message takes, so a host resuming a draft on another device sees them:
 
     | adapter | how the keywords are kept | a re-save |
@@ -138,7 +138,8 @@ If product pressure changes the order, the domain model tests still need JMAP an
     | JMAP | in the `Email/set` create, beside `$draft` and `$seen` | the same |
     | Graph | as named categories (`KeywordName`), set by a `PATCH` after the save, keeping the person's own | the rewritten message keeps its categories (live), so one no longer asked for is taken off |
     | Gmail | as hidden named labels (`KeywordName`), by `messages.modify` on the message the save answers with | `drafts.update` replaces the message and drops the label (live), so every save labels the new one |
-  - **An absent draft is a successful delete.** The verb sits behind a retryable op, so it *will* be called again on a draft the first call removed; an adapter that reported that as a failure would park the op forever. Getting this right is per-adapter and not guessable: JMAP answers a `notFound` `SetError`, Gmail and Graph answer `404` — **and Graph also answers `403 ErrorCannotDeleteObject`** for a message that existed and was deleted, which is the shape a retry actually meets. Both Graph answers were observed against a real mailbox, in both directions, and are pinned as fixtures; the match is on the error *code*, since a genuine permission failure is also a `403`.
+  - **An absent draft is a successful delete.** Another client may have removed it, or an earlier attempt whose answer nobody saw. Getting this right is per-adapter and not guessable: JMAP answers a `notFound` `SetError`, Gmail and Graph a `404`, **and Graph also `403 ErrorCannotDeleteObject`** for a message that existed and was deleted. Both Graph answers were observed against a real mailbox, in both directions, and are pinned as fixtures.
+  - **"Already gone" is read from the error code, never from the status, for every verb that removes something.** A `404` can also say that the mailbox cannot be opened (Graph's `MailboxNotEnabledForRESTAPI`, `ErrorInvalidUser`) or that a gateway knows no such page, and taking either as gone tells a person that something was deleted while it is still there. Graph's code is `ErrorItemNotFound` (`GraphError::says_item_gone`), Google's reason `notFound` (`GoogleError::says_gone`). Graph's `403 ErrorCannotDeleteObject` counts for a draft alone: it can also mean "not allowed", so deleting a message for good reports it.
   - **There is no lost-update guard**, and none is claimed. A draft has one author at a time in practice, the transports offer nothing to guard it with, and a `mail_drafts` flag that implied otherwise would be the same mistake `WriteGuard` exists to prevent on the calendar side.
 
 - **Changing the folder tree is one neutral verb over four very different transports.** `MailboxWrites::edit_mailbox(account, &MailboxEdit) -> MailboxEditReceipt`, a supertrait of `Provider` (the `CalendarWrites` pattern: `provider.rs` is at the file-length limit), gated by `Capabilities::mailbox_writes`. `MailboxEdit` is `Create` (a name, a parent, and optionally a role; built by `MailboxEdit::create` or `create_with_role`, since the variant is `#[non_exhaustive]`), `Update` (rename, move, or both: the name and parent it is to have, `None` meaning the top), `Trash` (with the Trash folder and a name already chosen free there) and `Delete` (permanent, subtree included). The receipt names the folder the edit **resolved to**, because on IMAP that is not the key that went in.
@@ -151,7 +152,7 @@ If product pressure changes the order, the domain model tests still need JMAP an
   | Gmail | `labels.create` of `<parent's full name>/<name>` | `labels.patch` of every label beneath, then the label | each message filed nowhere else gets `TRASH` (`batchModify`), then `labels.delete` of the subtree | `labels.delete` of the subtree; the mail stays in All Mail | no |
 
   Gmail is the one transport that cannot file a folder inside Trash (a label cannot nest under a system label), so there `Trash` moves the mail and removes the labels, and its receipt names no folder. What the four share, and what the verb promises: nothing leaves the user's reach through `Trash`, and a message also filed elsewhere (a JMAP mailbox, a Gmail label) keeps that filing.
-  - **A create that finds its folder already there, and a delete that finds nothing, succeed.** The verb sits behind a retryable op. JMAP's `alreadyExists` carries the `existingId`; IMAP's `[ALREADYEXISTS]` and Graph's duplicate answer are resolved by listing the parent.
+  - **A create that finds its folder already there, and a delete that finds nothing, succeed.** An earlier attempt was refused for now, or another client was first. JMAP's `alreadyExists` carries the `existingId`; IMAP's `[ALREADYEXISTS]` and Graph's duplicate answer are resolved by listing the parent.
   - **The adapter never judges staleness; the caller already has.** The outbox reads the folder list and refuses a change whose folder moved since the user saw it before this is called (`store-and-sync.md`). What an adapter still refuses is what only it can know: a name carrying its hierarchy separator (IMAP's is the server's, and may be `.`), a subfolder on a flat namespace, a system label.
   - **An adapter refuses exactly the names its own transport cannot carry, before it sends any change; the engine's portable name policy is applied only where a host asks for a name.** The policy (`engine_core::mail::validate_mailbox_name`: not empty, no control character, no `/`, no surrounding whitespace) is what a host offers its user, and the outbox applies it before enqueue; the adapters do not, so a host that mirrors folders can write any name the target holds (a folder `Q1/Q2` onto an IMAP server whose delimiter is `.`, which takes it as one level) and move or trash a folder whose current name another client chose. What each refuses, as `InvalidState` with the rule and never the name: IMAP an empty leaf, CR, LF or NUL, the server's delimiter and a top-level `INBOX`; Gmail an empty name and a `/`, which it would read as nesting; JMAP and Graph nothing of their own, since the server decides (RFC 8621 §2 leaves the name to it).
   - **A create can ask for a role, and only some targets can give one.** `MailboxEdit::create_with_role(name, parent, role)`; `Capabilities::mailbox_create_role` says whether the target can (never without `mailbox_writes`). A host that mirrors folders (a migration's Sent onto a target that has none) reads it first, and otherwise resolves the target's own folder for the role.
@@ -586,30 +587,61 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   `.`; a JMAP, Graph or Gmail submission once its request may have been received) must
   enter `NeedsConfirmation`; never blind-retry. A timeout there is the same case
   (`deadlines.md`).
-- **A calendar or contact write whose outcome is unknown is
-  `ProviderError::needs_confirmation`; every other write failure means it was not applied.**
-  A host has to tell a person either "not saved" or "not confirmed", and only the adapter
-  knows which is true. Unknown means the request may have reached the server and no answer
-  of the server's own came back: a transport failure where
-  `SendError::may_have_been_received` is `true` (a reply that never came included), a
-  gateway's `502`/`504` (`engine_http::gateway_without_answer`), or a success whose answer the adapter needed and could not read.
-  Not unknown: a connect, handshake or request that never completed, and any other status,
-  which is the server's own refusal (a `5xx` as much as a `4xx`). Each adapter classifies
-  where the exchange happens, never earlier, so a validation or a read before the write
-  keeps its own class:
+- **A write is refused only where the answer says so.** Once its request may have been
+  received, a status that can follow a request carried out
+  (`engine_http::may_follow_acceptance`: any `5xx`, a `408`, an unfollowed `3xx`) and any answer
+  that cannot be read is `ProviderError::needs_confirmation`: the server can have carried the
+  request out and failed afterwards. Any other status is a refusal and keeps its class, however
+  little of its body arrived, and so does a request that was never received whole
+  (`SendError::may_have_been_received`): a connect or handshake that did not complete, or an
+  answer given before the server had all of it. A body under one of the open statuses counts as
+  a refusal only where the protocol defines it as one, because a refusal read wrongly repeats the
+  write and an unknown read wrongly only asks:
 
-  | Adapter | Where | Beyond the transport and the gateway statuses |
-  |---|---|---|
-  | CalDAV, CardDAV | `DavClient::send_write`, `HttpResponse::into_write_etag` (`CalDavError::Unconfirmed`) | nothing: a write needs only its status and `ETag` header, so a lost body changes nothing |
-  | JMAP | `executor::write`, `JmapError::after_write` (`JmapError::Unconfirmed`) | an answer that is not JSON or lacks the call; `serverPartialFail` (RFC 8620 §3.6.2: some of the changes were made); a `/set` answer naming the object in neither of its maps |
-  | Graph, Google | `into_write_error`, `unread_answer`, `optional_answer` | a create's success with no body, no id, or a body that is not JSON, and a series patch's echo that is not JSON; a contact patch, an occurrence patch and an RSVP need only their status |
+  | Adapter | Where | A refusal under an open status | Unknown beyond an open status and a lost answer |
+  |---|---|---|---|
+  | JMAP | `JmapError::into_submission_error` (a send), `after_import` (`Email/import`), `after_write` through `executor::write` (everything else) | a request-level problem type of RFC 8620 §3.6.1 (`limit`, `notRequest`, `notJSON`, `unknownCapability`): no call ran | a body that is not a JMAP response, a missing call, `serverPartialFail`, an object named in neither map or created without an id |
+  | Graph | `GraphError::into_submission_error` (`sendMail`), `into_write_error`, `unread_answer`, `optional_answer` | none: a message answered `ApplicationThrottled` has been reported delivered (`graph.md`) | a success whose body the adapter needs and that is absent, stops short or does not read; `sendMail`'s documented answer is empty |
+  | Google | `GoogleError::into_submission_error` (`messages.send`), `into_write_error`, `unread_answer`, `optional_answer` | none: Google documents its rate limits under `403` and `429` only | a success whose body the adapter needs and that is absent, stops short or does not read |
+  | CalDAV, CardDAV | `CalDavError::after_write`, from `DavClient::send_write` and `HttpResponse::into_write_etag` | `501`, a method the server does not do (RFC 9110 §15.6.2); `507`, a representation it cannot store (RFC 4918 §11.5) | nothing: a write needs only its status and `ETag` header, so a lost body changes nothing |
+  | IMAP `APPEND` | `AppendFailure` | none: only a tagged `NO` or `BAD` refuses | any other end once the closing CRLF may have left |
+  | IMAP, any other changing command | `Connection::write_command`; `SUBSCRIBE` and `UNSUBSCRIBE`, which only follow a folder change already made, are plain commands whose answer changes nothing | none: only a tagged `NO` or `BAD` refuses | any other end once the command may have left |
+  | SMTP | `smtp::Disposition` | not HTTP: a `4xx` or `5xx` reply to the end of the message is the server's refusal | a reply that never came or does not parse |
 
-  `serverFail` is not unknown: RFC 8620 §3.6.2 says it made no changes. The outbox settles
-  such an op rather than retrying it (`store-and-sync.md`), and `ApiError::may_have_applied`
-  is the host's one question (`engine-api.md`).
+  JMAP's `serverFail` is a refusal: RFC 8620 §3.6.2 says it made no changes. Each adapter
+  classifies where the exchange happens, never earlier, so a validation, a read or an upload
+  before the write keeps its own class, and a `5xx` there is retried. A rule the account stores
+  one by one says it per rule (`RuleWriteFailure::outcome_unknown`), and only for the rule's own
+  request, not for a lookup before it.
+
+  **No write is an exception because repeating it looks harmless.** A CalDAV or CardDAV import's
+  `PUT` only creates, at a name derived from the `UID`, and still the next attempt would bring back
+  an object somebody deleted or moved in between, or write over an edit where a server ignores the
+  create guard.
+- **A write of several steps is not started again once one was made.** The adapter notes each step
+  the server carried out and passes the end through `engine_provider::Steps`, so every later
+  failure needs confirming: a refusal, a lost answer, and a read between two steps that failed. A
+  step made twice lands on whatever another client has done since. This holds for every verb of
+  several requests, folder and label verbs alike:
+
+  | Adapter | Verbs of several steps |
+  |---|---|
+  | IMAP | `SetKeywords` with both sides, a permanent delete, a draft's removal, a report, a folder's delete and its trash by emptying, a label's delete |
+  | JMAP | a folder tree over `maxObjectsInSet`, or destroyed in part; a label's delete |
+  | Graph | a folder rename with a move, a label's rename, recolour and delete, a draft with attachments |
+  | Google | a folder's rename, trash and delete (one request per label), a label's removal from messages |
+
+  A draft re-save is the exception on purpose: once the new copy is stored, a failure to remove the
+  old one is not reported at all. A step that finds its work done (a folder already gone) is not one
+  that was made. Among several failures, one that may have been made outranks a refusal, so an
+  earlier refusal never hides it.
+- **An unknown write is never repeated by the engine.** A host has to tell a person either "not
+  saved" or "not confirmed", and only the adapter knows which is true; `ApiError::may_have_applied`
+  is the host's one question (`engine-api.md`), and the outbox holds a send or a
+  draft save and lets any other write go, but retries neither (`store-and-sync.md`).
 - **A submission records its hand-over immediately before its point of no return**, through
   the `HandOver` that `submit_email` receives, and writes the irreversible byte only once the
-  record succeeded (`store-and-sync.md` → "A send survives its process"). A
+  record succeeded (`store-and-sync.md` → "A write survives its process"). A
   `SubmissionReceipt` cannot be built without the proof `HandOver::commit` returns. The point
   is the latest byte without which the server cannot deliver, chosen per transport, and every
   earlier step is safe to repeat:
@@ -628,9 +660,23 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   A server acts on a request only once it has all of it, which is what makes the last piece,
   not the first, the line. A request with no body (none submits today) commits before it is
   sent.
+- **Every other write records its hand-over at the same place, once, before its first change.** The
+  outbox puts the record around the call (`recording_changes`), and the transport picks it up where
+  the bytes leave (`before_change`, `ChangeLog::current`), so no trait method carries it. It is
+  visible only while that call is polled, so an adapter makes its changes inside the call, never on
+  a task it spawned.
+
+  | Transport | Where | Not recorded |
+  |---|---|---|
+  | HTTP (`engine_http`) | before the last piece of the body of any `Exchange::Ordinary` whose method can change something; before the connect for one with no body, so a `DELETE` cut off while connecting counts as one that may have been made | `GET`, `HEAD`, `OPTIONS`, `PROPFIND`, `REPORT`, and an `Exchange::Query`: a JMAP request of reads alone, a blob upload |
+  | IMAP | before the command (`Connection::write_command`), and before the CRLF that ends an `APPEND` | every other command, `SUBSCRIBE` and `UNSUBSCRIBE` among them |
+
+  An adapter whose transports all do this says so (`Capabilities::with_changes_recorded`: all of
+  those here). For one that does not, the outbox records before it calls the adapter at all: safe,
+  and a write cut off while it connected is then never made again.
 - SMTP per-recipient acceptance/rejection before DATA must be represented.
 - Sent folder placement must reconcile by generated Message-ID.
-- Mail mutations (mark-read/flag, labels, move, delete) are one provider-neutral method, `edit_mail(account, &MailEdit) -> MailEditReceipt`, gated by the `mail_writes` capability (distinct from read `mail`, like `calendar_writes` vs `calendars`). `MailEdit` mirrors the independent mail axes (`modeling.md`): `SetKeywords{add,remove}` (the `$seen`/`$flagged` state, and a keyword label), `SetMailboxes{add,remove}` (filing in and out of mailboxes beside the current one: a Gmail label; JMAP too; refused by IMAP and Graph), `SetCategories{add,remove}` (Graph only; refused elsewhere), `MoveTo{destination, source}` (membership — and the mechanism behind a Trash "delete"; with a `source`, a multi-membership provider takes the message out of that mailbox alone and keeps its other mailboxes, so a Gmail move keeps the person's labels), and `Delete` (permanent). `MailEdit::set_labels` splits a change of `LabelId`s into one edit per axis. It is outbox-driven by `engine_sync::edit_mail`, exactly like the calendar writes. JMAP maps all three to one `Email/set` (keywords/mailboxIds patch or `destroy`); IMAP maps them to `UID STORE`, `UID MOVE`, and `UID STORE \Deleted` + `UID EXPUNGE`. A stale target (an IMAP UID under a changed `UIDVALIDITY`) is a `Conflict` → re-sync then retry. (Shape + capability + trait method **implemented** in `engine-provider`; the IMAP adapter implements it — `imap-smtp.md` — as does the JMAP adapter, folding all three edits onto one `Email/set` — `jmap.md`.)
+- Mail mutations (mark-read/flag, labels, move, delete) are one provider-neutral method, `edit_mail(account, &MailEdit) -> MailEditReceipt`, gated by the `mail_writes` capability (distinct from read `mail`, like `calendar_writes` vs `calendars`). `MailEdit` mirrors the independent mail axes (`modeling.md`): `SetKeywords{add,remove}` (the `$seen`/`$flagged` state, and a keyword label), `SetMailboxes{add,remove}` (filing in and out of mailboxes beside the current one: a Gmail label; JMAP too; refused by IMAP and Graph), `SetCategories{add,remove}` (Graph only; refused elsewhere), `MoveTo{destination, source}` (membership, and the mechanism behind a Trash "delete"; with a `source`, a multi-membership provider (Gmail, JMAP) takes the message out of that mailbox alone and keeps its other mailboxes, so a Gmail move keeps the person's labels), and `Delete` (permanent). `MailEdit::set_labels` splits a change of `LabelId`s into one edit per axis. It is outbox-driven by `engine_sync::edit_mail`, exactly like the calendar writes. JMAP maps all three to one `Email/set` (keywords/mailboxIds patch or `destroy`), and takes a message to delete that is filed outside Trash too out of Trash alone, as the server has it filed then (`jmap.md`); IMAP maps them to `UID STORE`, `UID MOVE`, and `UID STORE \Deleted` + `UID EXPUNGE`. A stale target (an IMAP UID under a changed `UIDVALIDITY`, or one its mailbox no longer holds) is a `Conflict` → re-sync then retry. (Shape + capability + trait method **implemented** in `engine-provider`; the IMAP adapter implements it (`imap-smtp.md`), as does the JMAP adapter, folding all three edits onto one `Email/set` (`jmap.md`).)
 - **Reporting a message as junk / not junk / phishing is its own verb**, `report_message(account, &MessageReport) -> ReportReceipt` on `Provider`, optional the way every other write is — a rejecting default, gated by `Capabilities::mail_report() -> Option<ReportControls>` and outbox-driven by `engine_sync::report_message`. Not a `MailEdit` variant: an edit changes an object, a report tells the *provider* something — and on Graph it leaves the account — the same split the calendar side draws between `patch_event` and `rsvp_event`. Every transport also **files** the message (Junk for junk/phishing, the Inbox for not-junk); they differ only in who moves it, so `MessageReport::destination` is the caller's resolved mailbox and the adapters that need it use it. (**Implemented** in all four mail adapters, each live-verified.)
   - **`ReportControls` carries two things a bare flag could not**, both established against real servers rather than read off a spec. `verdicts` — Gmail has **no phishing verdict** (its label set has no member and `messages.modify` answers `400 Invalid label`), so an adapter asked for one it lacks **refuses** via the shared `ReportControls::accept` rather than filing it as junk. `evidence` — `Acknowledged` on Graph, whose action answers with a status; `Convention` on JMAP, IMAP and Gmail, where we set a keyword or a label and the protocol offers no way to learn whether anything trained on it. RFC 8621 §4.1.1's "clients SHOULD set `$junk` … to help train" is a *client*-side SHOULD with nothing to probe, which is the same shape as JMAP `calendar_scheduling`: a server that ignored it would look identical. A host reads `evidence` to decide what it may honestly claim reporting achieves.
   - **No transport blocks the sender.** Outlook's own dialog says it does, and Graph's deprecated `markAsJunk` did; the `reportMessage` action that replaced it was observed not to (`graph.md`). So there is deliberately no `blocks_sender` field — adding one now would be a knob with a single value. A provider that blocks is what earns it, because that is a promise a user must be shown before they press the button.

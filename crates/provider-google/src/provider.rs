@@ -83,6 +83,7 @@ impl GmailProvider {
         Self {
             client,
             capabilities: Capabilities::none()
+                .with_changes_recorded()
                 .with_mail()
                 .with_message_source()
                 .with_mail_writes()
@@ -437,7 +438,7 @@ impl Provider for GmailProvider {
         identity: &SenderIdentityId,
         name: &str,
     ) -> ProviderResult<()> {
-        Ok(crate::identity::set_name(&self.client, identity, name).await?)
+        crate::identity::set_name(&self.client, identity, name).await
     }
 
     async fn report_message(

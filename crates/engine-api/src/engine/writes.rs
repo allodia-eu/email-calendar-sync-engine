@@ -39,7 +39,8 @@ impl Engine {
     /// `Failed` (with the failure class), or `NeedsConfirmation` when the message may have
     /// been delivered — the outbox never blind-retries — and the error then returns. A failed
     /// send stays in [`outbox`](Self::outbox). A store failure also surfaces as
-    /// [`ApiError::Sync`].
+    /// [`ApiError::Sync`]. An error that [`is_queued`](ApiError::is_queued) is no failure: a save
+    /// of the draft goes first, and the next [`drain_outbox`](Self::drain_outbox) sends it.
     pub async fn submit_mail<P: Provider>(
         &self,
         provider: &P,
@@ -68,9 +69,18 @@ impl Engine {
     /// replaces what was queued, so an edited draft costs the server one write rather
     /// than one per save.
     ///
+    /// A save the server may have stored, with no answer to say so, is never repeated on its own.
+    /// It stays in [`outbox`](Self::outbox) awaiting confirmation, with the words it carries, until
+    /// the draft is saved again, the host resolves it
+    /// ([`confirm_pending_op`](Self::confirm_pending_op)) or withdraws it. A copy the lost save did
+    /// store is a draft of its own, with this one's `Message-ID`, that the next sync brings.
+    ///
     /// # Errors
     ///
     /// [`ApiError`] if the save failed; the op is recorded either way.
+    /// [`may_have_applied`](ApiError::may_have_applied) says whether it may have been stored.
+    /// One that [`is_queued`](ApiError::is_queued) is no failure: an older write of the draft goes
+    /// first, and the next drain saves this one.
     pub async fn put_draft<P: Provider>(
         &self,
         provider: &P,
@@ -96,8 +106,9 @@ impl Engine {
     /// Removes the stored draft `key` through the outbox: the user discarded it, or it
     /// has been sent and the copy in Drafts would otherwise linger.
     ///
-    /// A draft that is already gone settles as done rather than failing, so a removal
-    /// that is retried after a lost response does not park forever.
+    /// A draft that is already gone settles as done rather than failing: that is the state asked
+    /// for. A removal whose answer was lost is not made again; the next sync shows whether the
+    /// draft is still there.
     ///
     /// # Errors
     ///
@@ -202,7 +213,7 @@ impl Engine {
     ///
     /// [`MailEditSent::Applied`] carries the resolved message key; the next
     /// [`Engine::sync_mail`] reconciles the rest of the stored message. A refusal the outbox will
-    /// retry (offline, rate limited, a timeout, another write to the message still in flight) is
+    /// retry (offline, rate limited, another write to the message still in flight) is
     /// not an error but [`MailEditSent::Queued`]: the op waits for [`Engine::drain_outbox`], and a
     /// keyword change stays shown meanwhile.
     ///
@@ -210,8 +221,10 @@ impl Engine {
     ///
     /// Returns [`ApiError::Sync`] when the server refused the edit for good, after the store has
     /// taken back a keyword change it showed (a stale-target `Conflict`, such as an IMAP UID
-    /// under a changed `UIDVALIDITY`, means re-sync then retry); when the op is unknown or already
-    /// settled; or when the store fails.
+    /// under a changed `UIDVALIDITY`, means re-sync then retry); when the server may have made the
+    /// edit and no answer says so ([`may_have_applied`](ApiError::may_have_applied): it is not sent
+    /// again, and the change stays shown until the next sync says what the server holds); when the
+    /// op is unknown or already settled; or when the store fails.
     pub async fn send_mail_edit<P: Provider>(
         &self,
         provider: &P,
@@ -256,8 +269,11 @@ impl Engine {
     /// # Errors
     ///
     /// Returns [`ApiError::Sync`] if the report fails: the op is first recorded `Failed`
-    /// (with the failure class), and the error then returns. A store failure also
-    /// surfaces as [`ApiError::Sync`].
+    /// (with the failure class), and the error then returns. A report that may have been taken
+    /// ([`may_have_applied`](ApiError::may_have_applied)) is not sent again. A store failure also
+    /// surfaces as [`ApiError::Sync`]. An error that [`is_queued`](ApiError::is_queued) is no
+    /// failure: an older change to the message goes first, and the next
+    /// [`drain_outbox`](Self::drain_outbox) sends this one.
     pub async fn report_message<P: Provider>(
         &self,
         provider: &P,
@@ -299,9 +315,13 @@ impl Engine {
     /// of its own: the reachability signal is the host's, and a poll from here would wake a
     /// dead network on a battery.
     ///
-    /// A provider failure is not an error. It is recorded against its own op — retryable
-    /// classes park for a later pass, the rest settle — and reported in the
+    /// A provider failure is not an error. It is recorded against its own op (retryable
+    /// classes park for a later pass, the rest settle) and reported in the
     /// [`DrainReport`], so one bad recipient does not stop the rest of the queue going out.
+    /// A write the server may have made without saying so is
+    /// [`AwaitingConfirmation`](crate::DrainOutcome::AwaitingConfirmation) and never attempted
+    /// again: a send and a draft save stay in [`outbox`](Self::outbox) until they are resolved,
+    /// and any other change is let go, for the next sync to show what the server holds.
     ///
     /// # Errors
     ///
@@ -331,7 +351,9 @@ impl Engine {
     /// ([`cancel_pending_op`](Self::cancel_pending_op)).
     ///
     /// An op whose attempt died with its process is shown as its recovery will leave it, so
-    /// nothing is listed as in flight under a worker that is gone.
+    /// nothing is listed as in flight under a worker that is gone. A send that an earlier version
+    /// of the engine attempted and left waiting may have been delivered, so it is shown, and held,
+    /// as one awaiting confirmation.
     ///
     /// # Errors
     ///
@@ -343,16 +365,18 @@ impl Engine {
     /// Recovers the outbox ops the previous process left in flight, returning how many.
     ///
     /// Call it at start-up beside [`abandon_sync_leases`](Self::abandon_sync_leases), before
-    /// any write or drain runs, when the previous process has ended. A send cut off before it
-    /// handed its message over is retried at once; one cut off after may already have been
-    /// delivered, so it awaits confirmation, where [`outbox`](Self::outbox) lists it, nothing
-    /// runs it again, and [`confirm_pending_op`](Self::confirm_pending_op) or its copy
-    /// appearing in a Sent mailbox resolves it. Every other write retries as a retryable
-    /// failure does.
+    /// any write or drain runs, when the previous process has ended. A write cut off before it was
+    /// handed to the server is due again at once. One cut off after may have been made, so nothing
+    /// repeats it. A send awaits confirmation, where [`outbox`](Self::outbox) lists it and
+    /// [`confirm_pending_op`](Self::confirm_pending_op) or its copy appearing in a Sent mailbox
+    /// resolves it; a draft save awaits confirmation too. Any other change is let go: it is not
+    /// listed, and the next sync shows what the server holds.
     ///
-    /// Without it nothing is lost: every write path recovers an attempt once its lease has
-    /// lapsed. It only saves waiting out that lease. Wrong about a worker that is still alive
-    /// (a background task of the same app), it still delivers nothing twice.
+    /// The number counts all of these. Which were let go is not told.
+    ///
+    /// Without this call the same is decided later: every write path recovers an attempt once its
+    /// lease has lapsed, and until then its resource is held. Wrong about a worker that is still
+    /// alive (a background task of the same app), it still delivers nothing twice.
     ///
     /// # Errors
     ///
@@ -364,10 +388,14 @@ impl Engine {
     /// Withdraws a queued op so it is never attempted, returning `None` when it was
     /// withdrawn and the reason when it could not be.
     ///
-    /// Refusal is not failure: an op under a live lease may be mid-round-trip, and one
+    /// Refusal is not failure: an op under a live lease may be mid-round-trip, and a send
     /// awaiting confirmation may already have been delivered. Neither can be called back,
-    /// so neither is withdrawn. A send that settled `Failed` is withdrawn here, which is how
-    /// a host dismisses it.
+    /// so neither is withdrawn. Two rows that nothing will run again are, which is how a host
+    /// dismisses them: a send that settled `Failed`, and a draft save awaiting confirmation (its
+    /// words go with it, and any copy the server stored stays there).
+    ///
+    /// Every op that waits on the withdrawn one is withdrawn with it: the keywords for a sent copy
+    /// that will now never exist.
     ///
     /// # Errors
     ///
@@ -400,8 +428,8 @@ impl Engine {
         Ok(self.store.retry_pending_op_now(account.clone(), op).await?)
     }
 
-    /// Resolves a send awaiting confirmation with what the user knows, returning `None` when
-    /// it took effect.
+    /// Resolves a send, or a draft save, awaiting confirmation with what the user knows, returning
+    /// `None` when it took effect.
     ///
     /// The answer to the question a [`NeedsConfirmation`](PendingOpState::NeedsConfirmation)
     /// row asks: [`Delivered`](Confirmation::Delivered) settles it, and

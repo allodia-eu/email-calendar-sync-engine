@@ -50,7 +50,6 @@ use crate::{
     error::GraphError,
     fetch::well_known_id,
     json::opt_str,
-    mailbox_write::is_not_found,
     rules::{Listing, RULES, vocabulary},
     rules_write::{self, roles_needed, well_known},
     transport::GraphClient,
@@ -359,7 +358,7 @@ impl Write<'_> {
             return false;
         }
         match self.client.delete(&url, None).await {
-            Err(err) if !is_not_found(&err) => {
+            Err(err) if !err.is_not_found() => {
                 let failed = with_outcome(RuleWriteFailure::new(rule, err.failure_class()), &err);
                 let failed = self.ended_by(failed, err);
                 self.failures.push(failed);
@@ -399,9 +398,9 @@ impl Write<'_> {
                 }
                 Some(alias) => match well_known_id(self.client, alias).await {
                     Ok(id) => Some(id),
-                    Err(err) if is_not_found(&err) => None,
+                    Err(err) if err.is_not_found() => None,
                     Err(err) => {
-                        let failed = self.ended_by(failure(source, &err), err);
+                        let failed = self.ended_by(unsent_after(source, &err), err);
                         self.failed(source, Cost::Rule, failed);
                         return None;
                     }
@@ -424,10 +423,19 @@ fn read_only(rule: &Value) -> bool {
     rule.get("isReadOnly").and_then(Value::as_bool) == Some(true)
 }
 
-/// A request's failure for the rule handed in at `source`, by class, and whether it may have
-/// landed.
+/// The failure of the request that writes the rule handed in at `source`, by class, and whether
+/// it may have landed.
 fn failure(source: usize, err: &GraphError) -> RuleWriteFailure {
     with_outcome(
+        RuleWriteFailure::new(FailedRule::Written(source), err.failure_class()),
+        err,
+    )
+}
+
+/// The failure of a request a rule needed first (a lookup of what it names): the rule handed in at
+/// `source` was not sent, whatever became of that request.
+fn unsent_after(source: usize, err: &GraphError) -> RuleWriteFailure {
+    with_credential(
         RuleWriteFailure::new(FailedRule::Written(source), err.failure_class()),
         err,
     )
@@ -436,11 +444,15 @@ fn failure(source: usize, err: &GraphError) -> RuleWriteFailure {
 /// `failed`, with what `err` says beyond its class: whether the change may have landed, and
 /// whether no credential could be had for it.
 fn with_outcome(failed: RuleWriteFailure, err: &GraphError) -> RuleWriteFailure {
-    let failed = if err.leaves_outcome_unknown() {
+    let failed = with_credential(failed, err);
+    if err.may_have_been_applied() {
         failed.outcome_unknown()
     } else {
         failed
-    };
+    }
+}
+
+fn with_credential(failed: RuleWriteFailure, err: &GraphError) -> RuleWriteFailure {
     match err {
         GraphError::Credential(source) if source.is_credential_failure() => {
             failed.credential_failure()

@@ -104,13 +104,15 @@ async fn idle_capability_reflects_a_post_auth_advertisement() {
 #[tokio::test]
 async fn edit_mail_marks_a_message_read_through_the_provider() {
     // The trait method is a thin lock-and-call into `mutate`: SELECT (UIDVALIDITY
-    // guard) then a silent STORE. The receipt carries the target key.
+    // guard), the question whether the message is there, then a silent STORE. The receipt carries
+    // the target key.
     let select = "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] v\r\na2 OK [READ-WRITE] done\r\n";
     let (stream, recorded) = MockStream::new(script(&[
         GREETING,
         LOGIN_OK,
         select,
-        "a3 OK STORE done\r\n",
+        "* SEARCH 42\r\na3 OK SEARCH done\r\n",
+        "a4 OK STORE done\r\n",
     ]));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
@@ -129,7 +131,7 @@ async fn edit_mail_marks_a_message_read_through_the_provider() {
     let sent = written(&recorded);
     assert!(sent.contains("a2 SELECT \"INBOX\""), "{sent}");
     assert!(
-        sent.contains("a3 UID STORE 42 +FLAGS.SILENT (\\Seen)"),
+        sent.contains("a4 UID STORE 42 +FLAGS.SILENT (\\Seen)"),
         "{sent}"
     );
 }

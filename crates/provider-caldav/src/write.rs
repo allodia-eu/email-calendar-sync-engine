@@ -261,14 +261,14 @@ pub(crate) async fn put_event(
 ///
 /// `DELETE` is idempotent (RFC 7231 §4.3.5): a resource that is **already absent**
 /// (`404`/`410`) means the desired end state already holds, so it resolves as success — not
-/// the `Permanent` error a generic non-`2xx` check would yield. This is what makes the
-/// outbox's "a recovery retry is safe" promise true for deletes: re-running a delete whose
-/// response was lost (the first one landed) sees `404` and succeeds. A `412` (the resource
+/// the `Permanent` error a generic non-`2xx` check would yield. The engine does not rely on it to
+/// repeat a delete: one whose response was lost needs confirming, since the name may hold another
+/// object by then. A `412` (the resource
 /// still exists but its ETag moved) is a genuine
 /// [`Conflict`](engine_core::error::FailureClass::Conflict), surfaced for refetch.
 ///
-/// An occurrence removal is idempotent for a different reason: it rebuilds the same document
-/// from the same base, so a retry `PUT`s the bytes that already landed.
+/// An occurrence removal rebuilds the document from the base the caller read, so it is no more
+/// repeatable than a patch: over a series changed since, it is a `412`.
 ///
 /// # Errors
 ///

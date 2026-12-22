@@ -210,7 +210,7 @@ async fn a_message_the_account_may_not_change_is_left_and_the_rest_are_done() {
 }
 
 #[tokio::test]
-async fn any_other_refusal_fails_the_delete_after_every_batch_ran() {
+async fn any_other_refusal_ends_the_delete_unconfirmed_after_every_batch_ran() {
     let refused = json!({ "e1": { "type": "serverFail" } });
     let (provider, exec) = over(
         500,
@@ -226,7 +226,8 @@ async fn any_other_refusal_fails_the_delete_after_every_batch_ran() {
         .change_label(&account(), &delete())
         .await
         .unwrap_err();
-    assert_eq!(err.class(), FailureClass::Retryable);
+    // The second message lost the keyword, so the delete is not started again by itself.
+    assert!(err.requires_confirmation(), "{err:?}");
     let sets = calls(&exec)
         .iter()
         .filter(|(m, _)| m == "Email/set")

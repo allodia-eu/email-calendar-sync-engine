@@ -14,7 +14,10 @@ use engine_core::{ids::ProviderKey, mail::Category};
 use engine_provider::{MailEditReceipt, ProviderError, ProviderResult};
 use serde_json::{Value, json};
 
-use crate::{categories::held_categories, error::GraphError, transport::GraphClient};
+use crate::{
+    categories::{held_categories, written},
+    transport::GraphClient,
+};
 
 /// Adds `add` to the categories `target` carries and removes `remove`, leaving every other
 /// category where it is. Sends nothing when the list would not change. Graph answers every message
@@ -43,15 +46,7 @@ pub(crate) async fn set_categories(
         return Ok(MailEditReceipt::new(target.clone()));
     }
     let body = json!({ "categories": changed }).to_string().into_bytes();
-    client
-        .patch(&url, "application/json", etag, body)
-        .await
-        .map_err(|err| match err {
-            changed @ GraphError::Status { status: 412, .. } => changed.carrying(
-                ProviderError::retryable("the message changed while its categories were set"),
-            ),
-            other => other.into(),
-        })?;
+    written(client.patch(&url, "application/json", etag, body).await)?;
     Ok(MailEditReceipt::new(target.clone()))
 }
 

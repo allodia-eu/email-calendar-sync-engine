@@ -311,21 +311,28 @@ pub fn read_request_blocking(stream: &mut impl std::io::Read) -> Vec<u8> {
 /// closes the connection unanswered; once the script is spent, a connection is closed the same
 /// way.
 pub fn scripted(replies: Vec<String>) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    let mut replies = replies.into_iter();
+    answering(move |_| replies.next().unwrap_or_default())
+}
+
+/// [`scripted`], with each reply made from the request it answers: a server that holds state, so a
+/// suite can say what a write did to it and answer something else, or nothing.
+pub fn answering(
+    mut answer: impl FnMut(&str) -> String + Send + 'static,
+) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::Write;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr");
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let record = Arc::clone(&seen);
     std::thread::spawn(move || {
-        for (index, stream) in listener.incoming().enumerate() {
+        for stream in listener.incoming() {
             let Ok(mut stream) = stream else { break };
-            let request = read_request_blocking(&mut stream);
-            record
-                .lock()
-                .expect("record")
-                .push(String::from_utf8_lossy_owned(request));
-            if let Some(reply) = replies.get(index).filter(|reply| !reply.is_empty()) {
-                let _ = stream.write_all(closing(reply).as_bytes());
+            let request = String::from_utf8_lossy_owned(read_request_blocking(&mut stream));
+            let reply = answer(&request);
+            record.lock().expect("record").push(request);
+            if !reply.is_empty() {
+                let _ = stream.write_all(closing(&reply).as_bytes());
             }
         }
     });

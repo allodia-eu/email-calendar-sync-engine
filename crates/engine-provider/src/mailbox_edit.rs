@@ -103,8 +103,7 @@ pub enum MailboxEdit {
     /// **Permanently** removes a folder, its subfolders and their mail.
     ///
     /// Irreversible, so a host offers it only for a folder already in Trash. A folder
-    /// that is already gone is a success: the op is retried, and a retry meets the
-    /// folder the first attempt removed.
+    /// that is already gone is a success: it is the state asked for.
     Delete {
         /// The folder to remove.
         target: MailboxId,

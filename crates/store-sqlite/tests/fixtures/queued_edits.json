@@ -1,0 +1,339 @@
+{
+  "account": "jmap",
+  "engine_revision": "a2ff356e7a48003a25e7f8c19574ac984ebc21cb",
+  "login": "alice@test.local",
+  "operations": [
+    {
+      "attempts": 1,
+      "case": "delete, filed elsewhere too",
+      "edit": {
+        "Delete": {
+          "target": "b2aaaaap"
+        }
+      },
+      "how": "Sent over a cut connection: one attempt, a retryable failure, waiting.",
+      "idempotency_key": "queued-edit-1",
+      "next_attempt_at": "2026-12-22T13:35:17Z",
+      "op": 1,
+      "state": "Pending"
+    },
+    {
+      "attempts": 1,
+      "case": "delete, in Trash only",
+      "edit": {
+        "Delete": {
+          "target": "caaaaaaq"
+        }
+      },
+      "how": "Sent over a cut connection: one attempt, a retryable failure, waiting.",
+      "idempotency_key": "queued-edit-2",
+      "next_attempt_at": "2026-12-22T13:35:17Z",
+      "op": 2,
+      "state": "Pending"
+    },
+    {
+      "attempts": 1,
+      "case": "keyword change replaced by a newer one",
+      "edit": {
+        "SetKeywords": {
+          "add": [
+            "$flagged"
+          ],
+          "remove": [],
+          "target": "ceaaaaar"
+        }
+      },
+      "how": "Sent over a cut connection: one attempt, a retryable failure, waiting.",
+      "idempotency_key": "queued-edit-3",
+      "next_attempt_at": "2026-12-22T13:35:17Z",
+      "op": 3,
+      "state": "Pending"
+    },
+    {
+      "attempts": 1,
+      "case": "move replaced by a newer one",
+      "edit": {
+        "MoveTo": {
+          "destination": "h",
+          "source": "a",
+          "target": "ciaaaaas"
+        }
+      },
+      "how": "Sent over a cut connection: one attempt, a retryable failure, waiting.",
+      "idempotency_key": "queued-edit-4",
+      "next_attempt_at": "2026-12-22T13:35:17Z",
+      "op": 4,
+      "state": "Pending"
+    },
+    {
+      "attempts": 1,
+      "case": "move, then a mark as read",
+      "edit": {
+        "MoveTo": {
+          "destination": "h",
+          "source": "a",
+          "target": "cmaaaaat"
+        }
+      },
+      "how": "Sent over a cut connection: one attempt, a retryable failure, waiting.",
+      "idempotency_key": "queued-edit-5",
+      "next_attempt_at": "2026-12-22T13:35:17Z",
+      "op": 5,
+      "state": "Pending"
+    },
+    {
+      "attempts": 1,
+      "case": "edit and its opposite, both waiting",
+      "edit": {
+        "SetKeywords": {
+          "add": [],
+          "remove": [
+            "$seen"
+          ],
+          "target": "cqaaaaau"
+        }
+      },
+      "how": "Sent over a cut connection: one attempt, a retryable failure, waiting.",
+      "idempotency_key": "queued-edit-6",
+      "next_attempt_at": "2026-12-22T13:35:17Z",
+      "op": 6,
+      "state": "Pending"
+    },
+    {
+      "case": "keyword change replaced by a newer one",
+      "edit": {
+        "SetKeywords": {
+          "add": [],
+          "remove": [
+            "$flagged"
+          ],
+          "target": "ceaaaaar"
+        }
+      },
+      "how": "Sent to the server, which applied it.",
+      "idempotency_key": "queued-edit-7",
+      "op": 7,
+      "state": "Succeeded"
+    },
+    {
+      "case": "move replaced by a newer one",
+      "edit": {
+        "MoveTo": {
+          "destination": "i",
+          "source": "a",
+          "target": "ciaaaaas"
+        }
+      },
+      "how": "Sent to the server, which applied it.",
+      "idempotency_key": "queued-edit-8",
+      "op": 8,
+      "state": "Succeeded"
+    },
+    {
+      "case": "move, then a mark as read",
+      "edit": {
+        "SetKeywords": {
+          "add": [
+            "$seen"
+          ],
+          "remove": [],
+          "target": "cmaaaaat"
+        }
+      },
+      "how": "Sent to the server, which applied it.",
+      "idempotency_key": "queued-edit-9",
+      "op": 9,
+      "state": "Succeeded"
+    },
+    {
+      "attempts": 0,
+      "case": "edit and its opposite, both waiting",
+      "edit": {
+        "SetKeywords": {
+          "add": [
+            "$seen"
+          ],
+          "remove": [],
+          "target": "cqaaaaau"
+        }
+      },
+      "how": "Queued and never sent: no attempt, due at once.",
+      "idempotency_key": "queued-edit-10",
+      "next_attempt_at": null,
+      "op": 10,
+      "state": "Pending"
+    }
+  ],
+  "schema_version": 28,
+  "server": "stalwartlabs/stalwart:v1.2.1@sha256:ed3153af935f0125ed0424b2a6d7d5891915a9249189dda76860a27f906b64ea",
+  "server_state": {
+    "email_state": "sfa",
+    "mailboxes": [
+      {
+        "id": "k",
+        "name": "Deeper",
+        "parentId": "j",
+        "role": null
+      },
+      {
+        "id": "q",
+        "name": "Reported",
+        "parentId": null,
+        "role": null
+      },
+      {
+        "id": "n",
+        "name": "JmapState",
+        "parentId": null,
+        "role": null
+      },
+      {
+        "id": "i",
+        "name": "Projects",
+        "parentId": null,
+        "role": null
+      },
+      {
+        "id": "j",
+        "name": "Nested",
+        "parentId": "h",
+        "role": null
+      },
+      {
+        "id": "a",
+        "name": "Inbox",
+        "parentId": null,
+        "role": "inbox"
+      },
+      {
+        "id": "c",
+        "name": "Junk Mail",
+        "parentId": null,
+        "role": "junk"
+      },
+      {
+        "id": "d",
+        "name": "Drafts",
+        "parentId": null,
+        "role": "drafts"
+      },
+      {
+        "id": "m",
+        "name": "Idle",
+        "parentId": null,
+        "role": null
+      },
+      {
+        "id": "h",
+        "name": "Archive",
+        "parentId": null,
+        "role": null
+      },
+      {
+        "id": "b",
+        "name": "Deleted Items",
+        "parentId": null,
+        "role": "trash"
+      },
+      {
+        "id": "r",
+        "name": "Überweisungen",
+        "parentId": null,
+        "role": null
+      },
+      {
+        "id": "l",
+        "name": "QResync",
+        "parentId": null,
+        "role": null
+      },
+      {
+        "id": "p",
+        "name": "JmapSent",
+        "parentId": null,
+        "role": null
+      },
+      {
+        "id": "e",
+        "name": "Sent Items",
+        "parentId": null,
+        "role": "sent"
+      },
+      {
+        "id": "o",
+        "name": "JmapStateArchive",
+        "parentId": null,
+        "role": null
+      }
+    ],
+    "messages": {
+      "filed_twice": {
+        "id": "b2aaaaap",
+        "keywords": {
+          "$hasnoattachment": true,
+          "$seen": true
+        },
+        "mailboxIds": {
+          "b": true,
+          "i": true
+        },
+        "subject": "queuededits in Trash and in Projects"
+      },
+      "flagged_then_unflagged": {
+        "id": "ceaaaaar",
+        "keywords": {
+          "$hasnoattachment": true,
+          "$seen": true
+        },
+        "mailboxIds": {
+          "a": true
+        },
+        "subject": "queuededits flagged, then unflagged"
+      },
+      "moved_then_read": {
+        "id": "cmaaaaat",
+        "keywords": {
+          "$hasnoattachment": true,
+          "$seen": true
+        },
+        "mailboxIds": {
+          "a": true
+        },
+        "subject": "queuededits archived, then read"
+      },
+      "moved_twice": {
+        "id": "ciaaaaas",
+        "keywords": {
+          "$hasnoattachment": true,
+          "$seen": true
+        },
+        "mailboxIds": {
+          "i": true
+        },
+        "subject": "queuededits archived, then filed in Projects"
+      },
+      "trash_only": {
+        "id": "caaaaaaq",
+        "keywords": {
+          "$hasnoattachment": true,
+          "$seen": true
+        },
+        "mailboxIds": {
+          "b": true
+        },
+        "subject": "queuededits in Trash only"
+      },
+      "unread_then_read": {
+        "id": "cqaaaaau",
+        "keywords": {
+          "$hasnoattachment": true,
+          "$seen": true
+        },
+        "mailboxIds": {
+          "a": true
+        },
+        "subject": "queuededits marked unread, then read"
+      }
+    }
+  }
+}

@@ -266,12 +266,7 @@ async fn a_widening_walks_only_the_band_cut_on_the_floors_instant_and_keeps_the_
         .await
         .expect("flag band mail");
     provider
-        .edit_mail(
-            &account(),
-            &MailEdit::Delete {
-                target: destroyed.clone(),
-            },
-        )
+        .delete_draft(&account(), &destroyed)
         .await
         .expect("destroy band mail");
     assert!(

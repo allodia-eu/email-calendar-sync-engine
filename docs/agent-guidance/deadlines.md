@@ -80,34 +80,33 @@ that never sends a message twice.
 | every one | connect, TLS handshake | `dial` | `Retryable`: nothing reached the server |
 | IMAP, SMTP | asking the credential source for a credential, or for a replacement after a refusal | `dial`, each ask | `Retryable`, and a credential failure (`ProviderError::is_credential_failure`): no session was opened and no message sent (SMTP's `AUTH` precedes `MAIL FROM`) |
 | JMAP, CalDAV, CardDAV, Talk, Graph, Google (every HTTP adapter, on `AuthenticatedClient`) | asking the credential source for a credential, or for a replacement after a `401` | `reply`, each ask | `Retryable`, and a credential failure: the request was not sent, a submission included |
-| IMAP | greeting, `LOGIN`, `AUTHENTICATE`, `CAPABILITY`, `ENABLE`, `STARTTLS`, `SELECT`/`EXAMINE`, `LIST`, `SEARCH`, metadata `FETCH`, `STORE`, `MOVE`, `EXPUNGE`, `CREATE`, `APPEND`'s continuation and completion, `IDLE`'s start and `DONE` | `reply` per line | `Retryable` |
+| IMAP | greeting, `LOGIN`, `AUTHENTICATE`, `CAPABILITY`, `ENABLE`, `STARTTLS`, `SELECT`/`EXAMINE`, `LIST`, `SEARCH`, metadata `FETCH`, `APPEND`'s continuation, `IDLE`'s start and `DONE` | `reply` per line | `Retryable` |
+| IMAP | `STORE`, `MOVE`, `EXPUNGE`, `CREATE`, `RENAME`, `DELETE`, `APPEND`'s completion | `reply` per line | needs confirming: the change may have been made |
 | IMAP | a `BODY[]` literal, single or batched | `stall` per read | `Retryable` |
-| IMAP | every write, an `APPEND` literal included | `stall` per 8 KiB | `Retryable` |
+| IMAP | sending a command or an `APPEND` literal | `stall` per 8 KiB | `Retryable`; a changing command, and the end of an `APPEND`, need confirming |
 | SMTP | greeting, `EHLO`, `AUTH`, `MAIL`, `RCPT`, `DATA`'s `354` | `reply` | `Retryable` |
 | SMTP | the message | `stall` per 8 KiB | `Retryable`: its end never left |
 | SMTP | the final `.` itself (written after the hand-over) | `stall` | `NeedsConfirmation`: it may have reached the server |
 | SMTP | the reply to the final `.` | `submission` | `NeedsConfirmation` |
-| JMAP | session, method calls (sync, and every `/set` but a calendar or contact one), blob upload and download | `stall`, then `reply` | `Retryable` |
-| JMAP | a `CalendarEvent/set` or `ContactCard/set` | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
+| JMAP | session, method calls that read, blob upload and download | `stall`, then `reply` | `Retryable` |
+| JMAP | every `/set` | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | JMAP | the `Email/set` + `EmailSubmission/set` request | `stall`, then `submission` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | JMAP | the EventSource stream | `ping` + `reply` per read | `Retryable`: the host reconnects |
-| Graph | reads, deltas, `$value`, mail and draft writes (`PATCH`, `POST`, `DELETE`) | `stall`, then `reply` | `Retryable` |
-| Graph | an event or contact create, patch, RSVP or delete | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
+| Graph | reads, deltas, `$value` | `stall`, then `reply` | `Retryable` |
+| Graph | every write but `sendMail` (`PATCH`, `POST`, `DELETE`) | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | Graph | `sendMail` | `stall`, then `submission` | `NeedsConfirmation` once it may have been received, `Retryable` before |
-| Google | Gmail, Calendar and People reads, Gmail writes, drafts, `messages.insert` | `stall`, then `reply` | `Retryable` |
-| Google | a Calendar or People create, patch, RSVP or delete | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
+| Google | Gmail, Calendar and People reads | `stall`, then `reply` | `Retryable` |
+| Google | every write but `messages.send` | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | Google | `messages.send` | `stall`, then `submission` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | CalDAV, CardDAV | `PROPFIND`, `REPORT`, `OPTIONS`, `GET` | `stall`, then `reply` | `Retryable` |
 | CalDAV, CardDAV | `PUT`, `DELETE`, a `PUT` the server schedules from included | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before (`caldav.md`) |
 
-**An answer is the server's own unless it says otherwise.** After a submission, or a calendar
-or contact write, may have been received, a status the server sends is a refusal and keeps
-its class, with two exceptions
-that are lost answers in disguise: a gateway's `502` or `504` says the server behind it gave
-none, and a success whose body cannot be read (or a JMAP response missing the call) is an
-answer nobody can read. Both are `NeedsConfirmation`. A submission whose hand-over could not
+**Not every answer says what became of the write.** Once a write may have been received, a
+status that can follow a request carried out (any `5xx`, a `408`, a `3xx`) is
+`NeedsConfirmation`, and so is an answer that cannot be read (`providers.md`, "A write is refused
+only where the answer says so"). A submission whose hand-over could not
 be recorded never sends its end (`SendError::withheld`), so it was not received and is
-`Retryable` (`store-and-sync.md` → "A send survives its process").
+`Retryable` (`store-and-sync.md` → "A write survives its process").
 
 ## Testing
 

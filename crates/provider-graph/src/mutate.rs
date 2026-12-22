@@ -16,10 +16,9 @@
 //!   unchanged target and the next sync of the destination folder reconciles the new membership,
 //!   exactly like JMAP.
 //! - [`MailEdit::Delete`] → `POST /messages/{id}/permanentDelete` — a hard delete, the neutral
-//!   irreversible-delete contract (a Trash move is `MoveTo(trash)`, not this). An already-gone
-//!   message (`404`) is idempotent success; the ambiguous re-delete Graph answers with `403
-//!   ErrorCannotDeleteObject` (the item is in Purges) propagates, left to the outbox's
-//!   `NeedsConfirmation` — the same shape as the calendar delete.
+//!   irreversible-delete contract (a Trash move is `MoveTo(trash)`, not this). A message that is
+//!   not there (`404 ErrorItemNotFound`) is deleted. `403 ErrorCannotDeleteObject` is a failure: a
+//!   message purged before answers it, and so may one that is still there and may not be deleted.
 //!
 //! Mail edits carry no ETag guard (the [`MailEdit`] shape has none), so, like IMAP `UID STORE`
 //! and JMAP `Email/set`, every other write is unconditional (no `If-Match`).
@@ -41,8 +40,9 @@ use crate::{categories::Categories, error::GraphError, transport::GraphClient};
 /// # Errors
 ///
 /// A classified [`ProviderError`]: [`InvalidState`] for a keyword Graph cannot express;
-/// otherwise the underlying write's status classification (a `410`→resync, `429`→rate
-/// limit, `5xx`→retryable, other 4xx→permanent).
+/// otherwise the underlying write's status classification (a `429`→rate limit, other
+/// 4xx→permanent), or one that needs confirming where the edit may have been made
+/// ([`GraphError::into_write_error`]).
 ///
 /// [`InvalidState`]: engine_core::error::FailureClass::InvalidState
 pub(crate) async fn edit_mail(
@@ -98,14 +98,15 @@ async fn set_keywords(
     if body.is_empty() {
         return Ok(MailEditReceipt::new(target.clone()));
     }
-    client
+    let sent = client
         .patch(
             &client.url(&format!("/messages/{}", target.as_str())),
             "application/json",
             None,
             serde_json::to_vec(&Value::Object(body)).map_err(GraphError::from)?,
         )
-        .await?;
+        .await;
+    GraphError::optional_answer(sent)?;
     Ok(MailEditReceipt::new(target.clone()))
 }
 
@@ -162,33 +163,31 @@ async fn move_to(
     destination: &MailboxId,
 ) -> ProviderResult<MailEditReceipt> {
     let body = json!({ "destinationId": destination.as_str() });
-    client
+    let sent = client
         .post(
             &client.url(&format!("/messages/{}/move", target.as_str())),
             "application/json",
             serde_json::to_vec(&body).map_err(GraphError::from)?,
         )
-        .await?;
+        .await;
+    GraphError::optional_answer(sent)?;
     Ok(MailEditReceipt::new(target.clone()))
 }
 
-/// `POST /messages/{id}/permanentDelete` — an irreversible hard delete. An already-gone
-/// message (`404`) is idempotent success, mirroring the calendar delete; any other status
-/// propagates (the ambiguous re-delete is `403`, left to the outbox).
+/// `POST /messages/{id}/permanentDelete`, an irreversible hard delete. A message that is not there
+/// is deleted ([`GraphError::says_item_gone`]).
 async fn delete(client: &GraphClient, target: &ProviderKey) -> ProviderResult<MailEditReceipt> {
-    match client
+    let sent = client
         .post(
             &client.url(&format!("/messages/{}/permanentDelete", target.as_str())),
             "application/json",
             Vec::new(),
         )
-        .await
-    {
-        Ok(_) | Err(GraphError::Status { status: 404, .. }) => {
-            Ok(MailEditReceipt::new(target.clone()))
-        }
-        Err(other) => Err(other.into()),
+        .await;
+    if !sent.as_ref().is_err_and(GraphError::says_item_gone) {
+        GraphError::optional_answer(sent)?;
     }
+    Ok(MailEditReceipt::new(target.clone()))
 }
 
 #[cfg(test)]

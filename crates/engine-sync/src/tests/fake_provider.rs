@@ -149,7 +149,9 @@ impl Provider for FakeMail {
             return Err(ProviderError::rate_limited("slow down", None));
         }
         let handed_over = hand_over.commit().await?;
-        if self.fails(Fault::AmbiguousSubmit) {
+        if self.fails(Fault::HangingSubmit) {
+            core::future::pending().await
+        } else if self.fails(Fault::AmbiguousSubmit) {
             Err(ProviderError::needs_confirmation(
                 "post-DATA acknowledgement lost",
             ))
@@ -164,7 +166,11 @@ impl Provider for FakeMail {
             ))
         } else {
             Ok(SubmissionReceipt::filed(
-                ProviderKey::new("sent-1").unwrap(),
+                if self.caps.sent_copy_keywords_deferred() {
+                    SubmissionReceipt::placeholder_key(&draft.message_id)
+                } else {
+                    ProviderKey::new("sent-1").unwrap()
+                },
                 draft.message_id.clone(),
                 &handed_over,
             )
@@ -192,6 +198,7 @@ impl Provider for FakeMail {
         if self.fails(Fault::ThrottledEdit) {
             return Err(ProviderError::rate_limited("slow down", None));
         }
+        self.edits.lock().unwrap().push(edit.clone());
         Ok(MailEditReceipt::new(edit.target().clone()))
     }
 

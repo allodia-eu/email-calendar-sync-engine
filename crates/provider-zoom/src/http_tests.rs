@@ -147,13 +147,6 @@ async fn a_grant_without_the_scope_is_refused_for_good() {
     assert_eq!(err.detail(), "Zoom HTTP 400 (code 4711)");
 }
 
-#[tokio::test]
-async fn an_answer_without_a_link_is_refused() {
-    let (server, _) = scripted(vec![json_reply("201 Created", r#"{"id":1}"#)]);
-    let err = zoom(&server).create_meeting(&request()).await.unwrap_err();
-    assert_eq!(err.class(), FailureClass::Permanent);
-}
-
 #[test]
 fn a_root_that_is_no_web_address_is_refused() {
     let source = Arc::new(FixedCredential::unique(Credential::bearer("t")));
@@ -188,10 +181,10 @@ async fn a_password_is_never_sent_to_zoom() {
 }
 
 #[tokio::test]
-async fn a_server_that_closes_without_answering_is_worth_asking_again() {
+async fn a_server_that_closes_without_answering_may_have_made_the_meeting() {
     let (server, _) = scripted(vec![String::new()]);
     let err = zoom(&server).create_meeting(&request()).await.unwrap_err();
-    assert_eq!(err.class(), FailureClass::Retryable);
+    assert!(err.requires_confirmation(), "{err}");
     assert!(!err.detail().contains("85746065432"), "{}", err.detail());
 }
 
@@ -250,4 +243,38 @@ fn the_client_names_its_root_and_nothing_it_sends() {
     let shown = format!("{zoom:?}");
     assert!(shown.contains("https://api.zoom.us"), "{shown}");
     assert!(!shown.contains("access-token"), "{shown}");
+}
+
+/// A meeting may have been made, or deleted, where no answer refuses it: repeating a creation
+/// makes a second one, so it is never offered as a plain retry.
+#[tokio::test]
+async fn an_answer_that_refuses_nothing_leaves_a_meeting_unconfirmed() {
+    for (answer, unconfirmed) in [
+        (String::new(), true),
+        (json_reply("500 Internal Server Error", "{}"), true),
+        (json_reply("503 Service Unavailable", "{}"), true),
+        (json_reply("201 Created", r#"{"id":1}"#), true),
+        (json_reply("201 Created", "not json"), true),
+        (
+            json_reply("429 Too Many Requests\r\nRetry-After: 3600", "{}"),
+            false,
+        ),
+    ] {
+        let (server, seen) = scripted(vec![answer.clone(), answer.clone()]);
+        let err = zoom(&server).create_meeting(&request()).await.unwrap_err();
+        assert_eq!(err.requires_confirmation(), unconfirmed, "{answer}: {err}");
+        if unconfirmed {
+            assert_eq!(seen.lock().unwrap().len(), 1, "{answer}");
+        }
+    }
+    let (server, _) = scripted(vec![json_reply("500 Internal Server Error", "{}")]);
+    let err = zoom(&server).delete_meeting(&joined(JOIN)).await;
+    assert!(err.unwrap_err().requires_confirmation());
+    let (server, _) = scripted(vec![json_reply("500 Internal Server Error", "{}")]);
+    let err = zoom(&server).signed_in_as().await.unwrap_err();
+    assert_eq!(
+        err.class(),
+        FailureClass::Retryable,
+        "a read is asked again"
+    );
 }

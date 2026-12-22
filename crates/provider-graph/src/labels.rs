@@ -10,9 +10,11 @@
 //! - **Rename is never `PATCH displayName`.** Graph answers it `200` and changes nothing
 //!   (`MICROSOFT-3`). A rename creates the new name with the old colour, re-tags every message,
 //!   event and contact carrying the old one (`crate::labels_items`), then deletes the old entry.
-//!   Each step finds its own work done, so a retry after a cut-short run finishes it.
+//!   Each step finds its own work done, so asking again after a cut-short run finishes it.
 //! - **Delete strips the name from every item first**, so nothing is left drawn uncoloured, and
 //!   treats an entry that is already gone as deleted.
+//! - **Neither is started again by itself once a step was made** ([`Steps`]): by then somebody may
+//!   have put the name back on an item, and a second run would take it off.
 //! - **A create meets its own earlier attempt:** a name already in the list in the colour asked for
 //!   is the label created, whether Graph said `409` or the list had it already.
 //!
@@ -24,7 +26,9 @@ use engine_core::{
     ids::AccountId,
     mail::{Category, Label, LabelAxis, LabelColour, LabelId, LabelRename, LabelSupport},
 };
-use engine_provider::{LabelChange, LabelReceipt, MailLabels, ProviderError, ProviderResult};
+use engine_provider::{
+    LabelChange, LabelReceipt, MailLabels, ProviderError, ProviderResult, Steps,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -104,11 +108,11 @@ async fn create(
             body.to_string().into_bytes(),
         )
         .await;
-    match sent {
+    match GraphError::readable(sent) {
         Ok(_) => Ok(()),
         Err(GraphError::Status { status: 409, .. }) => {
-            // The name is taken: by an earlier attempt of this create, if it has the colour
-            // asked for, and by another label if not.
+            // The name is taken: by the label asked for, if it has that colour, and by another
+            // label if not.
             let list = read_master(client).await?;
             match find(&list, name) {
                 Some(entry) if entry.colour.as_ref() == colour => Ok(()),
@@ -118,7 +122,7 @@ async fn create(
                 )),
             }
         }
-        Err(other) => Err(other.into()),
+        Err(other) => Err(other.into_write_error()),
     }
 }
 
@@ -130,15 +134,15 @@ async fn recolour(
     let list = read_master(client).await?;
     let entry = find(&list, name).ok_or_else(gone)?;
     let body = json!({ "color": wire(colour)? });
-    client
+    let sent = client
         .patch(
             &client.url(&format!("{MASTER}/{}", encode_segment(&entry.id))),
             "application/json",
             None,
             body.to_string().into_bytes(),
         )
-        .await?;
-    Ok(())
+        .await;
+    GraphError::optional_answer(sent).map(|_| ())
 }
 
 /// Deletes `name`'s master entry; one already gone is deleted.
@@ -154,12 +158,18 @@ async fn remove_entry(client: &GraphClient, name: &str) -> ProviderResult<()> {
         )
         .await
     {
-        Ok(()) | Err(GraphError::Status { status: 404, .. }) => Ok(()),
-        Err(other) => Err(other.into()),
+        Ok(()) => Ok(()),
+        Err(gone) if gone.says_item_gone() => Ok(()),
+        Err(other) => Err(other.into_write_error()),
     }
 }
 
-async fn rename(client: &GraphClient, old: &str, new: &str) -> ProviderResult<()> {
+async fn rename(
+    client: &GraphClient,
+    old: &str,
+    new: &str,
+    steps: &mut Steps,
+) -> ProviderResult<()> {
     if old == new {
         return Ok(());
     }
@@ -175,10 +185,18 @@ async fn rename(client: &GraphClient, old: &str, new: &str) -> ProviderResult<()
             return Err(ProviderError::conflict("another label has that name"));
         }
         (Some(_), Some(_)) => {}
-        (Some(before), None) => create(client, new, before.colour.as_ref()).await?,
+        (Some(before), None) => {
+            create(client, new, before.colour.as_ref()).await?;
+            steps.made();
+        }
     }
-    labels_items::retag(client, old, Some(new)).await?;
+    labels_items::retag(client, old, Some(new), steps).await?;
     remove_entry(client, old).await
+}
+
+async fn delete(client: &GraphClient, name: &str, steps: &mut Steps) -> ProviderResult<()> {
+    labels_items::retag(client, name, None, steps).await?;
+    remove_entry(client, name).await
 }
 
 impl GraphProvider {
@@ -250,13 +268,15 @@ impl MailLabels for GraphProvider {
                         "Microsoft keeps category names ignoring case",
                     ));
                 }
-                rename(client, old, name).await?;
+                let mut steps = Steps::default();
+                let renamed = rename(client, old, name, &mut steps).await;
+                steps.end(renamed)?;
                 Ok(LabelReceipt::new(Some(id_of(name)?)))
             }
             LabelChange::Delete { target } => {
-                let name = name_of(target)?;
-                labels_items::retag(client, name, None).await?;
-                remove_entry(client, name).await?;
+                let mut steps = Steps::default();
+                let deleted = delete(client, name_of(target)?, &mut steps).await;
+                steps.end(deleted)?;
                 Ok(LabelReceipt::new(None))
             }
             _ => Err(ProviderError::invalid_state("an unknown label change")),

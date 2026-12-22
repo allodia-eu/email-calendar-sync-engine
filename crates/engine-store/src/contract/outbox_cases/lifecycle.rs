@@ -4,10 +4,10 @@ use core::time::Duration;
 
 use engine_core::{
     error::FailureClass,
-    write::{PendingOpId, PendingOutcome},
+    write::{PendingOpId, PendingOpKind, PendingOutcome},
 };
 
-use super::super::{acct, lease_request, pending_op, pk};
+use super::super::{acct, lease_request, pending_op, pending_op_of, pk};
 use crate::{
     error::StoreError,
     lease::{FenceToken, ManualClock, OpLease, WorkerId},
@@ -23,7 +23,10 @@ pub(in crate::contract) async fn expired_op_lease_is_rejected<S: Store + StoreRe
 ) {
     let account = acct("acct-op-expiry");
     let op_id = store
-        .enqueue_pending_op(account.clone(), pending_op("send-1", "draft-1"))
+        .enqueue_pending_op(
+            account.clone(),
+            pending_op_of(PendingOpKind::MailSubmit, "send-1", "draft-1"),
+        )
         .await
         .unwrap();
 
@@ -35,14 +38,7 @@ pub(in crate::contract) async fn expired_op_lease_is_rejected<S: Store + StoreRe
     let old_lease = claimed_old[0].lease.clone();
 
     clock.advance(Duration::from_secs(90)); // the op lease expires
-    // The claim recovers the dead attempt first: an interrupted edit is a retryable failure,
-    // so it backs off before it runs again.
-    let backing_off = store
-        .claim_pending_ops(account.clone(), lease_request("worker-new", 30), 10)
-        .await
-        .unwrap();
-    assert_eq!(backing_off, []);
-    clock.advance(crate::retry_delay(1, None));
+    // The claim recovers the dead attempt first: it handed nothing over, so it is due at once.
     let claimed_new = store
         .claim_pending_ops(account.clone(), lease_request("worker-new", 30), 10)
         .await
@@ -182,7 +178,10 @@ pub(in crate::contract) async fn outcomes_record_failure_and_ambiguity<S: Store 
         .await
         .unwrap();
     store
-        .enqueue_pending_op(account.clone(), pending_op("amb-1", "res-amb"))
+        .enqueue_pending_op(
+            account.clone(),
+            pending_op_of(PendingOpKind::MailSubmit, "amb-1", "res-amb"),
+        )
         .await
         .unwrap();
     let claimed = store
@@ -267,4 +266,38 @@ pub(in crate::contract) async fn claim_respects_limit<S: Store + StoreRead>(
         .await
         .unwrap();
     assert_eq!(claimed.len(), 1);
+}
+
+/// Withdrawing an op withdraws what waits on it, however far down the chain: none of it could
+/// ever be claimed, so it would stay listed for ever.
+pub(in crate::contract) async fn withdrawing_an_op_withdraws_what_waits_on_it<
+    S: Store + StoreRead,
+>(
+    store: &S,
+) {
+    let account = acct("dependents");
+    let op = |key: &str, on: Option<PendingOpId>| {
+        let mut op = pending_op(key, key);
+        op.depends_on.extend(on);
+        store.enqueue_pending_op(account.clone(), op)
+    };
+    let first = op("first", None).await.unwrap();
+    let second = op("second", Some(first)).await.unwrap();
+    let third = op("third", Some(second)).await.unwrap();
+    let other = op("other", None).await.unwrap();
+
+    let refusal = store
+        .cancel_pending_op(account.clone(), first)
+        .await
+        .unwrap();
+
+    assert_eq!(refusal, None);
+    for gone in [first, second, third] {
+        assert_eq!(
+            store.pending_op_state(gone).await.unwrap(),
+            Some(PendingOpState::Cancelled)
+        );
+    }
+    let listed = store.list_pending_ops(account).await.unwrap();
+    assert_eq!(listed.iter().map(|row| row.id).collect::<Vec<_>>(), [other]);
 }

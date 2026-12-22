@@ -8,15 +8,19 @@
 //! of the store, in batches the server's message limit allows, until the search finds none. A
 //! folder the server will not open, or refuses a store with `[READ-ONLY]`, `[NOPERM]` or
 //! `[AUTHORIZATIONFAILED]`, is left as it is: its messages are not this account's to change. Any
-//! other refusal, `NO [LIMIT]` included, fails the delete, and a retry finds only what still
-//! carries the keyword.
+//! other refusal, `NO [LIMIT]` included, fails the delete. Once a message has lost the keyword that
+//! failure leaves the delete unconfirmed ([`Steps`]), so it is not started again by itself: it
+//! would take the keyword off messages somebody has given it since. Asked for again, it finds only
+//! what still carries the keyword.
 
 use async_trait::async_trait;
 use engine_core::{
     ids::AccountId,
     mail::{Keyword, Label, LabelId, LabelSupport, keyword_for_label},
 };
-use engine_provider::{LabelChange, LabelReceipt, MailLabels, ProviderError, ProviderResult};
+use engine_provider::{
+    LabelChange, LabelReceipt, MailLabels, ProviderError, ProviderResult, Steps,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
@@ -45,7 +49,11 @@ const NOT_WRITABLE: [&str; 3] = ["READ-ONLY", "NOPERM", "AUTHORIZATIONFAILED"];
 /// Takes `keyword` off every message of the open folder, a search and its stores at a time until
 /// the search finds none: a server that cuts a search off at its message limit is asked again, and
 /// a round that changed nothing is an error rather than a loop.
-async fn strip_open_folder<S>(connection: &mut Connection<S>, keyword: &Keyword) -> ImapResult<()>
+async fn strip_open_folder<S>(
+    connection: &mut Connection<S>,
+    keyword: &Keyword,
+    steps: &mut Steps,
+) -> ImapResult<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
@@ -64,9 +72,18 @@ where
             ));
         }
         for chunk in uids.chunks(batch.max(1)) {
-            connection
+            let stored = connection
                 .uid_store(&uid_set_spec(chunk), &format!("-FLAGS.SILENT ({flag})"))
-                .await?;
+                .await;
+            // A `NO` to a store of several messages can follow some of them changed (RFC 2180
+            // §4.2.3), unless it says that none in the folder may be.
+            let some = |err: &ImapError| {
+                matches!(err, ImapError::No(_)) && chunk.len() > 1 && !not_writable(err)
+            };
+            if stored.as_ref().map_or_else(some, |()| true) {
+                steps.made();
+            }
+            stored?;
         }
         previous = uids;
     }
@@ -75,11 +92,25 @@ where
 /// Takes `keyword` off every message of every folder in `folders`. A folder the server will not
 /// open (`NO` to `SELECT`), or answers `NO [READ-ONLY]`, `[NOPERM]` or `[AUTHORIZATIONFAILED]` to a
 /// store, is left as it is, and so is one whose name cannot be sent. Any other failure, a `NO
-/// [LIMIT]` included, fails the delete for a retry.
+/// [LIMIT]` included, fails the delete, unconfirmed once a message has lost the keyword.
 pub(crate) async fn strip_everywhere<S>(
     connection: &mut Connection<S>,
     folders: &[String],
     keyword: &Keyword,
+) -> ProviderResult<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let mut steps = Steps::default();
+    let stripped = strip_folders(connection, folders, keyword, &mut steps).await;
+    steps.end(stripped)
+}
+
+async fn strip_folders<S>(
+    connection: &mut Connection<S>,
+    folders: &[String],
+    keyword: &Keyword,
+    steps: &mut Steps,
 ) -> ProviderResult<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -93,7 +124,7 @@ where
             Err(ImapError::No(_)) => continue,
             Err(other) => return Err(other.into()),
         }
-        match strip_open_folder(connection, keyword).await {
+        match strip_open_folder(connection, keyword, steps).await {
             Ok(()) => {}
             Err(err) if not_writable(&err) => {}
             Err(other) => return Err(other.into()),

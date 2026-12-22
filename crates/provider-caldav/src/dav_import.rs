@@ -36,7 +36,7 @@ pub(crate) enum PutAnswer {
     /// The server refused a second object with the `UID`, naming the holder where it did and
     /// where the name reads.
     HeldBy(Option<DavHref>),
-    /// Anything else, classified as a write's answer (`CalDavError::after_write`): turn it
+    /// Anything else, classified as any write's answer (`CalDavError::after_write`): turn it
     /// into the caller's error with `CalDavError::refused_write`.
     Failed(CalDavError),
 }

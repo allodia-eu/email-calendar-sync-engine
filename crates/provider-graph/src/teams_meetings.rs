@@ -18,7 +18,6 @@ use crate::{
     categories::{encode, literal},
     error::GraphError,
     json::opt_str,
-    mailbox_write::is_not_found,
     principal::encode_segment,
     transport::GraphClient,
 };
@@ -51,7 +50,7 @@ impl TeamsMeetings {
             .global_url(&format!("/me/onlineMeetings?$filter={}", encode(&filter)));
         let page = match self.client.get(&url).await {
             Ok(page) => page,
-            Err(err) if is_not_found(&err) => return Ok(Vec::new()),
+            Err(err) if err.is_not_found() => return Ok(Vec::new()),
             Err(err) => return Err(err),
         };
         Ok(page
@@ -97,8 +96,8 @@ impl MeetingService for TeamsMeetings {
                 .global_url(&format!("/me/onlineMeetings/{}", encode_segment(&id)));
             match self.client.delete(&url, None).await {
                 Ok(()) => {}
-                Err(err) if is_not_found(&err) => {}
-                Err(err) => return Err(err.into()),
+                Err(err) if err.is_not_found() => {}
+                Err(err) => return Err(err.into_write_error()),
             }
         }
         Ok(())

@@ -145,6 +145,7 @@ mod transport_select;
 mod transport_session;
 mod transport_starttls;
 mod transport_store;
+mod transport_write;
 mod unseen;
 mod utf7;
 mod watch;
@@ -154,15 +155,21 @@ mod detail_tests;
 #[cfg(test)]
 mod integration;
 #[cfg(test)]
+mod mail_write_outcome_tests;
+#[cfg(test)]
 mod mock;
 #[cfg(test)]
 mod process_kill_tests;
+#[cfg(test)]
+mod stored_cursor_tests;
 #[cfg(any(test, feature = "test-server"))]
 pub mod test_server;
 #[cfg(test)]
 mod uidonly_tests;
 #[cfg(test)]
 mod unchanged_tests;
+#[cfg(test)]
+mod waiting_writes_tests;
 
 pub use account::ImapAccount;
 pub use config::{ImapConfig, ImapSecurity};

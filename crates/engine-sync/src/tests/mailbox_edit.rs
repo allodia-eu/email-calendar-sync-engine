@@ -149,10 +149,7 @@ fn work() -> MailboxId {
 fn rename_work(to: &str) -> MailboxChange {
     MailboxChange::Update {
         target: work(),
-        seen: MailboxPlace {
-            name: "Work".into(),
-            parent: None,
-        },
+        seen: top("Work"),
         name: to.into(),
         parent: None,
     }
@@ -333,4 +330,112 @@ async fn deleting_a_folder_that_is_already_gone_succeeds_without_a_request() {
 
     assert_eq!(outcome.mailbox, None);
     assert_eq!(tree.sent(), []);
+}
+
+fn top(name: &str) -> MailboxPlace {
+    MailboxPlace {
+        name: name.into(),
+        parent: None,
+    }
+}
+
+/// "Work", as the stored list still has it, put inside `parent`.
+fn work_into(parent: &str) -> MailboxChange {
+    MailboxChange::Update {
+        target: work(),
+        seen: top("Work"),
+        name: "Work".into(),
+        parent: Some(MailboxId::try_from(parent).unwrap()),
+    }
+}
+
+/// Renamed, then moved, both offline. The move is built from the stored folder, which has the old
+/// name still: the folder ends in its new place under its new name.
+#[tokio::test]
+async fn a_folder_renamed_and_then_moved_offline_gets_both() {
+    for drained in [true, false] {
+        let tree = Tree::new().offline_for(if drained { 2 } else { 1 });
+        let (store, clock) = drain::store_and_clock();
+        change(&tree, &store, "rename", &rename_work("Projects"))
+            .await
+            .expect_err("offline");
+        let moved = change(&tree, &store, "move", &work_into("inbox")).await;
+        assert_eq!(moved.is_err(), drained, "{moved:?}");
+        clock.advance(Duration::from_hours(1));
+        drain(&tree, &store).await;
+
+        let folder = tree.folder("work").unwrap();
+        assert_eq!(folder.name, "Projects");
+        assert_eq!(folder.parent, Some(MailboxId::try_from("inbox").unwrap()));
+        assert_eq!(tree.sent().len(), 1, "{:?}", tree.sent());
+        assert_eq!(store.list_pending_ops(account()).await.unwrap(), []);
+    }
+}
+
+/// The later change is refused, since the folder it names is gone: the earlier one is still made.
+#[tokio::test]
+async fn a_refused_folder_change_leaves_the_waiting_one_standing() {
+    for drained in [true, false] {
+        let tree = Tree::new().offline_for(if drained { 2 } else { 1 });
+        let (store, clock) = drain::store_and_clock();
+        change(&tree, &store, "rename", &rename_work("Projects"))
+            .await
+            .expect_err("offline");
+        change(&tree, &store, "move", &work_into("gone"))
+            .await
+            .expect_err("offline, or refused");
+        clock.advance(Duration::from_hours(1));
+        drain(&tree, &store).await;
+
+        let folder = tree.folder("work").unwrap();
+        assert_eq!((folder.name.as_str(), folder.parent), ("Projects", None));
+        assert_eq!(store.list_pending_ops(account()).await.unwrap(), []);
+    }
+}
+
+/// A folder given back the name it was seen under is not renamed, and nothing is sent for it.
+#[tokio::test]
+async fn a_rename_taken_back_offline_is_not_made() {
+    let tree = Tree::new().offline_for(2);
+    let (store, clock) = drain::store_and_clock();
+    for (id, name) in [("rename", "Projects"), ("back", "Work")] {
+        change(&tree, &store, id, &rename_work(name))
+            .await
+            .expect_err("offline");
+    }
+    clock.advance(Duration::from_hours(1));
+    drain(&tree, &store).await;
+    assert_eq!(tree.sent(), []);
+    assert_eq!(store.list_pending_ops(account()).await.unwrap(), []);
+}
+
+/// Renamed, then put in Trash from a list that shows the new name already: the rename is made
+/// first, so the folder is where its user saw it, and it ends in Trash.
+#[tokio::test]
+async fn a_folder_trashed_as_a_waiting_rename_shows_it_ends_in_trash() {
+    let tree = Tree::new().offline_for(1);
+    let (store, clock) = drain::store_and_clock();
+    change(&tree, &store, "rename", &rename_work("Projects"))
+        .await
+        .expect_err("offline");
+    let trash = MailboxId::try_from("trash").unwrap();
+    let trashed = MailboxChange::Trash {
+        target: work(),
+        seen: top("Projects"),
+        trash: trash.clone(),
+    };
+    let queued = change(&tree, &store, "trash", &trashed).await;
+    assert!(
+        matches!(queued, Err(crate::SyncError::Queued { .. })),
+        "{queued:?}"
+    );
+    clock.advance(Duration::from_hours(1));
+    drain(&tree, &store).await;
+
+    let folder = tree.folder("work").unwrap();
+    assert_eq!(
+        (folder.name.as_str(), folder.parent),
+        ("Projects", Some(trash))
+    );
+    assert_eq!(store.list_pending_ops(account()).await.unwrap(), []);
 }

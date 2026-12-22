@@ -21,6 +21,7 @@ use crate::{
     base64url,
     error::GoogleError,
     transport::{GoogleClient, encode_query_value},
+    write_outcome::unread_answer,
 };
 
 /// The `users.drafts` collection.
@@ -33,7 +34,7 @@ const DRAFTS: &str = "/gmail/v1/users/me/drafts";
 /// # Errors
 ///
 /// A classified [`ProviderError`](engine_provider::ProviderError) on an assembly failure
-/// or a rejected request.
+/// or a rejected request, needing confirmation where the draft may have been stored.
 pub(crate) async fn put_draft(
     client: &GoogleClient,
     draft: &Draft,
@@ -51,11 +52,10 @@ pub(crate) async fn put_draft(
         // One call: the draft keeps its id and the old content is gone when it returns,
         // so there is no window in which the account holds two.
         Some(existing) => update(client, existing, body).await?,
-        None => {
-            client
-                .post(&client.url(DRAFTS), "application/json", body)
-                .await?
-        }
+        None => client
+            .post(&client.url(DRAFTS), "application/json", body)
+            .await
+            .map_err(GoogleError::into_write_error)?,
     };
     let message = stored
         .as_ref()
@@ -73,7 +73,7 @@ async fn update(
     client: &GoogleClient,
     key: &ProviderKey,
     body: Vec<u8>,
-) -> Result<Option<Value>, GoogleError> {
+) -> ProviderResult<Option<Value>> {
     let put = |id: String| {
         let url = client.url(&format!("{DRAFTS}/{id}"));
         let body = body.clone();
@@ -85,16 +85,16 @@ async fn update(
             let resolved = match draft_of_message(client, key).await {
                 Ok(found) => found,
                 Err(_) if matches!(first, GoogleError::Status { status: 400, .. }) => {
-                    return Err(first);
+                    return Err(first.into());
                 }
-                Err(list_error) => return Err(list_error),
+                Err(list_error) => return Err(list_error.into()),
             };
             match resolved {
-                Some(draft) => put(draft).await,
-                None => Err(first),
+                Some(draft) => put(draft).await.map_err(GoogleError::into_write_error),
+                None => Err(first.into()),
             }
         }
-        other => other,
+        other => other.map_err(GoogleError::into_write_error),
     }
 }
 
@@ -108,8 +108,6 @@ async fn update(
 /// A classified [`ProviderError`](engine_provider::ProviderError) on any failure other
 /// than the draft being absent.
 pub(crate) async fn delete_draft(client: &GoogleClient, draft: &ProviderKey) -> ProviderResult<()> {
-    // The op behind this is retryable, so the second call names a draft the first one
-    // deleted; reporting that as a failure would park the op forever.
     let remove = |id: String| async move {
         client
             .delete(&client.url(&format!("{DRAFTS}/{id}")), None)
@@ -123,8 +121,9 @@ pub(crate) async fn delete_draft(client: &GoogleClient, draft: &ProviderKey) -> 
         other => other,
     };
     match outcome {
-        Err(GoogleError::Status { status: 404, .. }) | Ok(()) => Ok(()),
-        Err(other) => Err(other.into()),
+        Ok(()) => Ok(()),
+        Err(gone) if gone.says_gone() => Ok(()),
+        Err(other) => Err(other.into_write_error()),
     }
 }
 
@@ -175,13 +174,14 @@ async fn draft_of_message(
     }
 }
 
-/// The `id` of the stored draft, which is the draft's own id (see the module note).
-fn stored_key(stored: Option<&Value>) -> Result<ProviderKey, GoogleError> {
+/// The `id` of the stored draft, which is the draft's own id (see the module note). The status said
+/// it was stored, so an answer that does not name it leaves the save unconfirmed.
+fn stored_key(stored: Option<&Value>) -> ProviderResult<ProviderKey> {
     let id = stored
         .and_then(|s| s.get("id"))
         .and_then(Value::as_str)
-        .ok_or_else(|| GoogleError::protocol("draft store returned no draft id"))?;
-    ProviderKey::new(id).map_err(|e| GoogleError::protocol(format!("bad stored draft id: {e}")))
+        .ok_or_else(|| unread_answer("the draft's answer named no draft"))?;
+    ProviderKey::new(id).map_err(|_| unread_answer("the draft's answer named an empty id"))
 }
 
 #[cfg(test)]

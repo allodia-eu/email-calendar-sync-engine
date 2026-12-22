@@ -112,7 +112,12 @@ pub(crate) fn mailbox(master: &[(&str, &str, &str)], items: Vec<Item>) -> (Graph
 struct Fake(Shared);
 
 fn status(code: u16) -> GraphError {
-    GraphError::status(code, json!({ "error": { "code": "Fake" } }).to_string())
+    let name = if code == 404 {
+        "ErrorItemNotFound"
+    } else {
+        "Fake"
+    };
+    GraphError::status(code, json!({ "error": { "code": name } }).to_string())
 }
 
 fn decode(text: &str) -> String {

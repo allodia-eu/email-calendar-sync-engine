@@ -12,7 +12,7 @@ use engine_core::{
 };
 use engine_provider::{
     CalendarAddress, EventPatch, Invitee, InviteePatch, MeetingDraft, Occurrence, PatchTarget,
-    SchedulingIdentity,
+    ProviderError, SchedulingIdentity,
 };
 
 use super::*;
@@ -423,7 +423,8 @@ async fn a_delete_server_error_still_surfaces() {
     let err = delete_event(&exec, None, &EventDeletion::unconditional(href(), uid()))
         .await
         .unwrap_err();
-    assert_eq!(err.failure_class(), FailureClass::Retryable);
+    // And it does not say that the event was kept, so nothing repeats it.
+    assert!(ProviderError::from(err).requires_confirmation());
 }
 
 #[tokio::test]

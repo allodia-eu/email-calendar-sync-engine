@@ -210,6 +210,7 @@ impl ImapError {
             | Self::Bad(reply)
             | Self::Bye(reply) => reply.cause().cloned(),
             Self::Credential(source) => source.cause().cloned(),
+            Self::Unanswered(lost) => lost.cause(),
             _ => None,
         }
     }

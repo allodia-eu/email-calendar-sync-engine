@@ -8,7 +8,7 @@ before working in `engine-store`, `store-sqlite`, or `engine-sync`.
 
 ## Scope
 
-Covered here: what a sync scope is, how writers are serialized, what commits
+Covered here: what a sync scope is, how writers are serialised, what commits
 atomically, and how the outbox claims and resolves work.
 
 Out of scope (owned elsewhere): object identity and membership
@@ -169,6 +169,11 @@ is an enum, not a single id:
 
 Consequences that the orchestrator must not paper over:
 
+- **A scope's stored key is its JSON, and those bytes are pinned.** SQLite finds a cursor by
+  them, so a renamed variant, a reordered or a new field makes every scope of that shape one the
+  store has never seen, and its account is fetched again. `store-sqlite`'s `stored_scopes.rs`
+  holds every shape an adapter constructs to recorded bytes; a change that must move a key is a
+  migration that rewrites it, as v26 does for DAV hrefs.
 - **Lease cardinality differs by provider.** A JMAP account syncs under a few
   coarse leases (one per type); an IMAP and a Graph account under many fine leases
   (one per mailbox/folder). Do not assume a fixed fan-out per account.
@@ -264,7 +269,8 @@ are one mechanism here, not alternatives.
   every op left `InFlight` is recovered as `interrupted_outcome` says, live lease or not,
   and its token is bumped. Every other outbox path recovers an attempt too, but only once its
   lease has lapsed, so this call saves the next process waiting out a dead process's lease.
-  What a recovery records is "The outbox" → "A send survives its process".
+  It also settles the waiting ops a newer one replaced ("An older op never undoes a newer one").
+  What a recovery records is "The outbox" → "A write survives its process".
 
 ## The atomic apply
 
@@ -350,6 +356,17 @@ pub struct ApplyBatch<'a, T> {                  // T is the scope's SyncObject
   there by a state change (JMAP and Gmail send by moving the draft). A draft saved to the
   server carries the same `Message-ID`, so a copy anywhere else proves nothing; a send still
   `InFlight` records its own outcome.
+- **A copy the store already holds settles a send too.** The server can file the copy, and a
+  push store it, while the send is still in flight; the send is parked a moment later, and no
+  delta brings an unchanged copy again. So `sent_copies::settle_by_stored_copies` looks the
+  waiting sends up among the 500 newest messages in Sent, when a send is parked (it then
+  succeeds) and at the end of every mail pass, a targeted `refresh_folders` included. The walk
+  reads the mailbox index from the newest message and stops, so its cost does not grow with the
+  folder. While no send waits, a pass costs one read of the outstanding ops' rows
+  (`StoreRead::list_unconfirmed_sends`, which reads no other op's payload) and nothing of the
+  folder. **A copy older than those 500 is not found**: `message` has no index by `Message-ID`, so
+  looking further would read the whole folder. The send then waits for the host's answer, as one
+  whose server files no copy does.
 - **A change is whole, partial, or a removal.** `SyncUpdate::Delta` carries all three:
   `changed` (whole objects), `patched` (partials), `removed`. A partial names the fields that
   moved and nothing else, so the store writes those columns and leaves the rest — including the
@@ -999,21 +1016,88 @@ delete_calendar_event, put_calendar_document}`. `edit_mail` applies a `MailEdit`
 `send_mail_edit` (claim, call the provider, record), and a host that shows the edit before
 the server answers calls the two separately. A failure the outbox will retry is not an error:
 the op parks and the answer is `MailEditSent::Queued`. Only one that settles the op is
-returned, as a plain classified `Failed` (no `NeedsConfirmation`: a mail edit is not
-post-`DATA`-ambiguous like an SMTP send, and a stale-target `Conflict` self-corrects after a
-re-sync). The calendar drivers do the same, and serialize on the
+returned. The calendar drivers do the same, and serialize on the
 event's **`UID`** (`event:{uid}`) — the cross-system identity, which exists *before* a
 create has a provider id and survives a transport that assigns its own (JMAP), so writes to
 one event never race on either provider.
 
-- **A calendar or contact write whose outcome is unknown settles; it does not park.** The
-  adapter says so with `ProviderError::needs_confirmation` (`providers.md`), and the driver
-  records it `Failed` with its `InvalidState` class and returns it, so no later attempt
-  replays it: a replayed create on a transport that assigns the id would make the object
-  twice. It is not `NeedsConfirmation`, which is the state a send waits in for the user; the
-  caller has the answer in the error, and the next sync shows what the server holds.
+- **A write whose outcome is unknown is never repeated.** The adapter says so with
+  `ProviderError::needs_confirmation` (`providers.md`), every driver and the drain record
+  `PendingOutcome::NeedsConfirmation`, and `engine_store::record_outcome` decides what that
+  makes of the op, once for both stores. Reading the server first and repeating what looks
+  missing is not a cure: a change another client took back since looks the same.
+
+  | The op | What it becomes | How it ends |
+  |---|---|---|
+  | a send, a draft save (`is_held_when_unknown`) | held in `NeedsConfirmation`, listed, with its payload: it may be the only copy of what the user wrote | the host's answer; a send also by its copy in Sent; a draft save also by a later save of the draft, or withdrawn |
+  | any other change | **let go**: `Cancelled` with the detail kept (`was_let_go`), not listed, its payload dropped | at once; the next sync shows what the server holds, and the user may make the change again |
+
+  Neither blocks its resource. An op that waited on a change let go is withdrawn with it. The
+  caller gets the provider's error (`ApiError::may_have_applied`), and a drain reports
+  `DrainOutcome::AwaitingConfirmation`. The attempt of a process that ended is the same case
+  once it had handed its write over ("A write survives its process"). The keys the engine mints from what it writes (a draft save, a draft removal) are
+  queued anew once their last op was let go, withdrawn or refused, so asking again is a new op.
+- **Ops on one resource run in the order they were queued.** An older op that waits (offline,
+  throttled, due at the next drain) holds the newer ones of its `resource_key` back, or a retry
+  would undo the user's later choice. A claim refuses the newer one with `ClaimRejection::Behind`,
+  and its driver does not wait: it answers `SyncError::Queued` (`MailEditSent::Queued` for a mail
+  edit, `ApiError::is_queued` for a host), and the next drain makes both. An op holds its place
+  only while a drain will still send it (`engine_store::will_run`), or nothing would ever free the
+  resource:
+
+  | The older op | Holds newer ones back |
+  |---|---|
+  | `Pending`, whether or not its backoff has elapsed | yes, until it settles (a send is tried until it goes or is withdrawn, any other mail write at most `MAX_ATTEMPTS` times) |
+  | `Pending` on a dependency that is in flight, or itself will run | yes |
+  | `Pending` on a dependency that was refused, withdrawn, is held, or is not in the account's outbox | no |
+  | held for confirmation | no |
+  | a calendar or contact write, or a row with no recorded kind | no: no drain sends it |
+
+  What holds the others back is the oldest waiting row of the same `resource_key` in
+  `list_pending_ops`: its `next_attempt_at` says when a drain takes it again, `failure_class` why it
+  waits. ⚠️ A server's `Retry-After` is obeyed however long it is, so one throttled folder change
+  holds the account's other folder changes for that time; asking sooner would be refused as well,
+  as the limit is the account's. A host may still try at once (`retry_pending_op_now`), or withdraw
+  the op that waits (`cancel_pending_op`).
+
+  **Where both wait, the two requests can say otherwise** (`outbox/precedence.rs`, which the drain
+  and the drivers both ask). The newer one takes the older one's turn with `LeaseRequest::in_turn_of`:
+
+  | The older op | The newer one | What is made |
+  |---|---|---|
+  | a move or a report | keywords or categories (over a report, not the keywords it sets itself) | the newer first: on IMAP a move ends the key the newer one names |
+  | a move, a report or a permanent delete | a move or a report | the newer alone, or an older move leaves the message where it was put first. Both are made, in turn, where the newer one moves it out of where the older one puts it, or each names another source. On IMAP the second of those is a `Conflict`, because the first ended its key, and the message stays where the first put it (#518) |
+  | a permanent delete | `SetMailboxes` that adds one | the newer alone |
+  | a label's name | its colour | the newer first: a rename can give the label a new id |
+  | any other change of a label | another of that label | the newer alone; a name after a colour is made after it |
+  | a folder's rename or move | another, or its removal | the newer in the older one's place, with the field the older one changes and the newer does not. The older is withdrawn once the server took the newer; a newer one that is refused leaves the older to be made |
+  | a folder's removal | another change of it | the newer alone, save that a permanent removal takes the place of a move to Trash as above |
+
+  A draft's waiting saves are given up in the same way when it is saved again or sent. A drain lists
+  what it withdrew in `DrainReport::withdrawn`. The message rows withdraw before the newer change
+  is made, not after: a process that ends in between would otherwise make the older move over it.
+  So where the server refuses the newer one, neither is made, and the same goes for a label; only a
+  folder's older change is still made then. A move that withdraws a report leaves the provider untold
+  of the verdict. None of this covers a second move asked for once the first is on its way, or made
+  and not yet synced (#519).
+- **An older op never undoes a newer one.** A newer op can still have gone out over one that waits:
+  the older one could not run then and can now (a held send it depends on was delivered), or an
+  earlier engine, which kept no order, left the file so. `engine_store::left_to_do` decides what is left of a waiting op once a newer one
+  of its resource succeeded or was let go; a newer op that was refused replaces nothing:
+
+  | The waiting op | A newer one that replaces it | What is left |
+  |---|---|---|
+  | keywords, mailboxes or categories | an edit of the same axis | the values the newer one does not name; nothing once it names them all |
+  | a move, delete or report | another of those | nothing |
+  | a draft save | a save or the submission of that draft | nothing |
+  | a draft removal | a removal of that draft | nothing |
+
+  An op with nothing left is withdrawn (`Cancelled`, with no detail) in the transaction that
+  records the newer one's outcome, because the store shows a waiting op's change and would show it
+  over the newer. A claim and `recover_interrupted_ops` do the same for a file an earlier engine
+  left it waiting in, and a read shows it so.
 - **Recording the outcome never changes what the caller is told.** Where `mark_pending_op`
-  fails after the provider answered, a calendar or contact write's failure is still returned
+  fails after the provider answered, a write's failure is still returned
   as the provider's error, so its class (a conflict, a throttle's instant, an expired
   credential) and an unknown outcome both survive. An applied write, and a send that was
   delivered or may have been, is `SyncError::Unrecorded`, never `SyncError::Store`. The op is
@@ -1021,9 +1105,11 @@ one event never race on either provider.
   `ApiError::may_have_applied` is the host's one question over both (`engine-api.md`).
 - **A send can leave one follow-up.** On an adapter that keeps the keywords of a draft's
   `sent_copy_metadata` after the send (`Capabilities::sent_copy_keywords_deferred`: Graph, whose `sendMail` files the
-  copy itself a moment later), a delivered send queues, without claiming, a `MailEdit::SetKeywords`
-  on the copy's key, idempotent by `sent-copy-keywords:<Message-ID>`. The one attempt the inline
-  `submit_mail` and the drainer share records it, so the send's answer never waits for the copy. The
+  copy itself a moment later), an attempt queues a `MailEdit::SetKeywords` on the copy's placeholder
+  key (`SubmissionReceipt::placeholder_key`) before it hands the message over, idempotent by
+  `sent-copy-keywords:<Message-ID>` and **dependent on the send's op**. So the send's answer never
+  waits for the copy, and the keywords are applied once the send has settled as delivered, whether
+  its answer said so, its copy did, or the host. Withdrawing the send withdraws the edit. The
   adapter answers the edit **retryable** while the copy is not there yet, so it rides the store's
   backoff like any other write. A store failure recording it is not the send's: the op is settled
   and the message has gone, so it only leaves the keywords off the copy.
@@ -1069,13 +1155,21 @@ one event never race on either provider.
   - a change accepted after a pass began reading (`ApplyBatch::observed_from`, the pass's
     claim instant) is applied over that pass too, because it may have read the message
     before the change landed;
+  - a change that was let go (its outcome unknown, above) stays shown, neither flickering back nor
+    outliving the server's word: the first pass that began after it was let go and **ran to its
+    end** (`ApplyBatch::ends_pass`) shows what the server holds, whether it writes the message or
+    has nothing to report for it. A checkpoint is no end: a growing scope saves one with every
+    chunk, and the message may come with a later one. Only a message that still shows what the
+    store put there is put back, since an older engine opening the file in between stores what a
+    sync read and leaves the `server_state` row behind. A
+    change accepted later is applied after it, so it never covers a later choice;
   - a change that would leave a message in no mailbox is not shown: a message is always filed
     somewhere, and where it lands (a Gmail message whose last label goes is in the archive) is
     the next sync's to say.
 
   A move or a delete is not shown early: hiding a row is the host's to do and undo, and the
   next sync brings the server's word. The rule is the same in both stores, held by the
-  contract suite (`outbox_cases/keyword_edits.rs`, `outbox_cases/label_edits.rs`).
+  contract suite (`outbox_cases/keyword_edits.rs`, `outbox_cases/label_edits.rs`, `outbox_cases/let_go.rs`).
 
 - **An op says which write it is.** `PendingOp::kind` is a `PendingOpKind`, one variant per
   driver, stored in its own column. The payload is an *untagged* serialization of the
@@ -1115,6 +1209,15 @@ one event never race on either provider.
   answers `ClaimRejection::Backoff` rather than `Settled`, because the caller must not
   conclude the op is finished. The rule is one function, `engine_store::record_outcome`,
   which both stores and their queue reads call.
+- **A parked send says that nothing was sent, and one that does not is held.** `record_outcome`
+  parks a send only after a failure that certainly delivered nothing, and writes that in the row's
+  `detail`. Schema 28 builds also parked a send after a server error, which can follow a delivery,
+  and kept no more than the failure's class, so their rows do not tell the two apart. A send with
+  an attempt behind it, a retryable class and no `detail` (`engine_store::is_unproven_send`) is
+  therefore shown as `NeedsConfirmation`, and both claims and the host's verbs move it there before
+  they decide: no drain sends it, and its copy in Sent or the host's answer resolves it. An older
+  build reads `detail` as text and clears it at its own next failure, so a row it touches loses the
+  mark.
 
 - **The queue is readable, and withdrawable.** `StoreRead::list_pending_ops(account)` returns
   every row that has not settled, and every send that settled `Failed`
@@ -1127,15 +1230,15 @@ one event never race on either provider.
   `Store::cancel_pending_op` settles a queued op as `Cancelled` (a state of its own: a user
   deleting a queued message is not a failure) and bumps its fence, refusing rather than
   erroring when the op is under a live lease or awaiting confirmation, neither of which can be
-  called back.
+  called back. Every op that depends on the withdrawn one goes with it: it could never be claimed,
+  and would stay listed for ever.
 
 - **The drainer is what comes back for a queued op.** `engine_sync::drain_outbox` reads the
   account's queue, keeps the ops it dispatches, and takes each under a **targeted** claim,
   because the batch claim would lease kinds it cannot run and hold them for a whole lease:
   the failure #202 removed from the inline path. It dispatches mail only so far
-  (`MailSubmit`, `MailEdit`, `MailReport`, `MailDraftPut`, `MailDraftDelete`, `MailboxEdit`),
-  whose
-  provider calls are complete in the
+  (`engine_store::is_drained`: `MailSubmit`, `MailEdit`, `MailReport`, `MailDraftPut`,
+  `MailDraftDelete`, `MailboxEdit`, `MailLabelEdit`), whose provider calls are complete in the
   payload; a calendar patch or delete takes the `base` event *beside* the request, so
   draining one means re-reading it and re-applying the stored intent, which is the conflict
   recovery and is its own work. Everything else stays queued and untouched, counted as
@@ -1161,7 +1264,8 @@ one event never race on either provider.
   five saves with no network must not become five rounds of store-and-remove against a
   folder the user is watching. `put_draft_mail` withdraws an unsettled save already queued
   for the same draft before enqueuing, which needs no new primitive: `cancel_pending_op` is
-  the same one a host uses. Two ops it leaves alone, each for a reason:
+  the same one a host uses. `submit_mail` does so once the send is queued. A save that was on its
+  way at that moment and failed since is withdrawn as well, when it turns up in front. Two ops it leaves alone, each for a reason:
   - **One a worker holds**, because its provider call may be in flight and withdrawing it
     would claim to have stopped something that has gone. The resource key serialises the
     new save behind it anyway.
@@ -1185,8 +1289,8 @@ one event never race on either provider.
     queued rename would silently overwrite one made in another client while this device
     was offline;
   - a create that finds its folder already made, and a delete that finds nothing, are
-    **done** without a request: the op is retried, and a retry meets what the first
-    attempt did;
+    **done** without a request: another client was first, or an attempt nobody saw the
+    end of;
   - the name a trashed folder takes inside Trash (`Bills`, `Bills 2` …) is chosen from
     the list as it stands then.
   Every change to one account's tree serialises on one resource (`mailbox-tree`), because
@@ -1252,9 +1356,9 @@ one event never race on either provider.
   since SQLite rewrites a whole record on any `UPDATE` (schema v20).
 - **Claim returns only runnable ops.** `claim_pending_ops` excludes any op whose
   `depends_on` are not all in a terminal-success state, and any op whose
-  `resource_key` collides with an already-leased op. This both honors offline
+  `resource_key` collides with an already-leased op or with an older one that still waits. This both honours offline
   `create → edit` dependency chains (the edit waits until the create's provider
-  id is known) and serializes writes to the same provider resource.
+  id is known) and serialises writes to the same provider resource.
 - **There are two claims, and an inline driver takes the targeted one.**
   `claim_pending_ops` asks *what may run now* and is the drainer's primitive: ordered
   by id, capped at a batch size, leasing whatever it gets. `claim_pending_op` asks
@@ -1266,16 +1370,17 @@ one event never race on either provider.
   behind. That is unrecoverable while the drainer is still future work, which is
   exactly why the targeted claim is not an optimisation.
 - **A refusal names its condition.** `claim_pending_op` returns
-  `PendingOpClaim::Refused(ClaimRejection::{Unknown, Settled, DependencyUnmet, Busy})`
+  `PendingOpClaim::Refused(ClaimRejection::{Unknown, Settled, DependencyUnmet, Busy, Behind, Backoff})`
   rather than an empty result, because the caller acts on the difference: `Busy` is a
   wait and nothing else is. Both stores answer with the batch claim's own predicate —
   runnable means `Pending` **and due**, and in both stores a row with no kind is runnable in
   neither. An `InFlight` op is never runnable as it stands: one whose lease died is recovered
-  first ("A send survives its process").
-- **Serializing on a resource means waiting, not refusing.** The store defers an op
+  first ("A write survives its process").
+- **Serialising on a resource means waiting, not refusing.** The store defers an op
   whose `resource_key` a live lease holds; the inline drivers wait that out
   (`engine_sync::outbox::RESOURCE_WAIT`, an upper bound on one provider round trip)
-  instead of failing. A host marks a message read when it opens and archives it a
+  instead of failing. One that an older waiting op holds back is not waited for: that can take
+  hours. A host marks a message read when it opens and archives it a
   moment later, so the second write routinely arrives inside the first's round trip;
   a refusal there loses the archive, and with no drainer it loses it permanently.
 - **Resolution is fenced.** Each claimed op is leased individually with its own
@@ -1285,16 +1390,17 @@ one event never race on either provider.
   worker clobber an op that was already re-claimed.
 - The outbox lease is **account-scoped**, independent of sync scopes.
 
-### A send survives its process
+### A write survives its process
 
 A message the user pressed Send on is never lost and never delivered twice, whatever ends,
-stalls or suspends the process at any point of the attempt. Four rules make it so.
+stalls or suspends the process at any point of the attempt. Any other write is made again if it
+never left, and never made twice. Four rules make it so.
 
 - **The hand-over is recorded before the point of no return.** Immediately before the first
-  byte that could deliver the message, the attempt records through the outbox, under its
-  lease, that it is handing the message over (`Store::record_hand_over`, reached only
-  through `engine_provider::HandOver`; where that byte is on each transport is
-  `providers.md`). A provider writes the byte only once the record succeeded; a record that
+  byte that could deliver the message, or make the first change of any other write, the attempt
+  records through the outbox, under its lease, that it is handing the write over
+  (`Store::record_hand_over`, reached only through `engine_provider::HandOver`; where that byte
+  is on each transport, and how a write that is no send reaches the record, is `providers.md`). A provider writes the byte only once the record succeeded; a record that
   fails (a store error, a lease another worker took) ends the attempt as `Retryable` with
   nothing sent. The record is the token of the attempt that made it, and it is synced to disk
   before the provider goes on, as is every enqueue and every withdrawal: SQLite runs WAL with
@@ -1306,12 +1412,17 @@ stalls or suspends the process at any point of the attempt. Four rules make it s
   host's verbs (`cancel_pending_op`, `retry_pending_op_now`, `confirm_pending_op`) and
   `recover_interrupted_ops`; the queue read and `pending_op_state` show it as the recovery
   will leave it. Recovery records `engine_store::interrupted_outcome` and bumps the token:
-  - a send **with no record** never reached the point of no return, so it is a retryable
+  - a write **with no record** never reached the point of no return, so it is a retryable
     failure due at once: "Send now" sends it, and so does the next drain;
   - a send **with the record** may be in front of its recipients, so it awaits confirmation
     (`NeedsConfirmation`), which no claim takes;
-  - any other write never records one, and is the retryable failure a timeout is, with its
-    backoff.
+  - any other write **with the record** may have been made: its outcome is unknown, so it is let
+    go, or held if it is a draft save, and never repeated. `recover_interrupted_ops` returns a
+    count, not which ops these were.
+
+  SQLite keeps the record in `handed_over`: the token of the attempt that made it, or `0` for a
+  claimed write that is no send and has not. `NULL` in such a row in flight means an engine that
+  recorded only sends claimed it, so it may have been made.
 - **A live attempt keeps its lease for as long as it runs.** A large upload on a slow line or
   a server that takes ten minutes to accept a message (`deadlines.md`) outlasts any fixed
   lease, so the worker renews it every third of its TTL (`engine_sync::outbox::holding`,
@@ -1322,15 +1433,15 @@ stalls or suspends the process at any point of the attempt. Four rules make it s
 - **Only the attempt that handed over, or the host, settles a send it may have delivered.**
   `mark_pending_op` hears one stale lease: that of the attempt whose record a recovery
   parked the send under, because it alone can know what happened (a process suspended mid-send
-  that resumes). Otherwise a `NeedsConfirmation` send resolves by its copy syncing into a Sent
-  mailbox (`engine_sync`'s `sent_copies`), or by `Store::confirm_pending_op`:
+  that resumes). Otherwise a `NeedsConfirmation` send resolves by its copy in a Sent mailbox
+  (`engine_sync`'s `sent_copies`), or by `Store::confirm_pending_op`:
   `Confirmation::Delivered` settles it, `NotDelivered` makes it due at once under a new
   token, so a late answer from the old attempt cannot settle the new one.
 
 What the server says after the hand-over decides the rest: a refusal it states (an SMTP
-`4xx`/`5xx` to the end of the message, an HTTP status other than a gateway's `502`/`504`, a
-JMAP `SetError`) is classified as such and clears the record, so the next attempt starts
-clean; an answer that never comes or cannot be read is `NeedsConfirmation` (`deadlines.md`).
+`4xx`/`5xx` to the end of the message, an HTTP `4xx`, a JMAP `SetError`) is classified as such
+and clears the record, so the next attempt starts clean; an answer that never comes, cannot be
+read or is a server error that states no refusal is `NeedsConfirmation` (`providers.md`).
 
 `recover_interrupted_ops` assumes the previous process has ended, as `abandon_sync_leases`
 does. A store shared with a process that has not (an app and its background task) loses
@@ -1386,6 +1497,7 @@ pub trait Store: Send + Sync {
         op: PendingOp,
     ) -> Result<PendingOpId>; // idempotent by (account, op key); PendingOp carries no account
     async fn list_pending_ops(&self, account: AccountId) -> Result<Vec<PendingOpRow>>;
+    // and `list_unconfirmed_sends`, its sends awaiting confirmation
     async fn cancel_pending_op(
         &self,
         account: AccountId,
@@ -1506,10 +1618,10 @@ Lock these as failing tests before implementing the store:
 - `abandon_sync_leases` frees held leases without clearing cursors, and fences out
   the abandoned worker by bumping the token.
 - `recover_interrupted_ops` takes an interrupted send that recorded its hand-over to
-  `NeedsConfirmation`, where no claim reaches it however long ago its lease lapsed, one that
-  did not back to `Pending`, due at once, and an interrupted edit back to `Pending` with the
-  attempt counted; it fences the dead workers (all but the right of the attempt that handed
-  over to report), leaves an op nobody held untouched, and changes nothing on a second call.
+  `NeedsConfirmation`, where no claim reaches it however long ago its lease lapsed, and lets an
+  edit that did go; a write that did not goes back to `Pending`, due at once, with its payload. It
+  fences the dead workers (all but the right of the attempt that handed a send over to report),
+  leaves an op nobody held untouched, and changes nothing on a second call.
 - The hand-over record is written under the current lease only; a dead send with no record
   is retried and one with a record awaits confirmation on every path (both claims, the
   host's verbs, the queue read); a definitive refusal clears the record; a confirmation ends

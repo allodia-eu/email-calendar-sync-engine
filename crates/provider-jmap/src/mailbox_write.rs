@@ -11,7 +11,8 @@
 //!   with it.
 //! - [`MailboxEdit::Delete`] → a `destroy` of the whole subtree with `onDestroyRemoveEmails: true`.
 //!   RFC 8621 refuses to destroy a mailbox that still has children (`mailboxHasChild`), so the list
-//!   is ordered deepest first; Stalwart applies a `destroy` list in order (measured).
+//!   is ordered deepest first; Stalwart applies a `destroy` list in order (measured). A server
+//!   answers folder by folder, so one refused beside one destroyed leaves the delete unconfirmed.
 //!
 //! Stalwart's answers, measured against the harness: a sibling of the same name is
 //! `alreadyExists` carrying the sibling's `existingId`, for a create and an update alike; a
@@ -33,14 +34,14 @@ use engine_core::{
 };
 use engine_provider::{
     Capabilities, CreateRoleError, MailboxEdit, MailboxEditReceipt, MailboxWrites, Provider,
-    ProviderError, ProviderResult, TargetRefusal,
+    ProviderError, ProviderResult, Steps, TargetRefusal,
 };
 use serde_json::{Map, Value, json};
 
 use crate::{
     JmapProvider,
     error::JmapError,
-    executor::Executor,
+    executor::{Executor, write},
     request::{Request, capability},
 };
 
@@ -118,12 +119,10 @@ async fn create(
         if let Some(role) = role {
             kept_role(executor, mail_account, id, created, role).await?;
         }
-        return resolved(id);
+        return resolved(id).map_err(ProviderError::after_a_step_was_made);
     }
     let Some(error) = result.get("notCreated").and_then(|n| n.get(NEW)) else {
-        return Err(
-            JmapError::protocol("Mailbox/set neither created nor refused the mailbox").into(),
-        );
+        return Err(JmapError::unanswered(NEW, "created", "notCreated").into());
     };
     if let Some(role) = role {
         let about_role = names_property(error, "role");
@@ -143,7 +142,7 @@ async fn create(
         return Err(refused(NEW, error));
     }
     if error_type(error) == "alreadyExists" {
-        // The op is retried, and a retry meets the folder the first attempt made.
+        // The folder is there, by whoever made it: what was asked.
         if let Some(existing) = error.get("existingId").and_then(Value::as_str) {
             return resolved(existing);
         }
@@ -162,7 +161,7 @@ async fn create(
 ///
 /// [`CreateRoleError::NotKept`], naming the mailbox, where it has another role or none (or is
 /// not there to read): the server took the create and dropped the role. The mailbox is left as
-/// the server made it.
+/// the server made it. A read that fails leaves the create made and never repeated.
 async fn kept_role(
     executor: &dyn Executor,
     mail_account: &str,
@@ -178,8 +177,9 @@ async fn kept_role(
             "Mailbox/get",
             json!({ "accountId": mail_account, "ids": [id], "properties": ["role"] }),
         );
-        let resp = executor.execute(&req).await?;
-        resp.result(&call)?
+        let read = async { executor.execute(&req).await?.into_result(&call) };
+        (read.await)
+            .map_err(|err| ProviderError::from(err).after_a_step_was_made())?
             .get("list")
             .and_then(Value::as_array)
             .and_then(|list| list.first())
@@ -272,12 +272,17 @@ async fn place(
         .and_then(|n| n.get(target.as_str()))
     {
         Some(error) => Err(refused(target.as_str(), error)),
-        // Neither applied nor refused: the server dropped the id, never a false success.
-        None => Err(JmapError::set(target.as_str(), "notFound").into()),
+        None => Err(JmapError::unanswered(target.as_str(), "updated", "notUpdated").into()),
     }
 }
 
 /// Destroys `target` and everything beneath it, deepest first, with their mail.
+///
+/// # Errors
+///
+/// The first refusal, unconfirmed where another folder was destroyed ([`Steps`]): starting again
+/// reads the tree as it is then, and would take a folder made or filled since with it. A folder
+/// the answer names nowhere may be gone, whatever it says of the others.
 async fn destroy_subtree(
     executor: &dyn Executor,
     mail_account: &str,
@@ -285,7 +290,7 @@ async fn destroy_subtree(
 ) -> ProviderResult<MailboxEditReceipt> {
     let parents = parent_map(executor, mail_account).await?;
     if !parents.contains_key(target.as_str()) {
-        // Already gone: the retry of a delete that landed.
+        // Already gone, which is what was asked.
         return Ok(MailboxEditReceipt::removed());
     }
     let order = deepest_first(&parents, target.as_str());
@@ -299,17 +304,22 @@ async fn destroy_subtree(
         .and_then(Value::as_array)
         .map(|ids| ids.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    let mut steps = Steps::default();
+    let mut refusal = None;
     for id in &order {
         if destroyed.contains(&id.as_str()) {
+            steps.made();
             continue;
         }
         match result.get("notDestroyed").and_then(|n| n.get(id)) {
             Some(error) if error_type(error) == "notFound" => {}
-            Some(error) => return Err(refused(id, error)),
-            None => return Err(JmapError::set(id.as_str(), "notFound").into()),
+            Some(error) => {
+                refusal.get_or_insert_with(|| refused(id, error));
+            }
+            None => return Err(JmapError::unanswered(id, "destroyed", "notDestroyed").into()),
         }
     }
-    Ok(MailboxEditReceipt::removed())
+    steps.end(refusal.map_or(Ok(MailboxEditReceipt::removed()), Err))
 }
 
 /// `target`'s subtree, each mailbox after every mailbox beneath it.
@@ -393,12 +403,12 @@ async fn list(
         .unwrap_or_default())
 }
 
-/// Sends one `Mailbox/set` and returns its result arguments.
+/// Sends one `Mailbox/set` and returns its result arguments. A failure that may have followed the
+/// change is marked so ([`JmapError::Unconfirmed`]).
 async fn set(executor: &dyn Executor, arguments: Value) -> ProviderResult<Value> {
     let mut req = Request::new([capability::CORE, capability::MAIL]);
     let call = req.invoke("Mailbox/set", arguments);
-    let resp = executor.execute(&req).await?;
-    Ok(resp.result(&call)?.clone())
+    Ok(write(executor, &req, &call).await?)
 }
 
 fn error_type(error: &Value) -> &str {

@@ -8,8 +8,10 @@ use core::time::Duration;
 /// It also says whether the request **may have been received**, which is the one thing an
 /// adapter needs beyond the cause. An idempotent request is retryable either way. A
 /// submission is retryable only when the server cannot have had all of it: a failed connect
-/// or handshake, or a body the server stopped taking before its end. Past that point the
-/// server may have acted on it, so a submission is a question for the user, never a retry.
+/// or handshake, a body the server stopped taking before its end, or an answer it gave before
+/// it had the whole request. A server that refused the request did not act on it either, even
+/// where the refusal's own body was cut short. Anything else leaves it open whether the server
+/// acted, so a submission is a question for the user, never a retry.
 ///
 /// Where the client cannot say how far a request got, this answers that it may have been
 /// received. That is the answer that never sends a message twice.
@@ -24,6 +26,12 @@ enum Cause {
     /// The HTTP client failed: a refused or reset connection, a TLS failure, a body that did
     /// not decode, or the dial bound the shared client carries.
     Http(reqwest::Error),
+    /// The connection broke while a reply's body was being read. The client reports it as a
+    /// body that did not decode, which it is not: the same request may well be answered whole.
+    Body(reqwest::Error),
+    /// The server answered with this status before it had the whole request, and the status
+    /// does not say that it refused it.
+    Early(u16),
     /// The server sent or took nothing for `waited`. `what` names what did not happen.
     Silent {
         what: &'static str,
@@ -39,6 +47,8 @@ enum Cause {
 pub(crate) enum Reached {
     /// The server cannot have had the whole request.
     NotWhole,
+    /// The server had the request, and refused it.
+    Refused,
     /// The server may have had the whole request.
     Possibly,
 }
@@ -61,12 +71,43 @@ impl SendError {
         }
     }
 
+    /// A reply whose body could not be read to its end. `status` is the reply's own: a refusal
+    /// is one however little of its body arrived.
+    pub(crate) fn body(err: reqwest::Error, status: u16) -> Self {
+        Self {
+            cause: Cause::Body(err.without_url()),
+            reached: Reached::Possibly,
+        }
+        .answered(status)
+    }
+
+    /// This failure to read a body, as what a reply with `status` leaves open.
+    fn answered(mut self, status: u16) -> Self {
+        if status >= 400 && !may_follow_acceptance(status) {
+            self.reached = Reached::Refused;
+        }
+        self
+    }
+
+    /// A reply with `status`, given before the server had the whole request.
+    pub(crate) fn early(status: u16) -> Self {
+        Self {
+            cause: Cause::Early(status),
+            reached: Reached::NotWhole,
+        }
+    }
+
     /// A server that sent or took nothing for `waited`.
     pub(crate) fn silent(what: &'static str, waited: Duration, reached: Reached) -> Self {
         Self {
             cause: Cause::Silent { what, waited },
             reached,
         }
+    }
+
+    /// A server that sent nothing of a reply's body for `waited`; `status` is the reply's own.
+    pub(crate) fn silent_body(waited: Duration, status: u16) -> Self {
+        Self::silent("the server sent nothing", waited, Reached::Possibly).answered(status)
     }
 
     /// A submission whose hand-over could not be recorded, abandoned before its end: never
@@ -85,14 +126,14 @@ impl SendError {
     #[must_use]
     pub fn is_timeout(&self) -> bool {
         match &self.cause {
-            Cause::Http(err) => err.is_timeout(),
+            Cause::Http(err) | Cause::Body(err) => err.is_timeout(),
             Cause::Silent { .. } => true,
-            Cause::Withheld(_) => false,
+            Cause::Early(_) | Cause::Withheld(_) => false,
         }
     }
 
     /// Whether a body arrived and did not decode, which a retry of the same request will not
-    /// change.
+    /// change. A body that stopped short is not one.
     #[must_use]
     pub fn is_decode(&self) -> bool {
         matches!(&self.cause, Cause::Http(err) if err.is_decode())
@@ -101,8 +142,9 @@ impl SendError {
     /// Whether the server may have received the whole request, and so may have acted on it.
     ///
     /// `false` only when it cannot have: the connection or its TLS handshake never completed,
-    /// or the server stopped taking the request body before its end. An adapter reads this on
-    /// a submission, where `true` means the message may have been accepted.
+    /// the server stopped taking the request body before its end, it answered before it had all
+    /// of it, or it refused the request in an answer whose body then broke off. An adapter reads
+    /// this on a submission, where `true` means the message may have been accepted.
     #[must_use]
     pub fn may_have_been_received(&self) -> bool {
         self.reached == Reached::Possibly
@@ -112,17 +154,35 @@ impl SendError {
 /// Whether `status` is a gateway saying the server behind it gave no answer: `502 Bad Gateway`
 /// or `504 Gateway Timeout` (RFC 9110 §15.6.3, §15.6.5).
 ///
-/// Every other status is the server's own answer. These two are a lost answer in disguise, so
-/// a request that changes something and meets one may have been applied.
+/// These two are not the only statuses that leave a write's outcome open:
+/// [`may_follow_acceptance`] is the rule for that.
 #[must_use]
 pub fn gateway_without_answer(status: u16) -> bool {
     matches!(status, 502 | 504)
 }
 
+/// Whether a reply with `status` can follow a request the server carried out, although the
+/// status does not say that it did. A request that must not be repeated is then neither done nor
+/// refused: its outcome is unknown, unless the reply's body states a refusal in terms the
+/// protocol defines.
+///
+/// - Any `5xx` (RFC 9110 §15.6): the server, or something in front of it, failed while it had the
+///   request. Nothing says at which point.
+/// - `408 Request Timeout` (§15.5.9): meant for a request that never arrived whole, and also what a
+///   gateway gives when a connection it had already forwarded the request on stood idle.
+/// - A `3xx` (§15.4), which nothing here follows: `303 See Other` is how a server points at the
+///   result of a request it has carried out.
+///
+/// Every other `4xx` refuses the request, and a `2xx` performed it.
+#[must_use]
+pub fn may_follow_acceptance(status: u16) -> bool {
+    matches!(status, 300..=399 | 408 | 500..=599)
+}
+
 impl core::fmt::Display for SendError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match &self.cause {
-            Cause::Http(err) => {
+            Cause::Http(err) | Cause::Body(err) => {
                 core::fmt::Display::fmt(err, f)?;
                 // The client's own line names only the stage that failed ("error sending
                 // request"); why it failed (a name that did not resolve, a refused connection, a
@@ -134,6 +194,10 @@ impl core::fmt::Display for SendError {
                 }
                 Ok(())
             }
+            Cause::Early(status) => write!(
+                f,
+                "the server answered {status} before it had the whole request"
+            ),
             Cause::Silent { what, waited } => write!(f, "{what} for {}s", waited.as_secs()),
             Cause::Withheld(detail) => f.write_str(detail),
         }
@@ -143,8 +207,8 @@ impl core::fmt::Display for SendError {
 impl std::error::Error for SendError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.cause {
-            Cause::Http(err) => Some(err),
-            Cause::Silent { .. } | Cause::Withheld(_) => None,
+            Cause::Http(err) | Cause::Body(err) => Some(err),
+            Cause::Early(_) | Cause::Silent { .. } | Cause::Withheld(_) => None,
         }
     }
 }

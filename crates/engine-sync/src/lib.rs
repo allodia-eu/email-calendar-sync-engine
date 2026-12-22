@@ -59,6 +59,17 @@ pub enum SyncError {
     /// was not claimable).
     #[error("outbox error: {0}")]
     Outbox(String),
+    /// The write is recorded and has not been sent: an older one to the same thing still waits, or
+    /// is taking its time, and goes first. The next [`drain_outbox`] sends it. A
+    /// [`MailEdit`](engine_provider::MailEdit) says so with [`MailEditSent::Queued`] instead.
+    ///
+    /// Not a failure, and nothing to do again: another call could queue a second write. A calendar
+    /// or contact write is never answered so, because no drain sends one.
+    #[error("the write is queued behind an earlier one to the same thing")]
+    Queued {
+        /// The durable op that will be sent.
+        op: engine_core::write::PendingOpId,
+    },
     /// A stored object payload could not be deserialized back into its domain type
     /// (a corrupt row, or a payload written by an incompatible schema).
     #[error("decode error: {0}")]
@@ -425,7 +436,7 @@ pub use observer::{IgnoreCommits, SyncCommit, SyncObserver};
 pub use outbox::{
     CalendarWriteOutcome, ContactWriteOutcome, DraftPut, DrainOutcome, DrainReport, DrainedOp,
     LabelEditOutcome, MailEditOutcome, MailEditSent, MailboxChange, MailboxEditOutcome,
-    MailboxNameError, MailboxPlace, PutDraftOutcome, ReportOutcome, SubmitOutcome,
+    MailboxNameError, MailboxPlace, PutDraftOutcome, ReportOutcome, SubmitOutcome, WithdrawnOp,
     create_calendar_event, create_contact, delete_calendar_event, delete_contact,
     delete_draft_mail, drain_outbox, edit_label, edit_mail, edit_mailbox, mail_edit_op,
     patch_calendar_event, patch_contact, put_calendar_document, put_draft_mail, queue_mail_edit,

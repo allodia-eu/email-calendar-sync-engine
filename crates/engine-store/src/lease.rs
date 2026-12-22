@@ -86,19 +86,37 @@ impl FenceToken {
 
 /// A request to acquire a scope or outbox lease.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LeaseRequest {
     /// The worker that will hold the lease.
     pub owner: WorkerId,
     /// How long the lease stays valid before another worker may re-claim. An
     /// elapsed wall-clock span, not a calendar duration.
     pub ttl: Duration,
+    /// See [`in_turn_of`](Self::in_turn_of).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<PendingOpId>,
 }
 
 impl LeaseRequest {
     /// Creates a lease request.
     #[must_use]
     pub fn new(owner: WorkerId, ttl: Duration) -> Self {
-        Self { owner, ttl }
+        Self {
+            owner,
+            ttl,
+            turn: None,
+        }
+    }
+
+    /// Claims an op in the turn of `older`, an op queued before it on the same resource: none
+    /// queued from `older` on holds it back. For a driver whose requests say that the newer op is
+    /// to be made first, or instead. `None` is the op's own turn. Heeded by the claim of one op
+    /// ([`Store::claim_pending_op`](crate::Store::claim_pending_op)) alone.
+    #[must_use]
+    pub fn in_turn_of(mut self, older: Option<PendingOpId>) -> Self {
+        self.turn = older;
+        self
     }
 }
 

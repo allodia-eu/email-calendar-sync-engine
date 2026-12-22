@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     error::JmapError,
-    executor::Executor,
+    executor::{Executor, write},
     mutate::{check_set_result_for, keyword_pointer, update_args},
     request::{Request, capability},
 };
@@ -46,8 +46,8 @@ pub(crate) async fn report_message(
         "Email/set",
         update_args(mail_account, target, patch(report)),
     );
-    let resp = executor.execute(&req).await?;
-    check_set_result_for(resp.result(&call)?, target, "updated", "notUpdated")?;
+    let result = write(executor, &req, &call).await?;
+    check_set_result_for(&result, target, "updated", "notUpdated")?;
     Ok(ReportReceipt::new(report.target.clone()))
 }
 

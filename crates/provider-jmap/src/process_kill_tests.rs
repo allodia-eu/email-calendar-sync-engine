@@ -29,7 +29,7 @@ use engine_core::{
     sync::SyncUpdate,
     time::UtcDateTime,
 };
-use engine_provider::{Draft, MailEdit, Provider};
+use engine_provider::{Draft, Provider};
 use engine_store::{Clock, PendingOpState, Store, StoreRead, WorkerId};
 use engine_sync::{IgnoreCommits, StreamTuning, drain_outbox, submit_mail, sync_mail};
 use stalwart_harness::Harness;
@@ -286,9 +286,7 @@ async fn a_process_killed_mid_send_on_the_harness_delivers_once() {
         let store = next_process(&path, &provider).await;
         let (received, filed) = delivered(&provider, &message_id).await;
         for copy in copies(&provider, |id| id.starts_with(PREFIX)).await {
-            let _ = provider
-                .edit_mail(&account(), &MailEdit::delete(copy.id.key().clone()))
-                .await;
+            let _ = provider.delete_draft(&account(), copy.id.key()).await;
         }
         assert_eq!(filed, 1, "{hold:?}: submitted once, so filed in Sent once");
         assert_eq!(received, 1, "{hold:?}: the recipient has it once");

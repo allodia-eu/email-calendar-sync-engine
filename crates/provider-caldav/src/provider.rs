@@ -238,6 +238,7 @@ impl CalDavProvider {
         // every server we have driven (proven live against both harness servers). It is
         // the transport that can actually promise it — contrast JMAP, which cannot.
         let capabilities = Capabilities::none()
+            .with_changes_recorded()
             .with_calendars()
             .with_calendar_writes(WriteGuard::Enforced, CALDAV_OVERRIDE_SURVIVAL)
             .with_calendar_rsvp(CALDAV_RSVP)

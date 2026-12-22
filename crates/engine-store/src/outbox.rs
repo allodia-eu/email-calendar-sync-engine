@@ -18,8 +18,8 @@ use crate::lease::OpLease;
 
 /// The lifecycle state of a durable pending operation.
 ///
-/// Claim moves a runnable op to `InFlight` under an [`OpLease`]; an ambiguous
-/// outcome parks it in `NeedsConfirmation` rather than blind-retrying. A
+/// Claim moves a runnable op to `InFlight` under an [`OpLease`]; an unknown
+/// outcome holds it in `NeedsConfirmation` or lets it go, and never retries it. A
 /// dependent op only becomes runnable once its dependencies reach `Succeeded`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PendingOpState {
@@ -27,8 +27,9 @@ pub enum PendingOpState {
     Pending,
     /// Leased by a worker; the provider side effect is in flight.
     InFlight,
-    /// The outcome is ambiguous and awaits sync, `Message-ID` lookup, or explicit
-    /// host/user confirmation.
+    /// Nobody knows whether the server took it, and the op carries words the user wrote: a send
+    /// awaits its copy in Sent or the host's answer, a draft save the host's answer or a later
+    /// save. No claim takes it.
     NeedsConfirmation,
     /// Terminal: the op succeeded and resolved to a provider key.
     Succeeded,
@@ -36,11 +37,13 @@ pub enum PendingOpState {
     /// retryable failure does **not** land here until its attempts run out; it
     /// parks back in `Pending` with a `next_attempt_at`.
     Failed,
-    /// Terminal: the host withdrew the op before it reached the provider.
+    /// Terminal: the host withdrew the op, or it was a change whose outcome nobody knows and was
+    /// let go ([`was_let_go`](crate::was_let_go)): never attempted again, since the server may
+    /// have made it and another client may have changed the same thing since.
     ///
-    /// Distinct from `Failed` because nothing went wrong: a user deleted a queued
-    /// message. A host that rendered a withdrawal as a failure would be reporting
-    /// its own action back as an error.
+    /// Distinct from `Failed` because nothing refused it: a user deleted a queued message, or a
+    /// change may well have been made. A host that rendered either as a failure would be
+    /// reporting something that did not happen.
     Cancelled,
 }
 
@@ -97,7 +100,7 @@ pub enum PendingOpClaim {
 /// Why a targeted claim did not lease the op it named.
 ///
 /// The distinction is what a caller needs to act: a [`Busy`](ClaimRejection::Busy)
-/// resource is a wait, and every other refusal is not.
+/// resource is a short wait, and every other refusal is not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ClaimRejection {
     /// No op with that id in this account's outbox.
@@ -109,6 +112,9 @@ pub enum ClaimRejection {
     DependencyUnmet,
     /// A live lease holds this op, or another op holding its `resource_key`.
     Busy,
+    /// An older op of its `resource_key` still waits, and goes first
+    /// ([`will_run`](crate::will_run)). It may wait out a backoff, or for the next drain.
+    Behind,
     /// A retryable failure parked the op until its `next_attempt_at`, which has not
     /// arrived. Not [`Settled`](ClaimRejection::Settled): it will run, just not yet.
     Backoff,
@@ -136,7 +142,8 @@ const RETRY_CAP: Duration = Duration::from_mins(30);
 /// `attempts` is the number already made, so the first failure passes 1. `hint` is the
 /// provider's `retry_after` and wins outright when present (`RateLimited` carries one, and
 /// obeying it is what stops a retry storm making the throttle worse); otherwise the delay
-/// doubles from a 30-second base, capped at 30 minutes.
+/// doubles from a 30-second base, capped at 30 minutes. An op that waits holds back the ones on its
+/// resource for as long, however long the provider asked for.
 #[must_use]
 pub fn retry_delay(attempts: u32, hint: Option<engine_core::time::Duration>) -> Duration {
     if let Some(hint) = hint {
@@ -181,7 +188,8 @@ pub struct PendingOpRow {
     /// [`Pending`](PendingOpState::Pending), so a host can say *why* something is still
     /// queued rather than only that it is.
     pub failure_class: Option<FailureClass>,
-    /// Provider detail for the last failure or ambiguity.
+    /// Provider detail for the last failure or ambiguity. A send parked by a failure says here
+    /// that the attempt delivered nothing ([`is_unproven_send`](crate::is_unproven_send)).
     pub detail: Option<String>,
 }
 
@@ -204,14 +212,14 @@ pub enum OpRejection {
     InFlight,
     /// The op is parked in [`NeedsConfirmation`](PendingOpState::NeedsConfirmation):
     /// it may already have been delivered, so it is resolved by confirmation, never by
-    /// withdrawal and never by another attempt.
+    /// another attempt, nor for a send by withdrawal.
     AwaitingConfirmation,
     /// A confirmation names an op that is not awaiting one: it has not been attempted in a
     /// way that left its outcome unknown, so there is nothing to confirm.
     NotAwaitingConfirmation,
 }
 
-/// What the host learned about a send parked in
+/// What the host learned about a send, or a draft save, held in
 /// [`NeedsConfirmation`](PendingOpState::NeedsConfirmation), for
 /// `Store::confirm_pending_op`.
 ///

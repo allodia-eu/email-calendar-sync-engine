@@ -174,7 +174,13 @@ impl<C: Clock> Store for MemStore<C> {
             .map(|(key, axes)| (key.clone(), axes))
             .collect();
         let scope = lease.scope().clone();
-        inner.state_edits_synced(scope.account(), &scope, &written, batch.observed_from);
+        inner.state_edits_synced(
+            scope.account(),
+            &scope,
+            &written,
+            batch.observed_from,
+            batch.ends_pass,
+        );
         inner.settle_state_edits(now);
         Ok(applied)
     }
@@ -265,6 +271,7 @@ impl<C: Clock> Store for MemStore<C> {
                 detail: None,
                 handed_over: None,
                 settled_at: None,
+                server_spoke: false,
             },
         );
         inner.idempotency.insert(idem, id);

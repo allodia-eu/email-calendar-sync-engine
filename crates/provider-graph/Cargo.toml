@@ -61,6 +61,10 @@ engine-tls = { workspace = true }
 engine-ical = { workspace = true, features = ["test-support"] }
 # The gated live export imports what Graph holds into the CalDAV harnesses through the importer.
 provider-caldav = { workspace = true, features = ["import"] }
+# A send runs through the real outbox where its answer is lost (`send_outcome_tests.rs`).
+engine-store = { workspace = true }
+engine-sync = { workspace = true }
+store-sqlite = { workspace = true }
 
 [lints]
 workspace = true

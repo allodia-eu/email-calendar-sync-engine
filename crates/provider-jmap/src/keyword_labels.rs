@@ -6,22 +6,25 @@
 //! the device. A delete takes the keyword off every message carrying it: `Email/query` under
 //! `hasKeyword` (RFC 8621 §4.4.1), oldest first, lists them, and `Email/set` patches
 //! `keywords/<kw>` to `null` in batches of the server's `maxObjectsInSet`. A message that has gone
-//! meanwhile counts as done, so a retry finishes a run that was cut short.
+//! meanwhile counts as done. A run that stopped once a message had lost the keyword is unconfirmed
+//! ([`Steps`]) and is not started again by itself: it would take the keyword off messages somebody
+//! has given it since. Asked for again, it finds what still carries the keyword.
 
 use async_trait::async_trait;
 use engine_core::{
     ids::AccountId,
     mail::{Keyword, Label, LabelId, LabelSupport, keyword_for_label},
 };
-use engine_provider::{LabelChange, LabelReceipt, MailLabels, ProviderError, ProviderResult};
+use engine_provider::{
+    LabelChange, LabelReceipt, MailLabels, ProviderError, ProviderResult, Steps,
+};
 use serde_json::{Value, json};
 
 use crate::{
     JmapProvider,
     error::JmapError,
-    error_cause::{set_error_type, set_refusal},
-    executor::Executor,
-    mutate::keyword_pointer,
+    executor::{Executor, write},
+    mutate::{check_set_result_for, keyword_pointer},
     request::{Request, capability},
 };
 
@@ -72,18 +75,25 @@ async fn carrying(
     }
 }
 
-/// Takes `keyword` off every message in `ids`, `batch` at a time, every batch whatever an earlier
-/// one answered. A message that is gone is done, and one the server will not let this account
-/// change (`forbidden`, as in a read-only shared mailbox) is left as it is; any other refusal
-/// fails the delete once every batch has run.
+/// Takes `keyword` off every message in `ids`, `batch` at a time. A batch the server refused does
+/// not stop the ones after it; one that may have been made without the server saying so does, since
+/// the exchange itself failed. A message that is gone is done, and one the server will not let this
+/// account change (`forbidden`, as in a read-only shared mailbox) is left as it is.
+///
+/// # Errors
+///
+/// What may have been made before what was refused, and the first refusal otherwise: unconfirmed
+/// once any message has lost the keyword.
 async fn strip(
     executor: &dyn Executor,
     account: &str,
     keyword: &Keyword,
     ids: &[String],
     batch: usize,
-) -> Result<(), JmapError> {
-    let mut failure = None;
+) -> ProviderResult<()> {
+    let mut steps = Steps::default();
+    let mut unknown = None;
+    let mut refusal = None;
     for chunk in ids.chunks(batch.max(1)) {
         let mut update = serde_json::Map::new();
         for id in chunk {
@@ -97,18 +107,36 @@ async fn strip(
             "Email/set",
             json!({ "accountId": account, "update": update }),
         );
-        let response = executor.execute(&request).await?;
-        let result = response.result(&call)?;
+        let result = match write(executor, &request, &call).await {
+            Ok(result) => result,
+            Err(refused @ JmapError::Method { .. }) => {
+                refusal.get_or_insert(refused);
+                continue;
+            }
+            Err(unknown_batch @ JmapError::Unconfirmed(_)) => {
+                unknown.get_or_insert(unknown_batch);
+                break;
+            }
+            Err(failed) => {
+                refusal.get_or_insert(failed);
+                break;
+            }
+        };
         for id in chunk {
-            if let Some(refusal) = set_refusal(result, "notUpdated", id)
-                && !matches!(set_error_type(refusal), "notFound" | "forbidden")
-                && failure.is_none()
-            {
-                failure = Some(JmapError::refused(id, refusal));
+            match check_set_result_for(&result, id, "updated", "notUpdated") {
+                Ok(()) => steps.made(),
+                Err(JmapError::Set { ref error_type, .. })
+                    if matches!(error_type.as_str(), "notFound" | "forbidden") => {}
+                Err(unnamed @ JmapError::Unconfirmed(_)) => {
+                    unknown.get_or_insert(unnamed);
+                }
+                Err(refused) => {
+                    refusal.get_or_insert(refused);
+                }
             }
         }
     }
-    failure.map_or(Ok(()), Err)
+    steps.end(unknown.or(refusal).map_or(Ok(()), |err| Err(err.into())))
 }
 
 #[async_trait]

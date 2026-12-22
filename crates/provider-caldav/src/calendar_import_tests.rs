@@ -259,14 +259,14 @@ async fn an_object_the_server_refuses_will_never_be_taken_and_says_nothing_it_sa
 }
 
 #[tokio::test]
-async fn a_server_error_is_retryable_and_a_silent_gateway_may_have_stored_it() {
-    let (answer, _) = import_one(vec![ok(PROPS), ok(NONE_HELD), status(503, "busy")]).await;
-    let failed = answer.unwrap_err();
-    assert_eq!(failed.class(), FailureClass::Retryable);
-    assert!(!failed.detail().contains("busy"));
-
-    let (answer, _) = import_one(vec![ok(PROPS), ok(NONE_HELD), status(504, "")]).await;
-    assert!(answer.unwrap_err().requires_confirmation());
+async fn an_event_a_server_error_was_answered_for_may_have_been_stored() {
+    for code in [500, 503, 504] {
+        let refusal = status(code, "busy");
+        let (answer, _) = import_one(vec![ok(PROPS), ok(NONE_HELD), refusal]).await;
+        let failed = answer.unwrap_err();
+        assert!(failed.requires_confirmation(), "{code}: {failed:?}");
+        assert!(!failed.detail().contains("busy"));
+    }
 }
 
 #[tokio::test]

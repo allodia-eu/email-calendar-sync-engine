@@ -11,6 +11,11 @@
 //! serialization mechanism (an older token is rejected even before its lease
 //! expires once a newer claim bumps the generation).
 //!
+//! It ends with its process, so no other build of the engine ever wrote to it. The rules a store
+//! on disk adds for what an older one left behind have nothing to act on here: a send attempted
+//! without saying what came of it ([`is_unproven_send`](crate::is_unproven_send)), a write in
+//! flight with no mark, a message synced past its own unsettled change.
+//!
 //! [`contract`]: crate::contract
 
 use core::fmt;
@@ -277,6 +282,9 @@ struct OpCell {
     /// When the op reached a terminal state, once it has; set by the sweep that applies its
     /// state change ([`Inner::settle_state_edits`]).
     settled_at: Option<UtcDateTime>,
+    /// Whether the server has said what it holds since the op was let go, so its change is no
+    /// longer shown.
+    server_spoke: bool,
 }
 
 /// The whole store state, behind one mutex (a reference impl, not a throughput

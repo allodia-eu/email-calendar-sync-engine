@@ -465,11 +465,11 @@ async fn a_base_re_encoded_by_the_host_is_accepted() {
     assert_eq!(writes(&log).len(), 0);
 }
 
-/// A rule whose `PATCH` may have landed (a gateway's `504`: no answer of the server's own) is
+/// A rule whose `PATCH` may have landed (a server error, which refuses nothing) is
 /// not named as left as read: its edit may have applied. One the server refused is.
 #[tokio::test]
 async fn a_rule_whose_write_may_have_landed_is_not_named_left_as_read() {
-    for (status, named) in [(504, false), (400, true)] {
+    for (status, named) in [(500, false), (503, false), (504, false), (400, true)] {
         let failing = vec![(
             "messageRules/AQAAAAAAAAk%3D",
             Err((status, json!({"error": {"code": "Injected"}}))),

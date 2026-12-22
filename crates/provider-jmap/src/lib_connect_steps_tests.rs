@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use engine_provider::ConnectStep;
+
 use super::*;
 
 /// Records connect steps as the log lines a host would emit, so the assertions below

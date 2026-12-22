@@ -84,6 +84,14 @@ pub enum ImapError {
     /// may succeed.
     #[error("IMAP server closed the connection: {0}")]
     Bye(ServerReply),
+
+    /// A command that changes mail or folders went out, or may have, and no answer to it came
+    /// back: the connection failed, the server closed it or fell silent, or what it wrote was no
+    /// completion. The change may have been made, so the command is never sent again, whatever the
+    /// failure inside would otherwise say. As a [`ProviderError`] it needs confirming
+    /// ([`ProviderError::requires_confirmation`]).
+    #[error("no answer to a command that may have been carried out: {0}")]
+    Unanswered(#[source] Box<ImapError>),
 }
 
 impl ImapError {
@@ -151,7 +159,9 @@ impl ImapError {
             Self::Credential(source) => source.class(),
             Self::No(reply) if opens_with_temporary_code(reply) => FailureClass::Retryable,
             // Any other `NO` means "not in this state": recompute, do not blind-retry.
-            Self::No(_) | Self::SignedInAsAnotherAccount => FailureClass::InvalidState,
+            Self::No(_) | Self::SignedInAsAnotherAccount | Self::Unanswered(_) => {
+                FailureClass::InvalidState
+            }
             // `BAD`/malformed is a protocol-level incompatibility: the same request
             // will not start working.
             Self::Bad(_) | Self::Protocol(_) => FailureClass::Permanent,
@@ -169,8 +179,11 @@ impl From<ImapError> for ProviderError {
         if let Some(reason) = err.target_refusal() {
             return err.carrying(ProviderError::refused_by_target(reason));
         }
-        let class = err.failure_class();
         let detail = err.to_string();
+        if matches!(err, ImapError::Unanswered(_)) {
+            return err.carrying(ProviderError::needs_confirmation(detail));
+        }
+        let class = err.failure_class();
         err.carrying(ProviderError::new(class, detail))
     }
 }

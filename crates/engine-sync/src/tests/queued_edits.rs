@@ -7,7 +7,7 @@ use engine_core::mail::{Keyword, SystemKeyword};
 use super::*;
 use crate::{MailEditSent, queue_mail_edit, send_mail_edit};
 
-async fn sync<P: Provider>(provider: &P, store: &SqliteStore<ManualClock>) {
+pub(super) async fn sync<P: Provider>(provider: &P, store: &SqliteStore<ManualClock>) {
     sync_mail(
         core::slice::from_ref(provider),
         store,
@@ -21,7 +21,7 @@ async fn sync<P: Provider>(provider: &P, store: &SqliteStore<ManualClock>) {
 }
 
 /// `(seen, flagged)` as the store shows message `m1`.
-async fn shown(store: &SqliteStore<ManualClock>) -> (bool, bool) {
+pub(super) async fn shown(store: &SqliteStore<ManualClock>) -> (bool, bool) {
     let rows = store
         .list_mail(
             &[account()],
@@ -33,7 +33,7 @@ async fn shown(store: &SqliteStore<ManualClock>) -> (bool, bool) {
     (rows[0].mail.flags.seen(), rows[0].mail.flags.flagged())
 }
 
-fn inbox_with_one() -> FakeMail {
+pub(super) fn inbox_with_one() -> FakeMail {
     FakeMail::new(
         vec![mailbox("a", "Inbox", Some(MailboxRole::Inbox))],
         vec![message("m1", "a", "Hello")],

@@ -7,12 +7,16 @@
 //! - a create is `labels.create` under `<parent's full name>/<name>`;
 //! - a rename or move is a `labels.patch` of the name, **and of every label beneath it**, since
 //!   nothing else carries the nesting. The labels beneath go first and the folder itself last, so
-//!   an attempt cut short leaves the folder under its old name and a retry finishes the job;
+//!   an attempt cut short leaves the folder under its old name, and asking again finishes it;
 //! - a trash cannot file a label under Trash, which is a system label: each message the subtree
 //!   holds that is filed nowhere else goes to Trash (one `messages.batchModify` per thousand), and
 //!   the labels are then removed with `labels.delete`, which unlinks them from every message;
 //! - a delete is `labels.delete` of the folder and every label beneath it. Gmail keeps the mail in
 //!   All Mail, so nothing is destroyed.
+//!
+//! Every edit but a create may take several requests. Once one was carried out, a failure leaves
+//! the edit unconfirmed ([`Steps`]) and nothing starts it again: that would rename or remove what
+//! somebody has changed since.
 //!
 //! A system label (`INBOX`, `TRASH`, …) and the synthetic archive home are not the user's to
 //! change, and refusing them here means nothing is sent that Gmail would refuse anyway. For the
@@ -24,7 +28,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use engine_core::{ids::MailboxId, mail::LabelColour};
 use engine_provider::{
-    Capabilities, MailboxEdit, MailboxEditReceipt, ProviderError, ProviderResult,
+    Capabilities, MailboxEdit, MailboxEditReceipt, ProviderError, ProviderResult, Steps,
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
 use serde_json::{Value, json};
@@ -32,6 +36,7 @@ use serde_json::{Value, json};
 use crate::{
     error::GoogleError, fetch::MAX_CONCURRENT_GETS, json::req_str, keyword_guard,
     named_labels::Labels, normalize::ALL_MAIL_ID, transport::GoogleClient,
+    write_outcome::unread_answer,
 };
 
 const LABELS: &str = "/gmail/v1/users/me/labels";
@@ -120,7 +125,7 @@ async fn create(
     parent: Option<&MailboxId>,
 ) -> ProviderResult<MailboxEditReceipt> {
     let full = joined(&prefix(all, parent)?, name);
-    // A retry after the first attempt landed meets the label it made.
+    // The label is there, by whoever made it: what was asked.
     if let Some(existing) = all.iter().find(|label| label.name == full) {
         return resolved(&existing.id);
     }
@@ -144,9 +149,9 @@ pub(crate) async fn create_named(
     let created = client
         .post(&client.url(LABELS), "application/json", encode(&body)?)
         .await
-        .map_err(name_refusal)?
-        .ok_or_else(|| GoogleError::protocol("labels.create returned no label"))?;
-    resolved(req_str(&created, "id")?)
+        .map_err(name_refusal)?;
+    let id = created.as_ref().and_then(|label| req_str(label, "id").ok());
+    resolved(id.ok_or_else(|| unread_answer("the label's answer named no label"))?)
 }
 
 /// Refuses removing a label whose subtree holds a keyword's; a label already gone is not refused.
@@ -207,10 +212,12 @@ pub(crate) async fn rename_tree(
             ));
         }
     }
-    for (other, new) in &renames {
-        rename(client, &other.id, new).await?;
+    let mut steps = Steps::default();
+    let whole = (label, full.to_owned());
+    for (label, new) in renames.iter().chain([&whole]) {
+        steps.end(rename(client, &label.id, new).await)?;
+        steps.made();
     }
-    rename(client, &label.id, full).await?;
     resolved(&label.id)
 }
 
@@ -229,8 +236,8 @@ async fn trash_subtree(
         .map(|l| l.id.as_str())
         .collect();
 
-    // `messages.list` leaves out what is already in Trash, so a retry picks up where an
-    // interrupted attempt stopped.
+    // `messages.list` leaves out what is already in Trash, so making the change
+    // again picks up where an interrupted attempt stopped.
     let mut held = BTreeSet::new();
     for label in &subtree {
         held.extend(messages_with(client, &label.id).await?);
@@ -251,17 +258,20 @@ async fn trash_subtree(
     .try_collect()
     .await?;
 
+    let mut steps = Steps::default();
     for chunk in to_trash.chunks(BATCH_LIMIT) {
         let body = json!({ "ids": chunk, "addLabelIds": [trash.as_str()], "removeLabelIds": [] });
-        client
+        let sent = client
             .post(
                 &client.url(&format!("{MESSAGES}/batchModify")),
                 "application/json",
                 encode(&body)?,
             )
-            .await?;
+            .await;
+        steps.end(GoogleError::optional_answer(sent))?;
+        steps.made();
     }
-    remove_labels(client, &subtree).await?;
+    steps.end(remove_labels(client, &subtree).await)?;
     Ok(MailboxEditReceipt::removed())
 }
 
@@ -270,7 +280,7 @@ pub(crate) async fn delete(
     all: &[Label],
     target: &MailboxId,
 ) -> ProviderResult<MailboxEditReceipt> {
-    // Already gone is done: the op behind this is retried.
+    // Already gone is done.
     let Some(label) = all.iter().find(|l| l.id == target.as_str()) else {
         return Ok(MailboxEditReceipt::removed());
     };
@@ -367,17 +377,17 @@ fn system_label() -> ProviderError {
 /// `labels.patch` of the name; a label that has gone meanwhile is a conflict.
 pub(crate) async fn rename(client: &GoogleClient, id: &str, name: &str) -> ProviderResult<()> {
     let body = encode(&json!({ "name": name }))?;
-    match client
+    let sent = client
         .patch(
             &client.url(&format!("{LABELS}/{id}")),
             "application/json",
             None,
             body,
         )
-        .await
-    {
+        .await;
+    match GoogleError::readable(sent) {
         Ok(_) => Ok(()),
-        Err(err) if is_not_found(&err) => {
+        Err(err) if err.says_gone() => {
             Err(err.carrying(ProviderError::conflict("the label is gone")))
         }
         Err(err) => Err(name_refusal(err)),
@@ -386,7 +396,7 @@ pub(crate) async fn rename(client: &GoogleClient, id: &str, name: &str) -> Provi
 
 /// A `400 invalidArgument` from a label write: the only thing a create or rename sends that a
 /// server can find invalid is the name (too long, a reserved or system label's name, a control
-/// character), so that is what it refused.
+/// character), so that is what it refused. Anything else is as [`GoogleError::into_write_error`].
 pub(crate) fn name_refusal(err: GoogleError) -> ProviderError {
     match &err {
         GoogleError::Status {
@@ -396,20 +406,21 @@ pub(crate) fn name_refusal(err: GoogleError) -> ProviderError {
         } if reason == "invalidArgument" => err.carrying(ProviderError::refused_by_target(
             engine_provider::TargetRefusal::NameRefused,
         )),
-        _ => err.into(),
+        _ => err.into_write_error(),
     }
 }
 
 /// `labels.delete` of each label, a label already gone counting as removed.
 pub(crate) async fn remove_labels(client: &GoogleClient, labels: &[&Label]) -> ProviderResult<()> {
+    let mut steps = Steps::default();
     for label in labels {
         match client
             .delete(&client.url(&format!("{LABELS}/{}", label.id)), None)
             .await
         {
-            Ok(()) => {}
-            Err(err) if is_not_found(&err) => {}
-            Err(err) => return Err(err.into()),
+            Ok(()) => steps.made(),
+            Err(err) if err.says_gone() => {}
+            Err(err) => return steps.end(Err(err.into_write_error())),
         }
     }
     Ok(())
@@ -452,13 +463,9 @@ async fn message_labels(
         .map_err(|_| GoogleError::protocol("messages.list returned an empty id"))?;
     match crate::fetch::message_labels(client, &key).await {
         Ok(labels) => Ok(Some(labels)),
-        Err(err) if is_not_found(&err) => Ok(None),
+        Err(err) if err.says_gone() => Ok(None),
         Err(err) => Err(err),
     }
-}
-
-fn is_not_found(err: &GoogleError) -> bool {
-    matches!(err, GoogleError::Status { status: 404, .. })
 }
 
 pub(crate) fn resolved(id: &str) -> ProviderResult<MailboxEditReceipt> {

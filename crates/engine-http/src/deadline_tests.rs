@@ -245,7 +245,7 @@ async fn a_body_read_to_classify_a_refusal_is_bounded_too() {
 
     let err = timed_out(outcome);
     assert!(elapsed >= BOUNDS.stall(), "{elapsed:?}");
-    assert!(err.may_have_been_received(), "{err}");
+    assert!(!err.may_have_been_received(), "a refusal: {err}");
 }
 
 #[tokio::test(start_paused = true)]

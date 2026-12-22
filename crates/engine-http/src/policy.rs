@@ -124,13 +124,14 @@ impl RetryPolicy {
 /// Whether this reply is one the engine waits out.
 ///
 /// `429` means the request was refused rather than performed, so replaying it cannot duplicate
-/// anything and the method does not matter. `503` carries no such promise — the server may
-/// have applied the request and failed on the way back — so it is retried only where a replay
-/// is harmless anyway. Note that `Method::is_idempotent` answers `false` for the WebDAV
+/// anything and the method does not matter. `503` carries no such promise (the server may
+/// have applied the request and failed on the way back), so it is retried only for a request that
+/// changes nothing. A `PUT` or `DELETE` is idempotent and still not one: repeated, it takes back
+/// what another client did in between. Note that `Method::is_safe` answers `false` for the WebDAV
 /// extension methods, which is conservative in the safe direction: `PROPFIND` and `REPORT` are
-/// idempotent by their own RFCs and simply will not be retried on a `503`.
-pub(crate) fn retryable(status: u16, idempotent: bool) -> bool {
-    status == 429 || (status == 503 && idempotent)
+/// safe by their own RFCs and simply will not be retried on a `503`.
+pub(crate) fn retryable(status: u16, safe: bool) -> bool {
+    status == 429 || (status == 503 && safe)
 }
 
 /// Places `entropy` inside `0..=spread`.
@@ -179,7 +180,7 @@ mod tests {
     use super::{Attempt, RetryPolicy, retry_after, retryable};
 
     /// An attempt refused with `status`, classified the way the send funnel classifies one:
-    /// by the status rule, on an idempotent request.
+    /// by the status rule, on a request that changes nothing.
     fn refused(status: u16) -> Attempt {
         Attempt {
             throttled: retryable(status, true),

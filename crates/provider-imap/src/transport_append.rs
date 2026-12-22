@@ -1,9 +1,6 @@
-//! The two commands that **place a message in a mailbox**: `CREATE` and `APPEND`.
-//!
-//! Split from `transport` (which is at the file-size limit) but operating on the same
-//! [`Connection`], exactly as the STARTTLS half is. They are the write side of the
-//! transport — everything else it speaks reads or reconciles — and they are what
-//! [`crate::store_message`] stores every message with: a sent copy, a draft, an import.
+//! `APPEND`, the command that **places a message in a mailbox**, with the synchronizing literal no
+//! other command here sends. [`crate::store_message`] stores every message with it: a sent copy, a
+//! draft, an import. The other commands that change something are [`crate::transport_write`]'s.
 
 use engine_core::time::UtcDateTime;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -11,45 +8,32 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::{
     error::{ImapError, ImapResult},
     transport::{Connection, parse_append_uid, strip_ascii_prefix},
+    transport_write::record,
 };
 
 /// Why an `APPEND` did not store its message, and whether it may have anyway.
 #[derive(Debug)]
 pub(crate) enum AppendFailure {
     /// The message was not stored: the server refused it (a tagged `NO` or `BAD`), or the
-    /// connection failed before the whole command reached the server.
+    /// connection failed before the end of the command was written.
     NotStored(ImapError),
-    /// The whole command went out and no answer came back, so the server may have stored the
-    /// message. `APPEND` is not idempotent: sending it again may store it twice.
+    /// The whole command went out, or may have, and no answer came back, so the server may have
+    /// stored the message. `APPEND` is not idempotent: sending it again may store it twice.
     Unanswered(ImapError),
 }
 
 impl AppendFailure {
-    /// The underlying error, for a caller that does not tell the two apart.
+    /// The error as any changing command reports it: [`ImapError::Unanswered`] where the message
+    /// may have been stored.
     pub(crate) fn into_error(self) -> ImapError {
         match self {
-            Self::NotStored(err) | Self::Unanswered(err) => err,
+            Self::NotStored(err) => err,
+            Self::Unanswered(err) => ImapError::Unanswered(Box::new(err)),
         }
     }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
-    /// `CREATE <mailbox>`, or `CREATE <mailbox> (USE (<attribute>))` to give it the
-    /// special-use `attribute` too (RFC 6154 §3), which only a server advertising
-    /// `CREATE-SPECIAL-USE` may be sent. An "already exists" rejection is the caller's to judge.
-    pub(crate) async fn create(
-        &mut self,
-        mailbox: &str,
-        special_use: Option<&str>,
-    ) -> ImapResult<()> {
-        let with_use = special_use
-            .map(|attribute| format!(" (USE ({attribute}))"))
-            .unwrap_or_default();
-        let command = format!("CREATE {}{with_use}", self.quoted_name(mailbox));
-        self.command(&command).await?;
-        Ok(())
-    }
-
     /// `APPEND <mailbox> (<flags>) ["<date-time>"] {N}` followed by the message literal,
     /// stamping the stored message's `INTERNALDATE` with `received_at` where given (the server
     /// stamps the time of the `APPEND` otherwise).
@@ -91,9 +75,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.send_raw(message)
             .await
             .map_err(AppendFailure::NotStored)?;
+        record().await.map_err(AppendFailure::NotStored)?;
+        // A write that fails here may still have taken the CRLF to the server, which then has the
+        // whole command.
         self.send_raw(b"\r\n")
             .await
-            .map_err(AppendFailure::NotStored)?;
+            .map_err(AppendFailure::Unanswered)?;
         match self.read_response(&tag).await {
             Ok(response) => Ok(parse_append_uid(&response.detail)),
             Err(refused @ (ImapError::No(_) | ImapError::Bad(_))) => {
@@ -221,6 +208,47 @@ mod tests {
         let stored = connection.append("INBOX", "", None, b"one").await;
 
         assert_eq!(stored.unwrap(), Some((7, 12)), "{}", written(&recorded));
+    }
+
+    /// Once the closing CRLF may have left, only a tagged `NO` or `BAD` says the message was not
+    /// stored: not a connection that broke or closed, a `BYE`, or a completion cut short.
+    #[tokio::test]
+    async fn an_append_the_server_did_not_refuse_may_have_stored_its_message() {
+        let go = "+ go\r\n";
+        let broken = MockStream::breaking_after(script(&[go]), "one\r\n");
+        let answered = |answer| MockStream::new(script(&[go, answer]));
+        for (name, (stream, recorded)) in [
+            ("broken", broken),
+            ("closed", answered("")),
+            ("bye", answered("* BYE shutting down\r\n")),
+            ("cut short", answered("a1 N")),
+            ("unreadable", answered("\0\r\n")),
+        ] {
+            let mut connection = Connection::resume(stream);
+            let lost = connection.append("INBOX", "", None, b"one").await;
+            assert!(
+                matches!(lost, Err(AppendFailure::Unanswered(_))),
+                "{name}: {lost:?}"
+            );
+            assert_eq!(written(&recorded).matches("APPEND").count(), 1, "{name}");
+        }
+        for refusal in ["a1 NO full\r\n", "a1 BAD no\r\n"] {
+            let mut connection = Connection::resume(answered(refusal).0);
+            let refused = connection.append("INBOX", "", None, b"one").await;
+            assert!(
+                matches!(refused, Err(AppendFailure::NotStored(_))),
+                "{refusal}: {refused:?}"
+            );
+        }
+        // Before the closing CRLF the command is not whole, so nothing is stored.
+        let (stream, _) = MockStream::breaking_after(script(&[go]), "one");
+        let unsent = Connection::resume(stream)
+            .append("INBOX", "", None, b"one")
+            .await;
+        assert!(
+            matches!(unsent, Err(AppendFailure::NotStored(_))),
+            "{unsent:?}"
+        );
     }
 
     #[tokio::test]

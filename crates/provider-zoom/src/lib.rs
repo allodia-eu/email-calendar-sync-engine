@@ -149,6 +149,29 @@ impl ZoomMeetings {
     /// Sends `request` with the user's token, answering the reply's JSON (`Null` for an empty
     /// body), or `None` for 404.
     async fn send(&self, request: RequestBuilder) -> ProviderResult<Option<Value>> {
+        self.ask(request, |err, _| err).await
+    }
+
+    /// [`send`](Self::send) for a request that changes something: one that gets no answer refusing
+    /// it may have been carried out, and needs confirming.
+    async fn change(&self, request: RequestBuilder) -> ProviderResult<Option<Value>> {
+        let failed = |err: ProviderError, open| {
+            if open {
+                unconfirmed(err.detail()).with_source(err)
+            } else {
+                err
+            }
+        };
+        self.ask(request, failed).await
+    }
+
+    /// Sends `request`; `failed` words a failure, told whether Zoom may have carried the request
+    /// out all the same.
+    async fn ask(
+        &self,
+        request: RequestBuilder,
+        failed: impl Fn(ProviderError, bool) -> ProviderError + Send,
+    ) -> ProviderResult<Option<Value>> {
         let sent = self
             .http
             .send(
@@ -158,22 +181,27 @@ impl ZoomMeetings {
                 engine_http::judge_by_scheme,
             )
             .await
-            .map_err(ProviderError::from)?;
+            .map_err(|failure: Failure| {
+                let open = matches!(&failure, Failure::Send(err) if err.may_have_been_received());
+                failed(failure.into(), open)
+            })?;
         let status = sent.status().as_u16();
         let wait = sent.stated_wait();
-        let body = sent.text().await.map_err(|err| unanswered(&err))?;
+        let body = (sent.text().await)
+            .map_err(|err| failed(unanswered(&err), err.may_have_been_received()))?;
         if status == 404 {
             return Ok(None);
         }
         if !(200..300).contains(&status) {
-            return Err(meeting::refused(status, &body, wait));
+            let open = engine_http::may_follow_acceptance(status);
+            return Err(failed(meeting::refused(status, &body, wait), open));
         }
         if body.trim().is_empty() {
             return Ok(Some(Value::Null));
         }
         serde_json::from_str(&body)
             .map(Some)
-            .map_err(|_| ProviderError::permanent("Zoom answered without JSON"))
+            .map_err(|_| failed(ProviderError::permanent("Zoom answered without JSON"), true))
     }
 }
 
@@ -185,14 +213,14 @@ impl MeetingService for ZoomMeetings {
 
     async fn create_meeting(&self, request: &MeetingRequest) -> ProviderResult<Conference> {
         let answer = self
-            .send(
+            .change(
                 self.request(Method::POST, "/v2/users/me/meetings")
                     .json(&meeting::body(request)),
             )
             .await?
             .ok_or_else(|| ProviderError::permanent("Zoom does not know the signed-in user"))?;
         meeting::conference(&answer)
-            .ok_or_else(|| ProviderError::permanent("Zoom answered without a meeting link"))
+            .ok_or_else(|| unconfirmed("Zoom answered without a meeting link"))
     }
 
     async fn delete_meeting(&self, meeting: &Conference) -> ProviderResult<()> {
@@ -201,7 +229,7 @@ impl MeetingService for ZoomMeetings {
             .and_then(|join| meeting::id_in(join.as_str()))
             .ok_or_else(|| ProviderError::invalid_state("the meeting is no Zoom meeting"))?;
         // A meeting already gone answers 404, which is the end the delete wants.
-        self.send(self.request(Method::DELETE, &format!("/v2/meetings/{id}")))
+        self.change(self.request(Method::DELETE, &format!("/v2/meetings/{id}")))
             .await?;
         Ok(())
     }
@@ -210,6 +238,11 @@ impl MeetingService for ZoomMeetings {
 /// `credential` on `builder` as a Bearer token: Zoom signs in with nothing else.
 fn present(builder: RequestBuilder, credential: &Credential) -> Result<RequestBuilder, Failure> {
     Ok(engine_http::present_bearer(builder, credential)?)
+}
+
+/// A change Zoom may have made, though no answer says so.
+fn unconfirmed(detail: &str) -> ProviderError {
+    ProviderError::needs_confirmation(format!("{detail}; it may have been done"))
 }
 
 /// A request that never got Zoom's answer. The cause is not quoted: its URL may carry a meeting

@@ -7,10 +7,10 @@ use engine_core::{
     ids::{AccountId, ContactId},
     write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
-use engine_provider::{ContactWriteReceipt, ContactsProvider};
+use engine_provider::{Capabilities, ContactWriteReceipt, ContactsProvider};
 use engine_store::{LeasedPendingOp, Store, WorkerId};
 
-use super::{enqueue_and_claim, write_applied, write_failed};
+use super::{changing, enqueue_and_claim, holding, write_applied, write_failed};
 use crate::SyncError;
 
 /// Successful contact write identity.
@@ -52,7 +52,14 @@ where
         draft,
     )
     .await?;
-    resolve(store, leased, provider.create_contact(account, draft).await).await
+    resolve(
+        store,
+        leased,
+        ttl,
+        provider.connection_info().capabilities,
+        provider.create_contact(account, draft),
+    )
+    .await
 }
 
 /// Patches one backing source card.
@@ -92,7 +99,9 @@ where
     resolve(
         store,
         leased,
-        provider.patch_contact(account, base, patch).await,
+        ttl,
+        provider.connection_info().capabilities,
+        provider.patch_contact(account, base, patch),
     )
     .await
 }
@@ -126,7 +135,19 @@ where
         &base.id,
     )
     .await?;
-    match provider.delete_contact(account, base).await {
+    match holding(
+        store,
+        &leased.lease,
+        ttl,
+        changing(
+            store,
+            &leased.lease,
+            provider.connection_info().capabilities,
+            provider.delete_contact(account, base),
+        ),
+    )
+    .await
+    {
         Ok(()) => {
             write_applied(store, &leased, base.id.key().clone()).await?;
             Ok(leased.id)
@@ -138,9 +159,12 @@ where
 async fn resolve<S: Store>(
     store: &S,
     leased: LeasedPendingOp,
-    result: engine_provider::ProviderResult<ContactWriteReceipt>,
+    ttl: Duration,
+    capabilities: Capabilities,
+    write: impl Future<Output = engine_provider::ProviderResult<ContactWriteReceipt>>,
 ) -> Result<ContactWriteOutcome, SyncError> {
-    match result {
+    let write = changing(store, &leased.lease, capabilities, write);
+    match holding(store, &leased.lease, ttl, write).await {
         Ok(receipt) => {
             write_applied(store, &leased, receipt.contact.key().clone()).await?;
             Ok(ContactWriteOutcome {

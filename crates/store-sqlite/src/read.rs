@@ -13,7 +13,7 @@ use engine_core::{
     sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
     version::CollectionTag,
-    write::PendingOpId,
+    write::{PendingOpId, ResourceKey},
 };
 use engine_store::{
     Clock, IndexRowCounts, MailFilter, MailListRow, MailListScope, MailOrder, MailSelector,
@@ -182,6 +182,22 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
     async fn list_pending_ops(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
         let now = self.clock.now();
         self.read(move |conn| outbox_ops::list_pending_ops(conn, &account, now))
+            .await
+    }
+
+    async fn list_waiting_ops(
+        &self,
+        account: AccountId,
+        resource: &ResourceKey,
+    ) -> Result<Vec<PendingOpRow>> {
+        let (now, resource) = (self.clock.now(), resource.clone());
+        self.read(move |conn| outbox_ops::list_waiting_ops(conn, &account, &resource, now))
+            .await
+    }
+
+    async fn list_unconfirmed_sends(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
+        let now = self.clock.now();
+        self.read(move |conn| outbox_ops::list_unconfirmed_sends(conn, &account, now))
             .await
     }
 

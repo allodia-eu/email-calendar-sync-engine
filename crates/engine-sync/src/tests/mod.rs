@@ -45,6 +45,9 @@ use super::{
     sync_mail,
 };
 
+#[macro_use]
+mod reads_through;
+
 pub(super) mod before_claim;
 mod calendar_expansion_wait;
 mod calendar_fanout;
@@ -57,6 +60,7 @@ mod drafts;
 pub(super) mod drain;
 mod durable_send;
 mod fake_provider;
+mod interrupted_edit;
 mod label_edit;
 mod long_pass;
 mod mail_account;
@@ -65,15 +69,21 @@ mod mail_sync;
 mod mailbox_edit;
 mod mailbox_windows;
 mod mailbox_windows_account;
+mod order;
+mod pass_end;
 mod queued_edits;
 mod reconcile_state;
+mod replaced;
 mod sent_copy;
 mod sent_copy_keywords;
+mod sent_copy_stored;
 mod state_change;
 mod streaming;
 mod streaming_resume;
 mod submit;
+mod turns;
 mod unconfirmed_write;
+mod unknown_edit;
 mod unrecordable;
 mod vanished;
 mod widening;
@@ -97,6 +107,8 @@ enum Fault {
     ThrottledEdit,
     /// The send is lost *after* `DATA` — the ambiguous, unretryable case.
     AmbiguousSubmit,
+    /// The send is handed over, and the attempt then never returns: a process that ends there.
+    HangingSubmit,
     /// Every write's revision guard is refused (a CalDAV `412`, a JMAP `stateMismatch`).
     WriteGuard,
     /// The calendar-container fetch fails — so a pass that touches the container scope
@@ -142,6 +154,8 @@ struct FakeMail {
     draft_puts: Arc<Mutex<Vec<DraftPutSeen>>>,
     /// Every draft removal that reached the provider.
     draft_deletes: Arc<Mutex<Vec<ProviderKey>>>,
+    /// Every mail edit that took effect at the provider.
+    edits: Mutex<Vec<MailEdit>>,
 }
 
 impl FakeMail {
@@ -168,6 +182,7 @@ impl FakeMail {
             failing_drafts: Mutex::new(0),
             draft_puts: Arc::new(Mutex::new(Vec::new())),
             draft_deletes: Arc::new(Mutex::new(Vec::new())),
+            edits: Mutex::default(),
         }
     }
 

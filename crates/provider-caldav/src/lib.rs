@@ -103,6 +103,7 @@ mod transport;
 #[cfg(feature = "import")]
 mod uid_listing;
 mod write;
+mod write_outcome;
 mod write_refusal;
 
 #[cfg(test)]
@@ -139,6 +140,8 @@ mod multiget_spelling_tests;
 mod new_event_id_tests;
 #[cfg(test)]
 mod spelling_fixture_tests;
+#[cfg(test)]
+mod stored_cursor_tests;
 #[cfg(test)]
 mod truncated_tests;
 #[cfg(test)]

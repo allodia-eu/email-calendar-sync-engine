@@ -1,14 +1,20 @@
-//! A send nobody could vouch for, resolved by the copy a sync finds filed in Sent.
+//! A send nobody could vouch for, resolved by its copy in Sent.
 //!
-//! An op in `NeedsConfirmation` is a send whose outcome is unknown: an SMTP acknowledgement
-//! lost after `DATA`, or a process that ended mid-send (`interrupted_outcome`). The copy the
-//! server filed in Sent is the evidence that it went, and it carries the `Message-ID` the draft
-//! was sent under, so a sync that brings it back resolves the op in the same transaction
-//! (`store-and-sync.md`, "Reconciliation is re-validated in the transaction").
+//! An op in `NeedsConfirmation` is a send whose outcome is unknown: the server may have accepted
+//! the message, and no answer said so (`ProviderError::needs_confirmation`), or the process ended
+//! after handing it over (`interrupted_outcome`). The copy the server filed in Sent is the evidence
+//! that it went, and it carries the `Message-ID` the draft was sent under. It is looked for in two
+//! places:
+//!
+//! - **What a sync brings** ([`reconciliations`]): the op resolves in the transaction that stores
+//!   the copy (`store-and-sync.md`, "Reconciliation is re-validated in the transaction").
+//! - **What the store already holds** ([`settle_by_stored_copies`]): the server can file the copy,
+//!   and a push bring it in, while the send is still in flight. No later delta brings an unchanged
+//!   copy again, so it is looked up when the send is parked and on every mail pass.
 //!
 //! Two limits keep that evidence honest. **Only Sent counts**: a draft saved to the server
 //! carries the same `Message-ID`, and a copy in Drafts proves nothing was delivered. **Only
-//! `NeedsConfirmation` is planned**: a send still in flight records its own outcome, and
+//! `NeedsConfirmation` is resolved**: a send still in flight records its own outcome, and
 //! resolving it from under its worker would race the receipt.
 
 use std::collections::{BTreeSet, HashMap};
@@ -17,10 +23,13 @@ use engine_core::{
     ids::{AccountId, MailboxId, MessageIdHeader, ProviderKey},
     mail::{Message, StoredContent},
     sync::{Keyed, SyncScope, SyncUpdate},
-    write::{PendingOpId, PendingOpKind},
+    write::PendingOpId,
 };
 use engine_provider::Draft;
-use engine_store::{PendingOpState, PendingReconciliation, StoreRead};
+use engine_store::{
+    Confirmation, MailListRow, MailSelector, PendingOpState, PendingReconciliation, Store,
+    StoreRead,
+};
 
 use crate::{SyncError, changed_objects};
 
@@ -98,6 +107,69 @@ where
     Ok(plans)
 }
 
+/// How many of the newest messages in Sent are searched for a waiting send's copy.
+///
+/// The search runs when a send is parked and on every mail pass while one waits, so the copy it
+/// looks for was stored since the last of those. This is far more than are sent between two
+/// passes, and it keeps the read at the same cost however large Sent is: the read walks the
+/// folder's index from the newest message and stops. The store has no index by `Message-ID`, so a
+/// copy older than these is not found, and the send waits for the host's answer.
+const NEWEST_IN_SENT: usize = 500;
+
+/// Settles the account's sends awaiting confirmation whose copy the store already holds in Sent
+/// (`sent`), and returns those copies by the op each settled. Reads Sent only while
+/// something waits.
+///
+/// # Errors
+///
+/// Returns [`SyncError`] if the store fails. The sends then keep waiting, and the next pass looks
+/// again.
+pub(crate) async fn settle_by_stored_copies<S>(
+    store: &S,
+    account: &AccountId,
+    sent: &BTreeSet<MailboxId>,
+) -> Result<HashMap<PendingOpId, MailListRow>, SyncError>
+where
+    S: Store + StoreRead + ?Sized,
+{
+    let mut settled = HashMap::new();
+    if sent.is_empty() {
+        return Ok(settled);
+    }
+    let mut awaiting = awaiting_confirmation(store, account).await?;
+    if awaiting.is_empty() {
+        return Ok(settled);
+    }
+    let folders: Vec<_> = sent
+        .iter()
+        .map(|mailbox| (account.clone(), mailbox.clone()))
+        .collect();
+    let copies = store
+        .list_mail(
+            core::slice::from_ref(account),
+            MailSelector::FiledIn(&folders),
+            NEWEST_IN_SENT,
+        )
+        .await?;
+    for copy in copies {
+        let Some(op) = copy
+            .mail
+            .message_id
+            .as_ref()
+            .and_then(|id| awaiting.remove(id))
+        else {
+            continue;
+        };
+        let refused = store
+            .confirm_pending_op(account.clone(), op, Confirmation::Delivered)
+            .await?;
+        if refused.is_none() {
+            settled.insert(op, copy);
+        }
+    }
+    Ok(settled)
+}
+
 /// Whether any of `mailboxes` is a Sent mailbox.
 fn in_sent<'a>(
     mut mailboxes: impl Iterator<Item = &'a MailboxId>,
@@ -115,12 +187,7 @@ where
     S: StoreRead + ?Sized,
 {
     let mut awaiting = HashMap::new();
-    for row in store.list_pending_ops(account.clone()).await? {
-        if row.kind != Some(PendingOpKind::MailSubmit)
-            || row.state != PendingOpState::NeedsConfirmation
-        {
-            continue;
-        }
+    for row in store.list_unconfirmed_sends(account.clone()).await? {
         // A payload this build cannot read stays listed for the host to answer; it is not
         // evidence of anything here.
         let Ok(draft) = serde_json::from_value::<Draft>(row.payload) else {

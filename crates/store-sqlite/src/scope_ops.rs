@@ -189,7 +189,7 @@ pub(crate) fn apply(
     observations: &[RecipientObservation],
     contact_scope: bool,
     next_state: Option<&CursorRecord>,
-    observed_from: Option<UtcDateTime>,
+    pass: crate::state_edits::PassRead,
     now: UtcDateTime,
 ) -> Result<SyncApplied> {
     let tx = conn.transaction().map_err(convert::backend)?;
@@ -227,7 +227,7 @@ pub(crate) fn apply(
     // The server's word on these messages' state is in; a change still queued goes back on top
     // of it.
     let written = derived.state_written();
-    crate::state_edits::synced(&tx, scope_key, &written, observed_from)?;
+    crate::state_edits::synced(&tx, scope_key, &written, pass)?;
 
     for rec in reconcile {
         if reconcile_op(&tx, rec, now)? {

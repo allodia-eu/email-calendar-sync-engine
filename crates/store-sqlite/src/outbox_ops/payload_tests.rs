@@ -397,3 +397,41 @@ async fn the_upgrade_keeps_only_the_payloads_something_may_still_send() {
             .all(|row| row.payload == json!({ "key": row.idempotency_key.as_str() }))
     );
 }
+
+/// Every mail pass asks for the sends awaiting confirmation, so that read touches the payload of
+/// such a send alone: one the store could not even parse is no obstacle.
+#[tokio::test]
+async fn looking_for_unconfirmed_sends_reads_no_other_payload() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = file_store(&dir);
+    for (kind, name) in [
+        (PendingOpKind::MailDraftPut, "draft"),
+        (PendingOpKind::MailSubmit, "waiting"),
+        (PendingOpKind::MailSubmit, "unconfirmed"),
+    ] {
+        store
+            .enqueue_pending_op(account(), op(kind, name, json!({ "name": name })))
+            .await
+            .unwrap();
+    }
+    let unconfirmed = PendingOpId::new(3);
+    let lease = claim(&store, unconfirmed).await.lease;
+    let detail = "the reply never came".to_owned();
+    store
+        .mark_pending_op(&lease, PendingOutcome::NeedsConfirmation { detail })
+        .await
+        .unwrap();
+    raw(&dir)
+        .execute(
+            "UPDATE pending_op_payload SET payload = 'unreadable' WHERE op_id < 3",
+            [],
+        )
+        .unwrap();
+
+    let rows = store.list_unconfirmed_sends(account()).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, unconfirmed);
+    assert_eq!(rows[0].payload, json!({ "name": "unconfirmed" }));
+    let other = AccountId::try_from("acct-other").unwrap();
+    assert_eq!(store.list_unconfirmed_sends(other).await.unwrap(), []);
+}

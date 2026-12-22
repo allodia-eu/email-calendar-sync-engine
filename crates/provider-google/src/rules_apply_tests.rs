@@ -105,30 +105,37 @@ async fn a_changed_rule_is_created_before_the_filter_it_replaces_is_deleted() {
     assert_eq!(receipt.failures, Vec::new());
 }
 
+/// The filter as read stays whatever the create came to. Whether its rule still stands as read is
+/// known only where the create was refused: after a server error the new filter may be there too.
 #[tokio::test]
 async fn a_failed_create_keeps_the_filter_it_was_to_replace() {
-    let mut filters = three();
-    filters.failing.insert(("POST", "new".to_owned()), 500);
-    let (client, state) = client(filters);
-    let base = read(&client).await;
-    let mut rules = base.rules.clone();
-    rules[0].body = discard("new");
-    let receipt = replace(&client, &no_names(), &base, &rules).await.unwrap();
-    assert_eq!(state.lock().unwrap().ids(), ["a", "b", "c"]);
-    assert_eq!(
-        receipt.failures,
-        [RuleWriteFailure::new(
-            FailedRule::Written(0),
-            FailureClass::Retryable
-        )]
-    );
-    assert_eq!(receipt.outcomes[0].kept, Kept::NotKept);
-    assert!(
-        receipt.outcomes[0]
-            .losses
-            .contains(&Loss::new(RulePart::Rule, LossReason::NotWritten))
-    );
-    assert_eq!(receipt.left_as_read, [0]);
+    let failed = |class| RuleWriteFailure::new(FailedRule::Written(0), class);
+    for (status, failure, left_as_read) in [
+        (
+            500,
+            failed(FailureClass::Retryable).outcome_unknown(),
+            vec![],
+        ),
+        (400, failed(FailureClass::Permanent), vec![0]),
+    ] {
+        let mut filters = three();
+        filters.failing.insert(("POST", "new".to_owned()), status);
+        let (client, state) = client(filters);
+        let base = read(&client).await;
+        let mut rules = base.rules.clone();
+        rules[0].body = discard("new");
+        let receipt = replace(&client, &no_names(), &base, &rules).await.unwrap();
+        assert_eq!(state.lock().unwrap().ids(), ["a", "b", "c"], "{status}");
+        assert_eq!(receipt.failures, [failure], "{status}");
+        assert_eq!(receipt.outcomes[0].kept, Kept::NotKept, "{status}");
+        assert!(
+            receipt.outcomes[0]
+                .losses
+                .contains(&Loss::new(RulePart::Rule, LossReason::NotWritten)),
+            "{status}"
+        );
+        assert_eq!(receipt.left_as_read, left_as_read, "{status}");
+    }
 }
 
 /// A rule edited into something Gmail cannot hold is not written, and the filter it was read as
@@ -185,10 +192,10 @@ async fn filters_left_out_are_deleted_last_and_one_already_gone_is_done() {
     assert_eq!(state.lock().unwrap().ids(), ["a", "b", "c", "new4"]);
     assert_eq!(
         receipt.failures,
-        [RuleWriteFailure::new(
-            FailedRule::Removed(2),
-            FailureClass::Retryable
-        )]
+        [
+            RuleWriteFailure::new(FailedRule::Removed(2), FailureClass::Retryable)
+                .outcome_unknown()
+        ]
     );
 }
 

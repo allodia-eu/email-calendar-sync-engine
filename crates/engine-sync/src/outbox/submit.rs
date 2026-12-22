@@ -2,7 +2,7 @@
 //! the drainer.
 //!
 //! A send is never lost and never delivered twice, whatever happens to the process during it
-//! (`store-and-sync.md` → "A send survives its process"). Three things here make that so:
+//! (`store-and-sync.md` → "A write survives its process"). Three things here make that so:
 //!
 //! - the op is durable before anything else, so a send the process never got to is still queued;
 //! - the provider records the hand-over through the outbox immediately before the first byte that
@@ -20,12 +20,15 @@ use engine_core::{
     write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, PendingOutcome, ResourceKey},
 };
 use engine_provider::{
-    Draft, HandOver, HandOverLog, MailEdit, Provider, ProviderError, SentCopy, SubmissionReceipt,
+    Draft, HandOver, HandOverLog, Provider, ProviderError, SentCopy, SubmissionReceipt,
 };
-use engine_store::{LeasedPendingOp, OpLease, Store, StoreError, WorkerId};
+use engine_store::{
+    ClaimRejection, LeasedPendingOp, OpLease, PendingOpState, Store, StoreError, StoreRead,
+    WorkerId,
+};
 
-use super::{enqueue_and_claim, holding};
-use crate::SyncError;
+use super::{claim_waiting, drafts::withdraw_saves, holding, sent_keywords, unclaimable};
+use crate::{SyncError, recipients, sent_copies};
 
 /// The result of a successful submission through the outbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,8 +61,8 @@ pub struct SubmitOutcome {
 
 /// The outbox's record of a hand-over: [`Store::record_hand_over`] under the attempt's lease.
 pub(super) struct StoreHandOver<'a, S> {
-    store: &'a S,
-    lease: &'a OpLease,
+    pub(super) store: &'a S,
+    pub(super) lease: &'a OpLease,
 }
 
 #[async_trait::async_trait]
@@ -76,6 +79,9 @@ impl<S: Store> HandOverLog for StoreHandOver<'_, S> {
 pub(super) enum Attempt {
     /// Delivered, and recorded `Succeeded`.
     Delivered(SubmissionReceipt),
+    /// Delivered: no answer said so, but its copy is in Sent under this key, and the op is
+    /// recorded `Succeeded`.
+    Found(SentCopyFound),
     /// The server refused it, or it never reached the server: recorded `Failed`, which the
     /// store parks for a retry or settles.
     Refused(ProviderError),
@@ -85,6 +91,33 @@ pub(super) enum Attempt {
     /// another worker recovered it while this one was cut off, and the host has since
     /// answered for it. What the attempt saw is carried for the caller.
     Superseded(Result<SubmissionReceipt, ProviderError>),
+}
+
+/// The stored copy that shows a send whose answer was lost was delivered.
+pub(super) struct SentCopyFound {
+    pub(super) key: ProviderKey,
+    /// The keywords the copy carries.
+    keywords: BTreeSet<Keyword>,
+}
+
+/// Looks for the copy of the send `op`, just parked, among what the store holds in Sent.
+///
+/// After the op is parked rather than before: a sync that stores the copy from then on finds the
+/// op waiting. A failed read leaves it waiting, for the next mail pass to look again.
+async fn found_in_sent<S: Store + StoreRead>(
+    store: &S,
+    account: &AccountId,
+    op: PendingOpId,
+) -> Option<SentCopyFound> {
+    let sent = recipients::sent_mailboxes(store, account).await.ok()?;
+    let mut settled = sent_copies::settle_by_stored_copies(store, account, &sent)
+        .await
+        .ok()?;
+    let copy = settled.remove(&op)?;
+    Some(SentCopyFound {
+        key: copy.mail.key,
+        keywords: copy.keywords.into_iter().collect(),
+    })
 }
 
 /// Runs one attempt at the send `leased` holds: the provider call, under a hand-over recorded
@@ -99,8 +132,9 @@ pub(super) async fn attempt<P, S>(
 ) -> Result<Attempt, SyncError>
 where
     P: Provider,
-    S: Store,
+    S: Store + StoreRead,
 {
+    let tagging = sent_keywords::queue(provider, store, account, leased.id, draft).await;
     let log = StoreHandOver {
         store,
         lease: &leased.lease,
@@ -142,72 +176,60 @@ where
     }
     Ok(match sent {
         Ok(receipt) => {
-            record_deferred_keywords(provider, store, account, draft, &receipt).await;
+            if let (Some(edit), SentCopy::Unfiled { .. }) = (tagging, &receipt.sent_copy) {
+                // No copy will appear for it to find.
+                let _ = store.cancel_pending_op(account.clone(), edit).await;
+            }
             Attempt::Delivered(receipt)
         }
-        Err(err) if err.requires_confirmation() => Attempt::Unknown(err),
+        Err(err) if err.requires_confirmation() => {
+            match found_in_sent(store, account, leased.id).await {
+                Some(found) => Attempt::Found(found),
+                None => Attempt::Unknown(err),
+            }
+        }
         Err(err) => Attempt::Refused(err),
     })
 }
 
-/// Records the edit that keeps `draft`'s sent-copy keywords, on an adapter that keeps them
-/// after the send rather than within it
-/// ([`Capabilities::sent_copy_keywords_deferred`](engine_provider::Capabilities::sent_copy_keywords_deferred)).
-///
-/// Queued, not sent: the send's answer does not wait for the copy to appear, and the drainer
-/// applies the edit, retrying on the store's schedule while the adapter says the copy is not
-/// there yet. Idempotent by the `Message-ID`, so a send reported twice records it once. A store
-/// failure here is not the send's: the message has gone and its op is settled, so it only
-/// leaves the keywords off the copy, which sync shows.
-async fn record_deferred_keywords<P, S>(
-    provider: &P,
+/// What the caller is told where the message's op cannot be claimed: that the message may have
+/// been sent, where an earlier attempt at it delivered it, may have, or is still running.
+async fn not_sent_again<S: StoreRead>(
     store: &S,
-    account: &AccountId,
-    draft: &Draft,
-    receipt: &SubmissionReceipt,
-) where
-    P: Provider,
-    S: Store,
-{
-    if !provider
-        .connection_info()
-        .capabilities
-        .sent_copy_keywords_deferred()
-        || !receipt.sent_copy.is_filed()
-    {
-        return;
-    }
-    let wanted: BTreeSet<Keyword> = draft
-        .sent_copy_metadata
-        .keywords
-        .difference(&receipt.sent_copy_kept.keywords)
-        .cloned()
-        .collect();
-    if wanted.is_empty() {
-        return;
-    }
-    let edit = MailEdit::SetKeywords {
-        target: receipt.email_key.clone(),
-        add: wanted,
-        remove: BTreeSet::new(),
-    };
-    let idempotency = format!("sent-copy-keywords:{}", draft.message_id.as_str());
-    let _ = super::queue_mail_edit(store, account, &idempotency, &edit).await;
+    op: PendingOpId,
+    reason: ClaimRejection,
+) -> Result<SyncError, SyncError> {
+    Ok(match store.pending_op_state(op).await? {
+        Some(
+            PendingOpState::NeedsConfirmation
+            | PendingOpState::Succeeded
+            | PendingOpState::InFlight,
+        ) => SyncError::Provider(ProviderError::needs_confirmation(
+            "an earlier send of this message was accepted or may have been; it was not sent again",
+        )),
+        _ => unclaimable(op, PendingOpKind::MailSubmit, reason),
+    })
 }
 
 /// Sends `draft` through the outbox: durable op → claim → provider submit → record.
 ///
 /// On a provider failure the op is recorded `Failed` (with the failure class) or, when the
-/// message may have been delivered, `NeedsConfirmation`, and the error is returned. A failed
+/// message may have been delivered, `NeedsConfirmation`, and the error is returned. Where the
+/// store already holds the message's copy in Sent, it was delivered and the send succeeds. A failed
 /// send stays in the outbox's queue for the host to send again or withdraw.
+///
+/// The saves of the draft that still wait are given up: the message has their words. One that is
+/// being stored right now is waited for, up to the driver's resource bound.
 ///
 /// # Errors
 ///
-/// Returns [`SyncError::Provider`] if the send fails (after recording it),
+/// Returns [`SyncError::Provider`] if the send fails (after recording it), or if an earlier send
+/// of the same message went or may have gone (it is then not sent again, and the error
+/// [`requires_confirmation`](ProviderError::requires_confirmation)),
 /// [`SyncError::Unrecorded`] if the message was delivered, or may have been, and that could
-/// not be recorded, [`SyncError::Store`] on any other store failure, or
-/// [`SyncError::Outbox`] if the draft cannot be encoded or the just-enqueued op is not
-/// claimable.
+/// not be recorded, [`SyncError::Queued`] if the message waits in the outbox, where the next
+/// [`drain_outbox`](super::drain_outbox) sends it, [`SyncError::Store`] on any other store failure,
+/// or [`SyncError::Outbox`] if the draft cannot be encoded or its op is not claimable.
 pub async fn submit_mail<P, S>(
     provider: &P,
     store: &S,
@@ -218,7 +240,7 @@ pub async fn submit_mail<P, S>(
 ) -> Result<SubmitOutcome, SyncError>
 where
     P: Provider,
-    S: Store,
+    S: Store + StoreRead,
 {
     // Durable record first: the draft as a pending op, idempotent by Message-ID.
     let payload =
@@ -228,17 +250,38 @@ where
         .map_err(|e| SyncError::Outbox(e.to_string()))?;
     let resource = ResourceKey::new(format!("draft:{message_id}"))
         .map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let leased = enqueue_and_claim(
-        store,
-        account,
-        worker,
-        ttl,
-        PendingOp::new(idempotency, PendingOpKind::MailSubmit, resource, payload),
-    )
-    .await?;
+    let op = PendingOp::new(
+        idempotency,
+        PendingOpKind::MailSubmit,
+        resource.clone(),
+        payload,
+    );
+    let op = store.enqueue_pending_op(account.clone(), op).await?;
+    // The message has the words of every save of it, which would only hold it back.
+    withdraw_saves(store, account, &resource, |save| save.id < op).await?;
+    let leased = loop {
+        match claim_waiting(store, account, worker.clone(), ttl, op, None).await? {
+            Ok(leased) => break leased,
+            // A save that was on its way before now waits again.
+            Err(ClaimRejection::Behind)
+                if withdraw_saves(store, account, &resource, |save| save.id < op).await? => {}
+            Err(reason) => return Err(not_sent_again(store, op, reason).await?),
+        }
+    };
 
     let receipt = match attempt(provider, store, account, &leased, draft, ttl).await? {
         Attempt::Delivered(receipt) | Attempt::Superseded(Ok(receipt)) => receipt,
+        Attempt::Found(found) => {
+            let wanted = &draft.sent_copy_metadata.keywords;
+            let kept = wanted.intersection(&found.keywords).cloned().collect();
+            return Ok(SubmitOutcome {
+                op: leased.id,
+                email_key: found.key,
+                message_id: draft.message_id.clone(),
+                sent_copy: SentCopy::Filed,
+                sent_copy_kept: MessageMetadata::default().with_keywords(kept),
+            });
+        }
         Attempt::Refused(err) | Attempt::Unknown(err) | Attempt::Superseded(Err(err)) => {
             return Err(SyncError::Provider(err));
         }

@@ -8,8 +8,11 @@ mod interrupted;
 mod keeping;
 mod keyword_edits;
 mod label_edits;
+mod let_go;
 mod lifecycle;
+mod order;
 mod queue;
+mod replaced;
 
 pub(super) use self::{
     claim::{
@@ -41,10 +44,20 @@ pub(super) use self::{
         a_queued_change_never_leaves_a_message_in_no_mailbox,
         a_queued_label_change_shows_on_its_own_axis,
     },
+    let_go::{
+        a_change_let_go_never_covers_a_later_one, a_change_let_go_shows_until_the_server_says,
+        a_change_with_an_unknown_outcome_is_let_go, a_draft_save_with_an_unknown_outcome_is_held,
+    },
     lifecycle::{
         claim_filters_dependencies_and_resources, claim_respects_limit, enqueue_is_idempotent,
         expired_op_lease_is_rejected, outcomes_record_failure_and_ambiguity,
-        unknown_op_is_rejected_and_stateless,
+        unknown_op_is_rejected_and_stateless, withdrawing_an_op_withdraws_what_waits_on_it,
+    },
+    order::{
+        a_waiting_op_goes_before_a_newer_one, an_op_can_take_the_turn_of_an_older_one,
+        an_op_out_of_attempts_holds_nothing, an_op_that_cannot_run_holds_nothing,
+        an_op_that_may_run_yet_holds_its_place, the_later_of_two_waiting_choices_stands,
+        the_waiting_ops_of_a_resource_are_listed,
     },
     queue::{
         a_cancelled_op_is_never_attempted, a_parked_retry_can_be_hurried,
@@ -52,5 +65,9 @@ pub(super) use self::{
         a_retryable_failure_comes_back_when_its_backoff_elapses,
         a_retryable_failure_settles_once_its_attempts_run_out,
         the_host_verbs_refuse_what_they_cannot_act_on,
+    },
+    replaced::{
+        a_newer_change_takes_only_its_own_values, a_newer_op_replaces_what_it_repeats,
+        an_older_change_never_runs_over_a_newer_one,
     },
 };

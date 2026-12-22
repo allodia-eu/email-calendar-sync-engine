@@ -12,7 +12,7 @@ use engine_store::{PendingOpState, Result, StoreError};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde_json::Value;
 
-use crate::convert;
+use crate::{convert, sql};
 
 /// One op loaded for the claim decision, with its envelope fields parsed.
 pub(super) struct LoadedOp {
@@ -133,6 +133,61 @@ pub(super) fn load_in_flight_ops(
         .map_err(convert::backend)?;
 
     raws.into_iter().map(parse_op_row).collect()
+}
+
+/// The ops still waiting on the resource of `op` that were queued before op `turn`, in id order.
+///
+/// Starts from the payloads' own key, which only an outstanding op has, as [`load_waiting`] does:
+/// an account's settled ops stay for ever.
+pub(super) fn load_waiting_before(
+    tx: &Transaction<'_>,
+    op: &LoadedOp,
+    turn: i64,
+) -> Result<Vec<LoadedOp>> {
+    let sql = format!(
+        "SELECT {OP_COLUMNS} FROM pending_op_payload p CROSS JOIN pending_op ON id = p.op_id
+          WHERE p.op_id < ?1 AND account = ?2 AND resource_key = ?3 AND state = 'Pending'
+          ORDER BY p.op_id"
+    );
+    let of = (turn, op.account.as_str(), op.resource_key.as_str());
+    let raws = sql::query_all(tx, &sql, of, read_op_row)?;
+    raws.into_iter().map(parse_op_row).collect()
+}
+
+/// Every op still waiting, of every account, in id order.
+pub(super) fn load_waiting(tx: &Transaction<'_>) -> Result<Vec<LoadedOp>> {
+    let sql = format!(
+        "SELECT {OP_COLUMNS} FROM pending_op_payload p CROSS JOIN pending_op ON id = p.op_id
+          WHERE state = 'Pending' ORDER BY p.op_id"
+    );
+    let raws = sql::query_all(tx, &sql, [], read_op_row)?;
+    raws.into_iter().map(parse_op_row).collect()
+}
+
+/// `account`'s ops still waiting to run that depend on op `on`.
+pub(super) fn load_waiting_on(
+    tx: &Transaction<'_>,
+    account: &str,
+    on: PendingOpId,
+) -> Result<Vec<LoadedOp>> {
+    let sql = format!(
+        "SELECT {OP_COLUMNS} FROM pending_op
+          WHERE account = ?1 AND state = 'Pending' AND depends_on != '[]' ORDER BY id"
+    );
+    let mut stmt = tx.prepare(&sql).map_err(convert::backend)?;
+    let raws = stmt
+        .query_map([account], read_op_row)
+        .map_err(convert::backend)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(convert::backend)?;
+    let mut waiting = Vec::new();
+    for raw in raws {
+        let op = parse_op_row(raw)?;
+        if op.depends_on.contains(&on) {
+            waiting.push(op);
+        }
+    }
+    Ok(waiting)
 }
 
 /// One op row as stored, in [`OP_COLUMNS`] order.

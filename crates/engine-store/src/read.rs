@@ -14,10 +14,11 @@ use engine_core::{
     sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
     version::CollectionTag,
-    write::PendingOpId,
+    write::{PendingOpId, PendingOpKind, ResourceKey},
 };
 use serde_json::Value;
 
+pub use crate::read_counts::{IndexRowCounts, MailboxCounts};
 use crate::{
     apply::OccurrenceRow,
     error::Result,
@@ -25,44 +26,6 @@ use crate::{
     outbox::{PendingOpRow, PendingOpState},
     schema_status::SchemaStatus,
 };
-
-/// Counts of the derived index rows an object holds, one field per derived kind.
-///
-/// Returned by [`StoreRead::index_row_counts`] for contract verification and
-/// diagnostics — the searchable query path is the per-store executor, not this
-/// surface. `fts`, `message`, and `event_index` are 0 or 1 (one row per
-/// object); the junction counts are unbounded.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct IndexRowCounts {
-    /// Full-text documents (0 or 1).
-    pub fts: usize,
-    /// Materialized occurrences.
-    pub occurrences: usize,
-    /// Stored mail rows (0 or 1).
-    pub message: usize,
-    /// Mail address-junction rows.
-    pub addresses: usize,
-    /// Membership rows.
-    pub memberships: usize,
-    /// Event scalar-index rows (0 or 1).
-    pub event_index: usize,
-    /// Event participant-junction rows.
-    pub participants: usize,
-}
-
-impl IndexRowCounts {
-    /// Returns `true` if the object has no derived rows of any kind.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.fts == 0
-            && self.occurrences == 0
-            && self.message == 0
-            && self.addresses == 0
-            && self.memberships == 0
-            && self.event_index == 0
-            && self.participants == 0
-    }
-}
 
 /// One row of a mail list read: the stored [`MailRow`], the account it belongs to, and the
 /// collections it is filed in.
@@ -149,18 +112,6 @@ pub enum MailSelector<'a> {
     /// the named mailboxes is one row. Ordered like [`Newest`](MailSelector::Newest); undated
     /// mail is selected, and last. An empty slice selects nothing.
     FiledIn(&'a [(AccountId, MailboxId)]),
-}
-
-/// How many messages one mailbox holds and how many of them are unread, as the index counts them
-/// ([`StoreRead::mailbox_counts`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct MailboxCounts {
-    /// The messages filed in the mailbox.
-    pub total: usize,
-    /// Those that are unread: neither `$seen` nor `$draft`
-    /// ([`MailFlags::is_unread`](engine_core::mail::MailFlags::is_unread), the rule of
-    /// `Message::is_unread`), as the row shows them, so a change still queued is counted.
-    pub unread: usize,
 }
 
 /// A minimal lease-free read/inspection surface.
@@ -443,6 +394,43 @@ pub trait StoreRead: Send + Sync {
     ///
     /// Returns `StoreError::Backend` on a backend failure.
     async fn list_pending_ops(&self, account: AccountId) -> Result<Vec<PendingOpRow>>;
+
+    /// `account`'s sends awaiting confirmation: the rows of
+    /// [`list_pending_ops`](Self::list_pending_ops) of that kind and state.
+    ///
+    /// Every mail pass asks this, so a backend that can leaves the payloads of the other ops
+    /// unread: a draft waiting to be saved or sent carries its attachments.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn list_unconfirmed_sends(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
+        let mut rows = self.list_pending_ops(account).await?;
+        rows.retain(|row| {
+            row.kind == Some(PendingOpKind::MailSubmit)
+                && row.state == PendingOpState::NeedsConfirmation
+        });
+        Ok(rows)
+    }
+
+    /// `account`'s ops still waiting to run on `resource`: the rows of
+    /// [`list_pending_ops`](Self::list_pending_ops) on it that are `Pending`, in id order.
+    ///
+    /// A drain asks this before each op, so a backend that can reads the payloads of these ops
+    /// alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn list_waiting_ops(
+        &self,
+        account: AccountId,
+        resource: &ResourceKey,
+    ) -> Result<Vec<PendingOpRow>> {
+        let mut rows = self.list_pending_ops(account).await?;
+        rows.retain(|row| row.resource_key == *resource && row.state == PendingOpState::Pending);
+        Ok(rows)
+    }
 
     /// The counts of derived index rows currently stored for an object, across
     /// every derived kind. Zero for an absent or fully-tombstoned object.

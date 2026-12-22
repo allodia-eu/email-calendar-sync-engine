@@ -125,14 +125,14 @@
 <text x="60" y="966" class="badge on-solid" text-anchor="middle">6</text>
 <text x="100" y="967" class="h3 ink">The server answers</text>
 <text x="100" y="993" class="body ink">Accepted: Succeeded, with the provider's key.</text>
-<text x="100" y="1013" class="body ink">A clear refusal (SMTP <tspan class="code">4xx</tspan>/<tspan class="code">5xx</tspan>, an HTTP error,</text>
+<text x="100" y="1013" class="body ink">A clear refusal (SMTP <tspan class="code">4xx</tspan>/<tspan class="code">5xx</tspan>, an HTTP <tspan class="code">4xx</tspan>,</text>
 <text x="100" y="1033" class="body ink">a JMAP <tspan class="code">SetError</tspan>) clears the hand-over record</text>
 <text x="100" y="1053" class="body ink">and is retried or failed like any other error.</text>
 <rect x="536" y="945" width="392" height="84" rx="10" class="amber-f amber-s" stroke-width="1"/>
 <rect x="536" y="945" width="5" height="84" rx="2" class="amber-solid"/>
 <text x="556" y="969" class="h3 amber-t">Needs confirmation</text>
-<text x="556" y="991" class="small ink">No answer, one nobody can read, or a gateway's</text>
-<text x="556" y="1010" class="small ink"><tspan class="code">502</tspan>/<tspan class="code">504</tspan>: nobody knows whether it went.</text>
+<text x="556" y="991" class="small ink">No answer, one nobody can read, or an HTTP</text>
+<text x="556" y="1010" class="small ink"><tspan class="code">5xx</tspan>: nobody knows whether it went.</text>
 <circle cx="60" cy="1097" r="16" class="blue-solid"/>
 <text x="60" y="1102" class="badge on-solid" text-anchor="middle">7</text>
 <text x="100" y="1103" class="h3 ink">Record the outcome</text>

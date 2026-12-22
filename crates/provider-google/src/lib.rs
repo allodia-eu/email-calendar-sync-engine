@@ -39,6 +39,7 @@ mod cal_write;
 mod calendar;
 mod contact;
 mod contact_normalize;
+mod contact_photo;
 mod contact_source;
 mod contact_write;
 mod cursor;
@@ -80,6 +81,7 @@ mod throttle;
 mod transport;
 mod vacation;
 mod window_listing;
+mod write_outcome;
 
 #[cfg(test)]
 mod contact_fixture_tests;
@@ -88,11 +90,19 @@ mod contact_shape_tests;
 #[cfg(test)]
 mod contact_tests;
 #[cfg(test)]
+mod mail_write_outcome_tests;
+#[cfg(test)]
 mod message_detail_tests;
 #[cfg(test)]
 mod rules_fake;
 #[cfg(test)]
+mod send_outcome_tests;
+#[cfg(test)]
+mod stored_cursor_tests;
+#[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod waiting_moves_tests;
 #[cfg(test)]
 mod write_outcome_tests;
 

@@ -88,5 +88,8 @@ fn a_target_the_server_silently_dropped_is_never_a_false_success() {
     let result: Value = serde_json::json!({ "accountId": "c", "updated": { "other": null } });
     let err = check_set_result_for(&result, "f2aaaabp", "updated", "notUpdated")
         .expect_err("an unacknowledged target must fail");
-    assert_eq!(err.failure_class(), FailureClass::Conflict);
+    assert!(
+        matches!(err, crate::error::JmapError::Unconfirmed(_)),
+        "{err}"
+    );
 }

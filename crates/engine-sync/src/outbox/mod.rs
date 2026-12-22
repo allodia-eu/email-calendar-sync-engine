@@ -15,18 +15,22 @@
 //! and how, is not the outbox's business.
 //!
 //! These are the thin per-op drivers — one op, claimed and resolved inline. The background
-//! worker that drains the outbox and honors `depends_on` chains is the later orchestrator.
+//! worker that drains the outbox and honours `depends_on` chains is the later orchestrator.
 
 mod calendar;
 mod contact;
 mod drafts;
 mod drain;
+mod drain_ops;
 mod drain_report;
 mod label;
 mod mail;
 mod mailbox;
 mod mailbox_plan;
+mod precedence;
+mod sent_keywords;
 mod submit;
+mod turns;
 
 use core::time::Duration;
 
@@ -36,15 +40,16 @@ pub use calendar::{
 };
 pub use contact::{ContactWriteOutcome, create_contact, delete_contact, patch_contact};
 pub use drafts::{DraftPut, PutDraftOutcome, delete_draft_mail, put_draft_mail};
-pub use drain::{DrainOutcome, DrainReport, DrainedOp, drain_outbox};
+pub use drain::{DrainOutcome, DrainReport, DrainedOp, WithdrawnOp, drain_outbox};
 pub use engine_core::mail::{MailboxNameError, validate_mailbox_name};
 use engine_core::{
     ids::AccountId,
-    write::{PendingOp, PendingOpId, PendingOutcome},
+    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, PendingOutcome},
 };
+use engine_provider::{Capabilities, HandOver, ProviderResult, recording_changes};
 use engine_store::{
-    ClaimRejection, LeaseRequest, LeasedPendingOp, OpLease, PendingOpClaim, Store, StoreError,
-    WorkerId,
+    ClaimRejection, LeaseRequest, LeasedPendingOp, OpLease, PendingOpClaim, PendingOpState, Store,
+    StoreError, StoreRead, WorkerId, is_drained,
 };
 #[cfg(test)]
 pub(crate) use label::resource_of as label_resource;
@@ -55,6 +60,7 @@ pub use mail::{
 };
 pub use mailbox::{MailboxEditOutcome, edit_mailbox};
 pub use mailbox_plan::{MailboxChange, MailboxPlace};
+use submit::StoreHandOver;
 pub use submit::{SubmitOutcome, submit_mail};
 // Tokio's own `Instant`, so the wait's bound holds under a paused test clock too.
 use tokio::time::Instant;
@@ -86,8 +92,9 @@ const RESOURCE_POLL: Duration = Duration::from_millis(25);
 /// that op **by id**, so it leases nothing it will not resolve and nothing older can
 /// starve it; a resource another op holds in flight is waited out up to
 /// [`RESOURCE_WAIT`]. It is still not the background outbox worker: it runs only at the
-/// moment of the enqueue, so an op it could not claim stays enqueued and unresolved,
-/// and nothing retries it until a drainer exists.
+/// moment of the enqueue, so an op it could not claim stays enqueued for
+/// [`drain_outbox`], and one behind an older op that waits is left to it at once
+/// ([`SyncError::Queued`]).
 async fn enqueue_and_claim<S: Store>(
     store: &S,
     account: &AccountId,
@@ -95,29 +102,44 @@ async fn enqueue_and_claim<S: Store>(
     ttl: Duration,
     op: PendingOp,
 ) -> Result<LeasedPendingOp, SyncError> {
+    let kind = op.kind;
     let op_id = store.enqueue_pending_op(account.clone(), op).await?;
-    claim_waiting(store, account, worker, ttl, op_id)
+    claim_waiting(store, account, worker, ttl, op_id, None)
         .await?
-        .map_err(|reason| {
-            SyncError::Outbox(format!(
-                "enqueued op {op_id:?} was not claimable: {reason:?}"
-            ))
-        })
+        .map_err(|reason| unclaimable(op_id, kind, reason))
 }
 
-/// Claims op `op_id` by id, waiting out a resource another op holds for up to
+/// What a driver answers where its own op, of `kind`, could not be claimed: that it is queued,
+/// where a drain will send it.
+fn unclaimable(op: PendingOpId, kind: PendingOpKind, reason: ClaimRejection) -> SyncError {
+    let waits = match reason {
+        ClaimRejection::Busy
+        | ClaimRejection::Behind
+        | ClaimRejection::Backoff
+        | ClaimRejection::DependencyUnmet => true,
+        ClaimRejection::Unknown | ClaimRejection::Settled => false,
+    };
+    if waits && is_drained(Some(kind)) {
+        return SyncError::Queued { op };
+    }
+    SyncError::Outbox(format!("enqueued op {op:?} was not claimable: {reason:?}"))
+}
+
+/// Claims op `op_id` by id, in the turn of the older op `turn` if there is one
+/// ([`LeaseRequest::in_turn_of`]), waiting out a resource another op holds for up to
 /// [`RESOURCE_WAIT`]; any other refusal, or a resource still held past it, is returned for the
-/// caller to act on.
+/// caller to act on. An older op that waits itself is not waited for: it may take hours.
 async fn claim_waiting<S: Store>(
     store: &S,
     account: &AccountId,
     worker: WorkerId,
     ttl: Duration,
     op_id: PendingOpId,
+    turn: Option<PendingOpId>,
 ) -> Result<Result<LeasedPendingOp, ClaimRejection>, SyncError> {
     let deadline = Instant::now() + RESOURCE_WAIT;
     loop {
-        let req = LeaseRequest::new(worker.clone(), ttl);
+        let req = LeaseRequest::new(worker.clone(), ttl).in_turn_of(turn);
         match store.claim_pending_op(account.clone(), op_id, req).await? {
             PendingOpClaim::Leased(leased) => return Ok(Ok(*leased)),
             PendingOpClaim::Refused(ClaimRejection::Busy) if Instant::now() < deadline => {
@@ -160,34 +182,88 @@ pub(crate) async fn holding<S: Store, F: Future>(
     }
 }
 
-/// Records a failed write outcome with its classification and backoff hint.
+/// Makes `call`, one write of a provider with `capabilities` that sends no message, with its
+/// hand-over recorded under `lease`: where the adapter says its first change leaves, or before
+/// the call for one that does not say
+/// ([`with_changes_recorded`](Capabilities::with_changes_recorded)).
 ///
-/// A calendar or contact write whose outcome is unknown
-/// ([`requires_confirmation`](engine_provider::ProviderError::requires_confirmation): its
-/// answer was lost after the server may have applied it) is recorded `Failed` like any other
-/// non-retryable class, so it settles rather than parking for a retry: a replayed create on a
-/// transport that assigns the id would make the object twice. It is not `NeedsConfirmation`,
-/// the state a send waits in for the user; the caller learns the outcome is unknown from the
-/// error, and the next sync shows what the server holds. Only [`submit_mail`] parks an
-/// ambiguous outcome.
+/// A write cut off before the record is made again; one cut off after it may have been made, and
+/// is not (`engine_store::interrupted_outcome`).
+///
+/// # Errors
+///
+/// The provider's, or a retryable failure where the hand-over could not be recorded; the change
+/// was then not sent.
+async fn changing<S: Store, T>(
+    store: &S,
+    lease: &OpLease,
+    capabilities: Capabilities,
+    call: impl Future<Output = ProviderResult<T>>,
+) -> ProviderResult<T> {
+    let log = StoreHandOver { store, lease };
+    let hand_over = HandOver::new(&log);
+    if !capabilities.changes_recorded() {
+        hand_over.commit().await?;
+    }
+    recording_changes(&hand_over, call).await
+}
+
+/// Claims the op `op` describes, queuing it again where the last op of its key ended without the
+/// write being made for certain: it was refused, withdrawn or let go. A driver that mints its key
+/// from what it writes needs this, or the same write asked for again would only find the old op.
+async fn enqueue_and_claim_again<S: Store + StoreRead>(
+    store: &S,
+    account: &AccountId,
+    worker: WorkerId,
+    ttl: Duration,
+    mut op: PendingOp,
+) -> Result<LeasedPendingOp, SyncError> {
+    loop {
+        let id = store
+            .enqueue_pending_op(account.clone(), op.clone())
+            .await?;
+        match store.pending_op_state(id).await? {
+            Some(PendingOpState::Failed | PendingOpState::Cancelled) => {
+                let key = format!("{}:after-{}", op.idempotency_key.as_str(), id.get());
+                op.idempotency_key =
+                    IdempotencyKey::new(key).map_err(|e| SyncError::Outbox(e.to_string()))?;
+            }
+            _ => {
+                return claim_waiting(store, account, worker, ttl, id, None)
+                    .await?
+                    .map_err(|reason| unclaimable(id, op.kind, reason));
+            }
+        }
+    }
+}
+
+/// Records a failed write with its classification and backoff hint, or as unknown where the
+/// server may have made the change
+/// ([`requires_confirmation`](engine_provider::ProviderError::requires_confirmation)).
+///
+/// An unknown write is never run again: another client may have changed the same thing since, and
+/// a create would be made twice. The store lets the op go, or holds it where it carries the user's
+/// own words (`engine_store::is_held_when_unknown`).
 async fn record_failure<S: Store>(
     store: &S,
     leased: &LeasedPendingOp,
     err: &engine_provider::ProviderError,
 ) -> Result<(), SyncError> {
-    store
-        .mark_pending_op(
-            &leased.lease,
-            PendingOutcome::Failed {
-                class: err.class(),
-                retry_after: err.retry_after(),
-            },
-        )
-        .await?;
+    let outcome = if err.requires_confirmation() {
+        PendingOutcome::NeedsConfirmation {
+            detail: err.detail().to_owned(),
+        }
+    } else {
+        PendingOutcome::Failed {
+            class: err.class(),
+            retry_after: err.retry_after(),
+        }
+    };
+    store.mark_pending_op(&leased.lease, outcome).await?;
     Ok(())
 }
 
-/// Records a calendar or contact write the provider applied, as having resolved to
+/// Records a write the provider applied, as having resolved to
 /// `provider_key`.
 ///
 /// A failure to record it is [`SyncError::Unrecorded`], never [`SyncError::Store`]: the change
@@ -204,7 +280,7 @@ async fn write_applied<S: Store>(
         .map_err(SyncError::Unrecorded)
 }
 
-/// Records a calendar or contact write's failure, and returns what the caller is told: the
+/// Records a write's failure, and returns what the caller is told: the
 /// provider's failure, whether or not recording it succeeded.
 ///
 /// A store error in its place would lose what the caller acts on (a conflict to refetch

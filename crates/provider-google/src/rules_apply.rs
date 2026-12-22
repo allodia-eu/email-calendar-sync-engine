@@ -45,7 +45,7 @@ use crate::{
     json::opt_str,
     named_labels::{KnownLabel, Labels},
     rules::{FILTERS, Listing, vocabulary},
-    rules_apply_support::{Held, failure, refused, same_filter, with_outcome},
+    rules_apply_support::{Held, failure, refused, same_filter, unsent_after, with_outcome},
     transport::{GoogleClient, encode_query_value},
 };
 
@@ -268,7 +268,7 @@ impl Write<'_> {
                     label.insert(keyword, id);
                 }
                 Some(Err(err)) => {
-                    let failed = self.ended_by(failure(source, &err), err);
+                    let failed = self.ended_by(unsent_after(source, &err), err);
                     self.unwritten(source, failed);
                     return None;
                 }
@@ -320,7 +320,8 @@ impl Write<'_> {
             .client
             .url(&format!("{FILTERS}/{}", encode_query_value(id)));
         match self.client.delete(&url, None).await {
-            Ok(()) | Err(GoogleError::Status { status: 404, .. }) => true,
+            Ok(()) => true,
+            Err(gone) if gone.says_gone() => true,
             Err(err) => {
                 let failed = with_outcome(
                     RuleWriteFailure::new(FailedRule::Removed(index), err.failure_class()),

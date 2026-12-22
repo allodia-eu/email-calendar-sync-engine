@@ -92,6 +92,7 @@ impl GoogleCalendarProvider {
         Self {
             client,
             capabilities: Capabilities::none()
+                .with_changes_recorded()
                 .with_calendars()
                 .with_calendar_writes(WriteGuard::Enforced, GOOGLE_OVERRIDE_SURVIVAL)
                 .with_calendar_rsvp(GOOGLE_RSVP)

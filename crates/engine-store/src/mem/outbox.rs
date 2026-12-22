@@ -14,13 +14,16 @@ use super::{MemStore, OpCell, expiry_after, is_live};
 use crate::{
     error::{Result, StoreError},
     lease::{Clock, LeaseRequest, OpLease},
+    order::{Standing, will_run},
     outbox::{
         ClaimRejection, Confirmation, LeasedPendingOp, OpRejection, PendingOpClaim, PendingOpState,
     },
-    settle::{Recorded, interrupted_outcome, record_outcome, stays_listed},
+    settle::{
+        Recorded, interrupted_outcome, is_withdrawable, record_outcome, stays_listed, was_let_go,
+    },
 };
 
-type Ops = BTreeMap<PendingOpId, OpCell>;
+pub(super) type Ops = BTreeMap<PendingOpId, OpCell>;
 
 impl OpCell {
     /// Where `outcome` would leave this op, without changing it.
@@ -65,6 +68,12 @@ impl OpCell {
         interrupted_outcome(self.op.kind, self.handed_over.is_some())
     }
 
+    /// Whether this op was let go because nobody knows whether the server made its change, and the
+    /// server has not said since.
+    pub(super) fn awaits_the_server(&self) -> bool {
+        was_let_go(self.state, self.detail.as_deref()) && !self.server_spoke
+    }
+
     /// Whether this op's attempt is gone: `InFlight` under a lease that has lapsed.
     pub(super) fn is_dead(&self, now: UtcDateTime) -> bool {
         self.state == PendingOpState::InFlight && !is_live(self.lease_expiry, now)
@@ -76,6 +85,17 @@ impl OpCell {
         self.record(&outcome, now)?;
         self.token = self.token.bump();
         Ok(())
+    }
+
+    /// Settles the op as withdrawn, fencing out a worker still holding its lease. It carries no
+    /// detail, which tells a withdrawal from an op let go.
+    pub(super) fn cancel(&mut self) {
+        self.token = self.token.bump();
+        self.state = PendingOpState::Cancelled;
+        self.lease_expiry = None;
+        self.next_attempt_at = None;
+        self.handed_over = None;
+        self.detail = None;
     }
 
     /// Takes the op from whatever worker held it and makes it due at once, clearing any
@@ -124,6 +144,58 @@ fn dependencies_met(ops: &Ops, account: &AccountId, cell: &OpCell) -> bool {
     })
 }
 
+impl OpCell {
+    fn standing(&self) -> Standing {
+        Standing {
+            kind: Some(self.op.kind),
+            state: self.state,
+            depends_on: self.op.depends_on.clone(),
+        }
+    }
+}
+
+/// Whether op `id` of `account` waits and goes before any newer one of its resource
+/// ([`will_run`]).
+fn holds_its_place(ops: &Ops, account: &AccountId, id: PendingOpId, cell: &OpCell) -> Result<bool> {
+    let mut find = |on| {
+        Ok(ops
+            .get(&on)
+            .filter(|op| op.account == *account)
+            .map(OpCell::standing))
+    };
+    will_run(id, &cell.standing(), &mut find)
+}
+
+/// Whether an op queued before `turn` on the resource of `cell` goes first.
+fn is_behind(ops: &Ops, account: &AccountId, turn: PendingOpId, cell: &OpCell) -> Result<bool> {
+    for (&older, op) in ops.range(..turn) {
+        if op.account == *account
+            && op.op.resource_key == cell.op.resource_key
+            && holds_its_place(ops, account, older, op)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Withdraws every op of `account` that waits on `id`, however far down the chain: none of them
+/// could ever be claimed.
+pub(super) fn cancel_waiting_on(ops: &mut Ops, account: &AccountId, id: PendingOpId) {
+    let mut gone = vec![id];
+    while let Some(on) = gone.pop() {
+        for (id, cell) in ops.iter_mut() {
+            if cell.account == *account
+                && cell.state == PendingOpState::Pending
+                && cell.op.depends_on.contains(&on)
+            {
+                cell.cancel();
+                gone.push(*id);
+            }
+        }
+    }
+}
+
 /// Leases `cell` until `expiry`.
 fn lease(
     cell: &mut OpCell,
@@ -144,8 +216,8 @@ fn lease(
     LeasedPendingOp::new(id, cell.op.clone(), lease)
 }
 
-/// Why a host verb that withdraws or hurries cannot act on `cell`, once any dead attempt is
-/// recovered. A send that settled `Failed` is still the host's to act on.
+/// Why hurrying `cell` is refused, once any dead attempt is recovered. A send that settled `Failed`
+/// is still the host's to act on.
 fn host_refusal(cell: &OpCell) -> Option<OpRejection> {
     match cell.state {
         PendingOpState::Pending => None,
@@ -188,7 +260,8 @@ impl<C: Clock> MemStore<C> {
         inner.settle_state_edits(now);
         let ops = &mut inner.ops;
 
-        // Resources held by an op in flight cannot be leased this round.
+        // Resources held by an op in flight, or by an older one that waits, cannot be leased this
+        // round.
         let mut taken: HashSet<ResourceKey> = ops
             .values()
             .filter(|o| o.account == *account && o.state == PendingOpState::InFlight)
@@ -201,11 +274,19 @@ impl<C: Clock> MemStore<C> {
                 break;
             }
             let Some(o) = ops.get(&id) else { continue };
-            let runnable = o.account == *account
-                && o.state == PendingOpState::Pending
-                && o.next_attempt_at.is_none_or(|due| due <= now)
-                && dependencies_met(ops, account, o);
-            if !runnable || !taken.insert(o.op.resource_key.clone()) {
+            if o.account != *account || o.state != PendingOpState::Pending {
+                continue;
+            }
+            let runnable =
+                o.next_attempt_at.is_none_or(|due| due <= now) && dependencies_met(ops, account, o);
+            if !runnable {
+                // Its turn is still to come, and before any newer op's.
+                if holds_its_place(ops, account, id, o)? {
+                    taken.insert(o.op.resource_key.clone());
+                }
+                continue;
+            }
+            if !taken.insert(o.op.resource_key.clone()) {
                 continue;
             }
             let cell = ops.get_mut(&id).expect("op present");
@@ -248,6 +329,9 @@ impl<C: Clock> MemStore<C> {
         });
         if let Some(refusal) = refusal {
             return Ok(PendingOpClaim::Refused(refusal));
+        }
+        if is_behind(ops, account, req.turn.map_or(id, |turn| turn.min(id)), cell)? {
+            return Ok(PendingOpClaim::Refused(ClaimRejection::Behind));
         }
         let cell = ops.get_mut(&id).expect("op present");
         Ok(PendingOpClaim::Leased(Box::new(lease(
@@ -331,14 +415,10 @@ impl<C: Clock> MemStore<C> {
         id: PendingOpId,
     ) -> Result<Option<OpRejection>> {
         self.host_verb(account, id, |cell| {
-            if let Some(refusal) = host_refusal(cell) {
-                return Some(refusal);
+            if !is_withdrawable(Some(cell.op.kind), cell.state) {
+                return host_refusal(cell);
             }
-            // Bump the token so a worker still holding the old lease cannot resolve it.
-            cell.token = cell.token.bump();
-            cell.state = PendingOpState::Cancelled;
-            cell.lease_expiry = None;
-            cell.next_attempt_at = None;
+            cell.cancel();
             None
         })
     }

@@ -5,10 +5,10 @@ use core::time::Duration;
 
 use engine_core::{
     error::FailureClass,
-    write::{PendingOpId, PendingOutcome},
+    write::{PendingOp, PendingOpId, PendingOpKind, PendingOutcome},
 };
 
-use super::super::{acct, lease_request, pending_op, pk};
+use super::super::{acct, lease_request, pending_op, pending_op_of, pk};
 use crate::{
     lease::ManualClock,
     outbox::{ClaimRejection, MAX_ATTEMPTS, OpRejection, PendingOpClaim, PendingOpState},
@@ -186,7 +186,7 @@ pub(in crate::contract) async fn a_cancelled_op_is_never_attempted<S: Store + St
     // An op under a live lease may be mid-round-trip, so it cannot be withdrawn:
     // claiming to have stopped a send that already left would be a lie.
     let live = store
-        .enqueue_pending_op(account.clone(), pending_op("cancel-2", "res-live"))
+        .enqueue_pending_op(account.clone(), send("cancel-2", "res-live"))
         .await
         .unwrap();
     let claimed = store
@@ -289,7 +289,7 @@ pub(in crate::contract) async fn a_parked_retry_can_be_hurried<S: Store + StoreR
     // An op nobody can hurry says so rather than silently doing nothing: this one is
     // in flight under a live lease, so a second attempt would race the first.
     let live = store
-        .enqueue_pending_op(account.clone(), pending_op("hurry-2", "res-live"))
+        .enqueue_pending_op(account.clone(), send("hurry-2", "res-live"))
         .await
         .unwrap();
     let PendingOpClaim::Leased(_) = store
@@ -313,6 +313,11 @@ pub(in crate::contract) async fn a_parked_retry_can_be_hurried<S: Store + StoreR
         store.retry_pending_op_now(account, live).await.unwrap(),
         None
     );
+}
+
+/// A queued send, the one kind whose interrupted attempt may still be its host's to act on.
+fn send(idempotency: &str, resource: &str) -> PendingOp {
+    pending_op_of(PendingOpKind::MailSubmit, idempotency, resource)
 }
 
 /// The queue read enumerates what has not settled, in enqueue order, carrying enough
@@ -433,7 +438,7 @@ pub(in crate::contract) async fn the_host_verbs_refuse_what_they_cannot_act_on<
     );
 
     let ambiguous = store
-        .enqueue_pending_op(account.clone(), pending_op("ambiguous", "res-ambiguous"))
+        .enqueue_pending_op(account.clone(), send("ambiguous", "res-ambiguous"))
         .await
         .unwrap();
     let claimed = store

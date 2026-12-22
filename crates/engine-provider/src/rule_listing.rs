@@ -141,8 +141,8 @@ impl RuleListing {
     /// that rule: the edit did not apply, and the rule as read is still there
     /// ([`RulesReceipt::left_as_read`](engine_core::rules::RulesReceipt::left_as_read)). A rule
     /// whose write may have landed (a failure in `failures` with
-    /// [`outcome_unknown`](RuleWriteFailure::outcome_unknown): a timeout, a gateway's `502` or
-    /// `504`) is left out: its edit may have applied, which only a read can tell.
+    /// [`outcome_unknown`](RuleWriteFailure::outcome_unknown): a timeout, a server error) is left
+    /// out: its edit may have applied, which only a read can tell.
     #[must_use]
     pub fn left_as_read(
         &self,

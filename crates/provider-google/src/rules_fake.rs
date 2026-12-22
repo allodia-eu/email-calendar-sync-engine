@@ -61,10 +61,17 @@ impl Filters {
 
     fn fail(&self, method: &'static str, id: &str) -> Result<(), GoogleError> {
         match self.failing.get(&(method, id.to_owned())) {
-            Some(status) => Err(GoogleError::status(
-                *status,
-                json!({"error": {"code": status, "status": "INJECTED"}}).to_string(),
-            )),
+            Some(status) => {
+                let name = if *status == 404 {
+                    "NOT_FOUND"
+                } else {
+                    "INJECTED"
+                };
+                Err(GoogleError::status(
+                    *status,
+                    json!({"error": {"code": status, "status": name}}).to_string(),
+                ))
+            }
             None => Ok(()),
         }
     }

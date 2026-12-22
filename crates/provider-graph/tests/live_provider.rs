@@ -284,9 +284,9 @@ async fn live_mail_edit_marks_moves_and_deletes() {
         .edit_mail(&account(), &MailEdit::delete(key))
         .await
         .expect("permanent delete");
-    // (A repeat delete is NOT retried: Graph answers a re-delete of a purged message with
-    // `403 ErrorCannotDeleteObject`, not the clean `404` idempotency keys on. That 404
-    // path is offline-tested; the outbox's NeedsConfirmation owns the ambiguous retry.)
+    // (Not deleted twice: Graph can answer a purged message with `403 ErrorCannotDeleteObject`,
+    // which this verb reports as a refusal. Only `404 ErrorItemNotFound` is already gone, and that
+    // is tested offline.)
 }
 
 /// Resolves the account's Archive folder id from a folder-list sync.

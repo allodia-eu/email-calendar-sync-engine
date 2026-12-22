@@ -1,19 +1,22 @@
 //! The host's verbs on an op it did not claim: withdraw it, hurry it, confirm it.
 //!
-//! Each loads the op, recovers it first if its attempt is dead, and only then decides, so a
-//! send that may have been handed over is never withdrawn or sent again as if it had not.
+//! Each loads the op, brings it up to date first (a dead attempt recovered, a send an older build
+//! may have sent held, an op a newer one replaced withdrawn), and only then decides, so a send that
+//! may have been handed over is never withdrawn or sent again as if it had not.
 
 use engine_core::{ids::AccountId, time::UtcDateTime, write::PendingOpId};
-use engine_store::{Confirmation, OpRejection, PendingOpState, Result, stays_listed};
+use engine_store::{
+    Confirmation, OpRejection, PendingOpState, Result, is_withdrawable, stays_listed,
+};
 use rusqlite::{Connection, Transaction};
 
 use super::{
-    recover::recover,
-    row::{LoadedOp, load_one_op},
+    recover::bring_up_to_date,
+    row::{LoadedOp, load_one_op, load_waiting_on},
 };
 use crate::convert;
 
-/// Runs `act` on `op_id` with its dead attempt recovered, committing what it wrote when it
+/// Runs `act` on `op_id` brought up to date, committing what it wrote when it
 /// took effect (`None`).
 fn host_verb(
     conn: &mut Connection,
@@ -27,8 +30,7 @@ fn host_verb(
     let Some(mut op) = load_one_op(&tx, account.as_str(), id)? else {
         return Ok(Some(OpRejection::Unknown));
     };
-    if op.is_dead(now) {
-        recover(&tx, &op, now)?;
+    if bring_up_to_date(&tx, &mut op, now)? {
         op = load_one_op(&tx, account.as_str(), id)?.expect("the op was just loaded");
     }
     let refusal = act(&tx, &op)?;
@@ -37,8 +39,7 @@ fn host_verb(
     Ok(refusal)
 }
 
-/// Why withdrawing or hurrying `op` is refused. A send that settled `Failed` is still the
-/// host's to act on.
+/// Why hurrying `op` is refused. A send that settled `Failed` is still the host's to act on.
 fn refusal(op: &LoadedOp) -> Option<OpRejection> {
     match op.state {
         PendingOpState::Pending => None,
@@ -65,7 +66,43 @@ fn rearm(tx: &Transaction<'_>, op: &LoadedOp) -> Result<()> {
     Ok(())
 }
 
-/// Withdraws a queued op, or a send that settled `Failed`, as `Cancelled`.
+/// Settles `op` as `Cancelled`, bumping the token so a worker still holding the old lease cannot
+/// resolve it. It carries no detail, which tells a withdrawal from an op let go.
+fn settle_cancelled(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime) -> Result<()> {
+    tx.execute(
+        "UPDATE pending_op
+            SET state = 'Cancelled', token = token + 1, lease_expiry = NULL,
+                next_attempt_at = NULL, handed_over = NULL, detail = NULL, settled_at = ?2
+          WHERE id = ?1",
+        (op.id, convert::instant_to_text(now)),
+    )
+    .map_err(convert::backend)?;
+    if let Some(edit) = &op.keyword_edit {
+        crate::state_edits::settled(tx, &op.account, edit, PendingOpState::Cancelled)?;
+    }
+    Ok(())
+}
+
+/// Withdraws every op of `account` that waits on `id`, however far down the chain: none of them
+/// could ever be claimed.
+pub(super) fn withdraw_waiting_on(
+    tx: &Transaction<'_>,
+    account: &str,
+    id: PendingOpId,
+    now: UtcDateTime,
+) -> Result<()> {
+    let mut gone = vec![id];
+    while let Some(id) = gone.pop() {
+        for waiting in load_waiting_on(tx, account, id)? {
+            settle_cancelled(tx, &waiting, now)?;
+            gone.push(convert::op_id_from_i64(waiting.id)?);
+        }
+    }
+    Ok(())
+}
+
+/// Withdraws an op the host may withdraw (`engine_store::is_withdrawable`) as `Cancelled`, and
+/// with it every op that waits on it.
 ///
 /// # Errors
 ///
@@ -77,21 +114,11 @@ pub(crate) fn cancel(
     now: UtcDateTime,
 ) -> Result<Option<OpRejection>> {
     let withdraw = |tx: &Transaction<'_>, op: &LoadedOp| {
-        if let Some(refused) = refusal(op) {
-            return Ok(Some(refused));
+        if !is_withdrawable(op.kind, op.state) {
+            return Ok(refusal(op));
         }
-        // Bump the token so a worker still holding the old lease cannot resolve it.
-        tx.execute(
-            "UPDATE pending_op
-                SET state = 'Cancelled', token = token + 1, lease_expiry = NULL,
-                    next_attempt_at = NULL, settled_at = ?2
-              WHERE id = ?1",
-            (op.id, convert::instant_to_text(now)),
-        )
-        .map_err(convert::backend)?;
-        if let Some(edit) = &op.keyword_edit {
-            crate::state_edits::settled(tx, &op.account, edit, PendingOpState::Cancelled)?;
-        }
+        settle_cancelled(tx, op, now)?;
+        withdraw_waiting_on(tx, account.as_str(), op_id, now)?;
         Ok(None)
     };
     super::durably(conn, |conn| host_verb(conn, account, op_id, now, withdraw))

@@ -198,13 +198,30 @@ async fn patch_event_returns_the_new_etag_or_falls_back_to_the_base() {
 }
 
 #[tokio::test]
-async fn delete_event_is_idempotent_on_404_and_410_but_a_conflict_on_412() {
+async fn delete_event_takes_only_googles_own_word_for_gone_and_a_412_for_a_conflict() {
     let deletion = EventDeletion::of(&base_event());
-    // Google signals "already gone" as 404 or 410 (a re-delete of a deleted event).
-    let gone = fake_client_fallible(vec![("/events/evt-1", Err((404, sjson!({}))))]);
-    assert!(delete_event(&gone, &deletion).await.is_ok());
-    let already = fake_client_fallible(vec![("/events/evt-1", Err((410, sjson!({}))))]);
-    assert!(delete_event(&already, &deletion).await.is_ok());
+    let answered = async |status: u16, body: serde_json::Value| {
+        let client = fake_client_fallible(vec![("/events/evt-1", Err((status, body)))]);
+        delete_event(&client, &deletion).await
+    };
+    // The bodies Google documents for an event that is not there and for one deleted before (its
+    // Calendar API error guide). Neither has been recorded from a live account.
+    let error = |code: u16, reason: &str| {
+        let named = sjson!({"domain": "global", "reason": reason, "message": "m"});
+        sjson!({"error": {"errors": [named], "code": code, "message": "m"}})
+    };
+    answered(404, error(404, "notFound")).await.unwrap();
+    answered(410, error(410, "deleted")).await.unwrap();
+    // Another party's page, or Google on something else than the event, deleted nothing.
+    for (status, body) in [
+        (404, sjson!({})),
+        (410, sjson!({})),
+        (410, error(410, "fullSyncRequired")),
+    ] {
+        answered(status, body.clone())
+            .await
+            .expect_err(&body.to_string());
+    }
     // A stale If-Match on an event that still exists → a conflict (refetch, then retry).
     let stale = fake_client_fallible(vec![("/events/evt-1", Err((412, sjson!({}))))]);
     assert_eq!(

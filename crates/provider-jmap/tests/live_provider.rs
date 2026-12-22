@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use engine_core::{
     ids::{AccountId, MailboxId, MessageIdHeader},
-    mail::{EmailAddress, Message, SystemKeyword},
+    mail::{EmailAddress, Mailbox, MailboxRole, Message, SystemKeyword},
     sync::{JmapDataType, SyncUpdate},
 };
 use engine_provider::{Draft, MailEdit, Provider, WatchEvent};
@@ -262,7 +262,7 @@ async fn live_submit_email_with_attachment() {
 
     // Clean up the throwaway sent copy so the seed dataset stays pristine.
     provider
-        .edit_mail(&account(), &MailEdit::delete(sent.id.key().clone()))
+        .delete_draft(&account(), sent.id.key())
         .await
         .expect("cleanup delete");
 }
@@ -303,12 +303,12 @@ async fn live_edit_mail_keyword_move_and_delete() {
     let SyncUpdate::Snapshot { objects: boxes, .. } = mailboxes.update else {
         panic!("expected mailbox snapshot");
     };
-    let archive: MailboxId = boxes
-        .iter()
-        .find(|m| m.name == "Archive")
-        .expect("Archive mailbox")
-        .id
-        .clone();
+    let named = |found: &dyn Fn(&Mailbox) -> bool| -> MailboxId {
+        let mailbox = boxes.iter().find(|m| found(m));
+        mailbox.expect("the seeded mailbox").id.clone()
+    };
+    let archive = named(&|m| m.name == "Archive");
+    let trash = named(&|m| m.role == Some(MailboxRole::Trash));
 
     let sent = find_by_message_id(&all_messages(&provider).await, mid).expect("sent copy synced");
     let key = sent.id.key().clone();
@@ -333,7 +333,11 @@ async fn live_edit_mail_keyword_move_and_delete() {
     // The JMAP id is stable across the move — the same object, new membership.
     assert_eq!(moved.id.key(), &key);
 
-    // (3) Delete: destroy it permanently; the next snapshot no longer carries it.
+    // (3) Delete, from Trash: destroy it permanently; the next snapshot no longer carries it.
+    provider
+        .edit_mail(&account(), &MailEdit::move_to(key.clone(), trash))
+        .await
+        .expect("move to Trash");
     provider
         .edit_mail(&account(), &MailEdit::delete(key.clone()))
         .await
@@ -402,7 +406,7 @@ async fn live_watch_sees_a_change_over_event_source() {
     // Clean up the throwaway sent copy so the seed dataset stays pristine.
     if let Some(sent) = find_by_message_id(&all_messages(&provider).await, mid) {
         provider
-            .edit_mail(&account(), &MailEdit::delete(sent.id.key().clone()))
+            .delete_draft(&account(), sent.id.key())
             .await
             .expect("cleanup delete");
     }

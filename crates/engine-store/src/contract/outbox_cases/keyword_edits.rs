@@ -25,14 +25,14 @@ use crate::{
     store::Store,
 };
 
-const SEEN: SystemKeyword = SystemKeyword::Seen;
-const FLAGGED: SystemKeyword = SystemKeyword::Flagged;
+pub(super) const SEEN: SystemKeyword = SystemKeyword::Seen;
+pub(super) const FLAGGED: SystemKeyword = SystemKeyword::Flagged;
 
 fn set(keywords: &[SystemKeyword]) -> BTreeSet<Keyword> {
     keywords.iter().map(|&k| Keyword::system(k)).collect()
 }
 
-fn flag(key: &ProviderKey, on: bool) -> StateEdit {
+pub(super) fn flag(key: &ProviderKey, on: bool) -> StateEdit {
     let (add, remove) = if on {
         (set(&[FLAGGED]), BTreeSet::new())
     } else {
@@ -42,7 +42,7 @@ fn flag(key: &ProviderKey, on: bool) -> StateEdit {
 }
 
 /// Stores message `key` with `keywords`, as a first sync would.
-async fn stored<S: Store>(
+pub(super) async fn stored<S: Store>(
     store: &S,
     account: &AccountId,
     key: &ProviderKey,
@@ -91,7 +91,7 @@ async fn stored<S: Store>(
 
 /// A sync reporting that `key` now holds exactly `keywords`, read by a pass that began at
 /// `observed_from`.
-async fn server_reports<S: Store>(
+pub(super) async fn server_reports<S: Store>(
     store: &S,
     account: &AccountId,
     key: &ProviderKey,
@@ -115,6 +115,24 @@ async fn server_reports<S: Store>(
         Some(started) => batch.observed_from(started),
         None => batch,
     };
+    store.apply_sync_update(&claim.lease, batch).await.unwrap();
+    store.release_sync_scope(claim.lease).await.unwrap();
+}
+
+/// A finished pass that began at `observed_from` and had nothing to report.
+pub(super) async fn passes_over<S: Store>(
+    store: &S,
+    account: &AccountId,
+    observed_from: UtcDateTime,
+) {
+    let scope = email_scope(account);
+    let claim = store
+        .claim_sync_scope(account.clone(), &scope, lease_request("sync", 300))
+        .await
+        .unwrap();
+    let (derived, cursor) = (DerivedWrite::empty(), SyncState::new("s2"));
+    let empty: SyncUpdate<TestObject> = SyncUpdate::delta(vec![], vec![]);
+    let batch = ApplyBatch::new(&empty, &derived, &[], &cursor).observed_from(observed_from);
     store.apply_sync_update(&claim.lease, batch).await.unwrap();
     store.release_sync_scope(claim.lease).await.unwrap();
 }
@@ -160,7 +178,7 @@ pub(super) fn accepted(key: &ProviderKey) -> PendingOutcome {
 }
 
 /// The system keywords the store shows for `account`'s one message.
-async fn shown<S: StoreRead>(store: &S, account: &AccountId) -> (bool, bool) {
+pub(super) async fn shown<S: StoreRead>(store: &S, account: &AccountId) -> (bool, bool) {
     let rows = store
         .list_mail(
             core::slice::from_ref(account),

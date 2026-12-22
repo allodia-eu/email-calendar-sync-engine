@@ -86,7 +86,7 @@ async fn saving_again_updates_that_same_draft_in_place() {
 }
 
 #[tokio::test]
-async fn a_store_that_returned_no_id_is_a_protocol_error() {
+async fn a_store_that_returned_no_id_may_have_stored_the_draft() {
     let p = GmailProvider::new(fake_client_fallible(vec![(
         "/drafts",
         Ok(json!({ "message": { "id": "18cmsg" } })),
@@ -97,7 +97,7 @@ async fn a_store_that_returned_no_id_is_a_protocol_error() {
         .await
         .unwrap_err();
 
-    assert_eq!(err.class(), FailureClass::Permanent);
+    assert!(err.requires_confirmation(), "{err}");
 }
 
 #[tokio::test]
