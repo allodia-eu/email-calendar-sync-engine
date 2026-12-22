@@ -100,6 +100,8 @@ mod contact_tests;
 #[cfg(test)]
 mod labels_fake;
 #[cfg(test)]
+mod mail_write_outcome_tests;
+#[cfg(test)]
 mod rules_fake;
 #[cfg(test)]
 mod send_outcome_tests;

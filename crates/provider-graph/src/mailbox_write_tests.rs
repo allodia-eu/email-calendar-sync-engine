@@ -317,7 +317,7 @@ async fn a_delete_is_a_permanent_delete_and_a_folder_already_gone_is_done() {
 }
 
 #[tokio::test]
-async fn a_server_failure_on_delete_stays_retryable() {
+async fn a_server_failure_on_delete_may_have_removed_the_folder() {
     let (client, _) = logged(vec![(
         "/permanentDelete",
         graph_error(503, "ServiceUnavailable"),
@@ -328,7 +328,7 @@ async fn a_server_failure_on_delete_stays_retryable() {
 
     let err = edit_mailbox(&client, &edit).await.unwrap_err();
 
-    assert_eq!(err.class(), FailureClass::Retryable);
+    assert!(err.requires_confirmation(), "{err}");
 }
 
 #[test]

@@ -91,8 +91,8 @@ that never sends a message twice.
 | JMAP | every `/set` | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | JMAP | the `Email/set` + `EmailSubmission/set` request | `stall`, then `submission` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | JMAP | the EventSource stream | `ping` + `reply` per read | `Retryable`: the host reconnects |
-| Graph | reads, deltas, `$value`, mail and draft writes (`PATCH`, `POST`, `DELETE`) | `stall`, then `reply` | `Retryable` |
-| Graph | an event or contact create, patch, RSVP or delete | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
+| Graph | reads, deltas, `$value` | `stall`, then `reply` | `Retryable` |
+| Graph | every write but `sendMail` (`PATCH`, `POST`, `DELETE`) | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | Graph | `sendMail` | `stall`, then `submission` | `NeedsConfirmation` once it may have been received, `Retryable` before |
 | Google | Gmail, Calendar and People reads, Gmail writes, drafts, `messages.insert` | `stall`, then `reply` | `Retryable` |
 | Google | a Calendar or People create, patch, RSVP or delete | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before |

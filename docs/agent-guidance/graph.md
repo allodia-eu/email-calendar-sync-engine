@@ -21,8 +21,8 @@ each over its own `GraphClient` on the same token. The mail layers:
   engine-neutral `FailureClass`. Graph error bodies are a documented
   `{ "error": { "code", "message" } }` envelope; the `code` is captured for
   diagnostics, the HTTP status drives classification (`401`→auth, `429`→rate
-  limit, `410 Gone`→`NeedsResync` for an expired delta token, `5xx`→retryable).
-  What a host reads of a refusal is `ProviderError::cause()`, never the body (`providers.md`, "What a refusal answered").
+  limit, `410 Gone`→`NeedsResync` for an expired delta token, `5xx`→retryable
+  for a read; a write is below, "Mail edits"). What a host reads of a refusal is `ProviderError::cause()`, never the body (`providers.md`, "What a refusal answered").
 - **`json`/`normalize`** — pure `serde_json::Value` → `Mailbox`/`Message`,
   unit-tested against captured fixtures.
 - **`transport`** — a `GraphTransport` seam over bearer HTTP. `HttpTransport`
@@ -363,6 +363,9 @@ palette is those 25). Names match ignoring case. No name length is limited: Grap
   its end, then each item is written back with only that name changed under its `@odata.etag`
   (`412` reads the item again, three times at most; `404` is an item gone). The filter works on all
   three kinds (live).
+- **A write whose outcome is unknown ends the run**, and the engine does not run it again
+  (`providers.md`): the label is left on some items and off others, which a listing shows, and the
+  user may make the change again.
 - **Resumable.** Nothing is remembered: a retry re-queries and finds only the items still carrying
   the old name, a create that meets the same name in the same colour is the label it made, and an
   entry already gone is deleted. A rename onto a name another label has in another colour is
@@ -441,7 +444,9 @@ assumed (`tests/live_drafts.rs`). Graph advertises `mail_drafts`.
 - **A `PATCH` that 404s means the draft was deleted from another device**, and the save
   stores a fresh copy rather than failing: losing what the user still has open would be
   the worse answer. A `PATCH` that fails any other way propagates, so a throttled save
-  does not quietly become a second draft.
+  does not quietly become a second draft. Once the `PATCH` was made, a failure among the
+  attachments leaves the save unconfirmed (`ProviderError::after_a_step_was_made`): repeating it
+  would write the words over whatever was changed since.
 - **Graph preserves the `Message-ID` we wrote**, through the MIME create and through the
   rewrite (live-verified). Gmail does **not** (`google.md`), so the header is a usable
   join between a host's own copy and the stored draft here and not there.
@@ -455,19 +460,15 @@ assumed (`tests/live_drafts.rs`). Graph advertises `mail_drafts`.
 
   | call | on a message that is not there | code |
   |---|---|---|
-  | `POST …/permanentDelete` (retried) | `404` | `ErrorItemNotFound` |
+  | `POST …/permanentDelete` (again) | `404` | `ErrorItemNotFound` |
   | `DELETE /me/messages/{id}` on an already-moved message | `403` | `ErrorCannotDeleteObject` |
 
-  The `404` is the shape this verb meets in practice; the `403` is recorded here too
-  because `mutate.rs` observed the same code from the purge path during the retention
-  window, and a retryable op must not park on either. Both bodies are pinned as fixtures
-  (`tests/fixtures/error/draft_delete_*.json`). The match is on the error **code**, not
-  the status: a genuine permission failure is also a `403` and must still surface.
-- **This treats the `403` differently from `MailEdit::Delete`, deliberately.** There the
-  caller asked for irreversible removal of the user's mail, and a message still sitting in
-  Purges has not had that done to it, so the ambiguity is reported and the outbox resolves
-  it. Here the caller asked only that the draft stop being in Drafts, which a previous
-  attempt already achieved.
+  The `404` is the shape this verb meets in practice; the `403` was observed from the purge path
+  too, during the retention window. Both mean done, for a draft and for `MailEdit::Delete`
+  (`drafts::already_gone`): Purges is where the permanent delete itself puts a message. Both
+  bodies are pinned as fixtures (`tests/fixtures/error/draft_delete_*.json`). The match is on the
+  error **code**, not the status: a genuine permission failure is also a `403` and must still
+  surface.
 
 ## Mail writes (mark-read/flag, move, delete)
 
@@ -510,10 +511,13 @@ shapes (Graph models mail state as typed properties, not a keyword set):
   `permanentDelete`, not `DELETE /messages/{id}` (which only soft-deletes to Deleted
   Items). The bodyless `POST` **must** send `Content-Length: 0` or Graph returns `411
   Length Required` (reqwest omits the header for an empty body, so the transport sets it).
-  An already-gone message (`404`) is idempotent success; the ambiguous re-delete Graph
-  answers with `403 ErrorCannotDeleteObject` (the purged item lingers, still `GET`-able by
-  id during retention) **propagates**, left to the outbox's `NeedsConfirmation` — the same
-  shape as the calendar delete.
+  An already-gone message is success, whether Graph answers `404` or `403
+  ErrorCannotDeleteObject` (the purged item lingers, still `GET`-able by id during retention).
+- **An edit whose answer was lost, or is a `5xx` or a `408`, is unconfirmed and never repeated**
+  (`GraphError::into_write_error`), and so is every other mail write: reports, drafts, folders,
+  categories and the master list. Where only the status matters, a success whose body does not read
+  is done (`optional_answer`); a draft or folder create needs the id its body names, so one without
+  it is unconfirmed. A folder renamed and then not moved is unconfirmed too, whatever stopped it.
 
 **Live-verified.** `tests/live_provider.rs` sends a self-addressed message, then
 mark-reads + flags it (asserting the re-sync reflects both keywords), moves it to Archive
@@ -541,8 +545,7 @@ are account-level, so any folder-bound provider makes them.
 - **`Delete` is `permanentDelete`**, which removes the folder and its items and does not
   place the folder in Purges; the docs leave `DELETE` saying only that the folder is
   deleted, and Outlook's own delete is a move to Deleted Items, which `Trash` already is.
-  `permanentDelete` is served on the global cloud only. A `404` is success: the op behind
-  it is retried.
+  `permanentDelete` is served on the global cloud only. A `404` is success.
 - **No create gives a folder a role.** Graph's role folders are its well-known folders
   (`archive`, `sentitems`, … and `msgfolderroot`), which every mailbox has; no request makes
   another or names an existing folder as one. So `mailbox_create_role` is `false` and a create
@@ -563,7 +566,7 @@ are account-level, so any folder-bound provider makes them.
   `error/folder_save_property_error.json` holds the code alone.
 - **A duplicate create is answered with the existing folder**: on `409` or
   `ErrorFolderExists` the parent's `childFolders` is read and a folder of **exactly** that
-  name is the success a retry meets. One differing only in case is a `Conflict`, as are a
+  name is the folder asked for. One differing only in case is a `Conflict`, as are a
   `404` on an update or trash and a duplicate on a rename or move.
 
 **Live verification is pending.** The offline tests assert every request's method, path and

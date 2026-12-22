@@ -125,16 +125,18 @@ async fn delete_succeeds_and_is_idempotent_on_404() {
 }
 
 #[tokio::test]
-async fn delete_propagates_an_ambiguous_re_delete() {
-    // The re-delete of an already-purged message is `403 ErrorCannotDeleteObject`, not a
-    // clean 404; it propagates (the outbox's NeedsConfirmation owns the ambiguous retry).
-    let body =
-        serde_json::json!({ "error": { "code": "ErrorCannotDeleteObject", "message": "no" } });
-    let client = fake_client_fallible(vec![("/permanentDelete", Err((403, body)))]);
-    let err = edit_mail(&client, &Categories::default(), &MailEdit::delete(target()))
-        .await
-        .unwrap_err();
-    assert_eq!(err.class(), FailureClass::Permanent);
+async fn deleting_a_message_already_in_purges_is_done() {
+    // Where the delete itself puts it. Another `403` is a refusal.
+    for (code, done) in [
+        ("ErrorCannotDeleteObject", true),
+        ("ErrorAccessDenied", false),
+    ] {
+        let body = serde_json::json!({ "error": { "code": code, "message": "no" } });
+        let client = fake_client_fallible(vec![("/permanentDelete", Err((403, body)))]);
+        let edit = MailEdit::delete(target());
+        let deleted = edit_mail(&client, &Categories::default(), &edit).await;
+        assert_eq!(deleted.is_ok(), done, "{code}");
+    }
 }
 
 #[tokio::test]

@@ -108,24 +108,17 @@ impl Categories {
             }
         }
         body.insert("categories".to_owned(), json!(categories));
-        client
+        let sent = client
             .patch(
                 &client.url(&format!("/messages/{id}")),
                 "application/json",
                 None,
                 serde_json::to_vec(&Value::Object(body)).map_err(GraphError::from)?,
             )
-            .await
-            .map_err(|err| match err {
-                // `ErrorIrresolvableConflict`, sent with no `If-Match` asked for: the message
-                // changed after the categories above were read. Exchange answers it for a Sent
-                // copy it is still writing a moment after the copy appears (live), so another
-                // attempt reads them again rather than settling the edit.
-                changed @ GraphError::Status { status: 412, .. } => changed.carrying(
-                    ProviderError::retryable("the message changed while its categories were set"),
-                ),
-                other => other.into(),
-            })?;
+            .await;
+        // Exchange answers `412` with no `If-Match` asked for, for a Sent copy it is still writing
+        // a moment after the copy appears (live).
+        written(sent)?;
         ProviderKey::new(id).map_err(|err| ProviderError::permanent(err.to_string()))
     }
 
@@ -201,6 +194,18 @@ impl Categories {
         self.settled
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// The end of a write of a message's categories. A `412` (`ErrorIrresolvableConflict`) says the
+/// message changed after they were read and nothing was written, so another attempt reads them
+/// again.
+pub(crate) fn written(sent: Result<Option<Value>, GraphError>) -> ProviderResult<()> {
+    match sent {
+        Err(changed @ GraphError::Status { status: 412, .. }) => Err(changed.carrying(
+            ProviderError::retryable("the message changed while its categories were set"),
+        )),
+        other => GraphError::optional_answer(other).map(|_| ()),
     }
 }
 

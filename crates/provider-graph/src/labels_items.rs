@@ -34,7 +34,8 @@ const PAGE: usize = 100;
 /// # Errors
 ///
 /// The first failed request, or a retryable error for an item that kept changing; the items
-/// already written stay written, and another run finishes the rest.
+/// already written stay written, and another run finishes the rest. A write that may have been made
+/// ends the run unconfirmed.
 pub(crate) async fn retag(
     client: &GraphClient,
     old: &str,
@@ -156,14 +157,14 @@ async fn write(
             ));
         };
         let body = json!({ "categories": categories }).to_string().into_bytes();
-        match client
+        let sent = client
             .patch(&url, "application/json", Some(etag), body)
-            .await
-        {
+            .await;
+        match GraphError::readable(sent) {
             // Written, or gone since it was listed: nothing left to change.
             Ok(_) | Err(GraphError::Status { status: 404, .. }) => return Ok(()),
             Err(GraphError::Status { status: 412, .. }) => item = Value::Null,
-            Err(other) => return Err(other.into()),
+            Err(other) => return Err(other.into_write_error()),
         }
     }
     Err(ProviderError::retryable(

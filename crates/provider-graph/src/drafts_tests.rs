@@ -95,7 +95,7 @@ async fn a_replacement_that_cannot_purge_the_old_copy_is_still_saved() {
 }
 
 #[tokio::test]
-async fn a_create_that_returned_no_id_is_a_protocol_error() {
+async fn a_create_that_returned_no_id_may_have_stored_the_draft() {
     let p = provider_over(fake_client_fallible(vec![(
         "/messages",
         Ok(json!({ "subject": "Hi" })),
@@ -106,7 +106,7 @@ async fn a_create_that_returned_no_id_is_a_protocol_error() {
         .await
         .unwrap_err();
 
-    assert_eq!(err.class(), FailureClass::Permanent);
+    assert!(err.requires_confirmation(), "{err}");
 }
 
 #[tokio::test]

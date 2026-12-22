@@ -104,11 +104,11 @@ async fn create(
             body.to_string().into_bytes(),
         )
         .await;
-    match sent {
+    match GraphError::readable(sent) {
         Ok(_) => Ok(()),
         Err(GraphError::Status { status: 409, .. }) => {
-            // The name is taken: by an earlier attempt of this create, if it has the colour
-            // asked for, and by another label if not.
+            // The name is taken: by the label asked for, if it has that colour, and by another
+            // label if not.
             let list = read_master(client).await?;
             match find(&list, name) {
                 Some(entry) if entry.colour.as_ref() == colour => Ok(()),
@@ -118,7 +118,7 @@ async fn create(
                 )),
             }
         }
-        Err(other) => Err(other.into()),
+        Err(other) => Err(other.into_write_error()),
     }
 }
 
@@ -130,15 +130,15 @@ async fn recolour(
     let list = read_master(client).await?;
     let entry = find(&list, name).ok_or_else(gone)?;
     let body = json!({ "color": wire(colour)? });
-    client
+    let sent = client
         .patch(
             &client.url(&format!("{MASTER}/{}", encode_segment(&entry.id))),
             "application/json",
             None,
             body.to_string().into_bytes(),
         )
-        .await?;
-    Ok(())
+        .await;
+    GraphError::optional_answer(sent).map(|_| ())
 }
 
 /// Deletes `name`'s master entry; one already gone is deleted.
@@ -155,7 +155,7 @@ async fn remove_entry(client: &GraphClient, name: &str) -> ProviderResult<()> {
         .await
     {
         Ok(()) | Err(GraphError::Status { status: 404, .. }) => Ok(()),
-        Err(other) => Err(other.into()),
+        Err(other) => Err(other.into_write_error()),
     }
 }
 
