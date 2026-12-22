@@ -12,7 +12,7 @@ use engine_store::{PendingOpState, Result, StoreError};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde_json::Value;
 
-use crate::convert;
+use crate::{convert, sql};
 
 /// One op loaded for the claim decision, with its envelope fields parsed.
 pub(super) struct LoadedOp {
@@ -132,6 +132,38 @@ pub(super) fn load_in_flight_ops(
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(convert::backend)?;
 
+    raws.into_iter().map(parse_op_row).collect()
+}
+
+/// The ops still waiting that were queued before op `before` on its resource, in id order.
+///
+/// Starts from the payloads' own key, which only an outstanding op has, as [`load_waiting`] does:
+/// an account's settled ops stay for ever.
+pub(super) fn load_waiting_before(
+    tx: &Transaction<'_>,
+    before: &LoadedOp,
+) -> Result<Vec<LoadedOp>> {
+    let sql = format!(
+        "SELECT {OP_COLUMNS} FROM pending_op_payload p CROSS JOIN pending_op ON id = p.op_id
+          WHERE p.op_id < ?1 AND account = ?2 AND resource_key = ?3 AND state = 'Pending'
+          ORDER BY p.op_id"
+    );
+    let of = (
+        before.id,
+        before.account.as_str(),
+        before.resource_key.as_str(),
+    );
+    let raws = sql::query_all(tx, &sql, of, read_op_row)?;
+    raws.into_iter().map(parse_op_row).collect()
+}
+
+/// Every op still waiting, of every account, in id order.
+pub(super) fn load_waiting(tx: &Transaction<'_>) -> Result<Vec<LoadedOp>> {
+    let sql = format!(
+        "SELECT {OP_COLUMNS} FROM pending_op_payload p CROSS JOIN pending_op ON id = p.op_id
+          WHERE state = 'Pending' ORDER BY p.op_id"
+    );
+    let raws = sql::query_all(tx, &sql, [], read_op_row)?;
     raws.into_iter().map(parse_op_row).collect()
 }
 

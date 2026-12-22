@@ -15,8 +15,8 @@ use engine_core::{
 };
 use engine_provider::MailEdit;
 use engine_store::{
-    ClaimRejection, LeaseRequest, ManualClock, PendingOpClaim, PendingOpState, Store, StoreRead,
-    WorkerId,
+    ClaimRejection, LeaseRequest, MailSelector, ManualClock, PendingOpClaim, PendingOpState, Store,
+    StoreRead, WorkerId,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -192,6 +192,44 @@ async fn an_edit_a_later_one_replaced_never_runs() {
         .expect("claim");
     let left: Vec<u64> = left.iter().map(|op| op.id.get()).collect();
     assert_eq!(left, [1, 2, 5]);
+}
+
+/// Start-up settles, in the rows themselves, the two edits a later one had replaced before this
+/// engine opened the file: a claim may never come, and an earlier engine that opens the file again
+/// would run them. The message is shown as the later one left it.
+#[tokio::test]
+async fn start_up_settles_what_an_earlier_engine_left_waiting() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let account = account(&manifest());
+    let path = copy(&dir);
+    let flagged = async |store: &SqliteStore<ManualClock>| {
+        let key = [ProviderKey::new("ceaaaaar").expect("key")];
+        let rows = store
+            .list_mail(core::slice::from_ref(&account), MailSelector::Keys(&key), 1)
+            .await
+            .expect("read");
+        rows[0].mail.flags.flagged()
+    };
+    let store = open(&path);
+    assert!(flagged(&store).await, "as the earlier engine showed it");
+    let recovered = store.recover_interrupted_ops().await.expect("recover");
+    assert_eq!(recovered, 0, "none was in flight");
+    assert!(!flagged(&store).await);
+    drop(store);
+
+    let conn = Connection::open(&path).expect("raw open");
+    let waiting: Vec<i64> = conn
+        .prepare("SELECT id FROM pending_op WHERE state = 'Pending' ORDER BY id")
+        .expect("prepare")
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .collect::<rusqlite::Result<_>>()
+        .expect("rows");
+    assert_eq!(waiting, [1, 2, 5, 6, 10]);
+    let payloads: i64 = conn
+        .query_row("SELECT count(*) FROM pending_op_payload", [], |r| r.get(0))
+        .expect("count");
+    assert_eq!(payloads, 5);
 }
 
 /// The edit that `op` of the manifest is.

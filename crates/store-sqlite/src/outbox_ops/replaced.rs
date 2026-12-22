@@ -5,7 +5,7 @@ use engine_core::write::{PendingOpKind, StateEdit};
 use engine_store::{
     LeftToDo, PendingOpState, Recorded, Result, is_replaceable, left_after, may_have_gone_out,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 use super::row::LoadedOp;
 use crate::{convert, sql};
@@ -24,8 +24,8 @@ pub(super) fn replaced(op: &LoadedOp) -> Recorded {
 
 /// What the newer ops on `op`'s resource leave of it.
 ///
-/// Read when the op is claimed, listed or acted on rather than when the newer one settles: an
-/// earlier version settled newer ops too, and left the older ones waiting.
+/// Read when the op is claimed, listed or acted on too, and not only when the newer one settles:
+/// an earlier version settled newer ops, and left the older ones waiting.
 pub(super) fn left_to(conn: &Connection, op: &LoadedOp) -> Result<LeftToDo> {
     let Some(kind) = op.kind.filter(|kind| is_replaceable(Some(*kind))) else {
         return Ok(LeftToDo::All);
@@ -76,14 +76,15 @@ fn newer_ops(conn: &Connection, op: &LoadedOp) -> Result<Vec<(PendingOpKind, Opt
     Ok(newer)
 }
 
-/// Narrows `op`'s change to `left`, in its row and as loaded.
-pub(super) fn narrow(conn: &Connection, op: &mut LoadedOp, left: StateEdit) -> Result<()> {
+/// Narrows `op`'s change to `left`, in its row, as loaded and as shown.
+pub(super) fn narrow(tx: &Transaction<'_>, op: &mut LoadedOp, left: StateEdit) -> Result<()> {
     let json = serde_json::to_string(&left).map_err(convert::backend)?;
     sql::execute(
-        conn,
+        tx,
         "UPDATE pending_op SET keyword_edit = ?1 WHERE id = ?2",
         (json, op.id),
     )?;
+    crate::state_edits::reshow(tx, &op.account, &left)?;
     op.keyword_edit = Some(left);
     Ok(())
 }

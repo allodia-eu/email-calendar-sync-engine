@@ -5,6 +5,7 @@ use engine_core::mail::{Keyword, LabelId, SystemKeyword};
 use engine_provider::LabelChange;
 
 use super::{
+    queued_edits::{inbox_with_one, shown, sync},
     unknown_edit::{Silent, red, store_and_clock, target},
     *,
 };
@@ -64,6 +65,51 @@ async fn a_drained_edit_makes_only_what_a_later_one_left_of_it() {
         provider.made(),
         [format!("edit {newer:?}"), format!("edit {read:?}")]
     );
+}
+
+/// The rows of the store file at `path` that still wait, and how many payloads it holds.
+fn waiting(path: &std::path::Path) -> (Vec<i64>, i64) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let ids = conn
+        .prepare("SELECT id FROM pending_op WHERE state = 'Pending' ORDER BY id")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let payloads = conn
+        .query_row("SELECT count(*) FROM pending_op_payload", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    (ids, payloads)
+}
+
+/// Flagged offline, then unflagged: the message shows unflagged from then on, a sync that brings
+/// nothing new leaves it so, and once drained the file holds no op an earlier engine would run.
+#[tokio::test]
+async fn a_message_never_shows_the_flag_that_was_taken_off_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let clock = clock();
+    let store = SqliteStore::open(&path, clock.clone()).unwrap();
+    let server = inbox_with_one();
+    sync(&server, &store).await;
+    let provider = Silent::default();
+    provider.answers.store(true, Ordering::SeqCst);
+    for (id, on) in [("flag", true), ("unflag", false)] {
+        provider.offline.store(on, Ordering::SeqCst);
+        let edit = MailEdit::set_flagged(target(), on);
+        edit_mail(&provider, &store, &account(), worker(), TTL, id, &edit)
+            .await
+            .unwrap();
+        assert_eq!(shown(&store).await, (false, on), "{id}");
+    }
+
+    drained(&provider, &store, &clock).await;
+    sync(&server, &store).await;
+    assert_eq!(shown(&store).await, (false, false));
+    assert_eq!(waiting(&path), (vec![], 0));
 }
 
 /// Both wait: each is made, in the order asked for.

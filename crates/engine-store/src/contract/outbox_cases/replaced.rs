@@ -90,14 +90,28 @@ pub(in crate::contract) async fn an_older_change_never_runs_over_a_newer_one<
         settle(store, &account, older, refused(FailureClass::Retryable)).await;
         let newer = queue(store, &account, "unflag", flag(&key, false)).await;
         settle(store, &account, newer, outcome).await;
+        assert_eq!(shown(store, &account).await, (false, false), "{name}");
         clock.advance(Duration::from_hours(1));
         if server_speaks {
             passes_over(store, &account, clock.now()).await;
+            assert_eq!(shown(store, &account).await, (false, false), "{name}");
         }
 
         never_runs(store, &account, older).await;
         assert_eq!(shown(store, &account).await, (false, false), "{name}");
     }
+
+    // The process died with the later one on its way, and start-up recovery lets it go.
+    let account = acct("acct-over-interrupted");
+    stored(store, &account, &key, &[]).await;
+    let older = queue(store, &account, "flag", flag(&key, true)).await;
+    settle(store, &account, older, refused(FailureClass::Retryable)).await;
+    let newer = queue(store, &account, "unflag", flag(&key, false)).await;
+    let lease = claim(store, &account, newer, "driver").await;
+    store.record_hand_over(&lease).await.unwrap();
+    assert_eq!(store.recover_interrupted_ops().await.unwrap(), 1);
+    assert_eq!(shown(store, &account).await, (false, false));
+    never_runs(store, &account, older).await;
 
     // Refused for good, the later change was never made, so the older one stands.
     let account = acct("acct-over-refused");
@@ -124,6 +138,7 @@ pub(in crate::contract) async fn a_newer_change_takes_only_its_own_values<S: Sto
     settle(store, &account, older, refused(FailureClass::Retryable)).await;
     let newer = queue(store, &account, "unflag", flag(&key, false)).await;
     settle(store, &account, newer, accepted(&key)).await;
+    assert_eq!(shown(store, &account).await, (true, false));
     clock.advance(Duration::from_hours(1));
 
     let PendingOpClaim::Leased(leased) = store

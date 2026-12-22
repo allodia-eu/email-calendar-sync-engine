@@ -9,13 +9,13 @@ use engine_core::{
 };
 use engine_store::{
     FenceToken, LeftToDo, PendingOpState, Recorded, Result, interrupted_outcome, is_unproven_send,
-    record_outcome, unproven_send,
+    may_have_gone_out, record_outcome, unproven_send,
 };
 use rusqlite::{Connection, Transaction};
 
 use super::{
     replaced::{left_to, narrow, replaced},
-    row::{LoadedOp, load_in_flight_ops},
+    row::{LoadedOp, load_in_flight_ops, load_waiting, load_waiting_before},
 };
 use crate::convert;
 
@@ -139,8 +139,11 @@ pub(super) fn record(
     write(tx, op, now, op.recorded(outcome, now)?)
 }
 
-/// Writes `recorded` to `op`'s row and releases its lease.
+/// Writes `recorded` to `op`'s row and releases its lease. Where `op` may have gone out, the older
+/// ops still waiting on its resource lose what it replaced of them in the same transaction: the
+/// store shows a waiting op's change, and would show the older one over the newer.
 fn write(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime, recorded: Recorded) -> Result<()> {
+    let gone_out = may_have_gone_out(recorded.state, recorded.detail.as_deref());
     let settled_at = recorded
         .state
         .is_terminal()
@@ -171,6 +174,11 @@ fn write(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime, recorded: Record
     }
     if recorded.state == PendingOpState::Cancelled {
         super::host::withdraw_waiting_on(tx, &op.account, convert::op_id_from_i64(op.id)?, now)?;
+    }
+    if gone_out {
+        for mut older in load_waiting_before(tx, op)? {
+            bring_up_to_date(tx, &mut older, now)?;
+        }
     }
     Ok(())
 }
@@ -231,6 +239,9 @@ pub(crate) fn recover_dead(tx: &Transaction<'_>, account: &str, now: UtcDateTime
 /// Recovers every op left `InFlight`, live lease or not, in one transaction
 /// (`Store::recover_interrupted_ops`). Returns how many it recovered.
 ///
+/// It also brings every waiting op up to date, uncounted: an earlier version left the ones a newer
+/// op replaced waiting, and shown.
+///
 /// # Errors
 ///
 /// Returns [`engine_store::StoreError::Backend`] on a backend failure.
@@ -240,6 +251,9 @@ pub(crate) fn recover_interrupted(conn: &mut Connection, now: UtcDateTime) -> Re
     for op in load_in_flight_ops(&tx, None)? {
         recover(&tx, &op, now)?;
         recovered += 1;
+    }
+    for mut op in load_waiting(&tx)? {
+        bring_up_to_date(&tx, &mut op, now)?;
     }
     tx.commit().map_err(convert::backend)?;
     Ok(recovered)

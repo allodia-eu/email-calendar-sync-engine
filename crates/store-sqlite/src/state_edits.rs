@@ -237,6 +237,12 @@ pub(crate) fn settled(
     )
 }
 
+/// Shows the message of `edit` again on its axis, one of its waiting ops having lost part of its
+/// change. What the server holds is as it was, as when an op is withdrawn.
+pub(crate) fn reshow(tx: &Transaction<'_>, account: &str, edit: &StateEdit) -> Result<()> {
+    settled(tx, account, edit, PendingOpState::Cancelled)
+}
+
 /// The changes of [`shown_ops`].
 fn shown_edits(
     tx: &Transaction<'_>,

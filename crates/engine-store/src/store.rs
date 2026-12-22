@@ -162,7 +162,8 @@ pub trait Store: Send + Sync {
 
     /// Recovers every op left `InFlight`, live lease or not, as
     /// [`interrupted_outcome`](crate::interrupted_outcome) says, and bumps its fencing token so
-    /// the worker that held it cannot record under its old lease. Ops nobody held are untouched.
+    /// the worker that held it cannot record under its old lease. An op nobody held is touched only
+    /// where a newer one replaced it ([`left_to_do`](crate::left_to_do)): it is settled, uncounted.
     ///
     /// The outbox's half of [`abandon_sync_leases`](Store::abandon_sync_leases), with the
     /// same contract: call it at process start-up, when the host knows the workers that held

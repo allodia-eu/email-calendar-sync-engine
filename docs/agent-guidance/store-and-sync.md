@@ -269,6 +269,7 @@ are one mechanism here, not alternatives.
   every op left `InFlight` is recovered as `interrupted_outcome` says, live lease or not,
   and its token is bumped. Every other outbox path recovers an attempt too, but only once its
   lease has lapsed, so this call saves the next process waiting out a dead process's lease.
+  It also settles the waiting ops a newer one replaced ("An older op never undoes a newer one").
   What a recovery records is "The outbox" → "A write survives its process".
 
 ## The atomic apply
@@ -1049,8 +1050,10 @@ one event never race on either provider.
   | a draft removal | a removal of that draft | nothing |
   | a folder or label change | a change of the same folder or label | nothing |
 
-  An op with nothing left is withdrawn (`Cancelled`, with no detail) wherever an op is claimed,
-  listed or recovered. The payload of a folder or label change is what names its target, and it
+  An op with nothing left is withdrawn (`Cancelled`, with no detail) in the transaction that
+  records the newer one's outcome, because the store shows a waiting op's change and would show it
+  over the newer. A claim and `recover_interrupted_ops` do the same for a file an earlier engine
+  left it waiting in, and a read shows it so. The payload of a folder or label change is what names its target, and it
   goes when the op settles, so its driver withdraws the older ones as it records the outcome.
 - **Recording the outcome never changes what the caller is told.** Where `mark_pending_op`
   fails after the provider answered, a write's failure is still returned
