@@ -89,6 +89,7 @@ mod submit;
 mod teams_meetings;
 mod transport;
 mod vacation;
+mod write_outcome;
 
 #[cfg(test)]
 mod cal_export_tests;

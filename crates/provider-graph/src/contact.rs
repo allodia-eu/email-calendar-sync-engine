@@ -20,9 +20,8 @@ use engine_provider::{
 use serde_json::Value;
 
 use crate::{
-    contact_normalize, contact_photo, contact_write,
-    error::{GraphError, unread_answer},
-    transport::GraphClient,
+    contact_normalize, contact_photo, contact_write, error::GraphError, transport::GraphClient,
+    write_outcome::unread_answer,
 };
 
 const ROOT_BOOK: &str = "graph-personal-root";

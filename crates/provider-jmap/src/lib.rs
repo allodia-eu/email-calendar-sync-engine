@@ -98,6 +98,7 @@ mod vacation;
 mod vacation_include;
 mod walk;
 mod watch;
+mod write_outcome;
 
 use core::fmt;
 

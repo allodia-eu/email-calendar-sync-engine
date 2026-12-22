@@ -24,9 +24,10 @@ use crate::{
     cal_invite::{draft_attendees, merge_attendees},
     cal_normalize::cross_system_uid,
     cal_recur_render::render_recurrence,
-    error::{GraphError, unread_answer},
+    error::GraphError,
     json::opt_str,
     transport::GraphClient,
+    write_outcome::unread_answer,
 };
 
 /// Creates `draft` in the bound `calendar_path` (`/me/calendars/{id}`) via `POST …/events`.
