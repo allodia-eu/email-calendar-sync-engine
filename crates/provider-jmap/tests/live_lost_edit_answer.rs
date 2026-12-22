@@ -13,7 +13,8 @@
 
 use std::sync::{Arc, atomic::AtomicUsize};
 
-use engine_core::ids::MailboxId;
+use engine_core::{ids::MailboxId, mail::MailboxRole, sync::SyncUpdate};
+use engine_provider::Provider;
 use provider_jmap::JmapProvider;
 use stalwart_harness::Harness;
 
@@ -26,7 +27,7 @@ mod edits;
 mod lost_answer;
 
 use edits::{Site, Verb, check};
-use lost_answer::{Instead, connect, harness, proxy};
+use lost_answer::{Instead, account, connect, harness, proxy};
 
 struct Jmap {
     harness: Harness,
@@ -39,6 +40,18 @@ impl Site for Jmap {
     async fn direct(&self, _mailbox: &MailboxId) -> JmapProvider {
         let base = format!("http://{}", self.harness.http_addr);
         connect(&base, self.harness.scratch[0].auth()).await
+    }
+
+    async fn deletes_from(&self, folder: &MailboxId) -> MailboxId {
+        let direct = self.direct(folder).await;
+        let folders = direct.sync_mailboxes(&account(), None).await.unwrap();
+        let SyncUpdate::Snapshot { objects, .. } = folders.update else {
+            panic!("a cursorless folder sync is a snapshot");
+        };
+        let trash = objects
+            .into_iter()
+            .find(|mailbox| mailbox.role == Some(MailboxRole::Trash));
+        trash.expect("a Trash").id
     }
 
     async fn losing(&self, verb: Verb) -> (JmapProvider, Arc<AtomicUsize>) {

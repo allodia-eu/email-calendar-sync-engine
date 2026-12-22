@@ -91,6 +91,12 @@ impl<S: Site> Scene<'_, S> {
         copies.remove(0)
     }
 
+    /// The copies of the case's message where a delete took it from.
+    pub(super) async fn left_by_a_delete(&self) -> Vec<Message> {
+        let from = self.site.deletes_from(&self.folder).await;
+        self.copies(&from).await
+    }
+
     async fn edit(&self, edit: MailEdit) {
         let direct = self.site.direct(&self.folder).await;
         direct.edit_mail(&account(), &edit).await.unwrap();
@@ -110,6 +116,12 @@ impl<S: Site> Scene<'_, S> {
                 self.set_label(key.clone()).await;
                 let other = self.only(&self.other).await;
                 self.set_label(other.id.key().clone()).await;
+            }
+            Verb::Delete | Verb::DeleteRemoval => {
+                let from = self.site.deletes_from(&self.folder).await;
+                if from != self.folder {
+                    self.edit(MailEdit::move_to(key.clone(), from)).await;
+                }
             }
             Verb::FolderTreeDelete => {
                 let beneath = MailboxEdit::create("Beneath".to_owned(), Some(self.other.clone()));
@@ -243,7 +255,7 @@ impl<S: Site> Scene<'_, S> {
                 self.site.undelete(key).await;
             }
             Verb::DeleteRemoval => {
-                assert!(self.copies(&self.folder).await.is_empty(), "it is gone");
+                assert!(self.left_by_a_delete().await.is_empty(), "it is gone");
             }
             Verb::Report => {
                 let copy = self.only(&self.folder).await;
@@ -305,8 +317,8 @@ impl<S: Site> Scene<'_, S> {
                 self.copies(&self.folder).await.len() == 1
                     && self.copies(&self.other).await.is_empty()
             }
-            Verb::Delete => self.copies(&self.folder).await.len() == usize::from(S::UNDELETES),
-            Verb::DeleteRemoval => self.copies(&self.folder).await.is_empty(),
+            Verb::Delete => self.left_by_a_delete().await.len() == usize::from(S::UNDELETES),
+            Verb::DeleteRemoval => self.left_by_a_delete().await.is_empty(),
             Verb::Report => {
                 let copy = self.only(&self.folder).await;
                 !copy
@@ -338,9 +350,7 @@ impl<S: Site> Scene<'_, S> {
             .find(|m| m.role == Some(MailboxRole::Drafts))
         {
             for copy in self.copies(&drafts.id).await {
-                let _ = direct
-                    .edit_mail(&account(), &MailEdit::delete(copy.id.key().clone()))
-                    .await;
+                let _ = direct.delete_draft(&account(), copy.id.key()).await;
             }
         }
         for name in names {

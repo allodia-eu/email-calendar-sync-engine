@@ -93,6 +93,11 @@ pub(crate) trait Site {
     /// Whether another client can undelete a deleted message; elsewhere it is gone.
     const UNDELETES: bool = false;
 
+    /// The mailbox a message of `folder` has to be in to be deleted for good.
+    async fn deletes_from(&self, folder: &MailboxId) -> MailboxId {
+        folder.clone()
+    }
+
     /// Undeletes the message `key` as another client.
     async fn undelete(&self, _key: &ProviderKey) {}
 }
@@ -258,7 +263,7 @@ async fn one<S: Site>(scene: &Scene<'_, S>, verb: Verb, name: &str) -> Became {
     let outcome = report.attempted.remove(0).outcome;
     scene.undo(verb, &key, name).await;
     if verb == Verb::Delete {
-        let undeleted = !scene.copies(&scene.folder).await.is_empty();
+        let undeleted = !scene.left_by_a_delete().await.is_empty();
         assert_eq!(
             undeleted,
             S::UNDELETES,

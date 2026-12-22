@@ -32,9 +32,7 @@ use engine_core::{
     raw::RawMime,
     sync::SyncUpdate,
 };
-use engine_provider::{
-    Draft, MailEdit, MailboxEdit, MailboxWrites, Provider, import::MessageImport,
-};
+use engine_provider::{Draft, MailboxEdit, MailboxWrites, Provider, import::MessageImport};
 use engine_store::{ManualClock, PendingOpState, StoreRead, WorkerId};
 use engine_sync::{IgnoreCommits, StreamTuning, SyncError, drain_outbox, submit_mail, sync_mail};
 use futures_util::FutureExt;
@@ -126,9 +124,7 @@ async fn a_send_goes_once(instead: Instead) {
     .await;
     let settled = state(&store).await;
     for copy in &held {
-        let _ = direct
-            .edit_mail(&account(), &MailEdit::delete(copy.id.key().clone()))
-            .await;
+        let _ = direct.delete_draft(&account(), copy.id.key()).await;
     }
 
     let submitted = submitted.load(Ordering::SeqCst);
@@ -207,9 +203,7 @@ async fn live_a_copy_synced_before_the_answer_was_lost_settles_the_send() {
     // The delivered message can follow the copy by a moment.
     tokio::time::sleep(Duration::from_secs(2)).await;
     for copy in copies(&direct, &id).await {
-        let _ = direct
-            .edit_mail(&account, &MailEdit::delete(copy.id.key().clone()))
-            .await;
+        let _ = direct.delete_draft(&account, copy.id.key()).await;
     }
 
     assert!(synced);

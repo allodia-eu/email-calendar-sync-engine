@@ -891,9 +891,9 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   keyword may legally contain `/` and `~`), `SetMailboxes` → `mailboxIds/<id>` patches
   (the message is filed in or taken out of those mailboxes and stays in the rest;
   live-verified on Stalwart, `tests/live_mailbox_writes.rs`), `SetCategories` refused
-  before sending (JMAP has no categories: a label is a keyword), `MoveTo` → a `mailboxIds` **replacement**
-  (the message ends up in exactly the destination — the neutral meaning of a move and
-  the single-membership common case), `Delete` → a `destroy`. A JMAP id is
+  before sending (JMAP has no categories: a label is a keyword), `MoveTo` with a `source` →
+  `mailboxIds/<id>` patches, so the message leaves the source and stays in its other mailboxes;
+  without one, a `mailboxIds` **replacement**, so it ends up in exactly the destination. A JMAP id is
   account-global and **stable across a move**, so the receipt key is unchanged and the
   next sync reconciles the new membership (contrast IMAP, which synthesizes a new
   `(mailbox, UIDVALIDITY, UID)` key). A per-object `SetError` (RFC 8620 §5.3)
@@ -904,6 +904,27 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   neither map, is unconfirmed and never repeated (`providers.md`).
   The `mail_writes` capability is advertised whenever the account exposes mail and is
   not `isReadOnly`. Outbox-mediated by `engine-sync::edit_mail` (`crate::mutate`).
+- **`MailEdit::Delete` is decided from the server's mailboxes when it runs** (`crate::mail_delete`),
+  because a `destroy` takes the message from every mailbox, the local copy may be behind, and a
+  delete can wait in the outbox for days. One request reads the message's `mailboxIds` and the
+  account's roles; the write follows from them:
+
+  | The server has the message | The delete |
+  |---|---|
+  | in Trash and in other mailboxes | takes it out of Trash (`mailboxIds/<trash>: null`) |
+  | in Trash alone | destroys it |
+  | in other mailboxes only | does nothing: `JmapError::NotInTrash`, a `Conflict` |
+  | nowhere | is done |
+  | anywhere, in an account without a Trash | destroys it |
+
+  The write carries that read's `state` as `ifInState`, so a mailbox added in between has the server
+  refuse it (`stateMismatch`) and the mailboxes are read again, five times at most; then the delete
+  is `JmapError::Overtaken`, `Retryable`, and the outbox tries later. The state is the account's, so
+  any other change to its mail costs a read too. The guard does not hold between two calls that
+  overlap on Stalwart (STALWART-18). A caller that wants a stored draft gone uses `delete_draft`,
+  which destroys. Live: `tests/live_delete_memberships.rs`, with a second client filing the message
+  between the read and the write; `tests/delete_memberships.rs` also drains the deletes an earlier
+  engine left waiting.
 - **Folder writes (`edit_mailbox`).** One `Mailbox/set` per edit (`crate::mailbox_write`):
   `Create` → `create` with `isSubscribed: true`; `Update` and `Trash` → an `update` of
   `name` + `parentId` (trashing is a move under Trash, so the mail and subfolders go with

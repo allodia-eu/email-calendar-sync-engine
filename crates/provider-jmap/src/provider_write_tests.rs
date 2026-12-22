@@ -242,9 +242,16 @@ async fn edit_mail_delete_destroys_via_set() {
     use engine_core::ids::ProviderKey;
     use engine_provider::MailEdit;
 
-    let p = provider(vec![json!({
+    let trash = json!([{ "id": "b", "name": "Trash", "role": "trash" }]);
+    let filed = json!([{ "id": "eaaaaab", "mailboxIds": { "b": true } }]);
+    let read = json!({ "methodResponses": [
+        ["Mailbox/get", { "state": "s1", "list": trash }, "0"],
+        ["Email/get", { "state": "s1", "list": filed }, "1"],
+    ] });
+    let destroyed = json!({
         "methodResponses": [["Email/set", { "destroyed": ["eaaaaab"] }, "0"]]
-    })]);
+    });
+    let p = provider(vec![read, destroyed]);
     let key = ProviderKey::new("eaaaaab").unwrap();
     let receipt = p
         .edit_mail(&account(), &MailEdit::delete(key.clone()))

@@ -74,8 +74,8 @@ pub enum MailEdit {
     /// `Email/set` `mailboxIds` patch.
     ///
     /// Without a `source` the message ends up in exactly the destination. With one, a provider
-    /// that files a message in several mailboxes at once (Gmail) takes it out of the source alone
-    /// and keeps every other mailbox it is in, its labels included, as Gmail's own move does.
+    /// that files a message in several mailboxes at once (Gmail, JMAP) takes it out of the source
+    /// alone and keeps every other mailbox it is in, its labels included, as Gmail's own move does.
     MoveTo {
         /// The message to move.
         target: ProviderKey,
@@ -87,6 +87,10 @@ pub enum MailEdit {
     },
     /// **Permanently** delete a message — irreversible, not a Trash move. IMAP
     /// `UID STORE +FLAGS (\Deleted)` then `UID EXPUNGE`; JMAP `Email/set` `destroy`.
+    ///
+    /// A JMAP message in Trash and in other mailboxes leaves Trash alone, as the server has it
+    /// filed when the delete runs; one that is no longer in the account's Trash is left as it is,
+    /// a [`Conflict`](engine_core::error::FailureClass::Conflict).
     Delete {
         /// The message to delete.
         target: ProviderKey,

@@ -67,6 +67,8 @@ impl JmapError {
             | Self::Refused(_)
             | Self::UidHeld(_)
             | Self::Unsettled(_)
+            | Self::NotInTrash(_)
+            | Self::Overtaken(_)
             | Self::Unconfirmed(_) => false,
         }
     }

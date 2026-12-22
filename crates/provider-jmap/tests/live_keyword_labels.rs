@@ -121,9 +121,7 @@ async fn live_jmap_deleting_a_keyword_label_strips_it_from_every_message() {
     let after = messages(&provider).await;
 
     for key in [&a, &b, &c] {
-        let _ = provider
-            .edit_mail(&account(), &MailEdit::delete(key.clone()))
-            .await;
+        let _ = provider.delete_draft(&account(), key).await;
     }
 
     assert_eq!(had, [true, true], "both probes carried the keyword");

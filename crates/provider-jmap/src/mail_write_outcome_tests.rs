@@ -231,6 +231,18 @@ async fn became_in(
             return (answers_in_turn.get(held.writes - 1).cloned())
                 .unwrap_or_else(|| answers(method, &done));
         }
+        if body.contains("Mailbox/get") && body.contains("Email/get") {
+            // What a delete is decided on: the message is in Trash alone.
+            let trash = json!([{ "id": "t", "name": "Trash", "role": "trash" }]);
+            let filed = json!([{ "id": "e1", "mailboxIds": { "t": true } }]);
+            return json(
+                "200 OK",
+                &json!({ "methodResponses": [
+                    ["Mailbox/get", { "state": "s1", "list": trash }, "0"],
+                    ["Email/get", { "state": "s1", "list": filed }, "1"],
+                ] }),
+            );
+        }
         if body.contains("Mailbox/get") {
             let boxes = json!([
                 { "id": "d", "name": "Drafts", "role": "drafts" },

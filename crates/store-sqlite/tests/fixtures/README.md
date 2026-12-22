@@ -79,7 +79,8 @@ operation 6, which is older and on the same message. A succeeded edit keeps its 
 manifest has what it was.
 
 `queued_edits.rs` reads the waiting edits back through the store and as today's `MailEdit`, and
-checks the frozen rows against the manifest. To record the file (this replaces both files, with new
+checks the frozen rows against the manifest; `provider-jmap/tests/delete_memberships.rs` drains them
+against a server that holds the messages as the manifest says. To record the file (this replaces both files, with new
 ids, which the test names; it refuses a server that is not on this machine, an account other than
 the seeded one, an engine that writes another schema version, and one whose sources, manifests or
 lock file are not those of the `main` commit it is based on):

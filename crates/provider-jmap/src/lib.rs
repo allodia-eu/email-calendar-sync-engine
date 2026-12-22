@@ -72,6 +72,7 @@ mod import;
 mod json;
 mod keyword_labels;
 mod mail;
+mod mail_delete;
 mod mailbox_write;
 mod mutate;
 mod participant_identity;
