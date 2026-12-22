@@ -350,8 +350,10 @@ per user per minute, about 270 messages a minute, and IMAP bills nothing per mes
   `GoogleClient::submit`, which waits the `submission` bound for the reply. Once the request
   may have reached Gmail, a failure (a timeout or a dropped connection) is
   `ProviderError::needs_confirmation`, never a retry; before it (connect, handshake, a body
-  Gmail stopped taking) it is `Retryable` (`deadlines.md`). So is any `5xx`, unless its reason is
-  a rate limit, and a success with no body (`providers.md`). The person settles such a send: the
+  Gmail stopped taking) it is `Retryable` (`deadlines.md`). A `5xx`, a `408` or a success with no
+  body needs confirming too (`providers.md`), whatever reason the `5xx` names: Google documents
+  its rate-limit reasons under `403`, which refuses, and a reason added to that list for a `403`
+  must not widen what a send repeats. The person settles such a send: the
   sent copy carries the `Message-ID` Gmail gave it, so a sync cannot match it to the draft.
 - **`submit_email`** → `messages.send` with the whole RFC 5322 message as a base64url
   `raw` field, assembled through the shared `engine-rfc5322` (filed variant, keeping the

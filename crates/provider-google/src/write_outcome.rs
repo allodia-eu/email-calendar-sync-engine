@@ -4,7 +4,7 @@
 use engine_provider::ProviderError;
 use serde_json::Value;
 
-use crate::error::{GoogleError, is_rate_limit_reason};
+use crate::error::GoogleError;
 
 impl GoogleError {
     /// What this error is as the failure of a submission: the class it always has, except
@@ -18,13 +18,15 @@ impl GoogleError {
 
     /// Whether this error, ending a request that must not be repeated, leaves unknown whether
     /// the server carried it out: everything
-    /// [`leaves_outcome_unknown`](Self::leaves_outcome_unknown) names, and any `5xx`, unless its
-    /// body states that the request was refused.
+    /// [`leaves_outcome_unknown`](Self::leaves_outcome_unknown) names, and any status that can
+    /// follow a request carried out ([`engine_http::may_follow_acceptance`]).
+    ///
+    /// No reason is read. Google documents its rate limits under `403` and `429`, which refuse
+    /// whatever the reason says; under a server error a reason says what went wrong and not what
+    /// was done by then.
     fn may_have_been_applied(&self) -> bool {
         match self {
-            Self::Status { status, reason, .. } => {
-                engine_http::server_error(*status) && !is_rate_limit_reason(reason.as_deref())
-            }
+            Self::Status { status, .. } => engine_http::may_follow_acceptance(*status),
             _ => self.leaves_outcome_unknown(),
         }
     }

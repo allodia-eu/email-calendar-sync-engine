@@ -33,12 +33,13 @@ impl JmapError {
 
     /// Whether this error, ending a request that must not be repeated, leaves unknown whether
     /// the server carried it out: everything
-    /// [`leaves_outcome_unknown`](Self::leaves_outcome_unknown) names, and any `5xx`, unless its
-    /// body states that the request was refused.
+    /// [`leaves_outcome_unknown`](Self::leaves_outcome_unknown) names, and any status that can
+    /// follow a request carried out ([`engine_http::may_follow_acceptance`]), unless its body
+    /// states that the request was refused.
     pub(crate) fn may_have_been_applied(&self) -> bool {
         match self {
             Self::Status { status, body, .. } => {
-                engine_http::server_error(*status) && !states_refusal(body)
+                engine_http::may_follow_acceptance(*status) && !states_refusal(body)
             }
             _ => self.leaves_outcome_unknown(),
         }

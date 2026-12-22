@@ -193,7 +193,8 @@ fn answers(email: &str, submission: &str) -> String {
 const DRAFTED: &str = r#"["Email/set",{"created":{"draft":{"id":"e9"}}},"0"]"#;
 
 /// The server can have sent the message and then failed to say so. A server error is no
-/// statement that it did not, and nor is an answer nobody can read.
+/// statement that it did not, and nor is a timeout something in front of it gave, a redirect, or
+/// an answer nobody can read.
 #[tokio::test]
 async fn an_answer_that_does_not_refuse_the_send_leaves_it_unknown() {
     let untyped = r#"{"type":"about:blank","status":500,"title":"Internal Server Error"}"#;
@@ -214,6 +215,12 @@ async fn an_answer_that_does_not_refuse_the_send_leaves_it_unknown() {
         ("503 empty", json("503 Service Unavailable", ""), UNKNOWN),
         ("503", json("503 Service Unavailable", own), UNKNOWN),
         ("504", json("504 Gateway Timeout", ""), UNKNOWN),
+        ("408", json("408 Request Timeout", ""), UNKNOWN),
+        (
+            "303",
+            json("303 See Other\r\nLocation: /elsewhere", ""),
+            UNKNOWN,
+        ),
     ])
     .await;
 }
@@ -251,6 +258,7 @@ async fn a_refusal_the_answer_states_is_one() {
         r#",["EmailSubmission/set",{"notCreated":{"sub":{"type":"invalidProperties"}}},"1"]"#;
     check(vec![
         ("503 limit", json("503 Service Unavailable", limit), REFUSED),
+        ("400 cut short", cut_short("400 Bad Request"), REFUSED),
         ("serverFail", answers(DRAFTED, failed), REFUSED),
         ("forbiddenFrom", answers(DRAFTED, forbidden), FAILED),
         ("no draft made", answers(undrafted, unresolved), REFUSED),

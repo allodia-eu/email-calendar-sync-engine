@@ -30,7 +30,7 @@ use http_body::{Frame, SizeHint};
 use tokio::time::Instant;
 
 use crate::{
-    error::{Reached, SendError},
+    error::{Reached, SendError, may_follow_acceptance},
     hand_over::{Gate, Withheld},
 };
 
@@ -237,6 +237,9 @@ fn track(request: &mut reqwest::Request, gated: bool) -> (Arc<Progress>, Option<
 /// quiet: [`stall`](Deadlines::stall) between pieces of the body, then the bound `exchange`
 /// names for the reply. A submission's hand-over is committed before the last piece of its
 /// body, or before the request at all when it has no body to hold back.
+///
+/// A reply that leaves open whether a change was made ([`may_follow_acceptance`]) is a failure
+/// that was never received where it came before the request was whole.
 pub(crate) async fn send_bounded(
     client: &reqwest::Client,
     mut request: reqwest::Request,
@@ -246,6 +249,7 @@ pub(crate) async fn send_bounded(
         Exchange::Submission(hand_over) => Some(hand_over),
         Exchange::Ordinary => None,
     };
+    let changes = !request.method().is_safe();
     let (progress, gate) = track(&mut request, hand_over.is_some());
     let gate = match (hand_over, gate) {
         (Some(hand_over), Some(gate)) => Some((hand_over, gate)),
@@ -282,10 +286,15 @@ pub(crate) async fn send_bounded(
             never = drive => match never {},
         }
     };
-    if head.is_ok() {
-        stepped();
+    let head = head?;
+    stepped();
+    let status = head.status().as_u16();
+    // Which only matters to a request that changes something: the reply says nothing about
+    // whether it was carried out, and this does.
+    if changes && may_follow_acceptance(status) && progress.reached() == Reached::NotWhole {
+        return Err(SendError::early(status));
     }
-    head
+    Ok(head)
 }
 
 /// Resolves once `progress` has stood still for longer than its phase allows.
@@ -314,21 +323,18 @@ async fn quiet(progress: &Progress, reply: Duration) -> SendError {
 /// # Errors
 ///
 /// [`SendError`], a timeout once `quiet` passes. The response head had arrived, so the
-/// request is always one the server may have received.
+/// request is one the server may have received, unless that head refused it.
 pub async fn chunk_within(
     response: &mut reqwest::Response,
     quiet: Duration,
 ) -> Result<Option<Bytes>, SendError> {
+    let status = response.status().as_u16();
     match tokio::time::timeout(quiet, response.chunk()).await {
         Ok(read) => {
             stepped();
-            read.map_err(|err| SendError::http(err, Reached::Possibly))
+            read.map_err(|err| SendError::body(err, status))
         }
-        Err(_) => Err(SendError::silent(
-            "the server sent nothing",
-            quiet,
-            Reached::Possibly,
-        )),
+        Err(_) => Err(SendError::silent_body(quiet, status)),
     }
 }
 
@@ -339,8 +345,9 @@ pub(crate) async fn drain(response: &mut reqwest::Response) -> Result<Vec<u8>, S
         let chunk = if armed() {
             chunk_within(response, Deadlines::STANDARD.stall()).await?
         } else {
+            let status = response.status().as_u16();
             let read = response.chunk().await;
-            read.map_err(|err| SendError::http(err, Reached::Possibly))?
+            read.map_err(|err| SendError::body(err, status))?
         };
         let Some(chunk) = chunk else {
             return Ok(body);

@@ -116,12 +116,15 @@ fn json(status: &str, body: &str) -> String {
 }
 
 /// Exchange can have sent the message and then failed to say so. A server error is no statement
-/// that it did not, whatever error code it names, and nor is an answer nobody can read.
+/// that it did not, whatever error code it names: Exchange has been reported to deliver a message
+/// it answered `ApplicationThrottled` for. Nor is a timeout something in front of it gave, a
+/// redirect, or an answer nobody can read.
 #[tokio::test]
 async fn an_answer_that_does_not_refuse_the_send_leaves_it_unknown() {
     let failed = r#"{"error":{"code":"ErrorInternalServerError","message":"m"}}"#;
     let busy = r#"{"error":{"code":"ErrorServerBusy","message":"m"}}"#;
     let full = r#"{"error":{"code":"ErrorQuotaExceeded","message":"m"}}"#;
+    let throttled = r#"{"error":{"code":"ApplicationThrottled","message":"m"}}"#;
     check(vec![
         ("dropped", String::new(), UNKNOWN),
         ("cut short", cut_short("202 Accepted"), UNKNOWN),
@@ -138,12 +141,28 @@ async fn an_answer_that_does_not_refuse_the_send_leaves_it_unknown() {
         ("503 busy", json("503 Service Unavailable", busy), UNKNOWN),
         ("504", json("504 Gateway Timeout", ""), UNKNOWN),
         ("507", json("507 Insufficient Storage", full), UNKNOWN),
+        (
+            "503 throttled",
+            json("503 Service Unavailable", throttled),
+            UNKNOWN,
+        ),
+        (
+            "503 busy with an instant",
+            json("503 Service Unavailable\r\nRetry-After: 30", throttled),
+            UNKNOWN,
+        ),
+        ("408", json("408 Request Timeout", ""), UNKNOWN),
+        (
+            "303",
+            json("303 See Other\r\nLocation: /elsewhere", ""),
+            UNKNOWN,
+        ),
     ])
     .await;
 }
 
-/// A throttle says the request was turned away, so it was not carried out, whichever status
-/// it comes under. A success with no body is `sendMail`'s documented answer.
+/// A `429` says the request was turned away, so it was not carried out. A success with no body is
+/// `sendMail`'s documented answer.
 #[tokio::test]
 async fn a_stated_refusal_is_sent_again_and_an_empty_success_is_delivered() {
     let throttled = r#"{"error":{"code":"ApplicationThrottled","message":"m"}}"#;
@@ -151,11 +170,6 @@ async fn a_stated_refusal_is_sent_again_and_an_empty_success_is_delivered() {
         (
             "429",
             json("429 Too Many Requests\r\nRetry-After: 3600", throttled),
-            REFUSED,
-        ),
-        (
-            "503 throttled",
-            json("503 Service Unavailable", throttled),
             REFUSED,
         ),
         ("202", reply("202 Accepted", "text/plain", ""), DELIVERED),

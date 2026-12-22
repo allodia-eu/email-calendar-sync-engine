@@ -163,7 +163,7 @@ impl RetryConfig {
 ///
 /// # What counts as throttled
 ///
-/// A `429`, or a `503` on an idempotent request — and, where the adapter supplied a
+/// A `429`, or a `503` on a request that changes nothing, and, where the adapter supplied a
 /// [`ThrottleClassifier`], whatever else that classifier recognises in a body. The status
 /// rule is applied first and on its own, so the replies that were already waited out are
 /// waited out on exactly the path they always were, and a classifier can only ever add to
@@ -174,7 +174,7 @@ impl RetryConfig {
 /// that lets a `429` be: a throttle is a request the server refused rather than performed, so
 /// a replay cannot apply it twice. That is a promise the classifier makes — see
 /// [`ThrottleClassifier::throttle`](crate::ThrottleClassifier::throttle) — not one the status
-/// carries, which is why the `503` rule still asks about idempotency and this does not.
+/// carries, which is why the `503` rule still asks about the method and this does not.
 ///
 /// # Errors
 ///
@@ -190,7 +190,7 @@ pub async fn send_retrying(
     // Held until this returns, so the account's ceiling counts a retrying request once,
     // from its first attempt to its last.
     let _lane = retry.gate.acquire().await;
-    let idempotent = pending.method().is_idempotent();
+    let safe = pending.method().is_safe();
     let mut number: u32 = 0;
     let mut waited = Duration::ZERO;
     loop {
@@ -200,7 +200,7 @@ pub async fn send_retrying(
         let replay = pending.try_clone();
         let mut response = send_bounded(&client, pending, exchange).await?;
         let status = response.status().as_u16();
-        let (body, stated) = if retryable(status, idempotent) {
+        let (body, stated) = if retryable(status, safe) {
             // The status settles it, so the body is never touched — which matters beyond
             // efficiency: a JMAP EventSource stream comes back through here, and reading
             // one to the end never returns.

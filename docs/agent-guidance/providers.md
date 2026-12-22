@@ -587,22 +587,24 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   enter `NeedsConfirmation`; never blind-retry. A timeout there is the same case
   (`deadlines.md`).
 - **A send or a mail import is refused only where the answer says so.** Once its request may
-  have been received, any `5xx` (`engine_http::server_error`) and any answer that cannot be
-  read is `ProviderError::needs_confirmation`: the server can have carried the request out and
-  failed afterwards, and a repeat is a second message. Any other status is a refusal and keeps
-  its class. So does a `5xx` whose body states one, from a short list per protocol, because a
-  refusal read wrongly sends twice and an unknown read wrongly only asks:
+  have been received, a status that can follow a request carried out
+  (`engine_http::may_follow_acceptance`: any `5xx`, a `408`, an unfollowed `3xx`) and any answer
+  that cannot be read is `ProviderError::needs_confirmation`: the server can have carried the
+  request out and failed afterwards, and a repeat is a second message. Any other status is a
+  refusal and keeps its class, however little of its body arrived. A body under one of the open
+  statuses counts as a refusal only where the protocol defines it as one, because a refusal read
+  wrongly sends twice and an unknown read wrongly only asks:
 
-  | Adapter | Where | A `5xx` body that states a refusal | Unknown beyond a `5xx` and a lost answer |
+  | Adapter | Where | A body that states a refusal under an open status | Unknown beyond an open status and a lost answer |
   |---|---|---|---|
   | JMAP, send and import | `JmapError::into_submission_error`, `after_import` | a request-level problem type of RFC 8620 §3.6.1 (`limit`, `notRequest`, `notJSON`, `unknownCapability`): no call ran | a body that is not a JMAP response, a missing call, `serverPartialFail`, an object named in neither map or created without an id |
-  | Graph `sendMail` | `GraphError::into_submission_error` | a throttle code (`ApplicationThrottled`, `activityLimitReached`, `TooManyRequests`) | a success whose body stops short or is not JSON; an empty one is its documented answer |
-  | Gmail `messages.send` | `GoogleError::into_submission_error` | a rate-limit reason (`rateLimitExceeded`, `userRateLimitExceeded`, `dailyLimitExceeded`, `quotaExceeded`) | a success whose body stops short, is not JSON or is empty |
+  | Graph `sendMail` | `GraphError::into_submission_error` | none: a message answered `ApplicationThrottled` has been reported delivered (`graph.md`) | a success whose body stops short or is not JSON; an empty one is its documented answer |
+  | Gmail `messages.send` | `GoogleError::into_submission_error` | none: Google documents its rate limits under `403` and `429` only | a success whose body stops short, is not JSON or is empty |
   | IMAP `APPEND` import | `AppendFailure` | none: only a tagged `NO` or `BAD` refuses | any other end once the closing CRLF may have left |
   | SMTP | `smtp::Disposition` | not HTTP: a `4xx` or `5xx` reply to the end of the message is the server's refusal | a reply that never came or does not parse |
 
-  No `5xx` that states a refusal is documented for `sendMail` or `messages.send`; the lists hold
-  the codes both APIs give a throttle. What the request does before it can make a message (the
+  A request the server answered before it had all of it was not carried out, whatever the status
+  (`SendError::may_have_been_received`). What the request does before it can make a message (the
   JMAP context read, a blob upload) keeps its own class: a `5xx` there is retried.
 - **A calendar or contact write whose outcome is unknown is
   `ProviderError::needs_confirmation`; every other write failure means it was not applied.**

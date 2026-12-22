@@ -116,11 +116,15 @@ fn json(status: &str, body: &str) -> String {
 }
 
 /// Gmail can have sent the message and then failed to say so. A server error is no statement
-/// that it did not, and nor is an answer nobody can read or one that says nothing.
+/// that it did not, whatever reason it names: Gmail gives its rate limits as a `403` or a `429`.
+/// Nor is a timeout something in front of it gave, a redirect, or an answer nobody can read or
+/// that says nothing.
 #[tokio::test]
 async fn an_answer_that_does_not_refuse_the_send_leaves_it_unknown() {
     let failed = r#"{"error":{"code":500,"message":"m","errors":[{"reason":"backendError"}]}}"#;
     let away = r#"{"error":{"code":503,"message":"m","status":"UNAVAILABLE"}}"#;
+    let limited =
+        r#"{"error":{"code":503,"message":"m","errors":[{"reason":"rateLimitExceeded"}]}}"#;
     check(vec![
         ("dropped", String::new(), UNKNOWN),
         ("cut short", cut_short("200 OK"), UNKNOWN),
@@ -137,16 +141,27 @@ async fn an_answer_that_does_not_refuse_the_send_leaves_it_unknown() {
         ("503 empty", json("503 Service Unavailable", ""), UNKNOWN),
         ("503", json("503 Service Unavailable", away), UNKNOWN),
         ("504", json("504 Gateway Timeout", ""), UNKNOWN),
+        (
+            "503 rate limited",
+            json("503 Service Unavailable", limited),
+            UNKNOWN,
+        ),
+        ("408", json("408 Request Timeout", ""), UNKNOWN),
+        (
+            "303",
+            json("303 See Other\r\nLocation: /elsewhere", ""),
+            UNKNOWN,
+        ),
     ])
     .await;
 }
 
-/// A rate limit says the request was turned away, so it was not carried out, whichever status
-/// it comes under. A success that reads and names no id is still a success.
+/// A rate limit says the request was turned away, so it was not carried out, and so does a
+/// `403` whose own body never finished. A success that reads and names no id is still a success.
 #[tokio::test]
 async fn a_stated_refusal_is_sent_again_and_a_success_without_an_id_is_delivered() {
     let limited =
-        r#"{"error":{"code":503,"message":"m","errors":[{"reason":"rateLimitExceeded"}]}}"#;
+        r#"{"error":{"code":403,"message":"m","errors":[{"reason":"rateLimitExceeded"}]}}"#;
     check(vec![
         (
             "429",
@@ -154,10 +169,11 @@ async fn a_stated_refusal_is_sent_again_and_a_success_without_an_id_is_delivered
             REFUSED,
         ),
         (
-            "503 rate limited",
-            json("503 Service Unavailable", limited),
+            "403 rate limited",
+            json("403 Forbidden\r\nRetry-After: 3600", limited),
             REFUSED,
         ),
+        ("403 cut short", cut_short("403 Forbidden"), REFUSED),
         (
             "200 no id",
             json("200 OK", r#"{"threadId":"t"}"#),

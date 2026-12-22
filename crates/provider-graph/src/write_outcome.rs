@@ -18,13 +18,15 @@ impl GraphError {
 
     /// Whether this error, ending a request that must not be repeated, leaves unknown whether
     /// the server carried it out: everything
-    /// [`leaves_outcome_unknown`](Self::leaves_outcome_unknown) names, and any `5xx`, unless its
-    /// body states that the request was refused.
+    /// [`leaves_outcome_unknown`](Self::leaves_outcome_unknown) names, and any status that can
+    /// follow a request carried out ([`engine_http::may_follow_acceptance`]).
+    ///
+    /// No error code is read: Exchange has been reported to deliver a message it answered
+    /// `ApplicationThrottled` for, so under a server error a code says what went wrong and not
+    /// what was done by then.
     fn may_have_been_applied(&self) -> bool {
         match self {
-            Self::Status { status, code, .. } => {
-                engine_http::server_error(*status) && !states_refusal(code.as_deref())
-            }
+            Self::Status { status, .. } => engine_http::may_follow_acceptance(*status),
             _ => self.leaves_outcome_unknown(),
         }
     }
@@ -84,14 +86,4 @@ impl GraphError {
 /// (`ProviderError::needs_confirmation`).
 pub(crate) fn unread_answer(detail: &str) -> ProviderError {
     ProviderError::needs_confirmation(format!("{detail}; the change may have been applied"))
-}
-
-/// Whether an error reply's code says the request was turned away rather than carried out: a
-/// throttle. The other codes a server error carries (`ErrorInternalServerError`,
-/// `ErrorServerBusy`, `ErrorQuotaExceeded`) say that something failed, not what was done by then.
-fn states_refusal(code: Option<&str>) -> bool {
-    matches!(
-        code,
-        Some("ApplicationThrottled" | "activityLimitReached" | "TooManyRequests")
-    )
 }

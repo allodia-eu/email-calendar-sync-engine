@@ -280,9 +280,17 @@ Its hand-over is recorded before the last piece of that body, the point of no re
   `GraphClient::submit`, which waits the `submission` bound for the `202`. Once the request
   may have reached Graph, a failure (a timeout or a dropped connection) is
   `ProviderError::needs_confirmation`, never a retry; before it (connect, handshake, a body
-  Graph stopped taking) it is `Retryable` (`deadlines.md`). So is any `5xx`, unless its code is a
-  throttle (`providers.md`): neither `ErrorServerBusy` nor a `507` says that the message stayed.
+  Graph stopped taking) it is `Retryable` (`deadlines.md`). A `5xx` or a `408` needs confirming
+  too (`providers.md`), whatever code it names: neither `ErrorServerBusy`, nor a `507`, nor a
+  throttle says that the message stayed. A sender has reported messages delivered although
+  `sendMail` answered `ApplicationThrottled`, `CommandConcurrencyLimitReached` or `UnknownError`
+  (<https://learn.microsoft.com/en-us/answers/questions/5629476/graph-api-sendmail-succeeds-but-guzzle-throws-requ>).
   The sent copy settles it when Sent Items syncs.
+- ⚠️ **The same report casts doubt on a `429` to `sendMail`.** It names the code and not the
+  status, and `ApplicationThrottled` is what Graph's `429` carries. The send funnel replays a `429` whatever the method
+  (`http-throttling.md`), because a `429` says the request was turned away; nothing captured here
+  shows Exchange sending a message it answered `429` for. A duplicate that follows a `429` is the
+  evidence that would change this.
 - **Live-verified.** A self-addressed send against the real account is confirmed to
   come back into the Inbox carrying the *exact* pre-generated `Message-ID` — proving
   Graph preserves it in the MIME form (`tests/live_provider.rs`, gated on

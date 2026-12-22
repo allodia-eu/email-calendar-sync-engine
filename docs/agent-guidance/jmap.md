@@ -954,7 +954,7 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   before it (connect, handshake, a body the server stopped taking) it is `Retryable`. The
   context read and the blob uploads before it fail as they always did (`deadlines.md`).
   That request is the point of no return, and its hand-over is recorded before the last
-  piece of its body (`providers.md`). A `5xx`, an unreadable body, a response missing the
+  piece of its body (`providers.md`). A `5xx`, a `408`, an unreadable body, a response missing the
   submission and a `serverPartialFail` need confirming too. A `SetError`, any other method error
   (RFC 8620 §3.6.2: nothing changed) and a request-level problem (§3.6.1: nothing ran), under a
   `5xx` included, are refusals and keep their class.

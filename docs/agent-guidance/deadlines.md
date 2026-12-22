@@ -101,8 +101,8 @@ that never sends a message twice.
 | CalDAV, CardDAV | `PUT`, `DELETE`, a `PUT` the server schedules from included | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before (`caldav.md`) |
 
 **Not every answer says what became of the write.** After a submission or a mail import may
-have been received, any `5xx` whose body does not state a refusal is `NeedsConfirmation`, and so
-is an answer that cannot be read (`providers.md`, "A send or a mail import is refused only where
+have been received, a status that can follow a request carried out (any `5xx`, a `408`, a `3xx`)
+is `NeedsConfirmation`, and so is an answer that cannot be read (`providers.md`, "A send or a mail import is refused only where
 the answer says so"). After a calendar or contact write, only a gateway's `502` or `504` is,
 which says the server behind it gave no answer, and an answer that cannot be read; every other
 status is a refusal. A submission whose hand-over could not
