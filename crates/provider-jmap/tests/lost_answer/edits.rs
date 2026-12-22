@@ -1,7 +1,8 @@
 //! What a mail write becomes on a real server when the server made it and its answer was lost,
 //! whichever protocol carries it.
 //!
-//! For each verb the first request is made and its answer lost, another client undoes the change
+//! For each verb one request is made and its answer lost: the first, or a later one of a verb that
+//! takes several. Then another client undoes the change
 //! on a connection of its own, and the outbox is drained twice more once every backoff is over. A
 //! write made again would undo what the other client did, store a second draft, or destroy a
 //! message somebody undeleted.
@@ -30,8 +31,12 @@ use scene::{Scene, flagged};
 
 const TTL: Duration = Duration::from_mins(5);
 
-/// The verbs whose answer is lost.
+/// The verbs whose answer is lost: that of their first request, unless said otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "a protocol that does all in one request has no later one to lose"
+)]
 pub(crate) enum Verb {
     Flag,
     Move,
@@ -42,9 +47,21 @@ pub(crate) enum Verb {
     FolderRename,
     FolderDelete,
     LabelDelete,
+    /// One keyword on and another off, the answer to the second lost.
+    FlagAndUnflag,
+    /// The answer to the removal lost, once the message was marked.
+    DeleteRemoval,
+    /// The answer to the move lost, once the message was marked.
+    ReportMove,
+    /// A draft saved again, the answer to the removal of the older copy lost. The save is made.
+    DraftSaveAgain,
+    /// A folder with one beneath it, the answer for the folder itself lost.
+    FolderTreeDelete,
+    /// Messages in two folders, the answer for the second lost.
+    LabelDeleteSecond,
 }
 
-const VERBS: [Verb; 9] = [
+pub(crate) const VERBS: [Verb; 9] = [
     Verb::Flag,
     Verb::Move,
     Verb::Delete,
@@ -64,8 +81,13 @@ pub(crate) trait Site {
     /// binds one.
     async fn direct(&self, mailbox: &MailboxId) -> Self::Provider;
 
-    /// The account over a proxy that loses the answer to the first request of `verb`, and how
-    /// many such requests the server was given.
+    /// The verbs to lose an answer of.
+    fn verbs(&self) -> impl Iterator<Item = Verb> {
+        VERBS.into_iter()
+    }
+
+    /// The account over a proxy that loses the answer to one request of `verb`, and how many such
+    /// requests the server was given from that one on.
     async fn losing(&self, verb: Verb) -> (Self::Provider, Arc<AtomicUsize>);
 
     /// Whether another client can undelete a deleted message; elsewhere it is gone.
@@ -99,13 +121,17 @@ struct Became {
 
 impl Became {
     fn is_unknown_and_left_alone(&self) -> bool {
-        let settled = if self.verb == Verb::DraftSave {
-            PendingOpState::NeedsConfirmation
-        } else {
-            PendingOpState::Cancelled
+        let settled = match self.verb {
+            Verb::DraftSave => PendingOpState::NeedsConfirmation,
+            Verb::DraftSaveAgain => PendingOpState::Succeeded,
+            _ => PendingOpState::Cancelled,
         };
-        matches!(self.outcome, DrainOutcome::AwaitingConfirmation { .. })
-            && self.requests == 1
+        let told = if self.verb == Verb::DraftSaveAgain {
+            matches!(self.outcome, DrainOutcome::Succeeded)
+        } else {
+            matches!(self.outcome, DrainOutcome::AwaitingConfirmation { .. })
+        };
+        told && self.requests == 1
             && self.state == Some(settled)
             && self.stands
             && self.shown_as_held
@@ -128,7 +154,7 @@ impl fmt::Display for Became {
 pub(crate) async fn check<S: Site>(site: &S) {
     let inbox = MailboxId::try_from("INBOX").unwrap();
     let mut wrong = Vec::new();
-    for verb in VERBS {
+    for verb in site.verbs() {
         let direct = site.direct(&inbox).await;
         let names = [unique("Lost edit"), unique("Lost edit target")];
         let mut made = Vec::new();
@@ -157,28 +183,32 @@ pub(crate) async fn check<S: Site>(site: &S) {
 
 async fn one<S: Site>(scene: &Scene<'_, S>, verb: Verb, name: &str) -> Became {
     let direct = scene.site.direct(&scene.folder).await;
-    if verb != Verb::DraftSave {
+    let drafting = matches!(verb, Verb::DraftSave | Verb::DraftSaveAgain);
+    if !drafting {
         let raw = format!(
             "From: a@test.local\r\nTo: b@test.local\r\nSubject: Lost\r\nMessage-ID: <{}>\r\n\r\n\
              Body\r\n",
             scene.message_id
         );
-        let import = MessageImport::new(
-            RawMime::new(raw),
-            Memberships::new([scene.folder.clone()]).unwrap(),
-        );
+        let mut folders = vec![scene.folder.clone()];
+        if verb == Verb::LabelDeleteSecond {
+            folders.push(scene.other.clone());
+        }
         let importer = direct.mail_importer().expect("a writable mail account");
-        for stored in importer.import_messages(&account(), &[import]).await {
-            stored.expect("import the case's message");
+        for folder in folders {
+            let place = Memberships::new([folder]).unwrap();
+            let import = MessageImport::new(RawMime::new(raw.clone()), place);
+            for stored in importer.import_messages(&account(), &[import]).await {
+                stored.expect("import the case's message");
+            }
         }
     }
-    let key = match verb {
-        Verb::DraftSave => ProviderKey::new("unused").unwrap(),
-        _ => scene.only(&scene.folder).await.id.key().clone(),
+    let key = if drafting {
+        ProviderKey::new("unused").unwrap()
+    } else {
+        scene.only(&scene.folder).await.id.key().clone()
     };
-    if verb == Verb::LabelDelete {
-        scene.set_label(key.clone()).await;
-    }
+    scene.prepare(verb, &key).await;
 
     let clock = ManualClock::new("2026-01-02T03:04:05Z".parse().unwrap());
     let store = SqliteStore::open_in_memory(clock.clone()).unwrap();
@@ -197,8 +227,9 @@ async fn one<S: Site>(scene: &Scene<'_, S>, verb: Verb, name: &str) -> Became {
     };
     sync().await;
     let (kind, payload) = scene.op(verb, &key).await;
-    let op = if verb == Verb::Flag {
-        let edit = MailEdit::set_flagged(key.clone(), true);
+    let flags = matches!(verb, Verb::Flag | Verb::FlagAndUnflag);
+    let op = if flags {
+        let edit: MailEdit = serde_json::from_value(payload).unwrap();
         engine_sync::queue_mail_edit(&store, &account(), "flag", &edit)
             .await
             .unwrap()
@@ -239,7 +270,7 @@ async fn one<S: Site>(scene: &Scene<'_, S>, verb: Verb, name: &str) -> Became {
         drain().await;
     }
     let stands = scene.stands(verb, name).await;
-    let shown_as_held = if verb == Verb::Flag {
+    let shown_as_held = if flags {
         sync().await;
         let shown = store
             .list_mail(&[account()], MailSelector::Keys(&[key]), 1)

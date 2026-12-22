@@ -2,7 +2,8 @@
 //! never got (`provider-jmap/tests/lost_answer/edits.rs`, the cases JMAP runs too).
 //!
 //! The client signs in through a proxy that ends its TLS, passes everything on, and loses the
-//! completion of the first command of the verb under test once the server has sent it. Another
+//! completion of one command of the verb under test once the server has sent it: the first, and in
+//! a case of its own a later one of each verb that takes several. Another
 //! client then works on the account past the proxy, undeleting a message included.
 //!
 //! One test per server and fault, on every server configured (`common/imap_live.rs`).
@@ -34,7 +35,7 @@ mod edits;
 #[path = "common/imap_live.rs"]
 mod imap_live;
 
-use edits::{Site, Verb, check};
+use edits::{Site, VERBS, Verb, check};
 use imap_live::{
     DOVECOT_REV1, DOVECOT_REV2, LiveProvider, STALWART, Server, connect_account,
     connect_account_at, no_verify_connector,
@@ -47,6 +48,16 @@ type Instead = &'static str;
 const NOTHING: Instead = "";
 const HALF_OF_IT: Instead = "TAG O";
 const GOODBYE: Instead = "* BYE going away\r\n";
+
+/// The cases that lose the answer to a later command.
+const LATER: [Verb; 6] = [
+    Verb::FlagAndUnflag,
+    Verb::DeleteRemoval,
+    Verb::ReportMove,
+    Verb::DraftSaveAgain,
+    Verb::FolderTreeDelete,
+    Verb::LabelDeleteSecond,
+];
 
 struct Imap {
     server: Server,
@@ -64,16 +75,28 @@ impl Site for Imap {
         core::future::ready(self.account.provider(mailbox.clone()))
     }
 
+    fn verbs(&self) -> impl Iterator<Item = Verb> {
+        VERBS.into_iter().chain(LATER)
+    }
+
     async fn losing(&self, verb: Verb) -> (LiveProvider, Arc<AtomicUsize>) {
-        let command = match verb {
-            Verb::Flag | Verb::Delete | Verb::Report | Verb::LabelDelete => "UID STORE",
-            Verb::Move => "UID MOVE",
-            Verb::DraftSave => "APPEND",
-            Verb::FolderCreate => "CREATE",
-            Verb::FolderRename => "RENAME",
-            Verb::FolderDelete => "DELETE",
+        let (command, nth) = match verb {
+            Verb::Flag | Verb::Delete | Verb::Report | Verb::LabelDelete => ("UID STORE", 1),
+            Verb::FlagAndUnflag | Verb::LabelDeleteSecond => ("UID STORE", 2),
+            Verb::Move | Verb::ReportMove => ("UID MOVE", 1),
+            Verb::DeleteRemoval | Verb::DraftSaveAgain => ("UID EXPUNGE", 1),
+            Verb::DraftSave => ("APPEND", 1),
+            Verb::FolderCreate => ("CREATE", 1),
+            Verb::FolderRename => ("RENAME", 1),
+            Verb::FolderDelete => ("DELETE", 1),
+            Verb::FolderTreeDelete => ("DELETE", 2),
         };
-        let (addr, commands) = proxy(self.addr.clone(), command, self.instead).await;
+        let lost = Lost {
+            command,
+            nth,
+            instead: self.instead,
+        };
+        let (addr, commands) = proxy(self.addr.clone(), lost).await;
         let account = connect_account_at(&self.server, &addr).await;
         let inbox = MailboxId::try_from("INBOX").unwrap();
         (account.provider(inbox), commands)
@@ -128,13 +151,17 @@ async fn dial(addr: &str) -> TlsStream<TcpStream> {
     no_verify_connector().connect(name, tcp).await.unwrap()
 }
 
-/// A proxy to `upstream` that loses the completion of the first command opening with `command`,
-/// once the server has sent it. Its address, and how many such commands it passed on.
-async fn proxy(
-    upstream: String,
+/// The completion that is lost: of the `nth` command opening with `command`.
+#[derive(Clone, Copy)]
+struct Lost {
     command: &'static str,
+    nth: usize,
     instead: Instead,
-) -> (String, Arc<AtomicUsize>) {
+}
+
+/// A proxy to `upstream` that loses `lost` once the server has sent it. Its address, and how many
+/// such commands it passed on, that one included and the ones before it not.
+async fn proxy(upstream: String, lost: Lost) -> (String, Arc<AtomicUsize>) {
     let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
     let key = PrivatePkcs8KeyDer::from(generated.key_pair.serialize_der());
     let config = ServerConfig::builder_with_provider(Arc::new(
@@ -150,13 +177,15 @@ async fn proxy(
     let addr = listener.local_addr().unwrap().to_string();
     let seen = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&seen);
+    let earlier = Arc::new(AtomicUsize::new(lost.nth - 1));
     tokio::spawn(async move {
         while let Ok((tcp, _)) = listener.accept().await {
             let (acceptor, count) = (acceptor.clone(), Arc::clone(&count));
+            let earlier = Arc::clone(&earlier);
             let server = dial(&upstream).await;
             tokio::spawn(async move {
                 let client = acceptor.accept(tcp).await.unwrap();
-                session(client, server, command, instead, &count).await;
+                session(client, server, lost, &earlier, &count).await;
             });
         }
     });
@@ -167,8 +196,8 @@ async fn proxy(
 async fn session(
     client: impl AsyncRead + AsyncWrite,
     server: impl AsyncRead + AsyncWrite,
-    command: &str,
-    instead: Instead,
+    lost: Lost,
+    earlier: &AtomicUsize,
     count: &AtomicUsize,
 ) {
     let (from_client, mut to_client) = tokio::io::split(client);
@@ -185,7 +214,14 @@ async fn session(
                 let Ok(read @ 1..) = read else { return };
                 for line in String::from_utf8_lossy(&chunk[..read]).lines() {
                     let Some((tag, rest)) = line.split_once(' ') else { continue };
-                    if rest.starts_with(command) && count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    if !rest.starts_with(lost.command) {
+                        continue;
+                    }
+                    let left = |left: usize| left.checked_sub(1);
+                    if earlier.try_update(Ordering::SeqCst, Ordering::SeqCst, left).is_ok() {
+                        continue;
+                    }
+                    if count.fetch_add(1, Ordering::SeqCst) == 0 {
                         losing = Some(tag.to_owned());
                     }
                 }
@@ -205,7 +241,7 @@ async fn session(
                 if completes {
                     let said = String::from_utf8_lossy(&line);
                     assert!(said.contains(" OK"), "the server carried it out: {said}");
-                    let said = instead.replace("TAG", losing.as_deref().unwrap_or_default());
+                    let said = lost.instead.replace("TAG", losing.as_deref().unwrap_or_default());
                     let _ = to_client.write_all(said.as_bytes()).await;
                     let _ = to_client.shutdown().await;
                     return;

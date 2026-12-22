@@ -102,6 +102,34 @@ impl<S: Site> Scene<'_, S> {
         made.mailbox
     }
 
+    /// Makes what `verb` needs beside the message.
+    pub(super) async fn prepare(&self, verb: Verb, key: &ProviderKey) {
+        match verb {
+            Verb::LabelDelete => self.set_label(key.clone()).await,
+            Verb::LabelDeleteSecond => {
+                self.set_label(key.clone()).await;
+                let other = self.only(&self.other).await;
+                self.set_label(other.id.key().clone()).await;
+            }
+            Verb::FolderTreeDelete => {
+                let beneath = MailboxEdit::create("Beneath".to_owned(), Some(self.other.clone()));
+                self.edit_folder(beneath).await;
+            }
+            _ => {}
+        }
+    }
+
+    /// What the case's draft is.
+    fn draft(&self) -> Draft {
+        Draft::new(
+            MessageIdHeader::new(&self.message_id).unwrap(),
+            EmailAddress::new("alice@test.local"),
+            vec![EmailAddress::new("bob@test.local")],
+            "Lost answer",
+            "Saved as a draft by the live test (never sent).",
+        )
+    }
+
     /// What a host queues for `verb`.
     pub(super) async fn op(&self, verb: Verb, key: &ProviderKey) -> (PendingOpKind, Value) {
         let place = MailboxPlace {
@@ -117,27 +145,41 @@ impl<S: Site> Scene<'_, S> {
                 PendingOpKind::MailEdit,
                 stored(&MailEdit::move_to(key.clone(), self.other.clone())),
             ),
-            Verb::Delete => (
+            Verb::FlagAndUnflag => {
+                let edit = MailEdit::SetKeywords {
+                    target: key.clone(),
+                    add: std::iter::once(flagged()).collect(),
+                    remove: std::iter::once(Keyword::system(SystemKeyword::Seen)).collect(),
+                };
+                (PendingOpKind::MailEdit, stored(&edit))
+            }
+            Verb::Delete | Verb::DeleteRemoval => (
                 PendingOpKind::MailEdit,
                 stored(&MailEdit::delete(key.clone())),
             ),
-            Verb::Report => {
-                let report =
-                    MessageReport::new(key.clone(), ReportVerdict::Junk, self.folder.clone());
+            Verb::Report | Verb::ReportMove => {
+                let place = if verb == Verb::Report {
+                    &self.folder
+                } else {
+                    &self.other
+                };
+                let report = MessageReport::new(key.clone(), ReportVerdict::Junk, place.clone());
                 (PendingOpKind::MailReport, stored(&report))
             }
-            Verb::DraftSave => {
-                let draft = Draft::new(
-                    MessageIdHeader::new(&self.message_id).unwrap(),
-                    EmailAddress::new("alice@test.local"),
-                    vec![EmailAddress::new("bob@test.local")],
-                    "Lost answer",
-                    "Saved as a draft by the live test (never sent).",
-                );
+            Verb::DraftSave | Verb::DraftSaveAgain => {
+                let metadata = MessageMetadata::default();
+                let mut replacing = None;
+                if verb == Verb::DraftSaveAgain {
+                    let direct = self.site.direct(&self.folder).await;
+                    let first = direct
+                        .put_draft(&account(), &self.draft(), None, &metadata)
+                        .await;
+                    replacing = Some(first.unwrap().key);
+                }
                 let put = DraftPut {
-                    draft,
-                    replacing: None,
-                    metadata: MessageMetadata::default(),
+                    draft: self.draft(),
+                    replacing,
+                    metadata,
                 };
                 (PendingOpKind::MailDraftPut, stored(&put))
             }
@@ -157,13 +199,13 @@ impl<S: Site> Scene<'_, S> {
                 };
                 (PendingOpKind::MailboxEdit, stored(&rename))
             }
-            Verb::FolderDelete => {
+            Verb::FolderDelete | Verb::FolderTreeDelete => {
                 let delete = MailboxChange::Delete {
                     target: self.other.clone(),
                 };
                 (PendingOpKind::MailboxEdit, stored(&delete))
             }
-            Verb::LabelDelete => {
+            Verb::LabelDelete | Verb::LabelDeleteSecond => {
                 let delete = LabelChange::Delete {
                     target: LabelId::Keyword(label()),
                 };
@@ -186,19 +228,22 @@ impl<S: Site> Scene<'_, S> {
     /// Checks that the server made `verb`'s change, then undoes it as another client.
     pub(super) async fn undo(&self, verb: Verb, key: &ProviderKey, name: &str) {
         match verb {
-            Verb::Flag => {
+            Verb::Flag | Verb::FlagAndUnflag => {
                 let copy = self.only(&self.folder).await;
                 assert!(copy.keywords.contains(&flagged()), "the server flagged it");
                 self.edit(MailEdit::set_flagged(copy.id.key().clone(), false))
                     .await;
             }
-            Verb::Move => {
+            Verb::Move | Verb::ReportMove => {
                 let copy = self.only(&self.other).await;
                 let back = MailEdit::move_to(copy.id.key().clone(), self.folder.clone());
                 self.edit(back).await;
             }
             Verb::Delete => {
                 self.site.undelete(key).await;
+            }
+            Verb::DeleteRemoval => {
+                assert!(self.copies(&self.folder).await.is_empty(), "it is gone");
             }
             Verb::Report => {
                 let copy = self.only(&self.folder).await;
@@ -211,7 +256,7 @@ impl<S: Site> Scene<'_, S> {
                 })
                 .await;
             }
-            Verb::DraftSave => {
+            Verb::DraftSave | Verb::DraftSaveAgain => {
                 let drafts = self.role(&MailboxRole::Drafts).await;
                 assert_eq!(self.copies(&drafts).await.len(), 1, "the server stored it");
             }
@@ -228,12 +273,12 @@ impl<S: Site> Scene<'_, S> {
                 })
                 .await;
             }
-            Verb::FolderDelete => {
+            Verb::FolderDelete | Verb::FolderTreeDelete => {
                 assert_eq!(self.named(name).await, None, "the server deleted it");
                 self.edit_folder(MailboxEdit::create(name.to_owned(), None))
                     .await;
             }
-            Verb::LabelDelete => {
+            Verb::LabelDelete | Verb::LabelDeleteSecond => {
                 let copy = self.only(&self.folder).await;
                 assert!(!copy.keywords.contains(&label()), "the server took it off");
                 self.set_label(copy.id.key().clone()).await;
@@ -253,19 +298,22 @@ impl<S: Site> Scene<'_, S> {
     /// Whether what the other client left is still there, and nothing was made twice.
     pub(super) async fn stands(&self, verb: Verb, name: &str) -> bool {
         match verb {
-            Verb::Flag => !self.only(&self.folder).await.keywords.contains(&flagged()),
-            Verb::Move => {
+            Verb::Flag | Verb::FlagAndUnflag => {
+                !self.only(&self.folder).await.keywords.contains(&flagged())
+            }
+            Verb::Move | Verb::ReportMove => {
                 self.copies(&self.folder).await.len() == 1
                     && self.copies(&self.other).await.is_empty()
             }
             Verb::Delete => self.copies(&self.folder).await.len() == usize::from(S::UNDELETES),
+            Verb::DeleteRemoval => self.copies(&self.folder).await.is_empty(),
             Verb::Report => {
                 let copy = self.only(&self.folder).await;
                 !copy
                     .keywords
                     .contains(&Keyword::system(SystemKeyword::Junk))
             }
-            Verb::DraftSave => {
+            Verb::DraftSave | Verb::DraftSaveAgain => {
                 let drafts = self.role(&MailboxRole::Drafts).await;
                 self.copies(&drafts).await.len() == 1
             }
@@ -273,8 +321,10 @@ impl<S: Site> Scene<'_, S> {
             Verb::FolderRename => {
                 self.named(name).await.is_some() && self.named(&self.made_name()).await.is_none()
             }
-            Verb::FolderDelete => self.named(name).await.is_some(),
-            Verb::LabelDelete => self.only(&self.folder).await.keywords.contains(&label()),
+            Verb::FolderDelete | Verb::FolderTreeDelete => self.named(name).await.is_some(),
+            Verb::LabelDelete | Verb::LabelDeleteSecond => {
+                self.only(&self.folder).await.keywords.contains(&label())
+            }
         }
     }
 
