@@ -246,13 +246,40 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
     change back by itself. Nothing is to be retried: the user looks, and makes the change again if
     it is missing.
   - **An older change a newer one replaced is withdrawn** without being sent, and leaves `outbox`
-    too: a folder renamed twice while offline gets its last name alone. That is no failure.
+    too: a folder renamed twice while offline gets its last name alone, a message moved twice goes
+    where it was last put. That is no failure. A drain lists them in `DrainReport::withdrawn`
+    (`WithdrawnOp` has every case), and such a pass is not idle.
 - **A write can be queued behind an older one.** Writes to one message, draft, folder tree or label
   list are made in the order they were asked for, so one asked for while an older one waits is not
   sent at once. `edit_mail` answers `MailEditSent::Queued`; every other mail write, a send included,
   fails with an error whose `ApiError::is_queued()` is `true`. It is no failure and must not be
   asked for again: the next `drain_outbox` makes both. Drain once the network is back, before new
-  writes pile up behind the old ones.
+  writes pile up behind the old ones. The op id both answers carry is that of the write asked for.
+  What it waits behind is the oldest row of `outbox` with the same `resource_key`: `next_attempt_at`
+  says until when, `failure_class` why. After a throttle that can be as long as the server asked for;
+  `retry_pending_op_now` tries sooner, `cancel_pending_op` gives it up.
+- **What a host has to handle around writes**, in one list:
+  - *Queued.* `MailEditSent::Queued`, or an error whose `ApiError::is_queued()` is `true`, from
+    `submit_mail`, `put_draft`, `report_message`, `edit_mailbox` and `edit_label`. `SyncError` is
+    `non_exhaustive`: a host that matches `SyncError::Outbox(_)` as "queued" reads `Queued` as a
+    refusal, so ask `is_queued()`.
+  - *Awaiting confirmation that is not a send.* Look at the row's `kind`: a draft save is held too,
+    and its question is "save again or give up?".
+  - *A change let go.* `ApiError::may_have_applied()`: not listed, not retried, shown by the next sync.
+  - *Withdrawn work.* Take the ops in `DrainReport::withdrawn` off any list of what is to be sent;
+    `is_idle()` is `false` when there are any. A write made at once withdraws the same ones and
+    names none, so read `outbox` again after it.
+  - *Recovery.* `recover_interrupted_ops` returns a count of what it recovered, made or not; `outbox`
+    shows what is due or held.
+  - *Permanent delete on IMAP without UIDPLUS* fails as `InvalidState` before anything is sent: move
+    the message to Trash instead.
+  - *A change to an IMAP message that is no longer in its folder* is a `Conflict`: sync, then ask
+    again on the key the message has now.
+  - *Permanent delete on JMAP* takes the message out of Trash alone while it is filed elsewhere too,
+    and is a `Conflict` if it has left Trash. Other adapters delete the message wherever it is.
+  - *A move with a source* (`MailEdit::move_from`) keeps the message's other mailboxes; *without one*
+    (`MailEdit::move_to`) the destination replaces them all. "Delete" that is to put a message in
+    Trash everywhere is a move without a source.
 - **A call the runtime cancelled is not a failure.** When a host drops the engine's runtime
   with work queued, each store call that never ran fails with `StoreError::ShuttingDown`,
   and `ApiError::is_shutting_down()` says so, so a host reports the process ending rather

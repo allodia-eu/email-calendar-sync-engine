@@ -15,9 +15,7 @@ use engine_core::{
 use engine_provider::{LabelChange, LabelReceipt, Provider, ProviderError};
 use engine_store::{LabelRewrite, LeasedPendingOp, OpLease, Store, StoreRead, WorkerId};
 
-use super::{
-    changing, holding, record_failure, replaced::enqueue_and_claim_replacing, write_applied,
-};
+use super::{changing, holding, record_failure, turns::claim_in_turn, unclaimable, write_applied};
 use crate::{SyncError, labels::refresh_labels};
 
 /// The resource every change to one account's labels serialises on.
@@ -80,20 +78,12 @@ where
     let idempotency_key =
         IdempotencyKey::new(idempotency).map_err(|e| SyncError::Outbox(e.to_string()))?;
     let resource = ResourceKey::new(LIST_RESOURCE).map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let leased = enqueue_and_claim_replacing(
-        store,
-        account,
-        worker,
-        ttl,
-        PendingOp::new(
-            idempotency_key,
-            PendingOpKind::MailLabelEdit,
-            resource,
-            payload,
-        ),
-        change,
-    )
-    .await?;
+    let kind = PendingOpKind::MailLabelEdit;
+    let op = PendingOp::new(idempotency_key, kind, resource.clone(), payload);
+    let op = store.enqueue_pending_op(account.clone(), op).await?;
+    let leased = claim_in_turn(store, account, worker, ttl, op, &resource)
+        .await?
+        .map_err(|reason| unclaimable(op, kind, reason))?;
 
     let made = run(provider, store, account, &leased, change);
     match holding(store, &leased.lease, ttl, made).await? {

@@ -168,6 +168,8 @@ pub mod test_server;
 mod uidonly_tests;
 #[cfg(test)]
 mod unchanged_tests;
+#[cfg(test)]
+mod waiting_writes_tests;
 
 pub use account::ImapAccount;
 pub use config::{ImapConfig, ImapSecurity};

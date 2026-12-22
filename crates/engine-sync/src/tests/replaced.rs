@@ -10,16 +10,24 @@ use super::{
     unknown_edit::{Silent, red, store_and_clock, target},
     *,
 };
-use crate::{MailboxChange, MailboxPlace, edit_label, edit_mailbox, mail_edit_op, queue_mail_edit};
+use crate::{
+    DrainReport, MailboxChange, MailboxPlace, edit_label, edit_mailbox, mail_edit_op,
+    queue_mail_edit,
+};
 
 const TTL: Duration = Duration::from_mins(1);
 
-async fn drained(provider: &Silent, store: &SqliteStore<ManualClock>, clock: &ManualClock) {
+async fn drained(
+    provider: &Silent,
+    store: &SqliteStore<ManualClock>,
+    clock: &ManualClock,
+) -> DrainReport {
     clock.advance(Duration::from_hours(1));
-    drain_outbox(provider, store, &account(), worker(), TTL)
+    let report = drain_outbox(provider, store, &account(), worker(), TTL)
         .await
         .unwrap();
     assert_eq!(store.list_pending_ops(account()).await.unwrap(), []);
+    report
 }
 
 /// "Read and flagged" waits on a send nobody knows the outcome of, "not flagged" is sent and its
@@ -189,14 +197,20 @@ async fn a_folder_renamed_twice_gets_its_last_name_alone() {
             .await
             .unwrap_err();
     }
+    // The first waits until the server has the last: refused, that one would leave it to be made.
     let queue = store.list_pending_ops(account()).await.unwrap();
-    assert_eq!(queue.len(), 1);
-    assert_eq!(queue[0].idempotency_key.as_str(), "Last");
+    let [first, last] = &queue[..] else {
+        panic!("both wait: {queue:?}");
+    };
 
     provider.offline.store(false, Ordering::SeqCst);
     provider.answers.store(true, Ordering::SeqCst);
-    drained(&provider, &store, &clock).await;
+    let report = drained(&provider, &store, &clock).await;
     assert_eq!(provider.made(), ["folder"]);
+    assert_eq!(report.attempted.len(), 1);
+    assert_eq!(report.attempted[0].id, last.id);
+    assert_eq!(report.withdrawn.len(), 1);
+    assert_eq!(report.withdrawn[0].id, first.id);
 }
 
 /// A removal that waited does not take a folder its user has renamed since.

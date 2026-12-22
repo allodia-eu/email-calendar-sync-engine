@@ -14,13 +14,16 @@ use engine_core::{
 pub struct DrainReport {
     /// The ops this pass attempted, in the order it took them.
     pub attempted: Vec<DrainedOp>,
-    /// Unsettled ops this pass left alone: not yet due, serialized behind another op, awaiting an
+    /// Unsettled ops this pass left alone: not yet due, behind another op, awaiting an
     /// answer only the host has, or of a kind this pass does not dispatch. None of them was
     /// leased.
     ///
     /// An op that waits for another to succeed is not counted: the other one is, unless it was
     /// refused for good, and then nothing runs either until the host acts on it.
     pub deferred: usize,
+    /// The waiting ops this pass withdrew, unmade, because of one asked for after them. An op that
+    /// was to wait for one of them to succeed is withdrawn with it, and not named here.
+    pub withdrawn: Vec<WithdrawnOp>,
 }
 
 impl DrainReport {
@@ -42,8 +45,37 @@ impl DrainReport {
     /// Whether this pass changed nothing, so a caller can skip a refresh.
     #[must_use]
     pub fn is_idle(&self) -> bool {
-        self.attempted.is_empty()
+        self.attempted.is_empty() && self.withdrawn.is_empty()
     }
+}
+
+/// A waiting op that is not made, because of one asked for after it.
+///
+/// Its state is `Cancelled`, with no detail. What its user asked for last stands, so there is
+/// nothing to ask them; a host that lists what is to be sent takes it off the list. The cases:
+///
+/// - The move of a message, or a report of it, that waits when the message is moved or reported
+///   again: it goes where it was last put. Not one that moves it out of another mailbox than the
+///   later move does, or into the mailbox the later one moves it out of: both are made.
+/// - The deletion of a message that is moved, reported or given a label mailbox since.
+/// - The change of a label's name, or of its colour, when the same is changed again; either when
+///   the label is deleted; and the deletion of a label renamed or recoloured since.
+/// - The removal of a folder that is renamed or moved since, or put in Trash instead.
+/// - The rename or move of a folder that is renamed, moved or removed again: only once the later
+///   change was made, with what the older one asked for besides
+///   ([`edit_mailbox`](crate::edit_mailbox)).
+///
+/// A driver that makes a change at once ([`edit_mail`](crate::edit_mail) and the others) withdraws
+/// the waiting ones the same way, and a send or a draft save the waiting saves of the draft; the
+/// answer to the change asked for says nothing of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WithdrawnOp {
+    /// The op that is not made.
+    pub id: PendingOpId,
+    /// Which write it was.
+    pub kind: PendingOpKind,
+    /// The op asked for after it that it gave way to.
+    pub by: PendingOpId,
 }
 
 /// One op a drain pass attempted, and what became of it.

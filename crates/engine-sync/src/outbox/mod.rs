@@ -15,20 +15,22 @@
 //! and how, is not the outbox's business.
 //!
 //! These are the thin per-op drivers — one op, claimed and resolved inline. The background
-//! worker that drains the outbox and honors `depends_on` chains is the later orchestrator.
+//! worker that drains the outbox and honours `depends_on` chains is the later orchestrator.
 
 mod calendar;
 mod contact;
 mod drafts;
 mod drain;
+mod drain_ops;
 mod drain_report;
 mod label;
 mod mail;
 mod mailbox;
 mod mailbox_plan;
-mod replaced;
+mod precedence;
 mod sent_keywords;
 mod submit;
+mod turns;
 
 use core::time::Duration;
 
@@ -38,7 +40,7 @@ pub use calendar::{
 };
 pub use contact::{ContactWriteOutcome, create_contact, delete_contact, patch_contact};
 pub use drafts::{DraftPut, PutDraftOutcome, delete_draft_mail, put_draft_mail};
-pub use drain::{DrainOutcome, DrainReport, DrainedOp, drain_outbox};
+pub use drain::{DrainOutcome, DrainReport, DrainedOp, WithdrawnOp, drain_outbox};
 pub use engine_core::mail::{MailboxNameError, validate_mailbox_name};
 use engine_core::{
     ids::AccountId,
@@ -102,7 +104,7 @@ async fn enqueue_and_claim<S: Store>(
 ) -> Result<LeasedPendingOp, SyncError> {
     let kind = op.kind;
     let op_id = store.enqueue_pending_op(account.clone(), op).await?;
-    claim_waiting(store, account, worker, ttl, op_id)
+    claim_waiting(store, account, worker, ttl, op_id, None)
         .await?
         .map_err(|reason| unclaimable(op_id, kind, reason))
 }
@@ -123,7 +125,8 @@ fn unclaimable(op: PendingOpId, kind: PendingOpKind, reason: ClaimRejection) -> 
     SyncError::Outbox(format!("enqueued op {op:?} was not claimable: {reason:?}"))
 }
 
-/// Claims op `op_id` by id, waiting out a resource another op holds for up to
+/// Claims op `op_id` by id, in the turn of the older op `turn` if there is one
+/// ([`LeaseRequest::in_turn_of`]), waiting out a resource another op holds for up to
 /// [`RESOURCE_WAIT`]; any other refusal, or a resource still held past it, is returned for the
 /// caller to act on. An older op that waits itself is not waited for: it may take hours.
 async fn claim_waiting<S: Store>(
@@ -132,10 +135,11 @@ async fn claim_waiting<S: Store>(
     worker: WorkerId,
     ttl: Duration,
     op_id: PendingOpId,
+    turn: Option<PendingOpId>,
 ) -> Result<Result<LeasedPendingOp, ClaimRejection>, SyncError> {
     let deadline = Instant::now() + RESOURCE_WAIT;
     loop {
-        let req = LeaseRequest::new(worker.clone(), ttl);
+        let req = LeaseRequest::new(worker.clone(), ttl).in_turn_of(turn);
         match store.claim_pending_op(account.clone(), op_id, req).await? {
             PendingOpClaim::Leased(leased) => return Ok(Ok(*leased)),
             PendingOpClaim::Refused(ClaimRejection::Busy) if Instant::now() < deadline => {
@@ -225,7 +229,7 @@ async fn enqueue_and_claim_again<S: Store + StoreRead>(
                     IdempotencyKey::new(key).map_err(|e| SyncError::Outbox(e.to_string()))?;
             }
             _ => {
-                return claim_waiting(store, account, worker, ttl, id)
+                return claim_waiting(store, account, worker, ttl, id, None)
                     .await?
                     .map_err(|reason| unclaimable(id, op.kind, reason));
             }

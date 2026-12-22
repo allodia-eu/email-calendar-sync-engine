@@ -15,8 +15,8 @@ use engine_provider::{MailEdit, MessageReport, Provider};
 use engine_store::{ClaimRejection, PendingOpState, Store, StoreRead, WorkerId};
 
 use super::{
-    changing, claim_waiting, enqueue_and_claim, holding, record_failure, replaced::still_to_make,
-    write_applied, write_failed,
+    changing, holding, record_failure, turns::claim_in_turn, unclaimable, write_applied,
+    write_failed,
 };
 use crate::SyncError;
 
@@ -81,8 +81,7 @@ pub fn mail_edit_op(idempotency: &str, edit: &MailEdit) -> Result<PendingOp, Syn
         .map_err(|e| SyncError::Outbox(format!("encode mail edit: {e}")))?;
     let idempotency_key =
         IdempotencyKey::new(idempotency).map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let resource = ResourceKey::new(format!("mail:{}", edit.target().as_str()))
-        .map_err(|e| SyncError::Outbox(e.to_string()))?;
+    let resource = resource_of(edit.target())?;
     let op = PendingOp::new(idempotency_key, PendingOpKind::MailEdit, resource, payload);
     Ok(match edit {
         MailEdit::SetKeywords {
@@ -102,6 +101,12 @@ pub fn mail_edit_op(idempotency: &str, edit: &MailEdit) -> Result<PendingOp, Syn
         } => op.with_state_edit(StateEdit::categories(target.clone(), add, remove)),
         MailEdit::MoveTo { .. } | MailEdit::Delete { .. } => op,
     })
+}
+
+/// The resource every write to the message `target` shares.
+fn resource_of(target: &ProviderKey) -> Result<ResourceKey, SyncError> {
+    ResourceKey::new(format!("mail:{}", target.as_str()))
+        .map_err(|e| SyncError::Outbox(e.to_string()))
 }
 
 /// Queues `edit` durably and returns its op, without reaching the server.
@@ -132,6 +137,10 @@ pub async fn queue_mail_edit<S: Store>(
 /// write inside the first's round trip. One that waits itself, for a retry or for the next drain,
 /// goes first, and the answer is [`MailEditSent::Queued`] at once.
 ///
+/// Three do not wait for an older one: a change of keywords or categories is sent before a move or
+/// a report that waits, and a move takes the place of a move, a report or a deletion that waits,
+/// which is withdrawn ([`WithdrawnOp`](super::WithdrawnOp) has every case).
+///
 /// A failure the outbox will retry is not an error: the op parks and the answer is
 /// [`MailEditSent::Queued`]. Only a failure that settles the op (one no retry can fix, or the
 /// last of its attempts) is returned, after the store has taken back what it showed; a
@@ -159,7 +168,8 @@ where
     P: Provider,
     S: Store + StoreRead,
 {
-    let leased = match claim_waiting(store, account, worker, ttl, op).await? {
+    let resource = resource_of(edit.target())?;
+    let leased = match claim_in_turn(store, account, worker, ttl, op, &resource).await? {
         Ok(leased) => leased,
         Err(
             ClaimRejection::Busy
@@ -286,27 +296,19 @@ pub async fn report_message<P, S>(
 ) -> Result<ReportOutcome, SyncError>
 where
     P: Provider,
-    S: Store,
+    S: Store + StoreRead,
 {
     let payload = serde_json::to_value(report)
         .map_err(|e| SyncError::Outbox(format!("encode message report: {e}")))?;
     let idempotency_key =
         IdempotencyKey::new(idempotency).map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let resource = ResourceKey::new(format!("mail:{}", report.target.as_str()))
-        .map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let leased = enqueue_and_claim(
-        store,
-        account,
-        worker,
-        ttl,
-        PendingOp::new(
-            idempotency_key,
-            PendingOpKind::MailReport,
-            resource,
-            payload,
-        ),
-    )
-    .await?;
+    let resource = resource_of(&report.target)?;
+    let kind = PendingOpKind::MailReport;
+    let op = PendingOp::new(idempotency_key, kind, resource.clone(), payload);
+    let op = store.enqueue_pending_op(account.clone(), op).await?;
+    let leased = claim_in_turn(store, account, worker, ttl, op, &resource)
+        .await?
+        .map_err(|reason| unclaimable(op, kind, reason))?;
 
     match holding(
         store,
@@ -330,4 +332,29 @@ where
         }
         Err(err) => Err(write_failed(store, &leased, err).await),
     }
+}
+
+/// `edit` as far as it is still to be made: `left` is the change its op carried when it was
+/// claimed, which the store narrows by what later edits replaced.
+pub(super) fn still_to_make(edit: &MailEdit, left: Option<&StateEdit>) -> MailEdit {
+    let mut edit = edit.clone();
+    let Some(left) = left else {
+        return edit;
+    };
+    match &mut edit {
+        MailEdit::SetKeywords { add, remove, .. } => {
+            add.retain(|value| left.add.contains(value.as_str()));
+            remove.retain(|value| left.remove.contains(value.as_str()));
+        }
+        MailEdit::SetMailboxes { add, remove, .. } => {
+            add.retain(|value| left.add.contains(value.as_str()));
+            remove.retain(|value| left.remove.contains(value.as_str()));
+        }
+        MailEdit::SetCategories { add, remove, .. } => {
+            add.retain(|value| left.add.contains(value.as_str()));
+            remove.retain(|value| left.remove.contains(value.as_str()));
+        }
+        MailEdit::MoveTo { .. } | MailEdit::Delete { .. } => {}
+    }
+    edit
 }

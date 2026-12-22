@@ -102,6 +102,8 @@ mod stored_cursor_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
+mod waiting_moves_tests;
+#[cfg(test)]
 mod write_outcome_tests;
 
 pub use calendar::GoogleCalendarProvider;

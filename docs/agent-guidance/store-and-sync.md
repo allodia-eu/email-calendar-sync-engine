@@ -8,7 +8,7 @@ before working in `engine-store`, `store-sqlite`, or `engine-sync`.
 
 ## Scope
 
-Covered here: what a sync scope is, how writers are serialized, what commits
+Covered here: what a sync scope is, how writers are serialised, what commits
 atomically, and how the outbox claims and resolves work.
 
 Out of scope (owned elsewhere): object identity and membership
@@ -1038,7 +1038,7 @@ one event never race on either provider.
   once it had handed its write over ("A write survives its process"). The keys the engine mints from what it writes (a draft save, a draft removal) are
   queued anew once their last op was let go, withdrawn or refused, so asking again is a new op.
 - **Ops on one resource run in the order they were queued.** An older op that waits (offline,
-  throttled, due at the next drain) holds every newer one of its `resource_key` back, or a retry
+  throttled, due at the next drain) holds the newer ones of its `resource_key` back, or a retry
   would undo the user's later choice. A claim refuses the newer one with `ClaimRejection::Behind`,
   and its driver does not wait: it answers `SyncError::Queued` (`MailEditSent::Queued` for a mail
   edit, `ApiError::is_queued` for a host), and the next drain makes both. An op holds its place
@@ -1053,12 +1053,29 @@ one event never race on either provider.
   | held for confirmation | no |
   | a calendar or contact write, or a row with no recorded kind | no: no drain sends it |
 
-  Two kinds of older op are given up instead of made first, because the newer one has all they
-  carried: the unsettled saves of a draft that is saved again or sent, and a waiting change of a
-  folder or label that is changed again (`outbox/replaced.rs`: a folder change names the place its
-  user saw the folder in, so made in turn the older one would make the newer fail). A drain also
-  withdraws a waiting permanent delete when a later op that still waits files the message
-  somewhere: a delete cannot be taken back once made.
+  What holds the others back is the oldest waiting row of the same `resource_key` in
+  `list_pending_ops`: its `next_attempt_at` says when a drain takes it again, `failure_class` why it
+  waits. ⚠️ A server's `Retry-After` is obeyed however long it is, so one throttled folder change
+  holds the account's other folder changes for that time; asking sooner would be refused as well,
+  as the limit is the account's. A host may still try at once (`retry_pending_op_now`), or withdraw
+  the op that waits (`cancel_pending_op`).
+
+  **Where both wait, the two requests can say otherwise** (`outbox/precedence.rs`, which the drain
+  and the drivers both ask). The newer one takes the older one's turn with `LeaseRequest::in_turn_of`:
+
+  | The older op | The newer one | What is made |
+  |---|---|---|
+  | a move or a report | keywords or categories (over a report, not the keywords it sets itself) | the newer first: on IMAP a move ends the key the newer one names |
+  | a move, a report or a permanent delete | a move or a report | the newer alone, or an older move leaves the message where it was put first. Both, in turn, where the newer one moves it out of where the older one puts it, or each names another source |
+  | a permanent delete | `SetMailboxes` that adds one | the newer alone |
+  | a label's name | its colour | the newer first: a rename can give the label a new id |
+  | any other change of a label | another of that label | the newer alone; a name after a colour is made after it |
+  | a folder's rename or move | another, or its removal | the newer in the older one's place, with the field the older one changes and the newer does not. The older is withdrawn once the server took the newer; a newer one that is refused leaves the older to be made |
+  | a folder's removal | another change of it | the newer alone, save that a permanent removal takes the place of a move to Trash as above |
+
+  A draft's waiting saves are given up in the same way when it is saved again or sent. A drain lists
+  what it withdrew in `DrainReport::withdrawn`. The message rows withdraw before the newer change
+  is made, not after: a process that ends in between would otherwise make the older move over it.
 - **An older op never undoes a newer one.** A newer op can still have gone out over one that waits:
   the older one could not run then and can now (a held send it depends on was delivered), or an
   earlier engine, which kept no order, left the file so. `engine_store::left_to_do` decides what is left of a waiting op once a newer one
@@ -1335,9 +1352,9 @@ one event never race on either provider.
   since SQLite rewrites a whole record on any `UPDATE` (schema v20).
 - **Claim returns only runnable ops.** `claim_pending_ops` excludes any op whose
   `depends_on` are not all in a terminal-success state, and any op whose
-  `resource_key` collides with an already-leased op or with an older one that still waits. This both honors offline
+  `resource_key` collides with an already-leased op or with an older one that still waits. This both honours offline
   `create → edit` dependency chains (the edit waits until the create's provider
-  id is known) and serializes writes to the same provider resource.
+  id is known) and serialises writes to the same provider resource.
 - **There are two claims, and an inline driver takes the targeted one.**
   `claim_pending_ops` asks *what may run now* and is the drainer's primitive: ordered
   by id, capped at a batch size, leasing whatever it gets. `claim_pending_op` asks
@@ -1355,7 +1372,7 @@ one event never race on either provider.
   runnable means `Pending` **and due**, and in both stores a row with no kind is runnable in
   neither. An `InFlight` op is never runnable as it stands: one whose lease died is recovered
   first ("A write survives its process").
-- **Serializing on a resource means waiting, not refusing.** The store defers an op
+- **Serialising on a resource means waiting, not refusing.** The store defers an op
   whose `resource_key` a live lease holds; the inline drivers wait that out
   (`engine_sync::outbox::RESOURCE_WAIT`, an upper bound on one provider round trip)
   instead of failing. One that an older waiting op holds back is not waited for: that can take

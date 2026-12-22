@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 /// A request to mutate one already-synced mail object.
 ///
-/// Every variant names its `target` message by provider key; the outbox serializes
+/// Every variant names its `target` message by provider key; the outbox serialises
 /// ops sharing a target so two edits of one message never race. Serializable so it
 /// can be stored as a durable outbox payload before the side effect.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +76,7 @@ pub enum MailEdit {
     /// Without a `source` the message ends up in exactly the destination. With one, a provider
     /// that files a message in several mailboxes at once (Gmail, JMAP) takes it out of the source
     /// alone and keeps every other mailbox it is in, its labels included, as Gmail's own move does.
+    /// So a host whose "delete" is to put a message in Trash wherever it was filed names no source.
     MoveTo {
         /// The message to move.
         target: ProviderKey,
@@ -90,7 +91,9 @@ pub enum MailEdit {
     ///
     /// A JMAP message in Trash and in other mailboxes leaves Trash alone, as the server has it
     /// filed when the delete runs; one that is no longer in the account's Trash is left as it is,
-    /// a [`Conflict`](engine_core::error::FailureClass::Conflict).
+    /// a [`Conflict`](engine_core::error::FailureClass::Conflict). Other adapters delete it
+    /// wherever it is, so a host offers this for a message it shows in Trash, and syncs after a
+    /// `Conflict`.
     Delete {
         /// The message to delete.
         target: ProviderKey,

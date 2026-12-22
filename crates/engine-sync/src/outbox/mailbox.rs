@@ -23,11 +23,13 @@ use engine_provider::{Provider, ProviderError};
 use engine_store::{LeasedPendingOp, OpLease, Store, StoreRead, WorkerId};
 
 use super::{
-    changing, holding,
+    changing,
+    drain_report::WithdrawnOp,
+    holding,
     mailbox_plan::{MailboxChange, Plan, plan},
     record_failure,
-    replaced::enqueue_and_claim_replacing,
-    write_applied,
+    turns::{claim_in_turn, folder_changes_replaced, withdraw_replaced},
+    unclaimable, write_applied,
 };
 use crate::SyncError;
 
@@ -51,7 +53,11 @@ pub struct MailboxEditOutcome {
 /// `idempotency` must be unique per change the user made, for the reason it must be on a
 /// mail edit: two renames of one folder are two ops.
 ///
-/// A waiting change to the same folder is withdrawn: this one replaces it.
+/// It takes the place of a waiting change to the same folder, seen in the same place: what that one
+/// changed and this one leaves as it was seen is changed as well, so a move built from a folder
+/// whose rename waits keeps the new name. The older change is withdrawn once this one was made, and
+/// is still made where this one is refused. A change that gives back the name and the place the
+/// folder was seen with takes the waiting ones back. A removal that waits is withdrawn at once.
 ///
 /// A failure is recorded against the op and returned. A retryable one (no network) parks
 /// the op for [`drain_outbox`](super::drain_outbox), which runs the same check before it
@@ -89,23 +95,15 @@ where
     let idempotency_key =
         IdempotencyKey::new(idempotency).map_err(|e| SyncError::Outbox(e.to_string()))?;
     let resource = ResourceKey::new(TREE_RESOURCE).map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let leased = enqueue_and_claim_replacing(
-        store,
-        account,
-        worker,
-        ttl,
-        PendingOp::new(
-            idempotency_key,
-            PendingOpKind::MailboxEdit,
-            resource,
-            payload,
-        ),
-        change,
-    )
-    .await?;
+    let kind = PendingOpKind::MailboxEdit;
+    let op = PendingOp::new(idempotency_key, kind, resource.clone(), payload);
+    let op = store.enqueue_pending_op(account.clone(), op).await?;
+    let leased = claim_in_turn(store, account, worker, ttl, op, &resource)
+        .await?
+        .map_err(|reason| unclaimable(op, kind, reason))?;
 
     let made = run(provider, store, account, &leased, change);
-    match holding(store, &leased.lease, ttl, made).await? {
+    match holding(store, &leased.lease, ttl, made).await?.mailbox {
         Ok(mailbox) => Ok(MailboxEditOutcome {
             op: leased.id,
             mailbox,
@@ -114,36 +112,54 @@ where
     }
 }
 
+/// What running a folder change came to.
+pub(super) struct Made {
+    /// The provider's answer, already recorded against the op.
+    pub(super) mailbox: Result<Option<MailboxId>, ProviderError>,
+    /// The waiting changes it took the place of.
+    pub(super) withdrawn: Vec<WithdrawnOp>,
+}
+
 /// Runs one claimed folder change and records its outcome under the lease: the half the
 /// inline driver and the drainer share.
 ///
-/// The outer `Result` is the store; the inner one is the provider's answer, already
-/// recorded against the op either way.
+/// It is made with what the waiting changes it takes the place of asked for besides
+/// ([`MailboxChange::over`]). Those are withdrawn once it was made, or may have been: one that is
+/// refused leaves them to be made.
 pub(super) async fn run<P, S>(
     provider: &P,
     store: &S,
     account: &AccountId,
     leased: &LeasedPendingOp,
     change: &MailboxChange,
-) -> Result<Result<Option<MailboxId>, ProviderError>, SyncError>
+) -> Result<Made, SyncError>
 where
     P: Provider,
     S: Store + StoreRead,
 {
-    match attempt(provider, store, account, &leased.lease, change).await {
+    let replaced = folder_changes_replaced(store, account, leased, change).await?;
+    let change = change.over(replaced.iter().map(|(_, older)| older));
+    let answer = attempt(provider, store, account, &leased.lease, &change).await;
+    let withdrawn = match &answer {
+        Err(err) if !err.requires_confirmation() => Vec::new(),
+        _ => withdraw_replaced(store, account, replaced, leased.id).await,
+    };
+    match &answer {
         Ok(mailbox) => {
-            write_applied(store, leased, settled_key(change, mailbox.as_ref())).await?;
-            Ok(Ok(mailbox))
+            write_applied(store, leased, settled_key(&change, mailbox.as_ref())).await?;
         }
         Err(err) => {
-            let recorded = record_failure(store, leased, &err).await;
+            let recorded = record_failure(store, leased, err).await;
             // A store failure must not say that a change that may have been made was not.
             if !err.requires_confirmation() {
                 recorded?;
             }
-            Ok(Err(err))
         }
     }
+    Ok(Made {
+        mailbox: answer,
+        withdrawn,
+    })
 }
 
 /// Reads the folder list, decides what the change still means, and sends it if anything is

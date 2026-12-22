@@ -925,6 +925,11 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   which destroys. Live: `tests/live_delete_memberships.rs`, with a second client filing the message
   between the read and the write; `tests/delete_memberships.rs` also drains the deletes an earlier
   engine left waiting.
+- **Two moves that wait would file the message twice.** A move takes a message out of the `source`
+  it names, so a second one asked for before the first was made, and made after it, would leave the
+  first one's destination in the set. The outbox makes the second alone (`store-and-sync.md`, "Ops
+  on one resource"). One asked for once the first is on its way or made, from a host that has not
+  synced since, still adds. Live: `tests/live_waiting_writes.rs`.
 - **Folder writes (`edit_mailbox`).** One `Mailbox/set` per edit (`crate::mailbox_write`):
   `Create` → `create` with `isSubscribed: true`; `Update` and `Trash` → an `update` of
   `name` + `parentId` (trashing is a move under Trash, so the mail and subfolders go with

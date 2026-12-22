@@ -238,7 +238,7 @@ pub use engine_sync::{
     MailEditOutcome, MailEditSent, MailSyncReport, MailboxChange, MailboxEditOutcome,
     MailboxNameError, MailboxPlace, PeopleRebuildReport, ProgressSnapshot, PutDraftOutcome,
     ReportOutcome, ScopeReach, StreamTuning, SubmitOutcome, SyncCommit, SyncError, SyncObserver,
-    SyncTiming, ThreadRebuildReport, UnexpandableEvent, validate_mailbox_name,
+    SyncTiming, ThreadRebuildReport, UnexpandableEvent, WithdrawnOp, validate_mailbox_name,
 };
 pub use scheduling::InboundScheduling;
 

@@ -260,7 +260,7 @@ where
     // The message has the words of every save of it, which would only hold it back.
     withdraw_saves(store, account, &resource, |save| save.id < op).await?;
     let leased = loop {
-        match claim_waiting(store, account, worker.clone(), ttl, op).await? {
+        match claim_waiting(store, account, worker.clone(), ttl, op, None).await? {
             Ok(leased) => break leased,
             // A save that was on its way before now waits again.
             Err(ClaimRejection::Behind)

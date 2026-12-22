@@ -62,6 +62,13 @@ on the account.
 | `identity/userinfo_personal.json` | the same call on a personal account | the same reply without `hd`: the answer "personal" |
 | `error/userinfo_without_scope.json` | the same call with a token holding only `calendar` | the `401` a grant without `userinfo.email` gets, which says nothing about the account |
 
+**Not captured yet.** The answers for an object that is already gone are written in the tests from
+Google's error reference, not from a real reply: Calendar's `404` with the reason `notFound` and `410`
+with the reason `deleted` (`src/cal_write_tests.rs`), and People's `404` with the status `NOT_FOUND`
+(`src/contact_tests.rs`). `src/write_outcome.rs` tells Google's own "gone" from any other `404` by
+those words. Record all three at the next live run, as `error/calendar_not_found.json`,
+`error/calendar_deleted.json` and `error/contact_not_found.json`, and have the tests read them.
+
 ## Real-behavior findings (captured, not assumed)
 
 1. **Gmail's message scope is account-global.** `historyId` is one account-wide cursor

@@ -39,7 +39,8 @@ impl Engine {
     /// `Failed` (with the failure class), or `NeedsConfirmation` when the message may have
     /// been delivered — the outbox never blind-retries — and the error then returns. A failed
     /// send stays in [`outbox`](Self::outbox). A store failure also surfaces as
-    /// [`ApiError::Sync`].
+    /// [`ApiError::Sync`]. An error that [`is_queued`](ApiError::is_queued) is no failure: a save
+    /// of the draft goes first, and the next [`drain_outbox`](Self::drain_outbox) sends it.
     pub async fn submit_mail<P: Provider>(
         &self,
         provider: &P,
@@ -78,6 +79,8 @@ impl Engine {
     ///
     /// [`ApiError`] if the save failed; the op is recorded either way.
     /// [`may_have_applied`](ApiError::may_have_applied) says whether it may have been stored.
+    /// One that [`is_queued`](ApiError::is_queued) is no failure: an older write of the draft goes
+    /// first, and the next drain saves this one.
     pub async fn put_draft<P: Provider>(
         &self,
         provider: &P,
@@ -268,7 +271,9 @@ impl Engine {
     /// Returns [`ApiError::Sync`] if the report fails: the op is first recorded `Failed`
     /// (with the failure class), and the error then returns. A report that may have been taken
     /// ([`may_have_applied`](ApiError::may_have_applied)) is not sent again. A store failure also
-    /// surfaces as [`ApiError::Sync`].
+    /// surfaces as [`ApiError::Sync`]. An error that [`is_queued`](ApiError::is_queued) is no
+    /// failure: an older change to the message goes first, and the next
+    /// [`drain_outbox`](Self::drain_outbox) sends this one.
     pub async fn report_message<P: Provider>(
         &self,
         provider: &P,
