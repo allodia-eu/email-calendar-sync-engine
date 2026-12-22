@@ -16,8 +16,7 @@ use engine_provider::{LabelChange, LabelReceipt, Provider, ProviderError};
 use engine_store::{LabelRewrite, LeasedPendingOp, OpLease, Store, StoreRead, WorkerId};
 
 use super::{
-    changing, enqueue_and_claim, holding, record_failure, replaced::withdraw_replaced,
-    write_applied,
+    changing, holding, record_failure, replaced::enqueue_and_claim_replacing, write_applied,
 };
 use crate::{SyncError, labels::refresh_labels};
 
@@ -46,14 +45,16 @@ pub struct LabelEditOutcome {
 /// [`edit_mailbox`](super::edit_mailbox). Before anything is queued, a change the account's
 /// labels cannot hold ([`LabelChange::check`]) is refused, and so is a create or a rename onto
 /// a name another label of a listed account already has, ignoring case, as a conflict. A
-/// retryable failure parks the op for [`drain_outbox`](super::drain_outbox).
+/// retryable failure parks the op for [`drain_outbox`](super::drain_outbox). A waiting change that
+/// this one replaces, the same label's older name say, is withdrawn.
 ///
 /// # Errors
 ///
 /// Returns [`SyncError::Provider`] if the provider keeps no labels, refuses the change before
-/// it is queued, or fails it (after recording it); [`SyncError::Store`] on a store failure
-/// before the provider is asked; [`SyncError::Unrecorded`] if the account applied the change
-/// and the outcome could not be recorded; or [`SyncError::Outbox`] if the change cannot be
+/// it is queued, or fails it (after recording it); [`SyncError::Queued`] if it waits behind an
+/// earlier change to the account's labels, for the next drain; [`SyncError::Store`] on a store
+/// failure before the provider is asked; [`SyncError::Unrecorded`] if the account applied the
+/// change and the outcome could not be recorded; or [`SyncError::Outbox`] if the change cannot be
 /// encoded or the just-enqueued op is not claimable.
 pub async fn edit_label<P, S>(
     provider: &P,
@@ -79,7 +80,7 @@ where
     let idempotency_key =
         IdempotencyKey::new(idempotency).map_err(|e| SyncError::Outbox(e.to_string()))?;
     let resource = ResourceKey::new(LIST_RESOURCE).map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let leased = enqueue_and_claim(
+    let leased = enqueue_and_claim_replacing(
         store,
         account,
         worker,
@@ -90,6 +91,7 @@ where
             resource,
             payload,
         ),
+        change,
     )
     .await?;
 
@@ -126,9 +128,7 @@ where
     P: Provider,
     S: Store + StoreRead,
 {
-    let answer = attempt(provider, store, account, &leased.lease, change).await;
-    withdraw_replaced(store, account, leased, change, &answer).await;
-    match answer {
+    match attempt(provider, store, account, &leased.lease, change).await {
         Ok(LabelReceipt { label, .. }) => {
             // The account has the change: a store that cannot record it is `Unrecorded`, not a
             // store error that says nothing was applied.

@@ -11,7 +11,10 @@ use engine_core::{
     error::FailureClass,
     ids::{AccountId, MailboxId, ProviderKey},
     sync::SyncScope,
-    write::{PendingOpId, PendingOpKind, PendingOutcome, StateEdit},
+    write::{
+        IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, PendingOutcome, ResourceKey,
+        StateEdit,
+    },
 };
 use engine_provider::MailEdit;
 use engine_store::{
@@ -153,14 +156,16 @@ async fn the_outbox_lists_every_edit_still_to_be_made_and_can_still_read_it() {
     }
 }
 
-/// A drain of the file claims, over time, every waiting edit but the two that a later one replaced
-/// before the file was written, and then the mark as unread once its opposite has gone out.
+/// Of the edits an earlier engine left waiting, the two that a later one replaced never run, and
+/// neither holds its message back. The others run in the order they were asked for: the mark as
+/// read, due at once, waits for the mark as unread, whose failed attempt is not due yet.
 #[tokio::test]
-async fn an_edit_a_later_one_replaced_never_runs() {
+async fn an_earlier_engines_edits_run_in_order_without_the_replaced_ones() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let manifest = manifest();
-    let account = account(&manifest);
-    let store = open(&copy(&dir));
+    let account = account(&manifest());
+    let path = copy(&dir);
+    let clock = ManualClock::new("2026-12-22T13:35:00Z".parse().expect("instant"));
+    let store = SqliteStore::open(&path, clock.clone()).expect("open");
     let request = || LeaseRequest::new(WorkerId::new("worker"), Duration::from_mins(5));
     let claim = async |op: u64| {
         store
@@ -168,30 +173,47 @@ async fn an_edit_a_later_one_replaced_never_runs() {
             .await
             .expect("claim")
     };
-    let PendingOpClaim::Leased(read) = claim(10).await else {
-        panic!("the mark as read is due");
+    let batch = async || {
+        let leased = store
+            .claim_pending_ops(account.clone(), request(), 10)
+            .await
+            .expect("claim");
+        let ids: Vec<u64> = leased.iter().map(|op| op.id.get()).collect();
+        (ids, leased)
     };
-    let made = PendingOutcome::Succeeded {
-        provider_key: ProviderKey::new("cqaaaaau").expect("key"),
-    };
-    store
-        .mark_pending_op(&read.lease, made)
-        .await
-        .expect("mark");
+    let behind = PendingOpClaim::Refused(ClaimRejection::Behind);
+    assert_eq!(claim(10).await, behind);
+    assert_eq!(batch().await.0, [0_u64; 0]);
 
-    for op in [3, 4, 6] {
+    // A new edit of a message whose waiting edit was replaced has nothing in front of it.
+    for (n, message) in ["ceaaaaar", "ciaaaaas"].into_iter().enumerate() {
+        let op = PendingOp::new(
+            IdempotencyKey::new(format!("new-{n}")).expect("key"),
+            PendingOpKind::MailEdit,
+            ResourceKey::new(format!("mail:{message}")).expect("resource"),
+            json!({}),
+        );
+        let op = store.enqueue_pending_op(account.clone(), op).await;
+        let claimed = claim(op.expect("enqueue").get()).await;
+        assert!(matches!(claimed, PendingOpClaim::Leased(_)), "{claimed:?}");
+    }
+
+    clock.advance(Duration::from_mins(1));
+    let (ids, leased) = batch().await;
+    assert_eq!(ids, [1, 2, 5, 6]);
+    for op in [3, 4] {
         assert_eq!(
             claim(op).await,
             PendingOpClaim::Refused(ClaimRejection::Settled),
             "{op}"
         );
     }
-    let left = store
-        .claim_pending_ops(account.clone(), request(), 10)
-        .await
-        .expect("claim");
-    let left: Vec<u64> = left.iter().map(|op| op.id.get()).collect();
-    assert_eq!(left, [1, 2, 5]);
+    let made = PendingOutcome::Succeeded {
+        provider_key: ProviderKey::new("cqaaaaau").expect("key"),
+    };
+    let unread = &leased[3].lease;
+    store.mark_pending_op(unread, made).await.expect("mark");
+    assert_eq!(batch().await.0, [10]);
 }
 
 /// Start-up settles, in the rows themselves, the two edits a later one had replaced before this

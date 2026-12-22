@@ -36,12 +36,20 @@ use engine_store::{
 
 pub use super::drain_report::{DrainOutcome, DrainReport, DrainedOp};
 use super::{
-    changing, drafts::DraftPut, mailbox_plan::MailboxChange, record_failure,
-    replaced::still_to_make, submit::Attempt, write_applied,
+    changing,
+    drafts::DraftPut,
+    mailbox_plan::MailboxChange,
+    record_failure,
+    replaced::{is_replaced_since, still_to_make},
+    submit::Attempt,
+    write_applied,
 };
 use crate::SyncError;
 
 /// Attempts every op in `account`'s outbox that is due and that this pass can dispatch.
+///
+/// Ops on one thing go in the order they were asked for. One that a later op has made pointless
+/// while both waited (a folder's older name, the removal of a message moved since) is withdrawn.
 ///
 /// The host decides *when*: on reconnect (it owns the reachability signal), after a sync,
 /// or when a user asks. The engine polls nothing — a timer here would wake a dead network
@@ -73,10 +81,14 @@ where
             report.deferred += usize::from(!row.state.is_terminal());
             continue;
         };
+        if is_replaced_since(store, account, &row).await? {
+            store.cancel_pending_op(account.clone(), row.id).await?;
+            continue;
+        }
         let req = LeaseRequest::new(worker.clone(), ttl);
         // Targeted: this pass leases exactly the op it is about to run. A refusal is the
-        // store's answer that the op is not this pass's to take (still backing off, or
-        // serialized behind a live write), not a failure.
+        // store's answer that the op is not this pass's to take (still backing off, behind
+        // an older op that is, or serialized behind a live write), not a failure.
         let leased = match store.claim_pending_op(account.clone(), row.id, req).await? {
             PendingOpClaim::Leased(leased) => leased,
             // Settled since the queue was read, or behind an op that is counted itself where any

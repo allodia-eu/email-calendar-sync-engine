@@ -100,7 +100,7 @@ pub enum PendingOpClaim {
 /// Why a targeted claim did not lease the op it named.
 ///
 /// The distinction is what a caller needs to act: a [`Busy`](ClaimRejection::Busy)
-/// resource is a wait, and every other refusal is not.
+/// resource is a short wait, and every other refusal is not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ClaimRejection {
     /// No op with that id in this account's outbox.
@@ -112,6 +112,9 @@ pub enum ClaimRejection {
     DependencyUnmet,
     /// A live lease holds this op, or another op holding its `resource_key`.
     Busy,
+    /// An older op of its `resource_key` still waits, and goes first
+    /// ([`will_run`](crate::will_run)). It may wait out a backoff, or for the next drain.
+    Behind,
     /// A retryable failure parked the op until its `next_attempt_at`, which has not
     /// arrived. Not [`Settled`](ClaimRejection::Settled): it will run, just not yet.
     Backoff,

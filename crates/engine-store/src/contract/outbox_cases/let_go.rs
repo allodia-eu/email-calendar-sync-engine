@@ -23,7 +23,7 @@ use crate::{
     store::Store,
 };
 
-fn unknown() -> PendingOutcome {
+pub(super) fn unknown() -> PendingOutcome {
     PendingOutcome::NeedsConfirmation {
         detail: "the reply never came".to_owned(),
     }

@@ -1037,9 +1037,31 @@ one event never race on either provider.
   `DrainOutcome::AwaitingConfirmation`. The attempt of a process that ended is the same case
   once it had handed its write over ("A write survives its process"). The keys the engine mints from what it writes (a draft save, a draft removal) are
   queued anew once their last op was let go, withdrawn or refused, so asking again is a new op.
-- **An older op never undoes a newer one.** An op can wait (offline, throttled) while a later one
-  for the same resource goes out, so running it afterwards would put back what the user has
-  changed since. `engine_store::left_to_do` decides what is left of a waiting op once a newer one
+- **Ops on one resource run in the order they were queued.** An older op that waits (offline,
+  throttled, due at the next drain) holds every newer one of its `resource_key` back, or a retry
+  would undo the user's later choice. A claim refuses the newer one with `ClaimRejection::Behind`,
+  and its driver does not wait: it answers `SyncError::Queued` (`MailEditSent::Queued` for a mail
+  edit, `ApiError::is_queued` for a host), and the next drain makes both. An op holds its place
+  only while a drain will still send it (`engine_store::will_run`), or nothing would ever free the
+  resource:
+
+  | The older op | Holds newer ones back |
+  |---|---|
+  | `Pending`, whether or not its backoff has elapsed | yes, until it settles (a send is tried until it goes or is withdrawn, any other mail write at most `MAX_ATTEMPTS` times) |
+  | `Pending` on a dependency that is in flight, or itself will run | yes |
+  | `Pending` on a dependency that was refused, withdrawn, is held, or is not in the account's outbox | no |
+  | held for confirmation | no |
+  | a calendar or contact write, or a row with no recorded kind | no: no drain sends it |
+
+  Two kinds of older op are given up instead of made first, because the newer one has all they
+  carried: the unsettled saves of a draft that is saved again or sent, and a waiting change of a
+  folder or label that is changed again (`outbox/replaced.rs`: a folder change names the place its
+  user saw the folder in, so made in turn the older one would make the newer fail). A drain also
+  withdraws a waiting permanent delete when a later op that still waits files the message
+  somewhere: a delete cannot be taken back once made.
+- **An older op never undoes a newer one.** A newer op can still have gone out over one that waits:
+  the older one could not run then and can now (a held send it depends on was delivered), or an
+  earlier engine, which kept no order, left the file so. `engine_store::left_to_do` decides what is left of a waiting op once a newer one
   of its resource succeeded or was let go; a newer op that was refused replaces nothing:
 
   | The waiting op | A newer one that replaces it | What is left |
@@ -1048,13 +1070,11 @@ one event never race on either provider.
   | a move, delete or report | another of those | nothing |
   | a draft save | a save or the submission of that draft | nothing |
   | a draft removal | a removal of that draft | nothing |
-  | a folder or label change | a change of the same folder or label | nothing |
 
   An op with nothing left is withdrawn (`Cancelled`, with no detail) in the transaction that
   records the newer one's outcome, because the store shows a waiting op's change and would show it
   over the newer. A claim and `recover_interrupted_ops` do the same for a file an earlier engine
-  left it waiting in, and a read shows it so. The payload of a folder or label change is what names its target, and it
-  goes when the op settles, so its driver withdraws the older ones as it records the outcome.
+  left it waiting in, and a read shows it so.
 - **Recording the outcome never changes what the caller is told.** Where `mark_pending_op`
   fails after the provider answered, a write's failure is still returned
   as the provider's error, so its class (a conflict, a throttle's instant, an expired
@@ -1196,9 +1216,8 @@ one event never race on either provider.
   account's queue, keeps the ops it dispatches, and takes each under a **targeted** claim,
   because the batch claim would lease kinds it cannot run and hold them for a whole lease:
   the failure #202 removed from the inline path. It dispatches mail only so far
-  (`MailSubmit`, `MailEdit`, `MailReport`, `MailDraftPut`, `MailDraftDelete`, `MailboxEdit`),
-  whose
-  provider calls are complete in the
+  (`engine_store::is_drained`: `MailSubmit`, `MailEdit`, `MailReport`, `MailDraftPut`,
+  `MailDraftDelete`, `MailboxEdit`, `MailLabelEdit`), whose provider calls are complete in the
   payload; a calendar patch or delete takes the `base` event *beside* the request, so
   draining one means re-reading it and re-applying the stored intent, which is the conflict
   recovery and is its own work. Everything else stays queued and untouched, counted as
@@ -1224,7 +1243,8 @@ one event never race on either provider.
   five saves with no network must not become five rounds of store-and-remove against a
   folder the user is watching. `put_draft_mail` withdraws an unsettled save already queued
   for the same draft before enqueuing, which needs no new primitive: `cancel_pending_op` is
-  the same one a host uses. Two ops it leaves alone, each for a reason:
+  the same one a host uses. `submit_mail` does so once the send is queued. A save that was on its
+  way at that moment and failed since is withdrawn as well, when it turns up in front. Two ops it leaves alone, each for a reason:
   - **One a worker holds**, because its provider call may be in flight and withdrawing it
     would claim to have stopped something that has gone. The resource key serialises the
     new save behind it anyway.
@@ -1315,7 +1335,7 @@ one event never race on either provider.
   since SQLite rewrites a whole record on any `UPDATE` (schema v20).
 - **Claim returns only runnable ops.** `claim_pending_ops` excludes any op whose
   `depends_on` are not all in a terminal-success state, and any op whose
-  `resource_key` collides with an already-leased op. This both honors offline
+  `resource_key` collides with an already-leased op or with an older one that still waits. This both honors offline
   `create → edit` dependency chains (the edit waits until the create's provider
   id is known) and serializes writes to the same provider resource.
 - **There are two claims, and an inline driver takes the targeted one.**
@@ -1329,7 +1349,7 @@ one event never race on either provider.
   behind. That is unrecoverable while the drainer is still future work, which is
   exactly why the targeted claim is not an optimisation.
 - **A refusal names its condition.** `claim_pending_op` returns
-  `PendingOpClaim::Refused(ClaimRejection::{Unknown, Settled, DependencyUnmet, Busy})`
+  `PendingOpClaim::Refused(ClaimRejection::{Unknown, Settled, DependencyUnmet, Busy, Behind, Backoff})`
   rather than an empty result, because the caller acts on the difference: `Busy` is a
   wait and nothing else is. Both stores answer with the batch claim's own predicate —
   runnable means `Pending` **and due**, and in both stores a row with no kind is runnable in
@@ -1338,7 +1358,8 @@ one event never race on either provider.
 - **Serializing on a resource means waiting, not refusing.** The store defers an op
   whose `resource_key` a live lease holds; the inline drivers wait that out
   (`engine_sync::outbox::RESOURCE_WAIT`, an upper bound on one provider round trip)
-  instead of failing. A host marks a message read when it opens and archives it a
+  instead of failing. One that an older waiting op holds back is not waited for: that can take
+  hours. A host marks a message read when it opens and archives it a
   moment later, so the second write routinely arrives inside the first's round trip;
   a refusal there loses the archive, and with no drainer it loses it permanently.
 - **Resolution is fenced.** Each claimed op is leased individually with its own

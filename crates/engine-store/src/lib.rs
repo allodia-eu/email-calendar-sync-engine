@@ -20,6 +20,7 @@ mod label_rewrite;
 mod lease;
 mod list_order;
 pub mod mem;
+mod order;
 mod outbox;
 mod read;
 mod replaced;
@@ -45,6 +46,7 @@ pub use list_order::{
     MailFilter, MailListScope, MailOrder, MailSortKey, Ranked, SortDirection, importance_rank,
     normalized_addresses, sender_sort_key, sort_text, subject_sort_key,
 };
+pub use order::{Standing, is_drained, will_run};
 pub use outbox::{
     ClaimRejection, Confirmation, LeasedPendingOp, MAX_ATTEMPTS, OpRejection, PendingOpClaim,
     PendingOpRow, PendingOpState, retry_delay,

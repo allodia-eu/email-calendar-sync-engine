@@ -320,6 +320,11 @@ where
     outbox_cases::a_queued_change_never_leaves_a_message_in_no_mailbox(&store, &clock).await;
     let (store, clock) = make();
     outbox_cases::a_change_to_a_message_not_yet_held_shows_when_it_arrives(&store, &clock).await;
+    outbox_cases::a_waiting_op_goes_before_a_newer_one(&store, &clock).await;
+    outbox_cases::the_later_of_two_waiting_choices_stands(&store, &clock).await;
+    outbox_cases::an_op_out_of_attempts_holds_nothing(&store, &clock).await;
+    outbox_cases::an_op_that_cannot_run_holds_nothing(&store, &clock).await;
+    outbox_cases::an_op_that_may_run_yet_holds_its_place(&store, &clock).await;
     outbox_cases::an_older_change_never_runs_over_a_newer_one(&store, &clock).await;
     outbox_cases::a_newer_change_takes_only_its_own_values(&store, &clock).await;
     outbox_cases::a_newer_op_replaces_what_it_repeats(&store, &clock).await;

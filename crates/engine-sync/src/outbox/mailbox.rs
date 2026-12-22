@@ -23,10 +23,10 @@ use engine_provider::{Provider, ProviderError};
 use engine_store::{LeasedPendingOp, OpLease, Store, StoreRead, WorkerId};
 
 use super::{
-    changing, enqueue_and_claim, holding,
+    changing, holding,
     mailbox_plan::{MailboxChange, Plan, plan},
     record_failure,
-    replaced::withdraw_replaced,
+    replaced::enqueue_and_claim_replacing,
     write_applied,
 };
 use crate::SyncError;
@@ -51,6 +51,8 @@ pub struct MailboxEditOutcome {
 /// `idempotency` must be unique per change the user made, for the reason it must be on a
 /// mail edit: two renames of one folder are two ops.
 ///
+/// A waiting change to the same folder is withdrawn: this one replaces it.
+///
 /// A failure is recorded against the op and returned. A retryable one (no network) parks
 /// the op for [`drain_outbox`](super::drain_outbox), which runs the same check before it
 /// sends, so a change queued offline is still refused if the folder changed elsewhere in
@@ -63,6 +65,7 @@ pub struct MailboxEditOutcome {
 /// ([`validate_mailbox_name`](engine_core::mail::validate_mailbox_name)) refused before
 /// anything is queued, its typed [`MailboxNameError`](engine_core::mail::MailboxNameError) as
 /// the error's source;
+/// [`SyncError::Queued`] if it waits behind an earlier change to the tree, for the next drain;
 /// [`SyncError::Store`] on a store failure; or [`SyncError::Outbox`] if the change cannot
 /// be encoded or the just-enqueued op is not claimable.
 pub async fn edit_mailbox<P, S>(
@@ -86,7 +89,7 @@ where
     let idempotency_key =
         IdempotencyKey::new(idempotency).map_err(|e| SyncError::Outbox(e.to_string()))?;
     let resource = ResourceKey::new(TREE_RESOURCE).map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let leased = enqueue_and_claim(
+    let leased = enqueue_and_claim_replacing(
         store,
         account,
         worker,
@@ -97,6 +100,7 @@ where
             resource,
             payload,
         ),
+        change,
     )
     .await?;
 
@@ -126,9 +130,7 @@ where
     P: Provider,
     S: Store + StoreRead,
 {
-    let answer = attempt(provider, store, account, &leased.lease, change).await;
-    withdraw_replaced(store, account, leased, change, &answer).await;
-    match answer {
+    match attempt(provider, store, account, &leased.lease, change).await {
         Ok(mailbox) => {
             write_applied(store, leased, settled_key(change, mailbox.as_ref())).await?;
             Ok(Ok(mailbox))

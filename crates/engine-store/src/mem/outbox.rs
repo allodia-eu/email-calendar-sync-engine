@@ -14,6 +14,7 @@ use super::{MemStore, OpCell, expiry_after, is_live};
 use crate::{
     error::{Result, StoreError},
     lease::{Clock, LeaseRequest, OpLease},
+    order::{Standing, will_run},
     outbox::{
         ClaimRejection, Confirmation, LeasedPendingOp, OpRejection, PendingOpClaim, PendingOpState,
     },
@@ -143,6 +144,41 @@ fn dependencies_met(ops: &Ops, account: &AccountId, cell: &OpCell) -> bool {
     })
 }
 
+impl OpCell {
+    fn standing(&self) -> Standing {
+        Standing {
+            kind: Some(self.op.kind),
+            state: self.state,
+            depends_on: self.op.depends_on.clone(),
+        }
+    }
+}
+
+/// Whether op `id` of `account` waits and goes before any newer one of its resource
+/// ([`will_run`]).
+fn holds_its_place(ops: &Ops, account: &AccountId, id: PendingOpId, cell: &OpCell) -> Result<bool> {
+    let mut find = |on| {
+        Ok(ops
+            .get(&on)
+            .filter(|op| op.account == *account)
+            .map(OpCell::standing))
+    };
+    will_run(id, &cell.standing(), &mut find)
+}
+
+/// Whether an op queued before `id` on its resource goes first.
+fn is_behind(ops: &Ops, account: &AccountId, id: PendingOpId, cell: &OpCell) -> Result<bool> {
+    for (&older, op) in ops.range(..id) {
+        if op.account == *account
+            && op.op.resource_key == cell.op.resource_key
+            && holds_its_place(ops, account, older, op)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Withdraws every op of `account` that waits on `id`, however far down the chain: none of them
 /// could ever be claimed.
 pub(super) fn cancel_waiting_on(ops: &mut Ops, account: &AccountId, id: PendingOpId) {
@@ -224,7 +260,8 @@ impl<C: Clock> MemStore<C> {
         inner.settle_state_edits(now);
         let ops = &mut inner.ops;
 
-        // Resources held by an op in flight cannot be leased this round.
+        // Resources held by an op in flight, or by an older one that waits, cannot be leased this
+        // round.
         let mut taken: HashSet<ResourceKey> = ops
             .values()
             .filter(|o| o.account == *account && o.state == PendingOpState::InFlight)
@@ -237,11 +274,19 @@ impl<C: Clock> MemStore<C> {
                 break;
             }
             let Some(o) = ops.get(&id) else { continue };
-            let runnable = o.account == *account
-                && o.state == PendingOpState::Pending
-                && o.next_attempt_at.is_none_or(|due| due <= now)
-                && dependencies_met(ops, account, o);
-            if !runnable || !taken.insert(o.op.resource_key.clone()) {
+            if o.account != *account || o.state != PendingOpState::Pending {
+                continue;
+            }
+            let runnable =
+                o.next_attempt_at.is_none_or(|due| due <= now) && dependencies_met(ops, account, o);
+            if !runnable {
+                // Its turn is still to come, and before any newer op's.
+                if holds_its_place(ops, account, id, o)? {
+                    taken.insert(o.op.resource_key.clone());
+                }
+                continue;
+            }
+            if !taken.insert(o.op.resource_key.clone()) {
                 continue;
             }
             let cell = ops.get_mut(&id).expect("op present");
@@ -284,6 +329,9 @@ impl<C: Clock> MemStore<C> {
         });
         if let Some(refusal) = refusal {
             return Ok(PendingOpClaim::Refused(refusal));
+        }
+        if is_behind(ops, account, id, cell)? {
+            return Ok(PendingOpClaim::Refused(ClaimRejection::Behind));
         }
         let cell = ops.get_mut(&id).expect("op present");
         Ok(PendingOpClaim::Leased(Box::new(lease(

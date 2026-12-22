@@ -42,12 +42,12 @@ pub use drain::{DrainOutcome, DrainReport, DrainedOp, drain_outbox};
 pub use engine_core::mail::{MailboxNameError, validate_mailbox_name};
 use engine_core::{
     ids::AccountId,
-    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOutcome},
+    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, PendingOutcome},
 };
 use engine_provider::{Capabilities, HandOver, ProviderResult, recording_changes};
 use engine_store::{
     ClaimRejection, LeaseRequest, LeasedPendingOp, OpLease, PendingOpClaim, PendingOpState, Store,
-    StoreError, StoreRead, WorkerId,
+    StoreError, StoreRead, WorkerId, is_drained,
 };
 #[cfg(test)]
 pub(crate) use label::resource_of as label_resource;
@@ -90,8 +90,9 @@ const RESOURCE_POLL: Duration = Duration::from_millis(25);
 /// that op **by id**, so it leases nothing it will not resolve and nothing older can
 /// starve it; a resource another op holds in flight is waited out up to
 /// [`RESOURCE_WAIT`]. It is still not the background outbox worker: it runs only at the
-/// moment of the enqueue, so an op it could not claim stays enqueued and unresolved,
-/// and nothing retries it until a drainer exists.
+/// moment of the enqueue, so an op it could not claim stays enqueued for
+/// [`drain_outbox`], and one behind an older op that waits is left to it at once
+/// ([`SyncError::Queued`]).
 async fn enqueue_and_claim<S: Store>(
     store: &S,
     account: &AccountId,
@@ -99,20 +100,32 @@ async fn enqueue_and_claim<S: Store>(
     ttl: Duration,
     op: PendingOp,
 ) -> Result<LeasedPendingOp, SyncError> {
+    let kind = op.kind;
     let op_id = store.enqueue_pending_op(account.clone(), op).await?;
     claim_waiting(store, account, worker, ttl, op_id)
         .await?
-        .map_err(|reason| unclaimable(op_id, reason))
+        .map_err(|reason| unclaimable(op_id, kind, reason))
 }
 
-/// The error of a driver whose own op could not be claimed.
-fn unclaimable(op: PendingOpId, reason: ClaimRejection) -> SyncError {
+/// What a driver answers where its own op, of `kind`, could not be claimed: that it is queued,
+/// where a drain will send it.
+fn unclaimable(op: PendingOpId, kind: PendingOpKind, reason: ClaimRejection) -> SyncError {
+    let waits = match reason {
+        ClaimRejection::Busy
+        | ClaimRejection::Behind
+        | ClaimRejection::Backoff
+        | ClaimRejection::DependencyUnmet => true,
+        ClaimRejection::Unknown | ClaimRejection::Settled => false,
+    };
+    if waits && is_drained(Some(kind)) {
+        return SyncError::Queued { op };
+    }
     SyncError::Outbox(format!("enqueued op {op:?} was not claimable: {reason:?}"))
 }
 
 /// Claims op `op_id` by id, waiting out a resource another op holds for up to
 /// [`RESOURCE_WAIT`]; any other refusal, or a resource still held past it, is returned for the
-/// caller to act on.
+/// caller to act on. An older op that waits itself is not waited for: it may take hours.
 async fn claim_waiting<S: Store>(
     store: &S,
     account: &AccountId,
@@ -214,7 +227,7 @@ async fn enqueue_and_claim_again<S: Store + StoreRead>(
             _ => {
                 return claim_waiting(store, account, worker, ttl, id)
                     .await?
-                    .map_err(|reason| unclaimable(id, reason));
+                    .map_err(|reason| unclaimable(id, op.kind, reason));
             }
         }
     }

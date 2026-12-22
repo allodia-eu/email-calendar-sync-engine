@@ -39,9 +39,9 @@ pub enum MailEditSent {
     /// The server applied the edit.
     Applied(MailEditOutcome),
     /// Not this time, and still queued: the server refused for now (offline, rate limited, a
-    /// timeout), another write to the same message held it, or an earlier failure's backoff has
-    /// not elapsed. [`drain_outbox`](super::drain_outbox) sends it later; a change of
-    /// keywords or labels stays shown meanwhile.
+    /// timeout), another write to the same message held it or waits before it, or an earlier
+    /// failure's backoff has not elapsed. [`drain_outbox`](super::drain_outbox) sends it later; a
+    /// change of keywords or labels stays shown meanwhile.
     Queued {
         /// The durable op that will be sent.
         op: PendingOpId,
@@ -129,7 +129,8 @@ pub async fn queue_mail_edit<S: Store>(
 ///
 /// The second half of [`edit_mail`]. A write to the same message already in flight is waited out
 /// (up to the driver's resource bound), because opening a message and archiving it puts the second
-/// write inside the first's round trip.
+/// write inside the first's round trip. One that waits itself, for a retry or for the next drain,
+/// goes first, and the answer is [`MailEditSent::Queued`] at once.
 ///
 /// A failure the outbox will retry is not an error: the op parks and the answer is
 /// [`MailEditSent::Queued`]. Only a failure that settles the op (one no retry can fix, or the
@@ -160,7 +161,12 @@ where
 {
     let leased = match claim_waiting(store, account, worker, ttl, op).await? {
         Ok(leased) => leased,
-        Err(ClaimRejection::Busy | ClaimRejection::Backoff | ClaimRejection::DependencyUnmet) => {
+        Err(
+            ClaimRejection::Busy
+            | ClaimRejection::Behind
+            | ClaimRejection::Backoff
+            | ClaimRejection::DependencyUnmet,
+        ) => {
             return Ok(MailEditSent::Queued {
                 op,
                 retry_after: None,
@@ -266,6 +272,7 @@ pub struct ReportOutcome {
 /// # Errors
 ///
 /// Returns [`SyncError::Provider`] if the report fails (after recording it),
+/// [`SyncError::Queued`] if it waits behind an earlier write to the message, for the next drain,
 /// [`SyncError::Store`] on a store failure, or [`SyncError::Outbox`] if the request
 /// cannot be encoded or the just-enqueued op is not claimable.
 pub async fn report_message<P, S>(

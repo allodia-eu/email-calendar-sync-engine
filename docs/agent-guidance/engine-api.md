@@ -246,7 +246,13 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
     change back by itself. Nothing is to be retried: the user looks, and makes the change again if
     it is missing.
   - **An older change a newer one replaced is withdrawn** without being sent, and leaves `outbox`
-    too: marking a message unread takes back the "mark read" still waiting. That is no failure.
+    too: a folder renamed twice while offline gets its last name alone. That is no failure.
+- **A write can be queued behind an older one.** Writes to one message, draft, folder tree or label
+  list are made in the order they were asked for, so one asked for while an older one waits is not
+  sent at once. `edit_mail` answers `MailEditSent::Queued`; every other mail write, a send included,
+  fails with an error whose `ApiError::is_queued()` is `true`. It is no failure and must not be
+  asked for again: the next `drain_outbox` makes both. Drain once the network is back, before new
+  writes pile up behind the old ones.
 - **A call the runtime cancelled is not a failure.** When a host drops the engine's runtime
   with work queued, each store call that never ran fails with `StoreError::ShuttingDown`,
   and `ApiError::is_shutting_down()` says so, so a host reports the process ending rather
@@ -492,7 +498,8 @@ facade"*).
   `requires_confirmation` (the outcome is unknown) and for `SyncError::Unrecorded` (applied,
   not recorded), `false` for every other failure, which means the write was not applied
   (`providers.md`). It means the same for every write on every provider, so a host never asks which
-  one it was; a server error answers `true`. A failed read of one item asks
+  one it was; a server error answers `true`. `ApiError::is_queued()` tells apart the one "not
+  applied" that needs no message: the write waits its turn in the outbox. A failed read of one item asks
   `ApiError::item_unavailable()`: `true` only for a `ProviderError::item_unavailable`, an item
   the provider stored but can never serve, so a host may stop asking for it. Any other
   permanent failure may be about the account or the request, and says nothing about the item.

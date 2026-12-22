@@ -4,9 +4,9 @@
 //!
 //! Claim replays the reference store's algorithm over the account's ops loaded in
 //! id order, so the runnable set is identical: recover every dead attempt first, skip ops
-//! with unmet dependencies, skip a retry still waiting out its backoff, and never lease two
-//! ops sharing a resource — neither against an op already in flight, nor twice within one
-//! claim round.
+//! with unmet dependencies, skip a retry still waiting out its backoff, and never lease an op
+//! whose resource another holds: one already in flight, one leased in the same claim round, or an
+//! older one that waits its turn.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,6 +22,7 @@ use engine_store::{
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use self::{
+    order::{holds_its_place_in, is_behind},
     recover::{bring_up_to_date, record, take},
     row::{
         dependencies_met, is_due, is_runnable, load_account_ops, load_one_op,
@@ -31,6 +32,7 @@ use self::{
 use crate::convert;
 
 mod host;
+mod order;
 mod read;
 mod recover;
 mod replaced;
@@ -169,20 +171,16 @@ pub(crate) fn claim(
     // Dependency lookup and the set of resources held by an op in flight, every one of
     // which is live now that the dead ones are recovered.
     let state_by_id: HashMap<i64, PendingOpState> = ops.iter().map(|o| (o.id, o.state)).collect();
-    let busy: HashSet<&str> = ops
+    let mut held: HashSet<&str> = ops
         .iter()
         .filter(|o| o.state == PendingOpState::InFlight)
         .map(|o| o.resource_key.as_str())
         .collect();
 
-    let mut newly_leased: HashSet<&str> = HashSet::new();
     let mut result = Vec::new();
     for op in &ops {
         if result.len() >= limit {
             break;
-        }
-        if !is_runnable(op, now) {
-            continue;
         }
         let deps_ok = op.depends_on.iter().all(|dep| {
             convert::op_id_to_i64(*dep)
@@ -190,11 +188,14 @@ pub(crate) fn claim(
                 .and_then(|id| state_by_id.get(&id))
                 .is_some_and(|state| state.is_success())
         });
-        if !deps_ok {
+        if !is_runnable(op, now) || !deps_ok {
+            // Its turn is still to come, and before any newer op's.
+            if holds_its_place_in(&ops, op)? {
+                held.insert(op.resource_key.as_str());
+            }
             continue;
         }
-        if busy.contains(op.resource_key.as_str()) || !newly_leased.insert(op.resource_key.as_str())
-        {
+        if !held.insert(op.resource_key.as_str()) {
             continue;
         }
 
@@ -213,12 +214,13 @@ pub(crate) fn claim(
 /// Claims the one op `op_id` names, under the same runnable rules as [`claim`],
 /// reporting which condition refused it when it cannot be leased.
 ///
-/// Reads only what the decision needs — the op, its dependencies, and the live
-/// in-flight ops sharing its resource — rather than the account's whole outbox: an
+/// Reads only what the decision needs (the op, its dependencies, the live in-flight ops sharing
+/// its resource and the older ones waiting for it) rather than the account's whole outbox: an
 /// account accumulates settled ops forever (they are the idempotency record), and a
 /// write must not get slower for every write that came before it. Each read rides a
-/// covering index (`pending_op`'s primary key, and `pending_op_held_resource` for the
-/// resource probe); a query here that falls back to `account = ?` scans them all.
+/// covering index (`pending_op`'s primary key, `pending_op_held_resource` for the resource probe,
+/// and the payloads' key, which only outstanding ops have, for the older ones); a query here that
+/// falls back to `account = ?` scans them all.
 ///
 /// # Errors
 ///
@@ -281,6 +283,9 @@ fn claim_one_in(
     }
     if resource_held_elsewhere(tx, account.as_str(), &op.resource_key, id, now)? {
         return Ok(PendingOpClaim::Refused(ClaimRejection::Busy));
+    }
+    if is_behind(tx, &op, now)? {
+        return Ok(PendingOpClaim::Refused(ClaimRejection::Behind));
     }
 
     let token = FenceToken::from_generation(op.token).bump();

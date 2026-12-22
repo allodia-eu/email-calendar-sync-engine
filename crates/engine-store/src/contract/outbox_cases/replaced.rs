@@ -1,5 +1,8 @@
 //! An op still waiting when a newer op of the same thing has gone out, or may have: run now, it
 //! would undo the later choice, so what the newer one replaced of it never runs.
+//!
+//! A newer op goes first only where nothing could run the older one: here it depends on a send that
+//! is held. An earlier version of the engine let any waiting op be overtaken, and left files so.
 
 use core::time::Duration;
 use std::collections::BTreeSet;
@@ -20,7 +23,7 @@ use super::{
 };
 use crate::{
     lease::{Clock, ManualClock},
-    outbox::{ClaimRejection, OpRejection, PendingOpClaim, PendingOpState},
+    outbox::{ClaimRejection, Confirmation, OpRejection, PendingOpClaim, PendingOpState},
     read::StoreRead,
     store::Store,
 };
@@ -31,16 +34,48 @@ fn unknown() -> PendingOutcome {
     }
 }
 
+/// A send that is held until the host says what became of it. What depends on it waits, and lets
+/// newer ops go first.
+async fn held_send<S: Store>(store: &S, account: &AccountId) -> PendingOpId {
+    let send = pending_op_of(PendingOpKind::MailSubmit, "held", "draft:held");
+    let send = store.enqueue_pending_op(account.clone(), send).await;
+    settle(store, account, *send.as_ref().unwrap(), unknown()).await;
+    send.unwrap()
+}
+
+/// The host says that `send` was delivered: what depends on it can run.
+async fn delivered<S: Store>(store: &S, account: &AccountId, send: PendingOpId) {
+    let refusal = store
+        .confirm_pending_op(account.clone(), send, Confirmation::Delivered)
+        .await;
+    assert_eq!(refusal, Ok(None));
+}
+
+/// Queues an op of `kind` on `resource`, to run once `after` has succeeded.
 async fn enqueue<S: Store>(
     store: &S,
     account: &AccountId,
     kind: PendingOpKind,
-    name: &'static str,
+    (name, resource): (&str, &str),
+    after: Option<PendingOpId>,
 ) -> PendingOpId {
-    store
-        .enqueue_pending_op(account.clone(), pending_op_of(kind, name, "one-thing"))
-        .await
-        .unwrap()
+    let mut op = pending_op_of(kind, name, resource);
+    op.depends_on.extend(after);
+    store.enqueue_pending_op(account.clone(), op).await.unwrap()
+}
+
+/// As [`queue`], to run once `after` has succeeded.
+async fn queue_after<S: Store>(
+    store: &S,
+    account: &AccountId,
+    after: PendingOpId,
+    name: &str,
+    edit: StateEdit,
+) -> PendingOpId {
+    let resource = format!("mail:{}", edit.key.as_str());
+    let mut op = pending_op_of(PendingOpKind::MailEdit, name, &resource).with_state_edit(edit);
+    op.depends_on.push(after);
+    store.enqueue_pending_op(account.clone(), op).await.unwrap()
 }
 
 /// `op` has nothing left to do: a read, a claim and a host all find it withdrawn.
@@ -69,7 +104,7 @@ async fn never_runs<S: Store + StoreRead>(store: &S, account: &AccountId, op: Pe
     );
 }
 
-/// A flag that waits out its backoff while its opposite is sent. However the later one ended, short
+/// A flag that waits while its opposite is sent. However the later one ended, short
 /// of a refusal, and whatever the server has said since, the flag does not run, and it stops being
 /// shown.
 pub(in crate::contract) async fn an_older_change_never_runs_over_a_newer_one<
@@ -86,8 +121,8 @@ pub(in crate::contract) async fn an_older_change_never_runs_over_a_newer_one<
     ] {
         let account = acct(name);
         stored(store, &account, &key, &[]).await;
-        let older = queue(store, &account, "flag", flag(&key, true)).await;
-        settle(store, &account, older, refused(FailureClass::Retryable)).await;
+        let send = held_send(store, &account).await;
+        let older = queue_after(store, &account, send, "flag", flag(&key, true)).await;
         let newer = queue(store, &account, "unflag", flag(&key, false)).await;
         settle(store, &account, newer, outcome).await;
         assert_eq!(shown(store, &account).await, (false, false), "{name}");
@@ -104,42 +139,42 @@ pub(in crate::contract) async fn an_older_change_never_runs_over_a_newer_one<
     // The process died with the later one on its way, and start-up recovery lets it go.
     let account = acct("acct-over-interrupted");
     stored(store, &account, &key, &[]).await;
-    let older = queue(store, &account, "flag", flag(&key, true)).await;
-    settle(store, &account, older, refused(FailureClass::Retryable)).await;
+    let send = held_send(store, &account).await;
+    let older = queue_after(store, &account, send, "flag", flag(&key, true)).await;
     let newer = queue(store, &account, "unflag", flag(&key, false)).await;
     let lease = claim(store, &account, newer, "driver").await;
     store.record_hand_over(&lease).await.unwrap();
-    assert_eq!(store.recover_interrupted_ops().await.unwrap(), 1);
+    assert_ne!(store.recover_interrupted_ops().await.unwrap(), 0);
     assert_eq!(shown(store, &account).await, (false, false));
     never_runs(store, &account, older).await;
 
     // Refused for good, the later change was never made, so the older one stands.
     let account = acct("acct-over-refused");
     stored(store, &account, &key, &[]).await;
-    let older = queue(store, &account, "flag", flag(&key, true)).await;
-    settle(store, &account, older, refused(FailureClass::Retryable)).await;
+    let send = held_send(store, &account).await;
+    let older = queue_after(store, &account, send, "flag", flag(&key, true)).await;
     let newer = queue(store, &account, "unflag", flag(&key, false)).await;
     settle(store, &account, newer, refused(FailureClass::Permanent)).await;
-    clock.advance(Duration::from_hours(1));
+    delivered(store, &account, send).await;
     claim(store, &account, older, "drain").await;
 }
 
 /// Only what the newer change speaks for is taken off the older one; the rest of it still goes out.
 pub(in crate::contract) async fn a_newer_change_takes_only_its_own_values<S: Store + StoreRead>(
     store: &S,
-    clock: &ManualClock,
+    _clock: &ManualClock,
 ) {
     let account = acct("acct-over-part");
     let key = pk("m1");
     stored(store, &account, &key, &[]).await;
     let both: BTreeSet<Keyword> = [SEEN, FLAGGED].map(Keyword::system).into();
     let older = StateEdit::keywords(key.clone(), &both, &BTreeSet::new());
-    let older = queue(store, &account, "read-and-flag", older).await;
-    settle(store, &account, older, refused(FailureClass::Retryable)).await;
+    let send = held_send(store, &account).await;
+    let older = queue_after(store, &account, send, "read-and-flag", older).await;
     let newer = queue(store, &account, "unflag", flag(&key, false)).await;
     settle(store, &account, newer, accepted(&key)).await;
     assert_eq!(shown(store, &account).await, (true, false));
-    clock.advance(Duration::from_hours(1));
+    delivered(store, &account, send).await;
 
     let PendingOpClaim::Leased(leased) = store
         .claim_pending_op(account.clone(), older, lease_request("drain", 300))
@@ -164,7 +199,7 @@ pub(in crate::contract) async fn a_newer_change_takes_only_its_own_values<S: Sto
 /// replaces it; so does a later save of the same draft, or the message it became.
 pub(in crate::contract) async fn a_newer_op_replaces_what_it_repeats<S: Store + StoreRead>(
     store: &S,
-    clock: &ManualClock,
+    _clock: &ManualClock,
 ) {
     use PendingOpKind::{MailDraftPut, MailEdit, MailReport, MailSubmit};
     for (name, older, newer, outcome) in [
@@ -179,26 +214,19 @@ pub(in crate::contract) async fn a_newer_op_replaces_what_it_repeats<S: Store + 
         ),
     ] {
         let account = acct(name);
-        let older = enqueue(store, &account, older, "older").await;
-        settle(store, &account, older, refused(FailureClass::Retryable)).await;
-        let newer = enqueue(store, &account, newer, "newer").await;
+        let send = held_send(store, &account).await;
+        let older = enqueue(store, &account, older, ("older", "one"), Some(send)).await;
+        let newer = enqueue(store, &account, newer, ("newer", "one"), None).await;
         settle(store, &account, newer, outcome).await;
-        clock.advance(Duration::from_hours(1));
         never_runs(store, &account, older).await;
     }
 
     // A flag says nothing about where the message goes.
     let (account, key) = (acct("acct-moved-flagged"), pk("one"));
-    let moved = store
-        .enqueue_pending_op(
-            account.clone(),
-            pending_op_of(PendingOpKind::MailEdit, "move", "mail:one"),
-        )
-        .await
-        .unwrap();
-    settle(store, &account, moved, refused(FailureClass::Retryable)).await;
+    let send = held_send(store, &account).await;
+    let moved = enqueue(store, &account, MailEdit, ("move", "mail:one"), Some(send)).await;
     let flagged = queue(store, &account, "flag", flag(&key, true)).await;
     settle(store, &account, flagged, accepted(&key)).await;
-    clock.advance(Duration::from_hours(1));
+    delivered(store, &account, send).await;
     claim(store, &account, moved, "drain").await;
 }

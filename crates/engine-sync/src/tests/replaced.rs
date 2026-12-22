@@ -1,15 +1,16 @@
-//! A change that waited offline while a later one to the same thing went out: the drain makes only
+//! A change that waited while a later one to the same thing was asked for: the drain makes only
 //! what the later one left of it.
 
 use engine_core::mail::{Keyword, LabelId, SystemKeyword};
 use engine_provider::LabelChange;
+use engine_store::Confirmation;
 
 use super::{
     queued_edits::{inbox_with_one, shown, sync},
     unknown_edit::{Silent, red, store_and_clock, target},
     *,
 };
-use crate::{MailboxChange, MailboxPlace, edit_label, edit_mailbox, queue_mail_edit};
+use crate::{MailboxChange, MailboxPlace, edit_label, edit_mailbox, mail_edit_op, queue_mail_edit};
 
 const TTL: Duration = Duration::from_mins(1);
 
@@ -21,8 +22,9 @@ async fn drained(provider: &Silent, store: &SqliteStore<ManualClock>, clock: &Ma
     assert_eq!(store.list_pending_ops(account()).await.unwrap(), []);
 }
 
-/// "Read and flagged" waits, "not flagged" is sent and its answer lost: the drain marks the message
-/// read and leaves the flag alone.
+/// "Read and flagged" waits on a send nobody knows the outcome of, "not flagged" is sent and its
+/// answer lost: once the send turns out delivered, the drain marks the message read and leaves the
+/// flag alone.
 #[tokio::test]
 async fn a_drained_edit_makes_only_what_a_later_one_left_of_it() {
     let (provider, (store, clock)) = (Silent::default(), store_and_clock());
@@ -32,19 +34,20 @@ async fn a_drained_edit_makes_only_what_a_later_one_left_of_it() {
         add: both.into_iter().collect(),
         remove: BTreeSet::new(),
     };
-    provider.offline.store(true, Ordering::SeqCst);
-    edit_mail(
+    submit_mail(
         &provider,
         &store,
         &account(),
         worker(),
         TTL,
-        "older",
-        &older,
+        &draft("held@test.local"),
     )
     .await
-    .unwrap();
-    provider.offline.store(false, Ordering::SeqCst);
+    .unwrap_err();
+    let send = store.list_pending_ops(account()).await.unwrap()[0].id;
+    let mut older = mail_edit_op("older", &older).unwrap();
+    older.depends_on.push(send);
+    store.enqueue_pending_op(account(), older).await.unwrap();
     let newer = MailEdit::set_flagged(target(), false);
     edit_mail(
         &provider,
@@ -59,12 +62,14 @@ async fn a_drained_edit_makes_only_what_a_later_one_left_of_it() {
     .unwrap_err();
 
     provider.answers.store(true, Ordering::SeqCst);
+    store
+        .confirm_pending_op(account(), send, Confirmation::Delivered)
+        .await
+        .unwrap();
     drained(&provider, &store, &clock).await;
     let read = MailEdit::mark_seen(target(), true);
-    assert_eq!(
-        provider.made(),
-        [format!("edit {newer:?}"), format!("edit {read:?}")]
-    );
+    let edits = [newer, read].map(|edit| format!("edit {edit:?}"));
+    assert_eq!(provider.made()[1..], edits);
 }
 
 /// The rows of the store file at `path` that still wait, and how many payloads it holds.
@@ -162,8 +167,36 @@ async fn a_label_recoloured_since_is_not_recoloured_back() {
     let other = recolour("Home", Some(red()));
     assert_eq!(
         provider.made(),
-        [format!("label {newer:?}"), format!("label {other:?}")]
+        [format!("label {other:?}"), format!("label {newer:?}")]
     );
+}
+
+/// Renamed twice while offline: made in turn, the second rename would find the folder changed since
+/// its user saw it, so the last name is the one given, and once.
+#[tokio::test]
+async fn a_folder_renamed_twice_gets_its_last_name_alone() {
+    let (provider, (store, clock)) = (Silent::default(), store_and_clock());
+    let folder = Silent::folder();
+    provider.offline.store(true, Ordering::SeqCst);
+    for name in ["First", "Last"] {
+        let rename = MailboxChange::Update {
+            target: folder.id.clone(),
+            seen: MailboxPlace::of(&folder),
+            name: name.to_owned(),
+            parent: None,
+        };
+        edit_mailbox(&provider, &store, &account(), worker(), TTL, name, &rename)
+            .await
+            .unwrap_err();
+    }
+    let queue = store.list_pending_ops(account()).await.unwrap();
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].idempotency_key.as_str(), "Last");
+
+    provider.offline.store(false, Ordering::SeqCst);
+    provider.answers.store(true, Ordering::SeqCst);
+    drained(&provider, &store, &clock).await;
+    assert_eq!(provider.made(), ["folder"]);
 }
 
 /// A removal that waited does not take a folder its user has renamed since.

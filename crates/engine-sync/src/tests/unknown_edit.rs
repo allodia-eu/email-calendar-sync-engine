@@ -5,7 +5,7 @@ use engine_core::mail::{
     Label, LabelAxis, LabelColour, LabelRename, LabelSupport, MessageMetadata, Rgb,
 };
 use engine_provider::{
-    LabelChange, LabelReceipt, MailLabels, MailboxEdit, MailboxEditReceipt, MailboxWrites,
+    HandOver, LabelChange, LabelReceipt, MailLabels, MailboxEdit, MailboxEditReceipt, MailboxWrites,
 };
 use engine_store::Confirmation;
 
@@ -61,6 +61,21 @@ impl Provider for Silent {
         Ok(ScopeSync::new(
             SyncUpdate::snapshot(vec![Self::folder()], BTreeSet::new()),
             SyncState::new("tree"),
+        ))
+    }
+
+    async fn submit_email(
+        &self,
+        _account: &AccountId,
+        draft: &Draft,
+        hand_over: &HandOver<'_>,
+    ) -> ProviderResult<SubmissionReceipt> {
+        let handed_over = hand_over.commit().await?;
+        self.make("send")?;
+        Ok(SubmissionReceipt::filed(
+            ProviderKey::new("sent-1").unwrap(),
+            draft.message_id.clone(),
+            &handed_over,
         ))
     }
 

@@ -74,8 +74,8 @@ the server was in then.
 | edit and its opposite, both waiting | 6: mark unread; 10: mark read | | read |
 
 Operations 1 to 6 were sent over a cut connection and stand after one attempt, due at their
-`next_attempt_at`. Operation 10 was never attempted, so it is due at once: at an instant before the
-others' `next_attempt_at`, it runs first. A succeeded edit keeps its row and loses its payload; the
+`next_attempt_at`. Operation 10 was never attempted, so it is due at once, but goes after
+operation 6, which is older and on the same message. A succeeded edit keeps its row and loses its payload; the
 manifest has what it was.
 
 `queued_edits.rs` reads the waiting edits back through the store and as today's `MailEdit`, and

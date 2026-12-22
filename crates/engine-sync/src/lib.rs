@@ -59,6 +59,17 @@ pub enum SyncError {
     /// was not claimable).
     #[error("outbox error: {0}")]
     Outbox(String),
+    /// The write is recorded and has not been sent: an older one to the same thing still waits, or
+    /// is taking its time, and goes first. The next [`drain_outbox`] sends it. A
+    /// [`MailEdit`](engine_provider::MailEdit) says so with [`MailEditSent::Queued`] instead.
+    ///
+    /// Not a failure, and nothing to do again: another call could queue a second write. A calendar
+    /// or contact write is never answered so, because no drain sends one.
+    #[error("the write is queued behind an earlier one to the same thing")]
+    Queued {
+        /// The durable op that will be sent.
+        op: engine_core::write::PendingOpId,
+    },
     /// A stored object payload could not be deserialized back into its domain type
     /// (a corrupt row, or a payload written by an incompatible schema).
     #[error("decode error: {0}")]

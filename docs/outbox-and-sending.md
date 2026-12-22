@@ -19,8 +19,9 @@ crash, a dead network or a suspended phone can interrupt a write but never make 
   to disk before any network I/O. An idempotency key makes saving the same write twice return the
   op that is already there.
 - **Claim.** A worker takes a *lease* on the op: a time limit plus a fencing token. Writes to one
-  resource (`mail:<key>`, `event:<uid>`, `draft:<Message-ID>`) run one at a time, and an op that
-  depends on another waits for it to succeed.
+  resource (`mail:<key>`, `event:<uid>`, `draft:<Message-ID>`) run one at a time and in the order
+  they were asked for: behind an older one that waits, a newer one is queued. An op that depends on
+  another waits for it to succeed.
 - **Call.** The provider adapter does the work against the server.
 - **Record.** The outcome is stored, and only under the lease that claimed it: a worker whose
   lease was taken over meanwhile is refused, so it cannot overwrite a newer attempt.

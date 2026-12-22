@@ -27,7 +27,7 @@ use engine_store::{
     WorkerId,
 };
 
-use super::{claim_waiting, holding, sent_keywords, unclaimable};
+use super::{claim_waiting, drafts::withdraw_saves, holding, sent_keywords, unclaimable};
 use crate::{SyncError, recipients, sent_copies};
 
 /// The result of a successful submission through the outbox.
@@ -207,7 +207,7 @@ async fn not_sent_again<S: StoreRead>(
         ) => SyncError::Provider(ProviderError::needs_confirmation(
             "an earlier send of this message was accepted or may have been; it was not sent again",
         )),
-        _ => unclaimable(op, reason),
+        _ => unclaimable(op, PendingOpKind::MailSubmit, reason),
     })
 }
 
@@ -218,15 +218,18 @@ async fn not_sent_again<S: StoreRead>(
 /// store already holds the message's copy in Sent, it was delivered and the send succeeds. A failed
 /// send stays in the outbox's queue for the host to send again or withdraw.
 ///
+/// The saves of the draft that still wait are given up: the message has their words. One that is
+/// being stored right now is waited for, up to the driver's resource bound.
+///
 /// # Errors
 ///
 /// Returns [`SyncError::Provider`] if the send fails (after recording it), or if an earlier send
 /// of the same message went or may have gone (it is then not sent again, and the error
 /// [`requires_confirmation`](ProviderError::requires_confirmation)),
 /// [`SyncError::Unrecorded`] if the message was delivered, or may have been, and that could
-/// not be recorded, [`SyncError::Store`] on any other store failure, or
-/// [`SyncError::Outbox`] if the draft cannot be encoded or the just-enqueued op is not
-/// claimable.
+/// not be recorded, [`SyncError::Queued`] if the message waits in the outbox, where the next
+/// [`drain_outbox`](super::drain_outbox) sends it, [`SyncError::Store`] on any other store failure,
+/// or [`SyncError::Outbox`] if the draft cannot be encoded or its op is not claimable.
 pub async fn submit_mail<P, S>(
     provider: &P,
     store: &S,
@@ -247,11 +250,23 @@ where
         .map_err(|e| SyncError::Outbox(e.to_string()))?;
     let resource = ResourceKey::new(format!("draft:{message_id}"))
         .map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let op = PendingOp::new(idempotency, PendingOpKind::MailSubmit, resource, payload);
+    let op = PendingOp::new(
+        idempotency,
+        PendingOpKind::MailSubmit,
+        resource.clone(),
+        payload,
+    );
     let op = store.enqueue_pending_op(account.clone(), op).await?;
-    let leased = match claim_waiting(store, account, worker, ttl, op).await? {
-        Ok(leased) => leased,
-        Err(reason) => return Err(not_sent_again(store, op, reason).await?),
+    // The message has the words of every save of it, which would only hold it back.
+    withdraw_saves(store, account, &resource, |save| save.id < op).await?;
+    let leased = loop {
+        match claim_waiting(store, account, worker.clone(), ttl, op).await? {
+            Ok(leased) => break leased,
+            // A save that was on its way before now waits again.
+            Err(ClaimRejection::Behind)
+                if withdraw_saves(store, account, &resource, |save| save.id < op).await? => {}
+            Err(reason) => return Err(not_sent_again(store, op, reason).await?),
+        }
     };
 
     let receipt = match attempt(provider, store, account, &leased, draft, ttl).await? {

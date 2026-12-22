@@ -10,6 +10,7 @@ mod keyword_edits;
 mod label_edits;
 mod let_go;
 mod lifecycle;
+mod order;
 mod queue;
 mod replaced;
 
@@ -51,6 +52,11 @@ pub(super) use self::{
         claim_filters_dependencies_and_resources, claim_respects_limit, enqueue_is_idempotent,
         expired_op_lease_is_rejected, outcomes_record_failure_and_ambiguity,
         unknown_op_is_rejected_and_stateless, withdrawing_an_op_withdraws_what_waits_on_it,
+    },
+    order::{
+        a_waiting_op_goes_before_a_newer_one, an_op_out_of_attempts_holds_nothing,
+        an_op_that_cannot_run_holds_nothing, an_op_that_may_run_yet_holds_its_place,
+        the_later_of_two_waiting_choices_stands,
     },
     queue::{
         a_cancelled_op_is_never_attempted, a_parked_retry_can_be_hurried,

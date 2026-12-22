@@ -24,7 +24,7 @@ use engine_core::{
     write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_provider::{Draft, Provider};
-use engine_store::{OpRejection, PendingOpState, Store, StoreRead, WorkerId};
+use engine_store::{PendingOpRow, PendingOpState, Store, StoreRead, WorkerId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -71,8 +71,9 @@ pub struct PutDraftOutcome {
 ///
 /// # Errors
 ///
-/// [`SyncError::Provider`] if the save failed (after recording it), [`SyncError::Store`]
-/// on a store failure, or [`SyncError::Outbox`] if the payload could not be encoded.
+/// [`SyncError::Provider`] if the save failed (after recording it), [`SyncError::Queued`] if it
+/// waits behind another write of the draft, [`SyncError::Store`] on a store failure, or
+/// [`SyncError::Outbox`] if the payload could not be encoded.
 #[allow(
     clippy::too_many_arguments,
     reason = "outbox lease parameters plus the draft, the copy it replaces and its metadata"
@@ -106,15 +107,27 @@ where
     ))
     .map_err(|e| SyncError::Outbox(e.to_string()))?;
 
-    withdraw_superseded(store, account, &resource, &idempotency).await?;
-    let leased = enqueue_and_claim_again(
-        store,
-        account,
-        worker,
-        ttl,
-        PendingOp::new(idempotency, PendingOpKind::MailDraftPut, resource, payload),
-    )
+    // Never the queued op this save is about to reuse: saving the same text twice is one op by
+    // design. A held one is replaced whatever its text, whose words this save has too.
+    withdraw_saves(store, account, &resource, |save| {
+        save.state == PendingOpState::NeedsConfirmation || save.idempotency_key != idempotency
+    })
     .await?;
+    let op = PendingOp::new(
+        idempotency,
+        PendingOpKind::MailDraftPut,
+        resource.clone(),
+        payload,
+    );
+    let leased = loop {
+        let claim = enqueue_and_claim_again(store, account, worker.clone(), ttl, op.clone()).await;
+        match claim {
+            // A save that was on its way before now waits again.
+            Err(SyncError::Queued { op })
+                if withdraw_saves(store, account, &resource, |save| save.id < op).await? => {}
+            claim => break claim?,
+        }
+    };
 
     let put = provider.put_draft(
         account,
@@ -145,9 +158,9 @@ where
 ///
 /// # Errors
 ///
-/// [`SyncError::Provider`] if the removal failed (after recording it),
-/// [`SyncError::Store`] on a store failure, or [`SyncError::Outbox`] if the payload could
-/// not be encoded.
+/// [`SyncError::Provider`] if the removal failed (after recording it), [`SyncError::Queued`] if it
+/// waits behind another write to the message, [`SyncError::Store`] on a store failure, or
+/// [`SyncError::Outbox`] if the payload could not be encoded.
 pub async fn delete_draft_mail<P, S>(
     provider: &P,
     store: &S,
@@ -211,35 +224,36 @@ fn resource_key(draft: &Draft) -> Result<ResourceKey, SyncError> {
         .map_err(|e| SyncError::Outbox(e.to_string()))
 }
 
-/// Withdraws a save this one replaces: one still queued, or one held because nobody knows whether
-/// it was stored, whose words this save has too.
+/// Withdraws the saves of the draft `resource` that `replaced` picks, for a write that has their
+/// words: ones still queued, and ones held because nobody knows whether they were stored. Says
+/// whether it withdrew any.
 ///
-/// Only an unsettled save of the same draft, never a queued one this save would itself reuse,
-/// and only one no worker holds: a leased op's provider call may already be in flight, so
+/// Only one no worker holds: a leased op's provider call may already be in flight, so
 /// withdrawing it would claim to have stopped something that has gone. That one is left to
-/// finish, and the resource key keeps this save behind it.
-async fn withdraw_superseded<S: Store + StoreRead>(
+/// finish, and the resource key keeps the new write behind it.
+pub(super) async fn withdraw_saves<S: Store + StoreRead>(
     store: &S,
     account: &AccountId,
     resource: &ResourceKey,
-    enqueuing: &IdempotencyKey,
-) -> Result<(), SyncError> {
+    replaced: impl Fn(&PendingOpRow) -> bool,
+) -> Result<bool, SyncError> {
     let queued = store.list_pending_ops(account.clone()).await?;
+    let mut withdrew = false;
     for row in queued.into_iter().filter(|row| {
         row.kind == Some(PendingOpKind::MailDraftPut)
             && &row.resource_key == resource
-            // Never the queued op this save is about to reuse: saving the same text twice is one
-            // op by design.
-            && match row.state {
-                PendingOpState::Pending => &row.idempotency_key != enqueuing,
-                state => state == PendingOpState::NeedsConfirmation,
-            }
+            && matches!(
+                row.state,
+                PendingOpState::Pending | PendingOpState::NeedsConfirmation
+            )
+            && replaced(row)
     }) {
         // A refusal is not a failure: the op settled or was claimed between the read and
-        // here, and either way this save still stores what the user has now.
-        let _: Option<OpRejection> = store.cancel_pending_op(account.clone(), row.id).await?;
+        // here, and either way the new write has what the user has now.
+        let refusal = store.cancel_pending_op(account.clone(), row.id).await?;
+        withdrew |= refusal.is_none();
     }
-    Ok(())
+    Ok(withdrew)
 }
 
 /// A short, stable digest of the payload, so the same save twice is the same op.
