@@ -605,7 +605,7 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   | Google | `GoogleError::into_submission_error` (`messages.send`), `into_write_error`, `unread_answer`, `optional_answer` | none: Google documents its rate limits under `403` and `429` only | a success whose body the adapter needs and that is absent, stops short or does not read |
   | CalDAV, CardDAV | `CalDavError::after_write`, from `DavClient::send_write` and `HttpResponse::into_write_etag` | `501`, a method the server does not do (RFC 9110 §15.6.2); `507`, a representation it cannot store (RFC 4918 §11.5) | nothing: a write needs only its status and `ETag` header, so a lost body changes nothing |
   | IMAP `APPEND` | `AppendFailure` | none: only a tagged `NO` or `BAD` refuses | any other end once the closing CRLF may have left |
-  | IMAP, any other changing command | `Connection::write_command` | none: only a tagged `NO` or `BAD` refuses | any other end once the command may have left |
+  | IMAP, any other changing command | `Connection::write_command`; `SUBSCRIBE` and `UNSUBSCRIBE`, which only follow a folder change already made, are plain commands whose answer changes nothing | none: only a tagged `NO` or `BAD` refuses | any other end once the command may have left |
   | SMTP | `smtp::Disposition` | not HTTP: a `4xx` or `5xx` reply to the end of the message is the server's refusal | a reply that never came or does not parse |
 
   JMAP's `serverFail` is a refusal: RFC 8620 §3.6.2 says it made no changes. Each adapter
@@ -669,7 +669,7 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   | Transport | Where | Not recorded |
   |---|---|---|
   | HTTP (`engine_http`) | before the last piece of the body of any `Exchange::Ordinary` whose method can change something; before the connect for one with no body, so a `DELETE` cut off while connecting counts as one that may have been made | `GET`, `HEAD`, `OPTIONS`, `PROPFIND`, `REPORT`, and an `Exchange::Query`: a JMAP request of reads alone, a blob upload |
-  | IMAP | before the command (`Connection::write_command`), and before the CRLF that ends an `APPEND` | every other command |
+  | IMAP | before the command (`Connection::write_command`), and before the CRLF that ends an `APPEND` | every other command, `SUBSCRIBE` and `UNSUBSCRIBE` among them |
 
   An adapter whose transports all do this says so (`Capabilities::with_changes_recorded`: all of
   those here). For one that does not, the outbox records before it calls the adapter at all: safe,

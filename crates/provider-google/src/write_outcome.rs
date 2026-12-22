@@ -46,12 +46,12 @@ impl GoogleError {
     }
 
     /// Whether Google itself answered that the object is not there: a `404` naming `notFound`
-    /// (Gmail, Calendar) or `NOT_FOUND` (People). One without either is not Google's word on the
-    /// object, a proxy's page say, and a delete that took it for done would report a deletion
-    /// nobody made.
+    /// (Gmail, Calendar) or `NOT_FOUND` (People), or a `410` naming `deleted` (Calendar, for an
+    /// event deleted before). One without either is not Google's word on the object, a proxy's page
+    /// say, and a delete that took it for done would report a deletion nobody made.
     pub(crate) fn says_gone(&self) -> bool {
-        matches!(self, Self::Status { status: 404, reason: Some(reason), .. }
-            if matches!(reason.as_str(), "notFound" | "NOT_FOUND"))
+        matches!(self, Self::Status { status, reason: Some(reason), .. }
+            if matches!((*status, reason.as_str()), (404, "notFound" | "NOT_FOUND") | (410, "deleted")))
     }
 
     /// The body of a write's success, where the adapter needs nothing from it beyond the

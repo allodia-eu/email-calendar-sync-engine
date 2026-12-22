@@ -169,11 +169,15 @@ async fn only_an_answer_that_refuses_says_a_create_was_not_made() {
 
 #[tokio::test]
 async fn a_delete_the_server_refused_or_already_made_is_answered_as_such() {
-    let gone = SilentServer::start(vec![reply("404 Not Found", "application/json", "{}")]).await;
+    let not_found = r#"{"error":{"errors":[{"reason":"notFound"}],"code":404}}"#;
+    let gone =
+        SilentServer::start(vec![reply("404 Not Found", "application/json", not_found)]).await;
     delete(gone.url()).await.expect("already gone is done");
-    let refused = SilentServer::start(vec![reply("403 Forbidden", "application/json", "{}")]).await;
-    let err = delete(refused.url()).await.expect_err("refused");
-    assert!(!err.requires_confirmation(), "{err}");
+    for refusal in ["403 Forbidden", "404 Not Found"] {
+        let refused = SilentServer::start(vec![reply(refusal, "application/json", "{}")]).await;
+        let err = delete(refused.url()).await.expect_err(refusal);
+        assert!(!err.requires_confirmation(), "{err}");
+    }
     let gateway =
         SilentServer::start(vec![reply("504 Gateway Timeout", "application/json", "{}")]).await;
     let err = delete(gateway.url()).await.expect_err("no answer");

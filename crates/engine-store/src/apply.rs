@@ -298,8 +298,10 @@ impl PendingReconciliation {
 /// The all-or-nothing set committed by `apply_sync_update` for one scope.
 ///
 /// Bundled as one struct so the atomic set is self-documenting. The derived rows
-/// and reconciliations are precomputed by pure engine code before the call.
+/// and reconciliations are precomputed by pure engine code before the call. Built with
+/// [`new`](Self::new) or [`with_cursor`](Self::with_cursor), so a later field breaks no caller.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ApplyBatch<'a, T: SyncObject> {
     /// Provider-normalized objects for the scope, as a delta or a snapshot.
     pub update: &'a SyncUpdate<T>,

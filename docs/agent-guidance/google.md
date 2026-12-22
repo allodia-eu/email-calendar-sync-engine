@@ -552,7 +552,9 @@ read/sync **and** writes guarded by `If-Match` (`WriteGuard::Enforced`).
   the neutral `EventEdit` intent → a partial event JSON, never re-serializing the
   projection; a start/end move that would change the time *form* is refused),
   `events.delete`. All `If-Match`-guarded (`412` → `Conflict`). Delete idempotency:
-  Google signals **already-gone as `404` *or* `410`** (both → success); a `412` on a
+  Google signals **already-gone as `404` with the reason `notFound`, or `410` with `deleted`**
+  (`GoogleError::says_gone`; its documented error bodies, neither recorded live), and only those
+  are success; a `412` on a
   still-existing event is a real conflict (surfaced, not swallowed). A *guarded* re-delete
   returns `412` (the deleted event is left cancelled with a new ETag, failing the stale
   `If-Match`), so the live test does not assert re-delete idempotency — the `404`/`410`
@@ -608,8 +610,8 @@ read/sync **and** writes guarded by `If-Match` (`WriteGuard::Enforced`).
   as a `status: "cancelled"` entry carrying `recurringEventId`, which `cal_fetch` already
   reports as a removal. So unlike Graph, the cancellation *is* visible to a delta sync. An
   instant the rule does not produce answers `404`, which an idempotent delete reads as
-  already-gone — which is why the live test asserts on the delta's removal set, never on
-  the call succeeding.
+  already-gone where it names `notFound`. That is why the live test asserts on the delta's removal
+  set, never on the call succeeding.
 
 - **A changed occurrence arrives as an entry of its own, and is folded onto its series.**
   With `singleEvents=false` a series is the master **plus** one entry per occurrence somebody
