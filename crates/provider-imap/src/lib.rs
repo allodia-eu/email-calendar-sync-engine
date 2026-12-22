@@ -157,6 +157,8 @@ mod integration;
 mod mock;
 #[cfg(test)]
 mod process_kill_tests;
+#[cfg(test)]
+mod stored_cursor_tests;
 #[cfg(any(test, feature = "test-server"))]
 pub mod test_server;
 #[cfg(test)]

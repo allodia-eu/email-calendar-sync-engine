@@ -92,6 +92,8 @@ mod message_detail_tests;
 #[cfg(test)]
 mod rules_fake;
 #[cfg(test)]
+mod stored_cursor_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod write_outcome_tests;

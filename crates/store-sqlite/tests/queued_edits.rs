@@ -7,7 +7,13 @@
 use core::time::Duration;
 use std::path::{Path, PathBuf};
 
-use engine_core::{ids::AccountId, sync::SyncScope, write::PendingOpKind};
+use engine_core::{
+    error::FailureClass,
+    ids::{AccountId, MailboxId, ProviderKey},
+    sync::SyncScope,
+    write::{PendingOpId, PendingOpKind, StateEdit},
+};
+use engine_provider::MailEdit;
 use engine_store::{LeaseRequest, ManualClock, PendingOpState, Store, StoreRead, WorkerId};
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -50,8 +56,58 @@ fn operations<'a>(manifest: &'a Value, state: &str) -> Vec<&'a Value> {
         .collect()
 }
 
+/// The ten edits as today's type makes them, in the order they were queued: what each stored
+/// payload and each line of the manifest must read as.
+fn edits() -> [MailEdit; 10] {
+    let key = |id: &str| ProviderKey::new(id).expect("key");
+    let mailbox = |id: &str| MailboxId::try_from(id).expect("mailbox id");
+    let (inbox, archive, projects) = (mailbox("a"), mailbox("h"), mailbox("i"));
+    [
+        MailEdit::delete(key("b2aaaaap")),
+        MailEdit::delete(key("caaaaaaq")),
+        MailEdit::set_flagged(key("ceaaaaar"), true),
+        MailEdit::move_from(key("ciaaaaas"), inbox.clone(), archive.clone()),
+        MailEdit::move_from(key("cmaaaaat"), inbox.clone(), archive),
+        MailEdit::mark_seen(key("cqaaaaau"), false),
+        MailEdit::set_flagged(key("ceaaaaar"), false),
+        MailEdit::move_from(key("ciaaaaas"), inbox, projects),
+        MailEdit::mark_seen(key("cmaaaaat"), true),
+        MailEdit::mark_seen(key("cqaaaaau"), true),
+    ]
+}
+
+/// The change the store shows for `edit` while it is queued, as the outbox records it.
+fn shown(edit: &MailEdit) -> Option<StateEdit> {
+    match edit {
+        MailEdit::SetKeywords {
+            target,
+            add,
+            remove,
+        } => Some(StateEdit::keywords(target.clone(), add, remove)),
+        _ => None,
+    }
+}
+
+fn id(op: &Value) -> PendingOpId {
+    serde_json::from_value(op["op"].clone()).expect("an op id")
+}
+
+#[test]
+fn the_manifest_names_the_ten_edits() {
+    let manifest = manifest();
+    let named: Vec<MailEdit> = manifest["operations"]
+        .as_array()
+        .expect("operations")
+        .iter()
+        .map(|op| serde_json::from_value(op["edit"].clone()).expect("a mail edit"))
+        .collect();
+    assert_eq!(named, edits());
+}
+
+/// Through the store: each waiting payload still reads as the edit it was, and each row stands
+/// where the attempt left it.
 #[tokio::test]
-async fn the_outbox_lists_every_waiting_edit_of_the_manifest() {
+async fn the_outbox_lists_every_waiting_edit_and_can_still_read_it() {
     let dir = tempfile::tempdir().expect("temp dir");
     let manifest = manifest();
     let store = open(&copy(&dir));
@@ -59,40 +115,45 @@ async fn the_outbox_lists_every_waiting_edit_of_the_manifest() {
         .list_pending_ops(account(&manifest))
         .await
         .expect("outbox");
-    let listed: Vec<Value> = rows
-        .iter()
-        .map(|row| {
-            assert_eq!(row.kind, Some(PendingOpKind::MailEdit));
-            assert_eq!(row.state, PendingOpState::Pending);
-            json!({
-                "op": row.id,
-                "idempotency_key": row.idempotency_key,
-                "edit": row.payload,
-                "attempts": row.attempts,
-                "next_attempt_at": row.next_attempt_at,
-            })
-        })
-        .collect();
-    let waiting: Vec<Value> = operations(&manifest, "Pending")
-        .into_iter()
-        .map(|op| {
-            json!({
-                "op": op["op"],
-                "idempotency_key": op["idempotency_key"],
-                "edit": op["edit"],
-                "attempts": op["attempts"],
-                "next_attempt_at": op["next_attempt_at"],
-            })
-        })
-        .collect();
+    let waiting = operations(&manifest, "Pending");
     assert_eq!(waiting.len(), 7);
-    assert_eq!(listed, waiting);
+    assert_eq!(rows.len(), waiting.len());
+    let edits = edits();
+    for (row, op) in rows.iter().zip(waiting) {
+        assert_eq!(row.id, id(op));
+        let edit: MailEdit = serde_json::from_value(row.payload.clone()).expect("a mail edit");
+        assert_eq!(&edit, edit_of(&edits, op), "{op}");
+        assert_eq!(row.kind, Some(PendingOpKind::MailEdit));
+        assert_eq!(row.state, PendingOpState::Pending);
+        assert_eq!(
+            row.resource_key.as_str(),
+            format!("mail:{}", edit.target().as_str())
+        );
+        assert_eq!(json!(row.idempotency_key), op["idempotency_key"]);
+        assert_eq!(json!(row.attempts), op["attempts"]);
+        assert_eq!(json!(row.next_attempt_at), op["next_attempt_at"]);
+        let failure = (row.attempts > 0).then_some(FailureClass::Retryable);
+        assert_eq!(row.failure_class, failure, "{op}");
+    }
+    let settled = operations(&manifest, "Succeeded");
+    assert_eq!(settled.len(), 3);
+    for op in settled {
+        let state = store.pending_op_state(id(op)).await.expect("state");
+        assert_eq!(state, Some(PendingOpState::Succeeded), "{op}");
+    }
 }
 
-/// Read raw: the store keeps a settled edit as a row without its payload, so what is left of it is
-/// its resource, and the state change where it was one.
+/// The edit that `op` of the manifest is.
+fn edit_of<'a>(edits: &'a [MailEdit; 10], op: &Value) -> &'a MailEdit {
+    let index = usize::try_from(op["op"].as_i64().expect("id")).expect("positive") - 1;
+    &edits[index]
+}
+
+/// A check of the frozen file and not of the engine: its columns that no read of the store
+/// returns, over every row, so that a file recorded wrongly or with a row too many is noticed. Of
+/// the engine it holds only that the recorded [`StateEdit`] still reads.
 #[test]
-fn the_file_holds_the_succeeded_edits_without_their_payload() {
+fn the_recorded_rows_are_the_manifests_and_no_others() {
     let dir = tempfile::tempdir().expect("temp dir");
     let manifest = manifest();
     let conn = Connection::open(copy(&dir)).expect("raw open");
@@ -101,29 +162,36 @@ fn the_file_holds_the_succeeded_edits_without_their_payload() {
         .expect("version");
     assert_eq!(json!(version), manifest["schema_version"]);
 
-    let settled = operations(&manifest, "Succeeded");
-    assert_eq!(settled.len(), 3);
-    for op in settled {
-        let (state, resource, change, payloads): (String, String, Option<String>, i64) = conn
+    let count: i64 = conn
+        .query_row("SELECT count(*) FROM pending_op", [], |r| r.get(0))
+        .expect("count");
+    let edits = edits();
+    assert_eq!(usize::try_from(count).expect("a count"), edits.len());
+    for op in manifest["operations"].as_array().expect("operations") {
+        let edit = edit_of(&edits, op);
+        let (state, resource, depends_on, change, payloads): (
+            String,
+            String,
+            String,
+            Option<String>,
+            i64,
+        ) = conn
             .query_row(
-                "SELECT state, resource_key, keyword_edit,
+                "SELECT state, resource_key, depends_on, keyword_edit,
                         (SELECT count(*) FROM pending_op_payload WHERE op_id = pending_op.id)
                    FROM pending_op WHERE id = ?1",
                 [op["op"].as_i64().expect("id")],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .expect("row");
-        let (verb, edit) = op["edit"]
-            .as_object()
-            .and_then(|edit| edit.iter().next())
-            .expect("an edit");
-        assert_eq!(state, "Succeeded");
-        assert_eq!(
-            resource,
-            format!("mail:{}", edit["target"].as_str().expect("target"))
-        );
-        assert_eq!(change.is_some(), verb == "SetKeywords", "{op}");
-        assert_eq!(payloads, 0, "{op}");
+        assert_eq!(json!(state), op["state"]);
+        assert_eq!(resource, format!("mail:{}", edit.target().as_str()));
+        assert_eq!(depends_on, "[]", "{op}");
+        let change: Option<StateEdit> =
+            change.map(|text| serde_json::from_str(&text).expect("a state edit"));
+        assert_eq!(change, shown(edit), "{op}");
+        // A settled edit keeps its row and loses its payload.
+        assert_eq!(payloads, i64::from(state == "Pending"), "{op}");
     }
 }
 

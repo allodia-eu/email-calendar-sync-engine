@@ -38,6 +38,9 @@ use tokio::{
 /// one is that an earlier engine wrote it.
 const SCHEMA_VERSION: u32 = 28;
 
+/// The account the harness seeds, the only one that may be recorded.
+const SEEDED: &str = "alice@test.local";
+
 /// Starts every planted subject. No other suite's marker contains it.
 const MARKER: &str = "queuededits";
 
@@ -292,11 +295,33 @@ fn root() -> PathBuf {
 }
 
 /// The commit of `main` whose engine is running: this checkout may add tests to it, and no more.
+/// What decides the engine is its sources, its manifests, the lock file and the toolchain, whether
+/// a difference is committed, only in the working tree, or in a file git does not track.
 fn engine_revision() -> String {
+    const ENGINE: [&str; 5] = [
+        "crates/*/src/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates/*/Cargo.toml",
+        "rust-toolchain.toml",
+    ];
     let base = git(&["merge-base", "HEAD", "origin/main"]);
-    let changed = git(&["diff", "--name-only", &base, "--", "crates/*/src/**"]);
-    assert_eq!(changed, "", "the engine is not the one at {base}");
+    let changed = [&["diff", "--name-only", base.as_str(), "--"], &ENGINE[..]].concat();
+    assert_eq!(git(&changed), "", "the engine is not the one at {base}");
+    let untracked = [&["ls-files", "--others", "--"], &ENGINE[..]].concat();
+    assert_eq!(git(&untracked), "", "untracked files in the engine");
     base
+}
+
+/// Refuses any server but one on this machine and any account but the seeded one: what the
+/// recorder syncs is committed to a public repository.
+fn refuse_a_real_mailbox(harness: &Harness) {
+    let addr: SocketAddr = harness
+        .http_addr
+        .parse()
+        .expect("STALWART_HTTP_ADDR is an IP address and a port");
+    assert!(addr.ip().is_loopback(), "{addr} is not this machine");
+    assert_eq!(harness.account, SEEDED, "not the seeded account");
 }
 
 /// The pinned image the harness runs.
@@ -332,6 +357,7 @@ fn sweep(harness: &Harness) {
 #[ignore = "writes store-sqlite/tests/fixtures/queued_edits.db"]
 async fn record_a_store_with_queued_edits() {
     let harness = Harness::from_env().expect("STALWART_HTTP_ADDR names the seeded harness");
+    refuse_a_real_mailbox(&harness);
     harness
         .wait_until_ready(Duration::from_secs(30))
         .expect("harness ready");

@@ -140,6 +140,8 @@ mod new_event_id_tests;
 #[cfg(test)]
 mod spelling_fixture_tests;
 #[cfg(test)]
+mod stored_cursor_tests;
+#[cfg(test)]
 mod truncated_tests;
 #[cfg(test)]
 mod unlocated_tests;

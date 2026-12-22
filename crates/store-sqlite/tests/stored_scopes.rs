@@ -12,16 +12,19 @@ use std::{
 };
 
 use engine_core::{
-    ids::{AccountId, AddressBookId, CalendarId, DavCollectionId, MailboxId, ProviderKey},
+    ids::ProviderKey,
     sync::{
         JmapDataType, Keyed, MailboxWindows, NoPatch, StampedCursor, SyncObject, SyncScope,
-        SyncState, SyncUpdate, SyncWindow,
+        SyncState, SyncUpdate,
     },
 };
 use engine_store::{ApplyBatch, DerivedWrite, LeaseRequest, ManualClock, Store, WorkerId};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use store_sqlite::SqliteStore;
+use synced_scopes::{mailbox, scopes, since};
+
+mod synced_scopes;
 
 /// One `sync_scope` row as stored. JSON escaping is exact, so each string is the column's bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,308 +49,66 @@ impl SyncObject for Object {
     type Patch = NoPatch;
 }
 
-/// The name of a scope's shape. No wildcard arm: a shape added to [`SyncScope`] does not compile
-/// here until it is named, and [`every_shape_has_a_recorded_row`] then asks for its row.
-fn shape(scope: &SyncScope) -> &'static str {
-    match scope {
-        SyncScope::JmapType { data_type, .. } => match data_type {
-            JmapDataType::Email => "JmapType Email",
-            JmapDataType::Mailbox => "JmapType Mailbox",
-            JmapDataType::Calendar => "JmapType Calendar",
-            JmapDataType::CalendarEvent => "JmapType CalendarEvent",
-            JmapDataType::AddressBook => "JmapType AddressBook",
-            JmapDataType::ContactCard => "JmapType ContactCard",
-            // No adapter constructs a scope of any other type.
-            _ => "JmapType of a type nothing syncs",
-        },
-        SyncScope::ImapMailboxList { .. } => "ImapMailboxList",
-        SyncScope::ImapMailbox { .. } => "ImapMailbox",
-        SyncScope::DavCollectionList { .. } => "DavCollectionList",
-        SyncScope::DavCollection { .. } => "DavCollection",
-        SyncScope::GraphFolderList { .. } => "GraphFolderList",
-        SyncScope::GraphFolder { .. } => "GraphFolder",
-        SyncScope::GraphCalendarList { .. } => "GraphCalendarList",
-        SyncScope::GraphCalendar { .. } => "GraphCalendar",
-        SyncScope::GraphContactFolderList { .. } => "GraphContactFolderList",
-        SyncScope::GraphContacts { .. } => "GraphContacts",
-        SyncScope::GraphOrgContacts { .. } => "GraphOrgContacts",
-        SyncScope::GraphDirectoryUsers { .. } => "GraphDirectoryUsers",
-        SyncScope::GmailMessages { .. } => "GmailMessages",
-        SyncScope::GmailLabelList { .. } => "GmailLabelList",
-        SyncScope::GoogleCalendarList { .. } => "GoogleCalendarList",
-        SyncScope::GoogleCalendar { .. } => "GoogleCalendar",
-        SyncScope::GoogleContactSourceList { .. } => "GoogleContactSourceList",
-        SyncScope::GoogleContacts { .. } => "GoogleContacts",
-        SyncScope::GoogleOtherContacts { .. } => "GoogleOtherContacts",
-        SyncScope::GoogleDirectoryPeople { .. } => "GoogleDirectoryPeople",
-        SyncScope::GoogleContactGroups { .. } => "GoogleContactGroups",
-        SyncScope::CardDavAddressBookList { .. } => "CardDavAddressBookList",
-        SyncScope::CardDavAddressBook { .. } => "CardDavAddressBook",
+/// Names every shape of scope once, as the arms of an exhaustive match and as a list. A variant
+/// added to [`SyncScope`] or to [`JmapDataType`] does not compile until it has an arm here, and an
+/// arm under `synced` is a name in [`SYNCED`], for which [`every_synced_shape_has_a_row`] wants a
+/// scope and a recorded row.
+macro_rules! shapes {
+    (
+        synced: { $($synced:pat => $name:literal,)+ }
+        not_synced: { $($unsynced:pat => $other:literal,)+ }
+    ) => {
+        /// The shapes an adapter constructs.
+        const SYNCED: &[&str] = &[$($name),+];
+
+        fn shape(scope: &SyncScope) -> &'static str {
+            use JmapDataType as Type;
+            use SyncScope as Scope;
+            match scope {
+                $($synced => $name,)+
+                $($unsynced => $other,)+
+            }
+        }
+    };
+}
+
+shapes! {
+    synced: {
+        Scope::JmapType { data_type: Type::Email, .. } => "JmapType Email",
+        Scope::JmapType { data_type: Type::Mailbox, .. } => "JmapType Mailbox",
+        Scope::JmapType { data_type: Type::Calendar, .. } => "JmapType Calendar",
+        Scope::JmapType { data_type: Type::CalendarEvent, .. } => "JmapType CalendarEvent",
+        Scope::JmapType { data_type: Type::AddressBook, .. } => "JmapType AddressBook",
+        Scope::JmapType { data_type: Type::ContactCard, .. } => "JmapType ContactCard",
+        Scope::ImapMailboxList { .. } => "ImapMailboxList",
+        Scope::ImapMailbox { .. } => "ImapMailbox",
+        Scope::DavCollectionList { .. } => "DavCollectionList",
+        Scope::DavCollection { .. } => "DavCollection",
+        Scope::GraphFolderList { .. } => "GraphFolderList",
+        Scope::GraphFolder { .. } => "GraphFolder",
+        Scope::GraphCalendarList { .. } => "GraphCalendarList",
+        Scope::GraphCalendar { .. } => "GraphCalendar",
+        Scope::GraphContactFolderList { .. } => "GraphContactFolderList",
+        Scope::GraphContacts { .. } => "GraphContacts",
+        Scope::GraphOrgContacts { .. } => "GraphOrgContacts",
+        Scope::GraphDirectoryUsers { .. } => "GraphDirectoryUsers",
+        Scope::GmailMessages { .. } => "GmailMessages",
+        Scope::GmailLabelList { .. } => "GmailLabelList",
+        Scope::GoogleCalendarList { .. } => "GoogleCalendarList",
+        Scope::GoogleCalendar { .. } => "GoogleCalendar",
+        Scope::GoogleContactSourceList { .. } => "GoogleContactSourceList",
+        Scope::GoogleContacts { .. } => "GoogleContacts",
+        Scope::GoogleOtherContacts { .. } => "GoogleOtherContacts",
+        Scope::GoogleDirectoryPeople { .. } => "GoogleDirectoryPeople",
+        Scope::GoogleContactGroups { .. } => "GoogleContactGroups",
+        Scope::CardDavAddressBookList { .. } => "CardDavAddressBookList",
+        Scope::CardDavAddressBook { .. } => "CardDavAddressBook",
     }
-}
-
-/// How many names [`shape`] gives to scopes an adapter constructs: six JMAP types and the
-/// twenty-three other variants.
-const SHAPES: usize = 29;
-
-fn account(id: &str) -> AccountId {
-    AccountId::try_from(id).expect("account id")
-}
-
-fn mailbox(id: &str) -> MailboxId {
-    MailboxId::try_from(id).expect("mailbox id")
-}
-
-fn calendar(id: &str) -> CalendarId {
-    CalendarId::try_from(id).expect("calendar id")
-}
-
-fn address_book(id: &str) -> AddressBookId {
-    AddressBookId::try_from(id).expect("address book id")
-}
-
-fn since(date: &str) -> SyncWindow {
-    SyncWindow::since(date.parse().expect("date"))
-}
-
-/// Mail on JMAP, IMAP, Graph and Gmail. Email cursors are stored as the sync layer stores them:
-/// bare over the whole history, and stamped with the depth they cover otherwise.
-fn mail_scopes() -> Vec<(SyncScope, SyncState)> {
-    let jmap = |id: &str, data_type| SyncScope::JmapType {
-        account: account(id),
-        data_type,
-    };
-    let imap = |id: &str| SyncScope::ImapMailbox {
-        account: account("imap"),
-        mailbox: mailbox(id),
-    };
-    let folder = "AAMkAGI2TGuLAAA=";
-    let covered = MailboxWindows::new(since("2026-04-01"))
-        .deepen(mailbox("Sent\\Old"), since("2020-01-01"))
-        .deepen(mailbox("Archive"), SyncWindow::full());
-    vec![
-        (
-            jmap("jmap", JmapDataType::Mailbox),
-            SyncState::new("sabcdq"),
-        ),
-        (jmap("jmap", JmapDataType::Email), SyncState::new("sabcdr")),
-        (
-            jmap("jmap-window", JmapDataType::Email),
-            StampedCursor::new(SyncState::new("sabcds"), covered.clone()).to_state(),
-        ),
-        (
-            jmap("jmap-widening", JmapDataType::Email),
-            StampedCursor::new(SyncState::new("sabcdt"), covered)
-                .widening_to(
-                    MailboxWindows::new(since("2025-04-01"))
-                        .deepen(mailbox("Archive"), SyncWindow::full())
-                        .deepen(mailbox("Sent\\Old"), since("2020-01-01")),
-                )
-                .band_begun()
-                .to_state(),
-        ),
-        (
-            SyncScope::ImapMailboxList {
-                account: account("imap"),
-            },
-            SyncState::new("imap-folders"),
-        ),
-        (
-            imap("INBOX"),
-            SyncState::new("v1782900000;n4392;g1;m715194045007;r"),
-        ),
-        // A first sync that has not reached the bottom, in a folder whose name JSON escapes.
-        (
-            imap("Projets/Été \"2026\"\\Überblick"),
-            SyncState::new("v1782900001;n900;g1;b450"),
-        ),
-        (
-            SyncScope::GraphFolderList {
-                account: account("graph"),
-            },
-            SyncState::new("graph-folders"),
-        ),
-        (
-            SyncScope::GraphFolder {
-                account: account("graph"),
-                folder: mailbox(folder),
-            },
-            SyncState::new(format!(
-                "https://graph.microsoft.com/v1.0/me/mailFolders('{folder}')/messages/delta\
-                 ?$deltatoken=bWFpbA"
-            )),
-        ),
-        (
-            SyncScope::GmailLabelList {
-                account: account("gmail"),
-            },
-            SyncState::new("gmail-labels"),
-        ),
-        (
-            SyncScope::GmailMessages {
-                account: account("gmail"),
-            },
-            SyncState::new("987654"),
-        ),
-        (
-            SyncScope::GmailMessages {
-                account: account("gmail-backfill"),
-            },
-            SyncState::new("backfill;h=987654;l=INBOX;p=09876543210987654321"),
-        ),
-        (
-            SyncScope::GmailMessages {
-                account: account("gmail-over-imap"),
-            },
-            SyncState::new("imap;a=1.4392.715194.4100;s=2.12.715001.3;t=-"),
-        ),
-    ]
-}
-
-/// Calendars on JMAP, CalDAV, Graph and Google.
-fn calendar_scopes() -> Vec<(SyncScope, SyncState)> {
-    let jmap = |data_type| SyncScope::JmapType {
-        account: account("jmap"),
-        data_type,
-    };
-    let collection = |href: &str| SyncScope::DavCollection {
-        account: account("dav"),
-        collection: DavCollectionId::try_from(href).expect("collection id"),
-    };
-    let graph = "AAMkAGI2TGuLCAL=";
-    vec![
-        (jmap(JmapDataType::Calendar), SyncState::new("sabcdu")),
-        (jmap(JmapDataType::CalendarEvent), SyncState::new("sabcdv")),
-        (
-            SyncScope::DavCollectionList {
-                account: account("dav"),
-            },
-            SyncState::new("caldav-calendar-list"),
-        ),
-        (
-            collection("/dav/cal/alice@test.local/default/"),
-            SyncState::new("dav1:urn:stalwart:davsync:16"),
-        ),
-        // A server without sync-tokens, and a path that keeps its percent-encoding.
-        (
-            collection("/remote.php/dav/calendars/alice/%C3%A9quipe%20A/"),
-            SyncState::new("dav1:ctag:\"3145\""),
-        ),
-        (
-            SyncScope::GraphCalendarList {
-                account: account("graph"),
-            },
-            SyncState::new("graph-calendars"),
-        ),
-        (
-            SyncScope::GraphCalendar {
-                account: account("graph"),
-                calendar: calendar(graph),
-            },
-            SyncState::new(format!(
-                "utc-series https://graph.microsoft.com/v1.0/me/calendars/{graph}/calendarView/\
-                 delta?$deltatoken=Y2Fs"
-            )),
-        ),
-        (
-            SyncScope::GoogleCalendarList {
-                account: account("google"),
-            },
-            SyncState::new("google-calendars"),
-        ),
-        (
-            SyncScope::GoogleCalendar {
-                account: account("google"),
-                calendar: calendar("team@example.com"),
-            },
-            SyncState::new("v1;CPDAlvWDx70CEPDAlvWDx70CGAU="),
-        ),
-    ]
-}
-
-/// Contacts on JMAP, CardDAV, Graph and Google.
-fn contact_scopes() -> Vec<(SyncScope, SyncState)> {
-    let jmap = |data_type| SyncScope::JmapType {
-        account: account("jmap"),
-        data_type,
-    };
-    let graph = |id: &str| SyncScope::GraphContacts {
-        account: account("graph"),
-        address_book: address_book(id),
-    };
-    let link = |path: &str| {
-        SyncState::new(format!(
-            "https://graph.microsoft.com/v1.0/{path}/delta?$deltatoken=Y29u"
-        ))
-    };
-    let google = || account("google");
-    vec![
-        (jmap(JmapDataType::AddressBook), SyncState::new("sabcdw")),
-        (jmap(JmapDataType::ContactCard), SyncState::new("sabcdx")),
-        (
-            SyncScope::CardDavAddressBookList {
-                account: account("dav"),
-            },
-            SyncState::new("carddav-address-book-list"),
-        ),
-        (
-            SyncScope::CardDavAddressBook {
-                account: account("dav"),
-                address_book: address_book("/dav/card/alice@test.local/default/"),
-            },
-            SyncState::new("dav1:urn:stalwart:davsync:17"),
-        ),
-        (
-            SyncScope::GraphContactFolderList {
-                account: account("graph"),
-            },
-            SyncState::new("graph-contact-folders"),
-        ),
-        (graph("graph-personal-root"), link("me/contacts")),
-        (
-            graph("AAMkAGI2TGuLCON="),
-            link("me/contactFolders/AAMkAGI2TGuLCON=/contacts"),
-        ),
-        (
-            SyncScope::GraphOrgContacts {
-                account: account("graph"),
-            },
-            link("contacts"),
-        ),
-        (
-            SyncScope::GraphDirectoryUsers {
-                account: account("graph"),
-            },
-            link("users"),
-        ),
-        (
-            SyncScope::GoogleContactSourceList { account: google() },
-            SyncState::new("google-contact-sources"),
-        ),
-        (
-            SyncScope::GoogleContacts { account: google() },
-            SyncState::new("EKDAlvWDx70C"),
-        ),
-        (
-            SyncScope::GoogleOtherContacts { account: google() },
-            SyncState::new("EKDAlvWDx70D"),
-        ),
-        (
-            SyncScope::GoogleDirectoryPeople { account: google() },
-            SyncState::new("EKDAlvWDx70E"),
-        ),
-        (
-            SyncScope::GoogleContactGroups { account: google() },
-            SyncState::new("google-groups-snapshot"),
-        ),
-    ]
-}
-
-fn scopes() -> Vec<(SyncScope, SyncState)> {
-    let mut all = mail_scopes();
-    all.extend(calendar_scopes());
-    all.extend(contact_scopes());
-    all
+    not_synced: {
+        Scope::JmapType { data_type: Type::Thread, .. } => "JmapType Thread",
+        Scope::JmapType { data_type: Type::EmailSubmission, .. } => "JmapType EmailSubmission",
+        Scope::JmapType { data_type: Type::Other(_), .. } => "JmapType of a type the engine does not name",
+    }
 }
 
 fn fixture() -> PathBuf {
@@ -419,10 +180,11 @@ async fn every_scope_is_stored_under_the_recorded_bytes() {
     assert_eq!(rows, recorded());
 }
 
-/// The other direction: a store holding the recorded rows, written raw, hands every scope its
-/// cursor back, so its next pass asks for changes and not for everything.
+/// The other direction: a store holding the recorded rows, written raw, finds each scope and hands
+/// its cursor back unchanged. Whether the adapter can still read that cursor is its own test's to
+/// say (`tests/fixtures/README.md` names them).
 #[tokio::test]
-async fn a_store_holding_the_recorded_rows_resumes_every_scope() {
+async fn a_store_holding_the_recorded_rows_returns_every_cursor() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("store.db");
     drop(open(&path));
@@ -442,17 +204,52 @@ async fn a_store_holding_the_recorded_rows_resumes_every_scope() {
             .claim_sync_scope(scope.account().clone(), &scope, request())
             .await
             .expect("claim");
-        assert_eq!(claim.state, Some(cursor), "{scope:?} starts over");
+        assert_eq!(
+            claim.state,
+            Some(cursor),
+            "{scope:?} is not found, or its cursor changed"
+        );
     }
 }
 
+/// The sync layer's own part of a cursor, which it reads before an adapter sees the rest.
 #[test]
-fn every_shape_has_a_recorded_row() {
-    let shapes: BTreeSet<&str> = recorded()
+fn the_recorded_email_cursors_give_back_the_depth_they_cover() {
+    let read = |id: &str| {
+        let row = recorded()
+            .into_iter()
+            .find(|row| row.account == id && row.scope_key.contains("\"Email\""))
+            .expect("recorded");
+        StampedCursor::parse(SyncState::new(row.cursor))
+    };
+    let archive = mailbox("Archive");
+    let bare = read("jmap");
+    assert_eq!(bare.cursor().as_str(), "sabcdr");
+    assert_eq!(bare.covered(), &MailboxWindows::default());
+    let windowed = read("jmap-window");
+    assert_eq!(windowed.cursor().as_str(), "sabcds");
+    assert_eq!(windowed.covered().account(), since("2026-04-01"));
+    assert_eq!(windowed.covered().deepened().count(), 2);
+    assert_eq!(windowed.target(), None);
+    let widening = read("jmap-widening");
+    assert_eq!(widening.cursor().as_str(), "sabcdt");
+    assert_eq!(widening.covered(), windowed.covered());
+    let target = widening.target().expect("a widening runs");
+    assert_eq!(target.account(), since("2025-04-01"));
+    assert!(target.deepened().any(|(mailbox, _)| *mailbox == archive));
+    assert!(widening.is_band_begun());
+}
+
+#[test]
+fn every_synced_shape_has_a_row() {
+    let synced: BTreeSet<&str> = SYNCED.iter().copied().collect();
+    let constructed: BTreeSet<&str> = scopes().iter().map(|(scope, _)| shape(scope)).collect();
+    assert_eq!(constructed, synced, "scopes() against the shapes");
+    let recorded: BTreeSet<&str> = recorded()
         .iter()
         .map(|row| shape(&serde_json::from_str(&row.scope_key).expect("a scope")))
         .collect();
-    assert_eq!(shapes.len(), SHAPES, "{shapes:?}");
+    assert_eq!(recorded, synced, "the recorded rows against the shapes");
 }
 
 #[tokio::test]

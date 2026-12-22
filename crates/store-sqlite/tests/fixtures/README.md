@@ -41,7 +41,13 @@ adapter constructs, with a cursor in a form that adapter writes. The ids and tok
 JMAP's `Thread` and `EmailSubmission` are not among them, because nothing syncs them.
 
 `stored_scopes.rs` fails when the store writes other bytes, when a store holding these rows no
-longer resumes from them, and when a shape has no row. **A difference is not fixed by recording
+longer finds a scope or returns another cursor for it, and when a shape an adapter constructs has
+no row here. A new variant of `SyncScope` or `JmapDataType` does not compile there until it is
+named, as one that is synced or one that is not. The cursors themselves are read by the code that
+wrote them: the depth stamped on an `Email` cursor in `stored_scopes.rs`, and the forms of IMAP,
+Graph's calendars, Gmail, Google's calendars and DAV in each adapter's `stored_cursor_tests.rs`. The
+rest are a server's own token or link, or a constant, and no code parses them. What a server does
+with a token of its own is not covered. **A difference is not fixed by recording
 again**: a key that changed means every account of every host is fetched afresh. Record again only
 to add a row, and check that the diff only adds lines:
 
@@ -71,9 +77,11 @@ Operations 1 to 6 were sent over a cut connection and stand after one attempt, d
 others' `next_attempt_at`, it runs first. A succeeded edit keeps its row and loses its payload; the
 manifest has what it was.
 
-`queued_edits.rs` holds the file to the manifest. To record it (this replaces both files, with new
-ids; it refuses an engine that writes another schema version, or one whose sources are not those of
-the `main` commit it is based on):
+`queued_edits.rs` reads the waiting edits back through the store and as today's `MailEdit`, and
+checks the frozen rows against the manifest. To record the file (this replaces both files, with new
+ids, which the test names; it refuses a server that is not on this machine, an account other than
+the seeded one, an engine that writes another schema version, and one whose sources, manifests or
+lock file are not those of the `main` commit it is based on):
 
 ```sh
 STALWART_HTTP_ADDR=127.0.0.1:18080 \
