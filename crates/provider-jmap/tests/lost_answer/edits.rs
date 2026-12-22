@@ -25,11 +25,17 @@ use engine_provider::{MailEdit, MailboxEdit, MailboxWrites, Provider, import::Me
 use engine_store::{MailSelector, ManualClock, PendingOpState, Store, StoreRead, WorkerId};
 use engine_sync::{DrainOutcome, IgnoreCommits, StreamTuning, drain_outbox, sync_mail};
 use store_sqlite::SqliteStore;
+use tokio::sync::Mutex;
 
 mod scene;
 use scene::{Scene, flagged};
 
 const TTL: Duration = Duration::from_mins(5);
+
+/// Held by the test that has the account. A label is deleted from all of an account's messages,
+/// and a server may refuse a delete because anything else in the account changed, so two tests at
+/// once would change what the other observes.
+static ACCOUNT: Mutex<()> = Mutex::const_new(());
 
 /// The verbs whose answer is lost: that of their first request, unless said otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +163,7 @@ impl fmt::Display for Became {
 /// Runs every verb on `site`, then fails once with all that were made again, reported as anything
 /// but unknown, or left showing what the server does not hold.
 pub(crate) async fn check<S: Site>(site: &S) {
+    let _account = ACCOUNT.lock().await;
     let inbox = MailboxId::try_from("INBOX").unwrap();
     let mut wrong = Vec::new();
     for verb in site.verbs() {

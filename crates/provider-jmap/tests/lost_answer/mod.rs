@@ -127,10 +127,10 @@ async fn exchange(
     server.read_to_end(&mut answer).await.unwrap();
     assert!(!answer.is_empty(), "the server answered");
     if first {
+        let told = String::from_utf8_lossy(&answer);
         assert!(
-            answer.starts_with(b"HTTP/1.1 200"),
-            "the server carried the request out: {}",
-            String::from_utf8_lossy(&answer)
+            told.starts_with("HTTP/1.1 200") && !told.contains(r#"["error","#),
+            "the server carried the request out: {told}"
         );
         if let Some(hold) = hold {
             hold.carried_out.notify_one();
