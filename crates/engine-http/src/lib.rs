@@ -77,7 +77,7 @@ pub use challenge::{asks_for, challenge_schemes, credential_scheme, offered_sche
 pub use classify::{StatusAlone, Throttle, ThrottleClassifier};
 pub use deadline::{Exchange, chunk_within, client};
 pub use endpoint::HttpEndpoint;
-pub use error::{SendError, gateway_without_answer};
+pub use error::{SendError, gateway_without_answer, server_error};
 pub use gate::{GatePermit, RequestGate};
 pub use observed::ObservedConnection;
 pub use observer::{IgnoreThrottles, ThrottleEvent, ThrottleObserver};

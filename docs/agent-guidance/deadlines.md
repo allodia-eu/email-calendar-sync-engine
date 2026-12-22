@@ -100,12 +100,12 @@ that never sends a message twice.
 | CalDAV, CardDAV | `PROPFIND`, `REPORT`, `OPTIONS`, `GET` | `stall`, then `reply` | `Retryable` |
 | CalDAV, CardDAV | `PUT`, `DELETE`, a `PUT` the server schedules from included | `stall`, then `reply` | `NeedsConfirmation` once it may have been received, `Retryable` before (`caldav.md`) |
 
-**An answer is the server's own unless it says otherwise.** After a submission, or a calendar
-or contact write, may have been received, a status the server sends is a refusal and keeps
-its class, with two exceptions
-that are lost answers in disguise: a gateway's `502` or `504` says the server behind it gave
-none, and a success whose body cannot be read (or a JMAP response missing the call) is an
-answer nobody can read. Both are `NeedsConfirmation`. A submission whose hand-over could not
+**Not every answer says what became of the write.** After a submission or a mail import may
+have been received, any `5xx` whose body does not state a refusal is `NeedsConfirmation`, and so
+is an answer that cannot be read (`providers.md`, "A send or a mail import is refused only where
+the answer says so"). After a calendar or contact write, only a gateway's `502` or `504` is,
+which says the server behind it gave no answer, and an answer that cannot be read; every other
+status is a refusal. A submission whose hand-over could not
 be recorded never sends its end (`SendError::withheld`), so it was not received and is
 `Retryable` (`store-and-sync.md` → "A send survives its process").
 

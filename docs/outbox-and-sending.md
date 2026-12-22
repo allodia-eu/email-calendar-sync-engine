@@ -48,7 +48,7 @@ Everything else follows from that one record:
 |---|---|---|
 | before the hand-over | nothing was handed over | sends it again; nothing reached the server |
 | after it, with a clear answer | the server said yes, or said no | records `Succeeded`, or clears the record and treats the refusal like any other error |
-| after it, with no answer | it *may* have gone | parks it as `NeedsConfirmation` and never retries on its own |
+| after it, with no answer, or a server error that refuses nothing | it *may* have gone | parks it as `NeedsConfirmation` and never retries on its own |
 
 A parked send is settled by evidence, not by guessing: its copy turning up in Sent (matched by
 `Message-ID`), the host asking the user (`confirm_pending_op`), or the original attempt waking up

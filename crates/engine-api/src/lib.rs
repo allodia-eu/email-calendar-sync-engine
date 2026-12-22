@@ -296,7 +296,8 @@ impl ApiError {
     ///
     /// `true` where the request may have reached the server and no answer of the server's
     /// own came back: the reply was lost or never came, a gateway answered for a server that
-    /// gave none, or the answer could not be read. Also `true` where the server applied the
+    /// gave none, or the answer could not be read. After a send, also `true` for any server
+    /// error that does not state a refusal. Also `true` where the server applied the
     /// write and only recording that locally failed. `false` means it was not applied: the
     /// server refused it, the request never reached the server, or the call failed before
     /// sending anything.

@@ -95,8 +95,8 @@ pub trait MailImporter: Send + Sync {
     ///   there](ImportedMessage::already_there), with the metadata the target
     ///   [kept](ImportedMessage::kept).
     /// - An error with [`requires_confirmation`](ProviderError::requires_confirmation): the message
-    ///   **may** have been stored. Its request went out and no answer came back. Find it (from the
-    ///   [`import_cursor`](Self::import_cursor)) before sending it again.
+    ///   **may** have been stored. Its request went out and no answer said what became of it. Find
+    ///   it (from the [`import_cursor`](Self::import_cursor)) before sending it again.
     /// - Any other error: the message was not stored. One that is
     ///   [`item_unavailable`](ProviderError::item_unavailable) will never be (too large, too many
     ///   mailboxes, refused by the server); one that is retryable can be sent again.

@@ -1,27 +1,17 @@
 //! What a failed exchange says about a request that changes something: that the change was not
 //! made, or that it may have been.
 
-use engine_provider::ProviderError;
+use engine_provider::{CauseCode, ProviderError, ServerText};
 
-use crate::error::JmapError;
+use crate::{error::JmapError, error_cause::problem_code};
 
 impl JmapError {
-    /// What this error is as the failure of a submission: the class it always has, except
-    /// for an exchange that failed after the request may have reached the server. That one
-    /// may have sent the message, so it needs confirming and is never retried
-    /// (`ProviderError::needs_confirmation`).
-    ///
-    /// Two more are the same case. A gateway's `502` or `504` says the server behind it gave
-    /// no answer, not that it refused; every other status is the server's own answer. And a
-    /// `200` whose body cannot be read is an answer nobody can read.
+    /// What this error is as the failure of a submission, of the exchange or of its answer: the
+    /// class it always has, except where the message may have been sent
+    /// ([`may_have_been_applied`](Self::may_have_been_applied)). That one needs confirming and is
+    /// never retried (`ProviderError::needs_confirmation`).
     pub(crate) fn into_submission_error(self) -> ProviderError {
-        let lost = match &self {
-            Self::Transport(err) => err.may_have_been_received(),
-            Self::Status { status, .. } => engine_http::gateway_without_answer(*status),
-            Self::Json(_) | Self::Protocol(_) | Self::MissingResponse(_) => true,
-            _ => false,
-        };
-        if lost {
+        if self.may_have_been_applied() {
             let detail = format!("{self}; the message may have been sent");
             self.carrying(ProviderError::needs_confirmation(detail))
         } else {
@@ -29,16 +19,28 @@ impl JmapError {
         }
     }
 
-    /// What this error is as the failure to read a submission's answer, after the server
-    /// may have acted on it: a refusal the answer states (a `SetError`, a method error) keeps
-    /// its class, and an answer that cannot be read leaves the send ambiguous.
-    pub(crate) fn into_answer_error(self) -> ProviderError {
-        match &self {
-            Self::Set { .. } | Self::Method { .. } => self.into(),
-            _ => {
-                let detail = format!("{self}; the message may have been sent");
-                self.carrying(ProviderError::needs_confirmation(detail))
+    /// What this error means as the end of an `Email/import`:
+    /// [`Unconfirmed`](Self::Unconfirmed) where the messages may have been stored
+    /// ([`may_have_been_applied`](Self::may_have_been_applied)), and itself where they were not.
+    #[cfg(feature = "import")]
+    pub(crate) fn after_import(self) -> Self {
+        if self.may_have_been_applied() {
+            Self::Unconfirmed(Box::new(self))
+        } else {
+            self
+        }
+    }
+
+    /// Whether this error, ending a request that must not be repeated, leaves unknown whether
+    /// the server carried it out: everything
+    /// [`leaves_outcome_unknown`](Self::leaves_outcome_unknown) names, and any `5xx`, unless its
+    /// body states that the request was refused.
+    pub(crate) fn may_have_been_applied(&self) -> bool {
+        match self {
+            Self::Status { status, body, .. } => {
+                engine_http::server_error(*status) && !states_refusal(body)
             }
+            _ => self.leaves_outcome_unknown(),
         }
     }
 
@@ -54,7 +56,17 @@ impl JmapError {
     /// other method error or `SetError`, any other status) is the server's own, and the change
     /// was not made.
     pub(crate) fn after_write(self) -> Self {
-        let unknown = match &self {
+        if self.leaves_outcome_unknown() {
+            Self::Unconfirmed(Box::new(self))
+        } else {
+            self
+        }
+    }
+
+    /// Whether this error, ending a calendar or contact change, leaves unknown whether it was
+    /// made ([`after_write`](Self::after_write) says when).
+    fn leaves_outcome_unknown(&self) -> bool {
+        match self {
             Self::Transport(err) => err.may_have_been_received(),
             Self::Status { status, .. } => engine_http::gateway_without_answer(*status),
             Self::Json(_) | Self::Protocol(_) | Self::MissingResponse(_) => true,
@@ -66,11 +78,6 @@ impl JmapError {
             | Self::UidHeld(_)
             | Self::Unsettled(_)
             | Self::Unconfirmed(_) => false,
-        };
-        if unknown {
-            Self::Unconfirmed(Box::new(self))
-        } else {
-            self
         }
     }
 
@@ -81,4 +88,11 @@ impl JmapError {
             "the answer named '{target}' in neither {done} nor {refused}"
         ))))
     }
+}
+
+/// Whether an error reply's body says the server did not run the request: one of the
+/// request-level problem types RFC 8620 §3.6.1 defines, each of which is given before any method
+/// call runs. Another type, or none, says nothing about what was done.
+fn states_refusal(body: &ServerText) -> bool {
+    problem_code(body).is_some_and(|code| code != CauseCode::OTHER)
 }

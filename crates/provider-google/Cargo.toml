@@ -58,6 +58,10 @@ engine-http = { workspace = true, features = ["test-server"] }
 engine-tls = { workspace = true }
 # A real `ImapAccount` over an in-process Gmail server, for the offline `with_imap` tests.
 provider-imap = { workspace = true, features = ["test-server"] }
+# A send runs through the real outbox where its answer is lost (`send_outcome_tests.rs`).
+engine-store = { workspace = true }
+engine-sync = { workspace = true }
+store-sqlite = { workspace = true }
 
 [lints]
 workspace = true

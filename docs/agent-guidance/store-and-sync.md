@@ -1333,9 +1333,9 @@ stalls or suspends the process at any point of the attempt. Four rules make it s
   token, so a late answer from the old attempt cannot settle the new one.
 
 What the server says after the hand-over decides the rest: a refusal it states (an SMTP
-`4xx`/`5xx` to the end of the message, an HTTP status other than a gateway's `502`/`504`, a
-JMAP `SetError`) is classified as such and clears the record, so the next attempt starts
-clean; an answer that never comes or cannot be read is `NeedsConfirmation` (`deadlines.md`).
+`4xx`/`5xx` to the end of the message, an HTTP `4xx`, a JMAP `SetError`) is classified as such
+and clears the record, so the next attempt starts clean; an answer that never comes, cannot be
+read or is a server error that states no refusal is `NeedsConfirmation` (`providers.md`).
 
 `recover_interrupted_ops` assumes the previous process has ended, as `abandon_sync_leases`
 does. A store shared with a process that has not (an app and its background task) loses

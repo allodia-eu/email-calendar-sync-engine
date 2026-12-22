@@ -162,29 +162,21 @@ pub(crate) struct Read {
 /// What `response` says about each of `entries`, in order.
 pub(crate) fn read(built: &Built, response: &Response, entries: &[Entry<'_>]) -> Read {
     let uploads = built.upload.as_ref().map(|call| response.result(call));
-    let blob_failure = |entry: &Entry<'_>| -> Option<ProviderError> {
-        if !matches!(entry.blob, Blob::Inline) {
-            return None;
-        }
-        let creation = blob_creation(entry.index);
-        match uploads.as_ref()? {
-            Ok(result) if result.pointer(&format!("/created/{creation}")).is_some() => None,
-            Ok(result) => Some(match result.pointer(&format!("/notCreated/{creation}")) {
-                Some(refusal) => blob_refusal(&creation, refusal),
-                None => ProviderError::retryable(
-                    "not stored: the upload answered nothing for the message",
-                ),
-            }),
-            Err(err) => Some(method_failure(err, Call::Upload)),
-        }
-    };
-    let failed = entries.iter().map(blob_failure).collect::<Vec<_>>();
-    let any_blob_failed = failed.iter().any(Option::is_some);
-    // The upload quota is a throttle on the whole account: it ends the batch.
-    let ending = failed
+    let blobs = entries
         .iter()
-        .flatten()
-        .find(|blob| blob.class() == FailureClass::RateLimited)
+        .map(|entry| match (&entry.blob, &uploads) {
+            (Blob::Inline, Some(upload)) => read_blob(&blob_creation(entry.index), upload),
+            _ => BlobRead::Stored,
+        })
+        .collect::<Vec<_>>();
+    let any_blob_failed = blobs.iter().any(|blob| !matches!(blob, BlobRead::Stored));
+    // The upload quota is a throttle on the whole account: it ends the batch.
+    let ending = blobs
+        .iter()
+        .find_map(|blob| match blob {
+            BlobRead::Refused(why) if why.class() == FailureClass::RateLimited => Some(why),
+            _ => None,
+        })
         .map(copy_throttle);
     let import = response.result(&built.import);
     // Only a failure of the references themselves says the import stored nothing for them.
@@ -194,7 +186,7 @@ pub(crate) fn read(built: &Built, response: &Response, entries: &[Entry<'_>]) ->
     );
     let answers = entries
         .iter()
-        .zip(failed)
+        .zip(blobs)
         .map(|(entry, blob)| {
             let creation = email_creation(entry.index);
             match &import {
@@ -205,8 +197,8 @@ pub(crate) fn read(built: &Built, response: &Response, entries: &[Entry<'_>]) ->
                     {
                         return stored(id, entry.message);
                     }
-                    if let Some(blob) = blob {
-                        return Err(blob);
+                    if let BlobRead::Refused(why) = blob {
+                        return Err(why);
                     }
                     match result.pointer(&format!("/notCreated/{creation}")) {
                         Some(refusal) => import_refusal(&creation, refusal),
@@ -216,20 +208,50 @@ pub(crate) fn read(built: &Built, response: &Response, entries: &[Entry<'_>]) ->
                     }
                 }
                 Err(err) => Err(match (blob, &ending) {
-                    (Some(blob), _) => blob,
-                    (None, Some(ending)) if references_failed => not_sent(ending),
-                    (None, None) if references_failed && any_blob_failed => {
-                        ProviderError::retryable(
-                            "not stored: another message's upload in the same request was \
-                             refused",
-                        )
-                    }
-                    (None, _) => method_failure(err, Call::Import),
+                    (BlobRead::Refused(why), _) => why,
+                    (BlobRead::Unsaid, _) if references_failed => ProviderError::retryable(
+                        "not stored: the upload answered nothing for the message",
+                    ),
+                    (_, Some(ending)) if references_failed => not_sent(ending),
+                    (_, None) if references_failed && any_blob_failed => ProviderError::retryable(
+                        "not stored: another message's upload in the same request was refused",
+                    ),
+                    _ => method_failure(err, Call::Import),
                 }),
             }
         })
         .collect();
     Read { answers, ending }
+}
+
+/// What the `Blob/upload` answer says of one inline blob.
+enum BlobRead {
+    /// It is there.
+    Stored,
+    /// It is not, so neither is its message.
+    Refused(ProviderError),
+    /// Nothing either way: named in neither map, in a call the answer left out or reported partly
+    /// done. The import's own answer decides.
+    Unsaid,
+}
+
+fn read_blob(creation: &str, upload: &Result<&Value, JmapError>) -> BlobRead {
+    match upload {
+        Ok(result) if result.pointer(&format!("/created/{creation}")).is_some() => BlobRead::Stored,
+        Ok(result) => result
+            .pointer(&format!("/notCreated/{creation}"))
+            .map_or(BlobRead::Unsaid, |refusal| {
+                BlobRead::Refused(blob_refusal(creation, refusal))
+            }),
+        Err(err) => {
+            let failed = method_failure(err, Call::Upload);
+            if failed.requires_confirmation() {
+                BlobRead::Unsaid
+            } else {
+                BlobRead::Refused(failed)
+            }
+        }
+    }
 }
 
 /// A throttle again, for the batch it ends.
@@ -340,7 +362,7 @@ fn method_failure(err: &JmapError, call: Call) -> ProviderError {
             call_id: call_id.clone(),
             error_type: error_type.clone(),
         }
-        .after_write()
+        .after_import()
         .into(),
         // A call the answer left out: it may have run.
         _ => ProviderError::needs_confirmation(

@@ -32,7 +32,8 @@ use crate::transport::GraphClient;
 ///
 /// A classified [`ProviderError`](engine_provider::ProviderError): an assembly failure
 /// (a header value carrying CR/LF/NUL) is permanent; a `400 ErrorMimeContentInvalidBase64String`
-/// is permanent; `401`/`429`/`5xx` classify as auth/rate-limit/retryable.
+/// is permanent; `401` and `429` classify as auth and rate limit. A lost or unreadable answer
+/// needs confirming, and so does a `5xx` unless its code is a throttle (`crate::write_outcome`).
 pub(crate) async fn send(
     client: &GraphClient,
     draft: &Draft,
@@ -45,8 +46,8 @@ pub(crate) async fn send(
     let mime = engine_rfc5322::assemble_filed_message(draft, OffsetDateTime::now_utc())?;
     // sendMail MIME format: the whole message as a base64 `text/plain` body.
     let body = engine_rfc5322::base64_encode(&mime).into_bytes();
-    // Once it may have reached Graph the message may have been sent, so a failure from then
-    // on needs confirming rather than retrying.
+    // Once it may have reached Graph the message may have been sent, so a failure from then on
+    // needs confirming rather than retrying, unless the answer refuses the send.
     client
         .submit(&client.url("/sendMail"), "text/plain", body, hand_over)
         .await

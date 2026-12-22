@@ -119,6 +119,17 @@ pub fn gateway_without_answer(status: u16) -> bool {
     matches!(status, 502 | 504)
 }
 
+/// Whether `status` is a server error, `500` to `599` (RFC 9110 §15.6).
+///
+/// The server, or something in front of it, failed while it had the request: the status alone
+/// does not say whether it had carried the request out by then. A request that must not be
+/// repeated reads one as unknown unless its body states a refusal, which each protocol words its
+/// own way.
+#[must_use]
+pub fn server_error(status: u16) -> bool {
+    matches!(status, 500..=599)
+}
+
 impl core::fmt::Display for SendError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match &self.cause {

@@ -222,7 +222,8 @@ account with neither could send no message, so it imports nothing.
   and Stalwart then fails the whole `Email/import` with `invalidResultReference`. Only that
   error says the other messages of the call were not stored, so only then are they answered
   retryable; any other failure of the call (a `serverPartialFail`, a missing answer) says they
-  may be. Stalwart refuses a malformed `Blob/upload` as a whole method (`invalidArguments`,
+  may be. An upload that names a blob in neither map, or is missing or partly done, refuses
+  nothing: the import's own answer decides. Stalwart refuses a malformed `Blob/upload` as a whole method (`invalidArguments`,
   captured in `email_import_blob_refused_response.json`), so then every message of the call
   carries that refusal.
 - **The upload quota is a throttle that ends the batch.** A blob's `overQuota` from `Blob/upload`
@@ -230,8 +231,9 @@ account with neither could send no message, so it imports nothing.
   and so is a `429` from the `uploadUrl`. Either reaches every message after it, as a refused
   credential does: the uploads stop, nothing more is sent, and every message not yet answered
   is `engine_provider::import::not_sent`, which carries the wait.
-- **A request that fails whole ends the batch.** Its messages are answered by whether it may have
-  reached the server, and every later message by `not_sent`. An upload that fails stored no
+- **A request that fails whole ends the batch.** Its messages may be stored
+  (`requires_confirmation`) where it may have reached the server and no refusal came back, a
+  `5xx` included (`providers.md`), and every later message by `not_sent`. An upload that fails stored no
   message, whatever the transport says. A failure's detail names its status or method error,
   never the server's text.
 - **The import cursor is the account's `Email` state**, read in one request beside a
@@ -952,9 +954,10 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   before it (connect, handshake, a body the server stopped taking) it is `Retryable`. The
   context read and the blob uploads before it fail as they always did (`deadlines.md`).
   That request is the point of no return, and its hand-over is recorded before the last
-  piece of its body (`providers.md`). A `502`/`504`, an unreadable body and a response
-  missing the call are lost answers and need confirming; a `SetError` is the server's
-  refusal and keeps its class.
+  piece of its body (`providers.md`). A `5xx`, an unreadable body, a response missing the
+  submission and a `serverPartialFail` need confirming too. A `SetError`, any other method error
+  (RFC 8620 §3.6.2: nothing changed) and a request-level problem (§3.6.1: nothing ran), under a
+  `5xx` included, are refusals and keep their class.
 - **Push (EventSource → `Watch`).** `JmapWatcher` holds a **dedicated** long-lived
   `text/event-stream` connection to the session `eventSourceUrl` (RFC 8620 §7.3;
   opened `types=Email,Mailbox&closeafter=no&ping=<secs>`), parses the Server-Sent

@@ -161,7 +161,8 @@ impl ProviderError {
     }
 
     /// The outcome is **genuinely ambiguous** and must not be blindly retried: an SMTP send
-    /// whose post-`DATA` acknowledgement was lost, which may or may not have delivered, or a
+    /// whose post-`DATA` acknowledgement was lost, which may or may not have delivered, a send or
+    /// a mail import a server error answered without refusing it, or a
     /// calendar or contact write whose answer was lost after the server may have applied it
     /// (`providers.md`). Classified [`FailureClass::InvalidState`] so it is never
     /// plain-retryable.

@@ -161,8 +161,8 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
     /// an interrupted send is retried or must be confirmed turns on that record, so marking
     /// late can send a message twice, and marking early only asks the user about one that had
     /// not gone. After the commit, an error is a definitive refusal only when the server
-    /// answered one; a reply that never came, or a connection lost before it, is
-    /// [`ProviderError::needs_confirmation`].
+    /// stated one; a reply that never came or cannot be read, a connection lost before it, or an
+    /// HTTP `5xx` that states no refusal is [`ProviderError::needs_confirmation`].
     ///
     /// # Errors
     ///

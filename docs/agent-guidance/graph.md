@@ -274,13 +274,15 @@ Its hand-over is recorded before the last piece of that body, the point of no re
   `Message-ID`-derived placeholder key (`sent:<Message-ID>`, mirroring IMAP's
   no-`UIDPLUS` filing key) and echoes the `Message-ID`; the real sent object
   reconciles by `Message-ID` when Sent Items next syncs. A malformed MIME body is the
-  documented `400 ErrorMimeContentInvalidBase64String` (permanent); `401`/`429`/`5xx`
-  classify as auth/rate-limit/retryable through the shared status mapping.
+  documented `400 ErrorMimeContentInvalidBase64String` (permanent); `401` and `429`
+  classify as auth and rate limit through the shared status mapping.
 - **A `sendMail` that loses its answer needs confirming.** It goes through
   `GraphClient::submit`, which waits the `submission` bound for the `202`. Once the request
   may have reached Graph, a failure (a timeout or a dropped connection) is
   `ProviderError::needs_confirmation`, never a retry; before it (connect, handshake, a body
-  Graph stopped taking) it is `Retryable` (`deadlines.md`).
+  Graph stopped taking) it is `Retryable` (`deadlines.md`). So is any `5xx`, unless its code is a
+  throttle (`providers.md`): neither `ErrorServerBusy` nor a `507` says that the message stayed.
+  The sent copy settles it when Sent Items syncs.
 - **Live-verified.** A self-addressed send against the real account is confirmed to
   come back into the Inbox carrying the *exact* pre-generated `Message-ID` — proving
   Graph preserves it in the MIME form (`tests/live_provider.rs`, gated on

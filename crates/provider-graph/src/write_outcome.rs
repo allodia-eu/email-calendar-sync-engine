@@ -8,19 +8,33 @@ use crate::error::GraphError;
 
 impl GraphError {
     /// What this error is as the failure of a submission: the class it always has, except
-    /// where the request may have reached the server and no answer of its own came back
-    /// ([`leaves_outcome_unknown`](Self::leaves_outcome_unknown)). That one may have sent the
-    /// message, so it needs confirming and is never retried
-    /// (`ProviderError::needs_confirmation`).
+    /// where the message may have been sent
+    /// ([`may_have_been_applied`](Self::may_have_been_applied)). That one needs confirming and is
+    /// never retried (`ProviderError::needs_confirmation`).
     pub(crate) fn into_submission_error(self) -> ProviderError {
-        self.unless_unknown("the message may have been sent")
+        let unknown = self.may_have_been_applied();
+        self.confirming(unknown, "the message may have been sent")
+    }
+
+    /// Whether this error, ending a request that must not be repeated, leaves unknown whether
+    /// the server carried it out: everything
+    /// [`leaves_outcome_unknown`](Self::leaves_outcome_unknown) names, and any `5xx`, unless its
+    /// body states that the request was refused.
+    fn may_have_been_applied(&self) -> bool {
+        match self {
+            Self::Status { status, code, .. } => {
+                engine_http::server_error(*status) && !states_refusal(code.as_deref())
+            }
+            _ => self.leaves_outcome_unknown(),
+        }
     }
 
     /// What this error is as the failure of a calendar or contact write: the class it always
     /// has, which means the write was not applied, except where it may have been
     /// ([`leaves_outcome_unknown`](Self::leaves_outcome_unknown)).
     pub(crate) fn into_write_error(self) -> ProviderError {
-        self.unless_unknown("the change may have been applied")
+        let unknown = self.leaves_outcome_unknown();
+        self.confirming(unknown, "the change may have been applied")
     }
 
     /// Whether this error, ending a request that changes something, leaves unknown whether it
@@ -53,8 +67,9 @@ impl GraphError {
         }
     }
 
-    fn unless_unknown(self, outcome: &str) -> ProviderError {
-        if self.leaves_outcome_unknown() {
+    /// This error as it always is, or where `unknown`, as one that needs confirming.
+    fn confirming(self, unknown: bool, outcome: &str) -> ProviderError {
+        if unknown {
             let detail = format!("{self}; {outcome}");
             self.carrying(ProviderError::needs_confirmation(detail))
         } else {
@@ -69,4 +84,14 @@ impl GraphError {
 /// (`ProviderError::needs_confirmation`).
 pub(crate) fn unread_answer(detail: &str) -> ProviderError {
     ProviderError::needs_confirmation(format!("{detail}; the change may have been applied"))
+}
+
+/// Whether an error reply's code says the request was turned away rather than carried out: a
+/// throttle. The other codes a server error carries (`ErrorInternalServerError`,
+/// `ErrorServerBusy`, `ErrorQuotaExceeded`) say that something failed, not what was done by then.
+fn states_refusal(code: Option<&str>) -> bool {
+    matches!(
+        code,
+        Some("ApplicationThrottled" | "activityLimitReached" | "TooManyRequests")
+    )
 }

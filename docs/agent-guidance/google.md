@@ -350,7 +350,9 @@ per user per minute, about 270 messages a minute, and IMAP bills nothing per mes
   `GoogleClient::submit`, which waits the `submission` bound for the reply. Once the request
   may have reached Gmail, a failure (a timeout or a dropped connection) is
   `ProviderError::needs_confirmation`, never a retry; before it (connect, handshake, a body
-  Gmail stopped taking) it is `Retryable` (`deadlines.md`).
+  Gmail stopped taking) it is `Retryable` (`deadlines.md`). So is any `5xx`, unless its reason is
+  a rate limit, and a success with no body (`providers.md`). The person settles such a send: the
+  sent copy carries the `Message-ID` Gmail gave it, so a sync cannot match it to the draft.
 - **`submit_email`** → `messages.send` with the whole RFC 5322 message as a base64url
   `raw` field, assembled through the shared `engine-rfc5322` (filed variant, keeping the
   `Bcc` header on the Sent copy). **Gmail rewrites the caller's `Message-ID` on send** (a
@@ -358,7 +360,7 @@ per user per minute, about 270 messages a minute, and IMAP bills nothing per mes
   the sent message's id** in its response, so the receipt uses that directly (no reconcile
   round-trip, unlike SMTP/Graph `sendMail`, which return nothing). Its hand-over is
   recorded before the last piece of the request body, the point of no return
-  (`providers.md`), and a `2xx` whose `id` cannot be read falls back to the placeholder key
+  (`providers.md`), and a `2xx` that reads and carries no usable `id` falls back to the placeholder key
   rather than failing a send Gmail has accepted.
   With that id in hand, a keyword the draft asks for on its filed copy
   (`Draft::sent_copy_metadata`) is kept as the label standing for it: an existing label under
@@ -811,8 +813,9 @@ write suites leave every filter they did not create and the reply byte for byte 
    captured real-behavior findings (the `Message-ID` rewrite, the `/upload/`-only insert,
    the history-window `404`, IANA-native calendar times).
 
-Google occasionally answers a transient `500 backendError`; it classifies as `Retryable`
-and live-test cleanup is best-effort. Push is **poll-first** — no Pub/Sub/webhook infra;
+Google occasionally answers a transient `500 backendError`; it classifies as `Retryable`,
+except on `messages.send`, where it needs confirming, and live-test cleanup is best-effort.
+Push is **poll-first** — no Pub/Sub/webhook infra;
 when wanted, it slots behind the existing `Watch` seam (Gmail `users.watch`, Calendar
 `events.watch`).
 

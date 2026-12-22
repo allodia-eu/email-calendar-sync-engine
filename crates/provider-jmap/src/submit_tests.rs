@@ -9,12 +9,6 @@ fn send_response() -> Value {
     serde_json::from_str(include_str!("../tests/fixtures/submit_send_response.json")).unwrap()
 }
 
-fn results(doc: &Value) -> (Value, Value) {
-    // methodResponses: [Email/set "0", EmailSubmission/set "1", implicit Email/set "1"]
-    let responses = doc["methodResponses"].as_array().unwrap();
-    (responses[0][1].clone(), responses[1][1].clone())
-}
-
 /// The proof a submission recorded its hand-over, as the request that sent it leaves one.
 async fn proof() -> engine_provider::HandedOver {
     engine_provider::HandOver::new(&engine_provider::Unrecorded)
@@ -23,14 +17,25 @@ async fn proof() -> engine_provider::HandedOver {
         .unwrap()
 }
 
-/// The two answers, as calls `0` and `1` of the request.
-fn answered<'a>(email: &'a Value, submission: &'a Value) -> Answered<'a> {
-    Answered {
-        email,
-        email_set: CallId::from_wire("0"),
-        submission,
-        submission_set: CallId::from_wire("1"),
-    }
+/// The receipt read from the two answers, as calls `0` and `1` of the request.
+fn receipt(
+    email: &Value,
+    submission: &Value,
+    proof: &engine_provider::HandedOver,
+) -> Result<SubmissionReceipt, JmapError> {
+    read(
+        &json!({ "methodResponses": [
+            ["Email/set", email, "0"],
+            ["EmailSubmission/set", submission, "1"]
+        ] }),
+        proof,
+    )
+}
+
+fn read(doc: &Value, proof: &engine_provider::HandedOver) -> Result<SubmissionReceipt, JmapError> {
+    let (email_set, submission_set) = (CallId::from_wire("0"), CallId::from_wire("1"));
+    let response = Response::parse(doc).unwrap();
+    answer(&response, &email_set, &submission_set, &message_id(), proof)
 }
 
 fn message_id() -> MessageIdHeader {
@@ -40,9 +45,7 @@ fn message_id() -> MessageIdHeader {
 #[tokio::test]
 async fn parses_the_sent_email_key_and_echoes_message_id() {
     let proof = proof().await;
-    let doc = send_response();
-    let (email, submission) = results(&doc);
-    let receipt = parse_receipt(&answered(&email, &submission), &message_id(), &proof).unwrap();
+    let receipt = read(&send_response(), &proof).unwrap();
     // The created email id (kept across the Drafts→Sent move) is the resolved key.
     assert_eq!(receipt.email_key.as_str(), "bmaaaaal");
     assert_eq!(receipt.message_id, message_id());
@@ -54,8 +57,8 @@ async fn email_set_error_classifies_and_aborts() {
     let email = json!({
         "notCreated": { "draft": { "type": "invalidProperties", "properties": ["from"] } }
     });
-    let submission = json!({ "created": { "sub": { "id": "x" } } });
-    let err = parse_receipt(&answered(&email, &submission), &message_id(), &proof).unwrap_err();
+    let submission = json!({ "notCreated": { "sub": { "type": "invalidProperties" } } });
+    let err = receipt(&email, &submission, &proof).unwrap_err();
     assert_eq!(err.failure_class(), FailureClass::Permanent);
 }
 
@@ -67,7 +70,7 @@ async fn submission_error_classifies_after_email_created() {
     let submission = json!({
         "notCreated": { "sub": { "type": "invalidProperties", "properties": ["identityId"] } }
     });
-    let err = parse_receipt(&answered(&email, &submission), &message_id(), &proof).unwrap_err();
+    let err = receipt(&email, &submission, &proof).unwrap_err();
     assert_eq!(err.failure_class(), FailureClass::Permanent);
 }
 
@@ -76,7 +79,7 @@ async fn rate_limited_submission_is_retryable() {
     let proof = proof().await;
     let email = json!({ "created": { "draft": { "id": "e1" } } });
     let submission = json!({ "notCreated": { "sub": { "type": "rateLimit" } } });
-    let err = parse_receipt(&answered(&email, &submission), &message_id(), &proof).unwrap_err();
+    let err = receipt(&email, &submission, &proof).unwrap_err();
     assert!(err.failure_class().is_retryable());
 }
 

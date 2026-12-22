@@ -21,8 +21,9 @@ use crate::{
         require_owned, supported_fields,
     },
     contact_write,
-    error::{GoogleError, unread_answer},
+    error::GoogleError,
     transport::{GoogleClient, encode_query_value},
+    write_outcome::unread_answer,
 };
 
 /// The pixel size requested for a People photo.

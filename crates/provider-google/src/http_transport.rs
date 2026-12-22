@@ -180,11 +180,23 @@ async fn write_body(resp: engine_http::Sent) -> Result<Option<Value>, GoogleErro
         let body = resp.text().await.unwrap_or_default();
         return Err(GoogleError::status(status.as_u16(), body).with_retry_after(wait));
     }
-    let text = resp.text().await.unwrap_or_default();
+    success_body(&resp.text().await.unwrap_or_default())
+}
+
+/// [`write_body`] for a submission, where a success whose body stops arriving is a failure of the
+/// exchange: part of an answer is not taken for one with no body.
+async fn submission_body(resp: engine_http::Sent) -> Result<Option<Value>, GoogleError> {
+    if !resp.status().is_success() {
+        return write_body(resp).await;
+    }
+    success_body(&resp.text().await?)
+}
+
+fn success_body(text: &str) -> Result<Option<Value>, GoogleError> {
     if text.trim().is_empty() {
         Ok(None)
     } else {
-        Ok(Some(serde_json::from_str(&text)?))
+        Ok(Some(serde_json::from_str(text)?))
     }
 }
 
@@ -260,7 +272,7 @@ impl GoogleTransport for HttpTransport {
                 Exchange::Submission(hand_over),
             )
             .await?;
-        write_body(resp).await
+        submission_body(resp).await
     }
 
     async fn put(

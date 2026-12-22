@@ -123,9 +123,9 @@ async fn send_posts_a_base64url_raw_mime_over_the_real_transport() {
 
 #[tokio::test]
 async fn send_falls_back_to_a_message_id_key_when_no_id_is_returned() {
-    // If the send response somehow carried no id, the receipt key is Message-ID-derived
+    // If the send answer reads but carries no id, the receipt key is Message-ID-derived
     // (the placeholder the sent copy reconciles against on the next Sent sync).
-    let client = fake_client_fallible(vec![("/messages/send", Ok(serde_json::Value::Null))]);
+    let client = fake_client_fallible(vec![("/messages/send", Ok(serde_json::json!({})))]);
     let receipt = send(
         &client,
         &draft(),

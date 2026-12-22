@@ -191,15 +191,15 @@ async fn a_hand_over_that_cannot_be_recorded_never_completes_the_send_request() 
     );
 }
 
-/// After the hand-over, a gateway saying the server behind it gave no answer is the lost
-/// answer it describes; the server's own refusal is definitive.
+/// After the hand-over a server error leaves the send unknown; a refusal is definitive.
 #[tokio::test]
-async fn a_gateway_with_no_answer_asks_and_the_servers_own_refusal_does_not() {
+async fn a_server_error_asks_and_a_refusal_does_not() {
     for (status, ambiguous) in [
         ("502 Bad Gateway", true),
         ("504 Gateway Timeout", true),
-        ("500 Internal Server Error", false),
-        ("503 Service Unavailable", false),
+        ("500 Internal Server Error", true),
+        ("503 Service Unavailable", true),
+        ("429 Too Many Requests\r\nRetry-After: 3600", false),
     ] {
         let server = SilentServer::start(vec![reply(status, "application/json", "{}")]).await;
         let client = client(server.url());

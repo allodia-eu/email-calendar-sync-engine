@@ -400,7 +400,8 @@ type Uploads = std::collections::HashMap<usize, ProviderResult<BlobId>>;
 enum Stored {
     /// An upload: what it stores is a blob, never a message.
     Never,
-    /// An `Email/import`: where it may have reached the server, the message may be stored.
+    /// An `Email/import`: unless the answer refuses it, the message may be stored
+    /// ([`JmapError::after_import`]).
     Possibly,
 }
 
@@ -410,7 +411,7 @@ enum Stored {
 fn failure(err: JmapError, stored: Stored) -> ProviderError {
     let err = match stored {
         Stored::Never => err,
-        Stored::Possibly => err.after_write(),
+        Stored::Possibly => err.after_import(),
     };
     let code = code(&err);
     let classified = ProviderError::from(err);
@@ -448,6 +449,8 @@ fn copy(err: &ProviderError) -> ProviderError {
 
 #[cfg(test)]
 mod batch_tests;
+#[cfg(test)]
+mod outcome_tests;
 #[cfg(test)]
 mod scripted;
 #[cfg(test)]

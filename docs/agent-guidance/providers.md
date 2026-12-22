@@ -586,6 +586,24 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   `.`; a JMAP, Graph or Gmail submission once its request may have been received) must
   enter `NeedsConfirmation`; never blind-retry. A timeout there is the same case
   (`deadlines.md`).
+- **A send or a mail import is refused only where the answer says so.** Once its request may
+  have been received, any `5xx` (`engine_http::server_error`) and any answer that cannot be
+  read is `ProviderError::needs_confirmation`: the server can have carried the request out and
+  failed afterwards, and a repeat is a second message. Any other status is a refusal and keeps
+  its class. So does a `5xx` whose body states one, from a short list per protocol, because a
+  refusal read wrongly sends twice and an unknown read wrongly only asks:
+
+  | Adapter | Where | A `5xx` body that states a refusal | Unknown beyond a `5xx` and a lost answer |
+  |---|---|---|---|
+  | JMAP, send and import | `JmapError::into_submission_error`, `after_import` | a request-level problem type of RFC 8620 §3.6.1 (`limit`, `notRequest`, `notJSON`, `unknownCapability`): no call ran | a body that is not a JMAP response, a missing call, `serverPartialFail`, an object named in neither map or created without an id |
+  | Graph `sendMail` | `GraphError::into_submission_error` | a throttle code (`ApplicationThrottled`, `activityLimitReached`, `TooManyRequests`) | a success whose body stops short or is not JSON; an empty one is its documented answer |
+  | Gmail `messages.send` | `GoogleError::into_submission_error` | a rate-limit reason (`rateLimitExceeded`, `userRateLimitExceeded`, `dailyLimitExceeded`, `quotaExceeded`) | a success whose body stops short, is not JSON or is empty |
+  | IMAP `APPEND` import | `AppendFailure` | none: only a tagged `NO` or `BAD` refuses | any other end once the closing CRLF may have left |
+  | SMTP | `smtp::Disposition` | not HTTP: a `4xx` or `5xx` reply to the end of the message is the server's refusal | a reply that never came or does not parse |
+
+  No `5xx` that states a refusal is documented for `sendMail` or `messages.send`; the lists hold
+  the codes both APIs give a throttle. What the request does before it can make a message (the
+  JMAP context read, a blob upload) keeps its own class: a `5xx` there is retried.
 - **A calendar or contact write whose outcome is unknown is
   `ProviderError::needs_confirmation`; every other write failure means it was not applied.**
   A host has to tell a person either "not saved" or "not confirmed", and only the adapter
@@ -594,9 +612,9 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   `SendError::may_have_been_received` is `true` (a reply that never came included), a
   gateway's `502`/`504` (`engine_http::gateway_without_answer`), or a success whose answer the adapter needed and could not read.
   Not unknown: a connect, handshake or request that never completed, and any other status,
-  which is the server's own refusal (a `5xx` as much as a `4xx`). Each adapter classifies
-  where the exchange happens, never earlier, so a validation or a read before the write
-  keeps its own class:
+  which is taken as the server's own refusal (a `5xx` as much as a `4xx`, unlike a send or an
+  import). Each adapter classifies where the exchange happens, never earlier, so a validation
+  or a read before the write keeps its own class:
 
   | Adapter | Where | Beyond the transport and the gateway statuses |
   |---|---|---|
