@@ -1,7 +1,8 @@
 //! The host's verbs on an op it did not claim: withdraw it, hurry it, confirm it.
 //!
-//! Each loads the op, recovers it first if its attempt is dead, and only then decides, so a
-//! send that may have been handed over is never withdrawn or sent again as if it had not.
+//! Each loads the op, brings it up to date first (a dead attempt recovered, a send an older build
+//! may have sent held), and only then decides, so a send that may have been handed over is never
+//! withdrawn or sent again as if it had not.
 
 use engine_core::{ids::AccountId, time::UtcDateTime, write::PendingOpId};
 use engine_store::{
@@ -10,12 +11,12 @@ use engine_store::{
 use rusqlite::{Connection, Transaction};
 
 use super::{
-    recover::recover,
+    recover::bring_up_to_date,
     row::{LoadedOp, load_one_op, load_waiting_on},
 };
 use crate::convert;
 
-/// Runs `act` on `op_id` with its dead attempt recovered, committing what it wrote when it
+/// Runs `act` on `op_id` brought up to date, committing what it wrote when it
 /// took effect (`None`).
 fn host_verb(
     conn: &mut Connection,
@@ -29,8 +30,7 @@ fn host_verb(
     let Some(mut op) = load_one_op(&tx, account.as_str(), id)? else {
         return Ok(Some(OpRejection::Unknown));
     };
-    if op.is_dead(now) {
-        recover(&tx, &op, now)?;
+    if bring_up_to_date(&tx, &op, now)?.is_some() {
         op = load_one_op(&tx, account.as_str(), id)?.expect("the op was just loaded");
     }
     let refusal = act(&tx, &op)?;

@@ -28,7 +28,8 @@ pub struct Recorded {
     pub next_attempt_at: Option<UtcDateTime>,
     /// How the attempt failed, if it did.
     pub failure_class: Option<FailureClass>,
-    /// The detail an ambiguous outcome carries.
+    /// The detail an ambiguous outcome carries, or what a parked send is marked with
+    /// ([`is_unproven_send`]).
     pub detail: Option<String>,
     /// Whether the attempt's hand-over record stays on the op.
     ///
@@ -85,6 +86,45 @@ pub fn is_withdrawable(kind: Option<PendingOpKind>, state: PendingOpState) -> bo
     }
 }
 
+/// What a send parked by a failure is marked with: the attempt certainly delivered nothing.
+const NOTHING_WAS_SENT: &str = "the server did not take the message";
+
+/// Whether an attempted send that has not settled lacks the word that its last failure delivered
+/// nothing, so that it must be held rather than sent.
+///
+/// [`record_outcome`] marks every send it parks. A build that parked a send without the mark did so
+/// after a server error too, which can follow a delivery, and its row does not say which failure it
+/// was. A send queued again by the host's own decision keeps no retryable class, and one never
+/// attempted has no attempt behind it: neither is held.
+#[must_use]
+pub fn is_unproven_send(
+    kind: Option<PendingOpKind>,
+    attempts: u32,
+    failure_class: Option<FailureClass>,
+    detail: Option<&str>,
+) -> bool {
+    kind == Some(PendingOpKind::MailSubmit)
+        && attempts > 0
+        && failure_class.is_some_and(FailureClass::is_retryable)
+        && detail.is_none()
+}
+
+/// Where an op for which [`is_unproven_send`] holds stands, after the `attempts` it has made.
+#[must_use]
+pub fn unproven_send(attempts: u32) -> Recorded {
+    Recorded {
+        state: PendingOpState::NeedsConfirmation,
+        attempts,
+        next_attempt_at: None,
+        failure_class: None,
+        detail: Some(
+            "an earlier attempt failed without a record of whether the message had been sent"
+                .to_owned(),
+        ),
+        keeps_hand_over: false,
+    }
+}
+
 /// Records `outcome` on an op of `kind` that had made `attempts_before` attempts, at `now`.
 ///
 /// A retryable failure parks the op in `Pending` with a backoff from [`retry_delay`]; every
@@ -131,7 +171,8 @@ pub fn record_outcome(
                 attempts,
                 next_attempt_at,
                 failure_class: Some(*class),
-                detail: None,
+                detail: (parks && kind == Some(PendingOpKind::MailSubmit))
+                    .then(|| NOTHING_WAS_SENT.to_owned()),
                 keeps_hand_over: false,
             }
         }

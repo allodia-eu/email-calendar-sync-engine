@@ -8,6 +8,7 @@ engine moves on: a change to its recorder, or to the engine, leaves the file as 
 | `dav_before_href_migration.db` | DAV rows in the servers' own spellings, schema 25 | `dav_world_record.rs` |
 | `stored_scopes.jsonl` | the stored key and cursor of every sync scope | `stored_scopes.rs` |
 | `queued_edits.db`, `queued_edits.json` | a synced mail account with edits waiting in its outbox, schema 28 | `provider-jmap/tests/record_queued_edits.rs`, from the Stalwart harness |
+| `queued_sends.db`, `queued_sends.json` | an outbox with three sends waiting after one attempt, schema 28 | `provider-jmap/tests/record_queued_sends.rs`, from the Stalwart harness |
 
 ## `dav_before_href_migration.db`
 
@@ -86,4 +87,21 @@ lock file are not those of the `main` commit it is based on):
 ```sh
 STALWART_HTTP_ADDR=127.0.0.1:18080 \
   cargo test -p provider-jmap --test record_queued_edits -- --ignored
+```
+
+## `queued_sends.db`
+
+Three sends the engine attempted once and left waiting. Two were carried out by the server and
+answered `500` and `503` by a proxy; the third met a cut connection and reached nothing.
+`queued_sends.json` says which is which and how many copies the server held. Apart from their ids,
+keys and payloads the rows are the same: the store kept the class of the failure and nothing
+else, which is why a later engine holds all three.
+
+`queued_sends.rs` checks that no path sends them unasked. An engine that holds such a send cannot
+record the file, so the recorder has to run on one that does not: the tests of this tree over the
+sources of the revision the manifest names. This replaces both files:
+
+```sh
+STALWART_HTTP_ADDR=127.0.0.1:18080 \
+  cargo test -p provider-jmap --test record_queued_sends -- --ignored
 ```

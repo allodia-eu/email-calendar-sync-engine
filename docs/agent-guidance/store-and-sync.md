@@ -1142,6 +1142,15 @@ one event never race on either provider.
   answers `ClaimRejection::Backoff` rather than `Settled`, because the caller must not
   conclude the op is finished. The rule is one function, `engine_store::record_outcome`,
   which both stores and their queue reads call.
+- **A parked send says that nothing was sent, and one that does not is held.** `record_outcome`
+  parks a send only after a failure that certainly delivered nothing, and writes that in the row's
+  `detail`. Schema 28 builds also parked a send after a server error, which can follow a delivery,
+  and kept no more than the failure's class, so their rows do not tell the two apart. A send with
+  an attempt behind it, a retryable class and no `detail` (`engine_store::is_unproven_send`) is
+  therefore shown as `NeedsConfirmation`, and both claims and the host's verbs move it there before
+  they decide: no drain sends it, and its copy in Sent or the host's answer resolves it. An older
+  build reads `detail` as text and clears it at its own next failure, so a row it touches loses the
+  mark.
 
 - **The queue is readable, and withdrawable.** `StoreRead::list_pending_ops(account)` returns
   every row that has not settled, and every send that settled `Failed`

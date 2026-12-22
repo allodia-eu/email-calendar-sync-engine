@@ -4,7 +4,10 @@
 //! file only says how the result lands in a row.
 
 use engine_core::{time::UtcDateTime, write::PendingOutcome};
-use engine_store::{PendingOpState, Recorded, Result, interrupted_outcome, record_outcome};
+use engine_store::{
+    PendingOpState, Recorded, Result, interrupted_outcome, is_unproven_send, record_outcome,
+    unproven_send,
+};
 use rusqlite::{Connection, Transaction};
 
 use super::row::{LoadedOp, load_in_flight_ops};
@@ -29,12 +32,42 @@ impl LoadedOp {
         }
     }
 
-    /// This op as a read shows it: a dead attempt as its recovery will leave it, so a host
-    /// never sees a send stuck "in flight" under a worker that is gone. The recovery itself is
-    /// durable only on a write path; a read runs on a reader connection.
+    /// Whether an older build parked this send without saying that nothing was sent.
+    fn is_unproven(&self) -> bool {
+        is_unproven_send(
+            self.kind,
+            self.attempts,
+            self.failure_class,
+            self.detail.as_deref(),
+        )
+    }
+
+    /// Where this op must be moved before anyone decides about it: a dead attempt to what its
+    /// recovery records, an unproven send to where it is held. `None` if it stands as it is.
+    fn overdue(&self, now: UtcDateTime) -> Result<Option<Recorded>> {
+        match self.state {
+            PendingOpState::Pending if self.is_unproven() => Ok(Some(unproven_send(self.attempts))),
+            PendingOpState::InFlight if self.is_dead(now) => self.recovered(now).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// What the end of this op's attempt leaves, its worker being gone. One that began under an
+    /// older build says nothing of the attempts before it.
+    fn recovered(&self, now: UtcDateTime) -> Result<Recorded> {
+        if self.handed_over.is_none() && self.is_unproven() {
+            return Ok(unproven_send(self.attempts.saturating_add(1)));
+        }
+        self.recorded(&self.interrupted(), now)
+    }
+
+    /// This op as a read shows it: as a write path will leave it before deciding, so a host never
+    /// sees a send stuck "in flight" under a worker that is gone, nor one as queued that no claim
+    /// will take. The move itself is durable only on a write path; a read runs on a reader
+    /// connection.
     pub(super) fn view(&self, now: UtcDateTime) -> Result<Recorded> {
-        if self.is_dead(now) {
-            return self.recorded(&self.interrupted(), now);
+        if let Some(recorded) = self.overdue(now)? {
+            return Ok(recorded);
         }
         Ok(Recorded {
             state: self.state,
@@ -56,7 +89,11 @@ pub(super) fn record(
     now: UtcDateTime,
     outcome: &PendingOutcome,
 ) -> Result<()> {
-    let recorded = op.recorded(outcome, now)?;
+    write(tx, op, now, op.recorded(outcome, now)?)
+}
+
+/// Writes `recorded` to `op`'s row and releases its lease.
+fn write(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime, recorded: Recorded) -> Result<()> {
     let settled_at = recorded
         .state
         .is_terminal()
@@ -91,15 +128,40 @@ pub(super) fn record(
     Ok(())
 }
 
-/// Recovers `op`'s attempt and fences its worker out by bumping the token.
-pub(super) fn recover(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime) -> Result<()> {
-    let outcome = op.interrupted();
+/// Brings `op` to where it stands before a claim or a host's verb decides about it: recovers a dead
+/// attempt, and holds a send an older build may have sent. Returns the state it moved
+/// to, or `None` if it stands as it was.
+pub(super) fn bring_up_to_date(
+    tx: &Transaction<'_>,
+    op: &LoadedOp,
+    now: UtcDateTime,
+) -> Result<Option<PendingOpState>> {
+    let Some(recorded) = op.overdue(now)? else {
+        return Ok(None);
+    };
+    let state = recorded.state;
+    move_to(tx, op, now, recorded)?;
+    Ok(Some(state))
+}
+
+/// Recovers `op`'s attempt, whether or not its lease has lapsed.
+fn recover(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime) -> Result<()> {
+    move_to(tx, op, now, op.recovered(now)?)
+}
+
+/// Writes `recorded` and fences a worker of `op` out by bumping the token.
+fn move_to(
+    tx: &Transaction<'_>,
+    op: &LoadedOp,
+    now: UtcDateTime,
+    recorded: Recorded,
+) -> Result<()> {
     tx.execute(
         "UPDATE pending_op SET token = token + 1 WHERE id = ?1",
         [op.id],
     )
     .map_err(convert::backend)?;
-    record(tx, op, now, &outcome)
+    write(tx, op, now, recorded)
 }
 
 /// Recovers every attempt of `account` whose lease has lapsed. Every path that decides what

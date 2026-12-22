@@ -1,0 +1,35 @@
+{
+  "account": "jmap",
+  "engine_revision": "a2ff356e7a48003a25e7f8c19574ac984ebc21cb",
+  "operations": [
+    {
+      "attempts": 1,
+      "failure_class": "Retryable",
+      "how": "The server sent it; the client was answered 500 Internal Server Error.",
+      "message_id": "queuedsends-answered-500@test.local",
+      "messages_on_the_server": 2,
+      "next_attempt_at": "2026-12-22T09:00:30Z",
+      "op": 1
+    },
+    {
+      "attempts": 1,
+      "failure_class": "Retryable",
+      "how": "The server sent it; the client was answered 503 Service Unavailable.",
+      "message_id": "queuedsends-answered-503@test.local",
+      "messages_on_the_server": 2,
+      "next_attempt_at": "2026-12-22T09:00:30Z",
+      "op": 2
+    },
+    {
+      "attempts": 1,
+      "failure_class": "Retryable",
+      "how": "Sent over a cut connection: it reached nothing.",
+      "message_id": "queuedsends-unreachable@test.local",
+      "messages_on_the_server": 0,
+      "next_attempt_at": "2026-12-22T09:00:30Z",
+      "op": 3
+    }
+  ],
+  "schema_version": 28,
+  "server": "stalwartlabs/stalwart:v1.2.1@sha256:ed3153af935f0125ed0424b2a6d7d5891915a9249189dda76860a27f906b64ea"
+}

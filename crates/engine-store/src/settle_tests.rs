@@ -57,6 +57,28 @@ fn only_an_ambiguous_outcome_keeps_the_hand_over() {
     }
 }
 
+/// A row a build wrote before parked sends were marked reads as this one does without its detail.
+#[test]
+fn a_parked_send_says_that_nothing_was_sent() {
+    let send = Some(PendingOpKind::MailSubmit);
+    let parked = record_outcome(send, 0, &retryable(), now()).unwrap();
+    let unproven = |row: &Recorded, detail: Option<&str>| {
+        is_unproven_send(send, row.attempts, row.failure_class, detail)
+    };
+    assert!(!unproven(&parked, parked.detail.as_deref()));
+    assert!(unproven(&parked, None));
+
+    let held = unproven_send(parked.attempts);
+    assert_eq!(held.state, PendingOpState::NeedsConfirmation);
+    assert_eq!(held.attempts, 1);
+    // The host's answer that it did not arrive queues it again without its detail.
+    assert!(!unproven(&held, None));
+
+    assert!(!is_unproven_send(send, 0, None, None), "never attempted");
+    let edit = Some(PendingOpKind::MailEdit);
+    assert!(!is_unproven_send(edit, 1, parked.failure_class, None));
+}
+
 #[test]
 fn an_interrupted_send_turns_on_whether_it_had_handed_over() {
     let send = PendingOpKind::MailSubmit;

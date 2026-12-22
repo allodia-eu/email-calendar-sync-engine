@@ -651,15 +651,17 @@ healthy when ready), export `STALWART_*`, and
 
 ### Recording a store file
 
-`store-sqlite`'s tests open a store file an engine wrote after a sync against this harness
-(`crates/store-sqlite/tests/fixtures/README.md` says what it holds). Its recorder is an ignored
-test, so no suite above runs it. It plants its own messages in the seeded account (subject marker
-`queuededits`), destroys them when it ends, and clears what an interrupted run left before it
-starts:
+`store-sqlite`'s tests open two store files an engine wrote against this harness
+(`crates/store-sqlite/tests/fixtures/README.md` says what they hold). Each recorder is an ignored
+test, so no suite above runs it. It works on messages of its own (subject markers `queuededits` in
+the seeded account and `queuedsends` in the scratch account), destroys them when it ends, and clears
+what an interrupted run left before it starts:
 
 ```sh
 STALWART_HTTP_ADDR=127.0.0.1:18080 \
   cargo test -p provider-jmap --test record_queued_edits -- --ignored
+STALWART_HTTP_ADDR=127.0.0.1:18080 \
+  cargo test -p provider-jmap --test record_queued_sends -- --ignored
 ```
 
 ## Gotchas observed against the live server

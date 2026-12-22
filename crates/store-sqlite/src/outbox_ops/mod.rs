@@ -22,7 +22,7 @@ use engine_store::{
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use self::{
-    recover::record,
+    recover::{bring_up_to_date, record},
     row::{
         dependencies_met, is_due, is_runnable, load_account_ops, load_one_op,
         resource_held_elsewhere,
@@ -160,7 +160,12 @@ pub(crate) fn claim(
 ) -> Result<Vec<LeasedPendingOp>> {
     let tx = begin(conn)?;
     recover_dead(&tx, account.as_str(), now)?;
-    let ops = load_account_ops(&tx, account.as_str())?;
+    let mut ops = load_account_ops(&tx, account.as_str())?;
+    for op in &mut ops {
+        if let Some(state) = bring_up_to_date(&tx, op, now)? {
+            op.state = state;
+        }
+    }
 
     // Dependency lookup and the set of resources held by an op in flight, every one of
     // which is live now that the dead ones are recovered.
@@ -256,9 +261,12 @@ fn claim_one_in(
     // Every dead attempt of the account, not only this op's: one of them may hold the
     // resource this op needs, and it holds nothing once recovered.
     recover_dead(tx, account.as_str(), now)?;
-    let Some(op) = load_one_op(tx, account.as_str(), id)? else {
+    let Some(mut op) = load_one_op(tx, account.as_str(), id)? else {
         return Ok(PendingOpClaim::Refused(ClaimRejection::Unknown));
     };
+    if let Some(state) = bring_up_to_date(tx, &op, now)? {
+        op.state = state;
+    }
     // The batch claim's own predicate: `Pending` and due. A kind-less row is unrunnable and
     // reads as unknown work.
     match op.state {

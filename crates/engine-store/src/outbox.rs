@@ -184,7 +184,8 @@ pub struct PendingOpRow {
     /// [`Pending`](PendingOpState::Pending), so a host can say *why* something is still
     /// queued rather than only that it is.
     pub failure_class: Option<FailureClass>,
-    /// Provider detail for the last failure or ambiguity.
+    /// Provider detail for the last failure or ambiguity. A send parked by a failure says here
+    /// that the attempt delivered nothing ([`is_unproven_send`](crate::is_unproven_send)).
     pub detail: Option<String>,
 }
 
