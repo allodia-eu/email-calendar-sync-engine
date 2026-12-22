@@ -70,13 +70,11 @@ fn an_interrupted_send_turns_on_whether_it_had_handed_over() {
     assert_eq!(recorded.state, PendingOpState::Pending);
     assert_eq!(recorded.next_attempt_at, Some(now()));
 
-    // Any other write backs off, hand-over or not: it never records one.
-    for handed_over in [false, true] {
-        let edit = interrupted_outcome(PendingOpKind::MailEdit, handed_over);
-        let recorded = record_outcome(Some(PendingOpKind::MailEdit), 0, &edit, now()).unwrap();
-        assert_eq!(recorded.state, PendingOpState::Pending);
-        assert!(recorded.next_attempt_at.is_some_and(|due| due > now()));
-    }
+    // Any other write records no hand-over, so it may have been made: never again.
+    let edit = interrupted_outcome(PendingOpKind::MailEdit, false);
+    let recorded = record_outcome(Some(PendingOpKind::MailEdit), 0, &edit, now()).unwrap();
+    assert_eq!(recorded.state, PendingOpState::Cancelled);
+    assert!(was_let_go(recorded.state, recorded.detail.as_deref()));
 }
 
 #[test]

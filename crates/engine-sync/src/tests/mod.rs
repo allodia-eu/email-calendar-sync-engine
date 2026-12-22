@@ -78,6 +78,7 @@ mod streaming;
 mod streaming_resume;
 mod submit;
 mod unconfirmed_write;
+mod unknown_edit;
 mod unrecordable;
 mod vanished;
 mod widening;

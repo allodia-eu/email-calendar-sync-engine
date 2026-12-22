@@ -135,12 +135,12 @@ def outbox():
     outcomes = [
         ("Succeeded", "green", ["Done. It leaves the queue, and the drain report says what it became",
                                 "(its provider key)."]),
-        ("Retry later", "blue", ["No connection, a rate limit, a `503` to an edit. Back to Pending with a backoff:",
+        ("Retry later", "blue", ["No connection, a rate limit, a refusal for now. Back to Pending with a backoff:",
                                  "30 s doubling to 30 min, or the server's own `Retry-After`. Other writes give",
                                  "up after 8 attempts; a send never does."]),
-        ("Needs confirmation", "amber", ["Sends only: it may already be in front of its recipients. Parked, never",
-                                         "retried blindly, until its copy in Sent, the host, or the attempt itself",
-                                         "settles it."]),
+        ("Needs confirmation", "amber", ["The server may have done it, and no answer says so. Never retried blindly.",
+                                         "A send or a draft save is held until its copy, the host or a later save settles",
+                                         "it. Any other change is let go: the next sync shows what the server holds."]),
         ("Failed", "red", ["A conflict, a bad login, a permanent refusal: waiting would not help.",
                            "A failed send stays listed, for the user to send again or delete."]),
     ]

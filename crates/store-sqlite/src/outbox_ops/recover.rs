@@ -4,7 +4,7 @@
 //! file only says how the result lands in a row.
 
 use engine_core::{time::UtcDateTime, write::PendingOutcome};
-use engine_store::{Recorded, Result, interrupted_outcome, record_outcome};
+use engine_store::{PendingOpState, Recorded, Result, interrupted_outcome, record_outcome};
 use rusqlite::{Connection, Transaction};
 
 use super::row::{LoadedOp, load_in_flight_ops};
@@ -84,6 +84,9 @@ pub(super) fn record(
         && let Some(edit) = &op.keyword_edit
     {
         crate::state_edits::settled(tx, &op.account, edit, recorded.state)?;
+    }
+    if recorded.state == PendingOpState::Cancelled {
+        super::host::withdraw_waiting_on(tx, &op.account, convert::op_id_from_i64(op.id)?, now)?;
     }
     Ok(())
 }

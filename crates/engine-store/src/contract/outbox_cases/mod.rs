@@ -8,6 +8,7 @@ mod interrupted;
 mod keeping;
 mod keyword_edits;
 mod label_edits;
+mod let_go;
 mod lifecycle;
 mod queue;
 
@@ -40,6 +41,10 @@ pub(super) use self::{
     label_edits::{
         a_queued_change_never_leaves_a_message_in_no_mailbox,
         a_queued_label_change_shows_on_its_own_axis,
+    },
+    let_go::{
+        a_change_let_go_never_covers_a_later_one, a_change_let_go_shows_until_the_server_says,
+        a_change_with_an_unknown_outcome_is_let_go, a_draft_save_with_an_unknown_outcome_is_held,
     },
     lifecycle::{
         claim_filters_dependencies_and_resources, claim_respects_limit, enqueue_is_idempotent,

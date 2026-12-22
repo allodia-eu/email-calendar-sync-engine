@@ -17,15 +17,15 @@ use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
     mail::Mailbox,
     sync::SyncUpdate,
-    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, PendingOutcome, ResourceKey},
+    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_provider::{Provider, ProviderError};
 use engine_store::{LeasedPendingOp, Store, WorkerId};
 
 use super::{
-    enqueue_and_claim,
+    enqueue_and_claim, holding,
     mailbox_plan::{MailboxChange, Plan, plan},
-    record_failure,
+    record_failure, write_applied,
 };
 use crate::SyncError;
 
@@ -98,7 +98,8 @@ where
     )
     .await?;
 
-    match run(provider, store, account, &leased, change).await? {
+    let made = run(provider, store, account, &leased, change);
+    match holding(store, &leased.lease, ttl, made).await? {
         Ok(mailbox) => Ok(MailboxEditOutcome {
             op: leased.id,
             mailbox,
@@ -125,18 +126,15 @@ where
 {
     match attempt(provider, account, change).await {
         Ok(mailbox) => {
-            store
-                .mark_pending_op(
-                    &leased.lease,
-                    PendingOutcome::Succeeded {
-                        provider_key: settled_key(change, mailbox.as_ref()),
-                    },
-                )
-                .await?;
+            write_applied(store, leased, settled_key(change, mailbox.as_ref())).await?;
             Ok(Ok(mailbox))
         }
         Err(err) => {
-            record_failure(store, leased, &err).await?;
+            let recorded = record_failure(store, leased, &err).await;
+            // A store failure must not say that a change that may have been made was not.
+            if !err.requires_confirmation() {
+                recorded?;
+            }
             Ok(Err(err))
         }
     }

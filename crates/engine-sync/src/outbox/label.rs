@@ -15,7 +15,7 @@ use engine_core::{
 use engine_provider::{LabelChange, LabelReceipt, Provider, ProviderError};
 use engine_store::{LabelRewrite, LeasedPendingOp, Store, StoreRead, WorkerId};
 
-use super::{enqueue_and_claim, record_failure, write_applied};
+use super::{enqueue_and_claim, holding, record_failure, write_applied};
 use crate::{SyncError, labels::refresh_labels};
 
 /// The resource every change to one account's labels serialises on.
@@ -90,7 +90,8 @@ where
     )
     .await?;
 
-    match run(provider, store, account, &leased, change).await? {
+    let made = run(provider, store, account, &leased, change);
+    match holding(store, &leased.lease, ttl, made).await? {
         Ok(applied) => Ok(LabelEditOutcome {
             op: leased.id,
             label: applied.label,
@@ -136,7 +137,11 @@ where
             Ok(Ok(Applied { label, refreshed }))
         }
         Err(err) => {
-            record_failure(store, leased, &err).await?;
+            let recorded = record_failure(store, leased, &err).await;
+            // A store failure must not say that a change that may have been made was not.
+            if !err.requires_confirmation() {
+                recorded?;
+            }
             Ok(Err(err))
         }
     }

@@ -30,14 +30,19 @@ Ops reach a worker three ways: the host call that made the write runs it straigh
 settles at start-up what the last process left half-done. The engine runs no timer of its own,
 because only the host knows when the network is back.
 
+A write the server may have made, with no answer to say so, is never repeated, whatever kind it is:
+another client may have changed the same thing since, and a create would be made twice. A send or a
+draft save is held, because the op may be the only copy of what the user wrote. Any other change is
+let go: the next sync shows what the server holds, and the user may make it again.
+
 ## Sending one message
 
 ![The seven steps of a send. Before the hand-over is recorded and the final byte written, an
 interrupted send is simply sent again; after it, the send waits for confirmation, which its copy
 in Sent, the host, or the original attempt provides](images/send-timeline.svg)
 
-A send is the one write that cannot be blindly retried: a second attempt after the server took
-the first one is a duplicate in somebody's inbox. So a send draws one line, the **point of no
+A second attempt at a send after the server took the first one is a duplicate in somebody's inbox,
+and giving up on one that never left loses the message. So a send draws one line, the **point of no
 return**: the last byte without which the server cannot deliver the message (the `.` that ends
 SMTP `DATA`, or the last piece of an HTTP submission's body).
 

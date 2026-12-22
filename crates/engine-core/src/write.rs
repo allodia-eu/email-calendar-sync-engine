@@ -275,10 +275,10 @@ pub enum PendingOutcome {
         /// How long to wait before retrying, if retryable.
         retry_after: Option<Duration>,
     },
-    /// The outcome is genuinely ambiguous (e.g. a post-DATA SMTP failure that may
-    /// or may not have delivered). The op must **not** be blindly retried; it is
-    /// resolved by sync reconciliation, Message-ID lookup, or explicit
-    /// confirmation.
+    /// The outcome is unknown: the server may have made the write, and no answer says so.
+    /// The op is **never** attempted again on its own. A send, and a draft save, is held until
+    /// its copy syncs back or the host says what became of it; any other change is let go, and
+    /// the next sync shows what the server holds.
     NeedsConfirmation {
         /// Human-facing context for the ambiguity.
         detail: String,

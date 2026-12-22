@@ -9,15 +9,14 @@ use core::time::Duration;
 
 use engine_core::{
     ids::{AccountId, ProviderKey},
-    write::{
-        IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, PendingOutcome, ResourceKey,
-        StateEdit,
-    },
+    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey, StateEdit},
 };
 use engine_provider::{MailEdit, MessageReport, Provider};
 use engine_store::{ClaimRejection, PendingOpState, Store, StoreRead, WorkerId};
 
-use super::{claim_waiting, enqueue_and_claim, holding, record_failure};
+use super::{
+    claim_waiting, enqueue_and_claim, holding, record_failure, write_applied, write_failed,
+};
 use crate::SyncError;
 
 /// The result of a successful mail edit through the outbox.
@@ -133,10 +132,13 @@ pub async fn queue_mail_edit<S: Store>(
 ///
 /// A failure the outbox will retry is not an error: the op parks and the answer is
 /// [`MailEditSent::Queued`]. Only a failure that settles the op (one no retry can fix, or the
-/// last of its attempts) is returned, after the store has taken back what it showed. There is no
-/// `NeedsConfirmation` case: `UID STORE`/`MOVE`/`EXPUNGE` are not post-`DATA`-ambiguous (the
-/// next sync reconciles the true state), and a stale-target `Conflict` is self-correcting after a
-/// re-sync (`imap-smtp.md`).
+/// last of its attempts) is returned, after the store has taken back what it showed; a
+/// stale-target `Conflict` is self-correcting after a re-sync (`imap-smtp.md`).
+///
+/// An edit the server may have made, with no answer to say so, is returned as an error that
+/// [requires confirmation](engine_provider::ProviderError::requires_confirmation). It is never sent
+/// again, since another client may have changed the message since. What the store shows of it
+/// stays until the next sync, which shows what the server holds.
 ///
 /// # Errors
 ///
@@ -172,21 +174,15 @@ where
 
     match holding(store, &leased.lease, ttl, provider.edit_mail(account, edit)).await {
         Ok(receipt) => {
-            store
-                .mark_pending_op(
-                    &leased.lease,
-                    PendingOutcome::Succeeded {
-                        provider_key: receipt.message_key.clone(),
-                    },
-                )
-                .await?;
+            write_applied(store, &leased, receipt.message_key.clone()).await?;
             Ok(MailEditSent::Applied(MailEditOutcome {
                 op: leased.id,
                 message_key: receipt.message_key,
             }))
         }
         Err(err) => {
-            record_failure(store, &leased, &err).await?;
+            // As every driver: the provider's failure is the answer, recorded or not.
+            let _ = record_failure(store, &leased, &err).await;
             // Parked or settled is the store's call (an attempt bound settles a retryable class
             // too), so ask it rather than reading the class here.
             if store.pending_op_state(op).await? == Some(PendingOpState::Pending) {
@@ -250,9 +246,8 @@ pub struct ReportOutcome {
 /// The op's `resource_key` is the target message key, shared with [`edit_mail`], so a
 /// report and an edit of the same message serialize against each other rather than racing.
 ///
-/// There is no `NeedsConfirmation` case: a report sends no mail, every transport's report
-/// is idempotent (re-reporting is accepted), and a stale-target `Conflict` is
-/// self-correcting after a re-sync.
+/// A report the server may have taken, with no answer to say so, is returned as such and never
+/// sent again, as an edit's is ([`send_mail_edit`]): the message may have been moved back since.
 ///
 /// # Errors
 ///
@@ -292,24 +287,21 @@ where
     )
     .await?;
 
-    match provider.report_message(account, report).await {
+    match holding(
+        store,
+        &leased.lease,
+        ttl,
+        provider.report_message(account, report),
+    )
+    .await
+    {
         Ok(receipt) => {
-            store
-                .mark_pending_op(
-                    &leased.lease,
-                    PendingOutcome::Succeeded {
-                        provider_key: receipt.message_key.clone(),
-                    },
-                )
-                .await?;
+            write_applied(store, &leased, receipt.message_key.clone()).await?;
             Ok(ReportOutcome {
                 op: leased.id,
                 message_key: receipt.message_key,
             })
         }
-        Err(err) => {
-            record_failure(store, &leased, &err).await?;
-            Err(SyncError::Provider(err))
-        }
+        Err(err) => Err(write_failed(store, &leased, err).await),
     }
 }

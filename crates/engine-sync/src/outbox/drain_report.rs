@@ -90,8 +90,13 @@ pub enum DrainOutcome {
         /// How it failed.
         class: FailureClass,
     },
-    /// A send whose outcome is genuinely ambiguous: parked for confirmation and **never**
-    /// retried, so the outbox cannot double-send.
+    /// The server may have made the write, and no answer says so. It is **never** repeated: a
+    /// send would go out twice, and a change could undo what another client did since.
+    ///
+    /// A send and a draft save stay in the outbox, held with the user's words, until the host says
+    /// what became of them (`Store::confirm_pending_op`) or gives a draft save up. Any other change
+    /// has left the outbox, and the next sync shows what the server holds;
+    /// [`DrainedOp::kind`] tells which it was.
     AwaitingConfirmation {
         /// The provider's description of the ambiguity.
         detail: String,

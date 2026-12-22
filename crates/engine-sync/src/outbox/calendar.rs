@@ -18,7 +18,7 @@ use engine_provider::{
 };
 use engine_store::{LeasedPendingOp, Store, WorkerId};
 
-use super::{enqueue_and_claim, write_applied, write_failed};
+use super::{enqueue_and_claim, holding, write_applied, write_failed};
 use crate::SyncError;
 
 /// The result of a successful calendar write through the outbox.
@@ -79,7 +79,7 @@ where
         draft,
     )
     .await?;
-    resolve(store, leased, provider.create_event(account, draft).await).await
+    resolve(store, leased, ttl, provider.create_event(account, draft)).await
 }
 
 /// Applies an [`EventEdit`] to a stored event through the outbox.
@@ -134,7 +134,8 @@ where
     resolve(
         store,
         leased,
-        provider.patch_event(account, base, &edit).await,
+        ttl,
+        provider.patch_event(account, base, &edit),
     )
     .await
 }
@@ -175,7 +176,7 @@ where
         write,
     )
     .await?;
-    resolve(store, leased, provider.put_event(account, write).await).await
+    resolve(store, leased, ttl, provider.put_event(account, write)).await
 }
 
 /// Answers an invitation through the outbox: durable op → claim → provider RSVP → record.
@@ -232,12 +233,7 @@ where
         rsvp,
     )
     .await?;
-    resolve(
-        store,
-        leased,
-        provider.rsvp_event(account, base, rsvp).await,
-    )
-    .await
+    resolve(store, leased, ttl, provider.rsvp_event(account, base, rsvp)).await
 }
 
 /// Deletes an event — or one of its occurrences — through the outbox. Returns the durable op
@@ -289,7 +285,14 @@ where
     )
     .await?;
 
-    match provider.delete_event(account, base, deletion).await {
+    match holding(
+        store,
+        &leased.lease,
+        ttl,
+        provider.delete_event(account, base, deletion),
+    )
+    .await
+    {
         Ok(()) => {
             write_applied(store, &leased, deletion.event.key().clone()).await?;
             Ok(leased.id)
@@ -302,9 +305,10 @@ where
 async fn resolve<S: Store>(
     store: &S,
     leased: LeasedPendingOp,
-    result: engine_provider::ProviderResult<EventWriteReceipt>,
+    ttl: Duration,
+    write: impl Future<Output = engine_provider::ProviderResult<EventWriteReceipt>>,
 ) -> Result<CalendarWriteOutcome, SyncError> {
-    match result {
+    match holding(store, &leased.lease, ttl, write).await {
         Ok(receipt) => {
             write_applied(store, &leased, receipt.event.key().clone()).await?;
             Ok(CalendarWriteOutcome {

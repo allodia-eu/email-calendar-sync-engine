@@ -51,7 +51,8 @@ pub use outbox::{
 pub use read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, StoreRead};
 pub use schema_status::SchemaStatus;
 pub use settle::{
-    Recorded, interrupted_outcome, record_outcome, settles_on_attempts, stays_listed,
+    Recorded, interrupted_outcome, is_held_when_unknown, is_withdrawable, record_outcome,
+    settles_on_attempts, stays_listed, was_let_go,
 };
 pub use source::{MessageBodyStore, MessageSourceCache, SourcesDropped};
 pub use store::Store;

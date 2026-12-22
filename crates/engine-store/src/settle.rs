@@ -50,11 +50,47 @@ pub fn settles_on_attempts(kind: Option<PendingOpKind>) -> bool {
     kind != Some(PendingOpKind::MailSubmit)
 }
 
+/// Whether an op of `kind` whose outcome is unknown is held until someone says what became of it.
+///
+/// A send and a draft save are: each is words the user wrote, and the op may be the only copy of
+/// them. No claim takes a held op, so nothing repeats it on its own. Every other write is let go
+/// ([`PendingOpState::Cancelled`], with the detail kept): the next sync shows what the server
+/// holds, and the user can make the change again.
+#[must_use]
+pub fn is_held_when_unknown(kind: Option<PendingOpKind>) -> bool {
+    match kind {
+        None | Some(PendingOpKind::MailSubmit | PendingOpKind::MailDraftPut) => true,
+        Some(_) => false,
+    }
+}
+
+/// Whether an op that reads `state` and `detail` was let go because nobody knows whether the
+/// server made its change, rather than withdrawn by the host, which leaves no detail.
+#[must_use]
+pub fn was_let_go(state: PendingOpState, detail: Option<&str>) -> bool {
+    state == PendingOpState::Cancelled && detail.is_some()
+}
+
+/// Whether the host may withdraw an op of `kind` in `state`: one still queued, a send that settled
+/// `Failed`, or a draft save held because its outcome is unknown, which a later save of the draft
+/// or its removal makes pointless. A send held for that reason may be in front of its recipients,
+/// so only an answer resolves it.
+#[must_use]
+pub fn is_withdrawable(kind: Option<PendingOpKind>, state: PendingOpState) -> bool {
+    match state {
+        PendingOpState::Pending => true,
+        PendingOpState::Failed => stays_listed(kind, state),
+        PendingOpState::NeedsConfirmation => kind == Some(PendingOpKind::MailDraftPut),
+        PendingOpState::InFlight | PendingOpState::Succeeded | PendingOpState::Cancelled => false,
+    }
+}
+
 /// Records `outcome` on an op of `kind` that had made `attempts_before` attempts, at `now`.
 ///
 /// A retryable failure parks the op in `Pending` with a backoff from [`retry_delay`]; every
 /// other failure, and a retryable one that has spent its attempts where
-/// [`settles_on_attempts`] says it can, settles it as `Failed`.
+/// [`settles_on_attempts`] says it can, settles it as `Failed`. An unknown outcome is never
+/// repeated: it holds the op or lets it go ([`is_held_when_unknown`]).
 ///
 /// # Errors
 ///
@@ -99,30 +135,37 @@ pub fn record_outcome(
                 keeps_hand_over: false,
             }
         }
-        PendingOutcome::NeedsConfirmation { detail } => Recorded {
-            state: PendingOpState::NeedsConfirmation,
-            attempts,
-            next_attempt_at: None,
-            failure_class: None,
-            detail: Some(detail.clone()),
-            keeps_hand_over: true,
-        },
+        PendingOutcome::NeedsConfirmation { detail } => {
+            let held = is_held_when_unknown(kind);
+            Recorded {
+                state: if held {
+                    PendingOpState::NeedsConfirmation
+                } else {
+                    PendingOpState::Cancelled
+                },
+                attempts,
+                next_attempt_at: None,
+                failure_class: None,
+                detail: Some(detail.clone()),
+                keeps_hand_over: held,
+            }
+        }
     };
     Ok(recorded)
 }
 
 /// What an attempt whose worker is gone is recorded as.
 ///
-/// Whatever its own failure would be, and for a send that turns on one fact: whether the
-/// attempt had recorded that it was handing the message over (`Store::record_hand_over`).
+/// For a send that turns on one fact: whether the attempt had recorded that it was handing the
+/// message over (`Store::record_hand_over`).
 ///
 /// - A send that had **not** is a retryable failure, due at once. Nothing that could deliver it had
 ///   been written, so closing the app while it connected costs a retry and nothing else.
 /// - A send that **had** may be in front of its recipients. It awaits confirmation, which no claim
 ///   takes, exactly as a lost acknowledgement to the end of the message does.
-/// - Every other write is the retryable failure a timeout is: it parks, comes back after the
-///   backoff, and settles once its attempts run out, so an op that takes the process down every
-///   time it runs stops eventually.
+/// - Every other write records no hand-over, so its request may have reached the server and its
+///   outcome is unknown. Repeating it could undo what another client did since, or store a draft
+///   twice.
 #[must_use]
 pub fn interrupted_outcome(kind: PendingOpKind, handed_over: bool) -> PendingOutcome {
     match kind {
@@ -148,9 +191,10 @@ pub fn interrupted_outcome(kind: PendingOpKind, handed_over: bool) -> PendingOut
         | PendingOpKind::CalendarDelete
         | PendingOpKind::ContactCreate
         | PendingOpKind::ContactPatch
-        | PendingOpKind::ContactDelete => PendingOutcome::Failed {
-            class: FailureClass::Retryable,
-            retry_after: None,
+        | PendingOpKind::ContactDelete => PendingOutcome::NeedsConfirmation {
+            detail: "the attempt ended before an answer was recorded, so whether the change was \
+                     made is unknown"
+                .to_owned(),
         },
     }
 }

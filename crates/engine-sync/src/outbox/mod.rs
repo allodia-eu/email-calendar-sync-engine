@@ -41,11 +41,11 @@ pub use drain::{DrainOutcome, DrainReport, DrainedOp, drain_outbox};
 pub use engine_core::mail::{MailboxNameError, validate_mailbox_name};
 use engine_core::{
     ids::AccountId,
-    write::{PendingOp, PendingOpId, PendingOutcome},
+    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOutcome},
 };
 use engine_store::{
-    ClaimRejection, LeaseRequest, LeasedPendingOp, OpLease, PendingOpClaim, Store, StoreError,
-    WorkerId,
+    ClaimRejection, LeaseRequest, LeasedPendingOp, OpLease, PendingOpClaim, PendingOpState, Store,
+    StoreError, StoreRead, WorkerId,
 };
 #[cfg(test)]
 pub(crate) use label::resource_of as label_resource;
@@ -162,34 +162,62 @@ pub(crate) async fn holding<S: Store, F: Future>(
     }
 }
 
-/// Records a failed write outcome with its classification and backoff hint.
+/// Claims the op `op` describes, queuing it again where the last op of its key ended without the
+/// write being made for certain: it was refused, withdrawn or let go. A driver that mints its key
+/// from what it writes needs this, or the same write asked for again would only find the old op.
+async fn enqueue_and_claim_again<S: Store + StoreRead>(
+    store: &S,
+    account: &AccountId,
+    worker: WorkerId,
+    ttl: Duration,
+    mut op: PendingOp,
+) -> Result<LeasedPendingOp, SyncError> {
+    loop {
+        let id = store
+            .enqueue_pending_op(account.clone(), op.clone())
+            .await?;
+        match store.pending_op_state(id).await? {
+            Some(PendingOpState::Failed | PendingOpState::Cancelled) => {
+                let key = format!("{}:after-{}", op.idempotency_key.as_str(), id.get());
+                op.idempotency_key =
+                    IdempotencyKey::new(key).map_err(|e| SyncError::Outbox(e.to_string()))?;
+            }
+            _ => {
+                return claim_waiting(store, account, worker, ttl, id)
+                    .await?
+                    .map_err(|reason| unclaimable(id, reason));
+            }
+        }
+    }
+}
+
+/// Records a failed write with its classification and backoff hint, or as unknown where the
+/// server may have made the change
+/// ([`requires_confirmation`](engine_provider::ProviderError::requires_confirmation)).
 ///
-/// A calendar or contact write whose outcome is unknown
-/// ([`requires_confirmation`](engine_provider::ProviderError::requires_confirmation): its
-/// answer was lost after the server may have applied it) is recorded `Failed` like any other
-/// non-retryable class, so it settles rather than parking for a retry: a replayed create on a
-/// transport that assigns the id would make the object twice. It is not `NeedsConfirmation`,
-/// the state a send waits in for the user; the caller learns the outcome is unknown from the
-/// error, and the next sync shows what the server holds. Only [`submit_mail`] parks an
-/// ambiguous outcome.
+/// An unknown write is never run again: another client may have changed the same thing since, and
+/// a create would be made twice. The store lets the op go, or holds it where it carries the user's
+/// own words (`engine_store::is_held_when_unknown`).
 async fn record_failure<S: Store>(
     store: &S,
     leased: &LeasedPendingOp,
     err: &engine_provider::ProviderError,
 ) -> Result<(), SyncError> {
-    store
-        .mark_pending_op(
-            &leased.lease,
-            PendingOutcome::Failed {
-                class: err.class(),
-                retry_after: err.retry_after(),
-            },
-        )
-        .await?;
+    let outcome = if err.requires_confirmation() {
+        PendingOutcome::NeedsConfirmation {
+            detail: err.detail().to_owned(),
+        }
+    } else {
+        PendingOutcome::Failed {
+            class: err.class(),
+            retry_after: err.retry_after(),
+        }
+    };
+    store.mark_pending_op(&leased.lease, outcome).await?;
     Ok(())
 }
 
-/// Records a calendar or contact write the provider applied, as having resolved to
+/// Records a write the provider applied, as having resolved to
 /// `provider_key`.
 ///
 /// A failure to record it is [`SyncError::Unrecorded`], never [`SyncError::Store`]: the change
@@ -206,7 +234,7 @@ async fn write_applied<S: Store>(
         .map_err(SyncError::Unrecorded)
 }
 
-/// Records a calendar or contact write's failure, and returns what the caller is told: the
+/// Records a write's failure, and returns what the caller is told: the
 /// provider's failure, whether or not recording it succeeded.
 ///
 /// A store error in its place would lose what the caller acts on (a conflict to refetch

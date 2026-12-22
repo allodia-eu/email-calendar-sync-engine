@@ -21,14 +21,14 @@ use core::time::Duration;
 use engine_core::{
     ids::{AccountId, ProviderKey},
     mail::MessageMetadata,
-    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, PendingOutcome, ResourceKey},
+    write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_provider::{Draft, Provider};
 use engine_store::{OpRejection, PendingOpState, Store, StoreRead, WorkerId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{enqueue_and_claim, record_failure};
+use super::{enqueue_and_claim_again, holding, write_applied, write_failed};
 use crate::SyncError;
 
 /// What a stored-draft op carries, and what the drainer reads back out of it.
@@ -107,7 +107,7 @@ where
     .map_err(|e| SyncError::Outbox(e.to_string()))?;
 
     withdraw_superseded(store, account, &resource, &idempotency).await?;
-    let leased = enqueue_and_claim(
+    let leased = enqueue_and_claim_again(
         store,
         account,
         worker,
@@ -116,34 +116,22 @@ where
     )
     .await?;
 
-    match provider
-        .put_draft(
-            account,
-            &request.draft,
-            request.replacing.as_ref(),
-            &request.metadata,
-        )
-        .await
-    {
+    let put = provider.put_draft(
+        account,
+        &request.draft,
+        request.replacing.as_ref(),
+        &request.metadata,
+    );
+    match holding(store, &leased.lease, ttl, put).await {
         Ok(receipt) => {
-            store
-                .mark_pending_op(
-                    &leased.lease,
-                    PendingOutcome::Succeeded {
-                        provider_key: receipt.key.clone(),
-                    },
-                )
-                .await?;
+            write_applied(store, &leased, receipt.key.clone()).await?;
             Ok(PutDraftOutcome {
                 op: leased.id,
                 key: receipt.key,
                 kept: receipt.kept,
             })
         }
-        Err(err) => {
-            record_failure(store, &leased, &err).await?;
-            Err(SyncError::Provider(err))
-        }
+        Err(err) => Err(write_failed(store, &leased, err).await),
     }
 }
 
@@ -164,7 +152,7 @@ pub async fn delete_draft_mail<P, S>(
 ) -> Result<PendingOpId, SyncError>
 where
     P: Provider,
-    S: Store,
+    S: Store + StoreRead,
 {
     let payload = serde_json::to_value(key)
         .map_err(|e| SyncError::Outbox(format!("encode draft delete: {e}")))?;
@@ -172,7 +160,7 @@ where
         .map_err(|e| SyncError::Outbox(e.to_string()))?;
     let resource = ResourceKey::new(format!("mail:{}", key.as_str()))
         .map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let leased = enqueue_and_claim(
+    let leased = enqueue_and_claim_again(
         store,
         account,
         worker,
@@ -186,22 +174,19 @@ where
     )
     .await?;
 
-    match provider.delete_draft(account, key).await {
+    match holding(
+        store,
+        &leased.lease,
+        ttl,
+        provider.delete_draft(account, key),
+    )
+    .await
+    {
         Ok(()) => {
-            store
-                .mark_pending_op(
-                    &leased.lease,
-                    PendingOutcome::Succeeded {
-                        provider_key: key.clone(),
-                    },
-                )
-                .await?;
+            write_applied(store, &leased, key.clone()).await?;
             Ok(leased.id)
         }
-        Err(err) => {
-            record_failure(store, &leased, &err).await?;
-            Err(SyncError::Provider(err))
-        }
+        Err(err) => Err(write_failed(store, &leased, err).await),
     }
 }
 
@@ -215,9 +200,10 @@ fn resource_key(draft: &Draft) -> Result<ResourceKey, SyncError> {
         .map_err(|e| SyncError::Outbox(e.to_string()))
 }
 
-/// Withdraws a queued save this one replaces.
+/// Withdraws a save this one replaces: one still queued, or one held because nobody knows whether
+/// it was stored, whose words this save has too.
 ///
-/// Only an unsettled save of the same draft, never the one this save would itself reuse,
+/// Only an unsettled save of the same draft, never a queued one this save would itself reuse,
 /// and only one no worker holds: a leased op's provider call may already be in flight, so
 /// withdrawing it would claim to have stopped something that has gone. That one is left to
 /// finish, and the resource key keeps this save behind it.
@@ -231,11 +217,12 @@ async fn withdraw_superseded<S: Store + StoreRead>(
     for row in queued.into_iter().filter(|row| {
         row.kind == Some(PendingOpKind::MailDraftPut)
             && &row.resource_key == resource
-            && row.state == PendingOpState::Pending
-            // Never the op this save is about to reuse. Saving the same text twice is one
-            // op by design, and withdrawing it here would cancel the row the enqueue then
-            // dedups onto, leaving the save with nothing to claim.
-            && &row.idempotency_key != enqueuing
+            // Never the queued op this save is about to reuse: saving the same text twice is one
+            // op by design.
+            && match row.state {
+                PendingOpState::Pending => &row.idempotency_key != enqueuing,
+                state => state == PendingOpState::NeedsConfirmation,
+            }
     }) {
         // A refusal is not a failure: the op settled or was claimed between the read and
         // here, and either way this save still stores what the user has now.

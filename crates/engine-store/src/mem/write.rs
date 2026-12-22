@@ -174,7 +174,13 @@ impl<C: Clock> Store for MemStore<C> {
             .map(|(key, axes)| (key.clone(), axes))
             .collect();
         let scope = lease.scope().clone();
-        inner.state_edits_synced(scope.account(), &scope, &written, batch.observed_from);
+        inner.state_edits_synced(
+            scope.account(),
+            &scope,
+            &written,
+            batch.observed_from,
+            batch.next_state.is_some(),
+        );
         inner.settle_state_edits(now);
         Ok(applied)
     }

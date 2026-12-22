@@ -1011,21 +1011,30 @@ delete_calendar_event, put_calendar_document}`. `edit_mail` applies a `MailEdit`
 `send_mail_edit` (claim, call the provider, record), and a host that shows the edit before
 the server answers calls the two separately. A failure the outbox will retry is not an error:
 the op parks and the answer is `MailEditSent::Queued`. Only one that settles the op is
-returned, as a plain classified `Failed` (no `NeedsConfirmation`: a mail edit is not
-post-`DATA`-ambiguous like an SMTP send, and a stale-target `Conflict` self-corrects after a
-re-sync). The calendar drivers do the same, and serialize on the
+returned. The calendar drivers do the same, and serialize on the
 event's **`UID`** (`event:{uid}`) — the cross-system identity, which exists *before* a
 create has a provider id and survives a transport that assigns its own (JMAP), so writes to
 one event never race on either provider.
 
-- **A calendar or contact write whose outcome is unknown settles; it does not park.** The
-  adapter says so with `ProviderError::needs_confirmation` (`providers.md`), and the driver
-  records it `Failed` with its `InvalidState` class and returns it, so no later attempt
-  replays it: a replayed create on a transport that assigns the id would make the object
-  twice. It is not `NeedsConfirmation`, which is the state a send waits in for the user; the
-  caller has the answer in the error, and the next sync shows what the server holds.
+- **A write whose outcome is unknown is never repeated.** The adapter says so with
+  `ProviderError::needs_confirmation` (`providers.md`), every driver and the drain record
+  `PendingOutcome::NeedsConfirmation`, and `engine_store::record_outcome` decides what that
+  makes of the op, once for both stores. Reading the server first and repeating what looks
+  missing is not a cure: a change another client took back since looks the same.
+
+  | The op | What it becomes | How it ends |
+  |---|---|---|
+  | a send, a draft save (`is_held_when_unknown`) | held in `NeedsConfirmation`, listed, with its payload: it may be the only copy of what the user wrote | the host's answer; a send also by its copy in Sent; a draft save also by a later save of the draft, or withdrawn |
+  | any other change | **let go**: `Cancelled` with the detail kept (`was_let_go`), not listed, its payload dropped | at once; the next sync shows what the server holds, and the user may make the change again |
+
+  Neither blocks its resource. An op that waited on a change let go is withdrawn with it. The
+  caller gets the provider's error (`ApiError::may_have_applied`), and a drain reports
+  `DrainOutcome::AwaitingConfirmation`. The attempt of a process that ended is the same case:
+  only a send records whether it had handed over, so any other write left in flight may have
+  been made. The keys the engine mints from what it writes (a draft save, a draft removal) are
+  queued anew once their last op was let go, withdrawn or refused, so asking again is a new op.
 - **Recording the outcome never changes what the caller is told.** Where `mark_pending_op`
-  fails after the provider answered, a calendar or contact write's failure is still returned
+  fails after the provider answered, a write's failure is still returned
   as the provider's error, so its class (a conflict, a throttle's instant, an expired
   credential) and an unknown outcome both survive. An applied write, and a send that was
   delivered or may have been, is `SyncError::Unrecorded`, never `SyncError::Store`. The op is
@@ -1083,13 +1092,17 @@ one event never race on either provider.
   - a change accepted after a pass began reading (`ApplyBatch::observed_from`, the pass's
     claim instant) is applied over that pass too, because it may have read the message
     before the change landed;
+  - a change that was let go (its outcome unknown, above) stays shown, neither flickering back nor
+    outliving the server's word: the first pass that began after it was let go shows what the
+    server holds, whether it writes the message or finishes with nothing to report for it. A
+    change accepted later is applied after it, so it never covers a later choice;
   - a change that would leave a message in no mailbox is not shown: a message is always filed
     somewhere, and where it lands (a Gmail message whose last label goes is in the archive) is
     the next sync's to say.
 
   A move or a delete is not shown early: hiding a row is the host's to do and undo, and the
   next sync brings the server's word. The rule is the same in both stores, held by the
-  contract suite (`outbox_cases/keyword_edits.rs`, `outbox_cases/label_edits.rs`).
+  contract suite (`outbox_cases/keyword_edits.rs`, `outbox_cases/label_edits.rs`, `outbox_cases/let_go.rs`).
 
 - **An op says which write it is.** `PendingOp::kind` is a `PendingOpKind`, one variant per
   driver, stored in its own column. The payload is an *untagged* serialization of the
@@ -1325,8 +1338,8 @@ stalls or suspends the process at any point of the attempt. Four rules make it s
     failure due at once: "Send now" sends it, and so does the next drain;
   - a send **with the record** may be in front of its recipients, so it awaits confirmation
     (`NeedsConfirmation`), which no claim takes;
-  - any other write never records one, and is the retryable failure a timeout is, with its
-    backoff.
+  - any other write never records one, so it may have been made: its outcome is unknown, and it
+    is never repeated.
 - **A live attempt keeps its lease for as long as it runs.** A large upload on a slow line or
   a server that takes ten minutes to accept a message (`deadlines.md`) outlasts any fixed
   lease, so the worker renews it every third of its TTL (`engine_sync::outbox::holding`,
@@ -1522,8 +1535,7 @@ Lock these as failing tests before implementing the store:
   the abandoned worker by bumping the token.
 - `recover_interrupted_ops` takes an interrupted send that recorded its hand-over to
   `NeedsConfirmation`, where no claim reaches it however long ago its lease lapsed, one that
-  did not back to `Pending`, due at once, and an interrupted edit back to `Pending` with the
-  attempt counted; it fences the dead workers (all but the right of the attempt that handed
+  did not back to `Pending`, due at once, and lets an interrupted edit go; it fences the dead workers (all but the right of the attempt that handed
   over to report), leaves an op nobody held untouched, and changes nothing on a second call.
 - The hand-over record is written under the current lease only; a dead send with no record
   is retried and one with a record awaits confirmation on every path (both claims, the

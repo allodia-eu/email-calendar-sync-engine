@@ -18,8 +18,8 @@ use crate::lease::OpLease;
 
 /// The lifecycle state of a durable pending operation.
 ///
-/// Claim moves a runnable op to `InFlight` under an [`OpLease`]; an ambiguous
-/// outcome parks it in `NeedsConfirmation` rather than blind-retrying. A
+/// Claim moves a runnable op to `InFlight` under an [`OpLease`]; an unknown
+/// outcome holds it in `NeedsConfirmation` or lets it go, and never retries it. A
 /// dependent op only becomes runnable once its dependencies reach `Succeeded`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PendingOpState {
@@ -27,8 +27,9 @@ pub enum PendingOpState {
     Pending,
     /// Leased by a worker; the provider side effect is in flight.
     InFlight,
-    /// The outcome is ambiguous and awaits sync, `Message-ID` lookup, or explicit
-    /// host/user confirmation.
+    /// Nobody knows whether the server took it, and the op carries words the user wrote: a send
+    /// awaits its copy in Sent or the host's answer, a draft save the host's answer or a later
+    /// save. No claim takes it.
     NeedsConfirmation,
     /// Terminal: the op succeeded and resolved to a provider key.
     Succeeded,
@@ -36,11 +37,13 @@ pub enum PendingOpState {
     /// retryable failure does **not** land here until its attempts run out; it
     /// parks back in `Pending` with a `next_attempt_at`.
     Failed,
-    /// Terminal: the host withdrew the op before it reached the provider.
+    /// Terminal: the host withdrew the op, or it was a change whose outcome nobody knows and was
+    /// let go ([`was_let_go`](crate::was_let_go)): never attempted again, since the server may
+    /// have made it and another client may have changed the same thing since.
     ///
-    /// Distinct from `Failed` because nothing went wrong: a user deleted a queued
-    /// message. A host that rendered a withdrawal as a failure would be reporting
-    /// its own action back as an error.
+    /// Distinct from `Failed` because nothing refused it: a user deleted a queued message, or a
+    /// change may well have been made. A host that rendered either as a failure would be
+    /// reporting something that did not happen.
     Cancelled,
 }
 
@@ -204,14 +207,14 @@ pub enum OpRejection {
     InFlight,
     /// The op is parked in [`NeedsConfirmation`](PendingOpState::NeedsConfirmation):
     /// it may already have been delivered, so it is resolved by confirmation, never by
-    /// withdrawal and never by another attempt.
+    /// another attempt, nor for a send by withdrawal.
     AwaitingConfirmation,
     /// A confirmation names an op that is not awaiting one: it has not been attempted in a
     /// way that left its outcome unknown, so there is nothing to confirm.
     NotAwaitingConfirmation,
 }
 
-/// What the host learned about a send parked in
+/// What the host learned about a send, or a draft save, held in
 /// [`NeedsConfirmation`](PendingOpState::NeedsConfirmation), for
 /// `Store::confirm_pending_op`.
 ///

@@ -17,10 +17,12 @@ use crate::{
     outbox::{
         ClaimRejection, Confirmation, LeasedPendingOp, OpRejection, PendingOpClaim, PendingOpState,
     },
-    settle::{Recorded, interrupted_outcome, record_outcome, stays_listed},
+    settle::{
+        Recorded, interrupted_outcome, is_withdrawable, record_outcome, stays_listed, was_let_go,
+    },
 };
 
-type Ops = BTreeMap<PendingOpId, OpCell>;
+pub(super) type Ops = BTreeMap<PendingOpId, OpCell>;
 
 impl OpCell {
     /// Where `outcome` would leave this op, without changing it.
@@ -65,6 +67,11 @@ impl OpCell {
         interrupted_outcome(self.op.kind, self.handed_over.is_some())
     }
 
+    /// Whether this op was let go because nobody knows whether the server made its change.
+    pub(super) fn was_let_go(&self) -> bool {
+        was_let_go(self.state, self.detail.as_deref())
+    }
+
     /// Whether this op's attempt is gone: `InFlight` under a lease that has lapsed.
     pub(super) fn is_dead(&self, now: UtcDateTime) -> bool {
         self.state == PendingOpState::InFlight && !is_live(self.lease_expiry, now)
@@ -78,12 +85,15 @@ impl OpCell {
         Ok(())
     }
 
-    /// Settles the op as withdrawn, fencing out a worker still holding its lease.
+    /// Settles the op as withdrawn, fencing out a worker still holding its lease. It carries no
+    /// detail, which tells a withdrawal from an op let go.
     fn cancel(&mut self) {
         self.token = self.token.bump();
         self.state = PendingOpState::Cancelled;
         self.lease_expiry = None;
         self.next_attempt_at = None;
+        self.handed_over = None;
+        self.detail = None;
     }
 
     /// Takes the op from whatever worker held it and makes it due at once, clearing any
@@ -134,7 +144,7 @@ fn dependencies_met(ops: &Ops, account: &AccountId, cell: &OpCell) -> bool {
 
 /// Withdraws every op of `account` that waits on `id`, however far down the chain: none of them
 /// could ever be claimed.
-fn cancel_waiting_on(ops: &mut Ops, account: &AccountId, id: PendingOpId) {
+pub(super) fn cancel_waiting_on(ops: &mut Ops, account: &AccountId, id: PendingOpId) {
     let mut gone = vec![id];
     while let Some(on) = gone.pop() {
         for (id, cell) in ops.iter_mut() {
@@ -169,8 +179,8 @@ fn lease(
     LeasedPendingOp::new(id, cell.op.clone(), lease)
 }
 
-/// Why a host verb that withdraws or hurries cannot act on `cell`, once any dead attempt is
-/// recovered. A send that settled `Failed` is still the host's to act on.
+/// Why hurrying `cell` is refused, once any dead attempt is recovered. A send that settled `Failed`
+/// is still the host's to act on.
 fn host_refusal(cell: &OpCell) -> Option<OpRejection> {
     match cell.state {
         PendingOpState::Pending => None,
@@ -355,19 +365,13 @@ impl<C: Clock> MemStore<C> {
         account: &AccountId,
         id: PendingOpId,
     ) -> Result<Option<OpRejection>> {
-        let refused = self.host_verb(account, id, |cell| {
-            let refusal = host_refusal(cell);
-            if refusal.is_none() {
-                cell.cancel();
+        self.host_verb(account, id, |cell| {
+            if !is_withdrawable(Some(cell.op.kind), cell.state) {
+                return host_refusal(cell);
             }
-            refusal
-        })?;
-        if refused.is_none() {
-            let mut inner = self.lock();
-            cancel_waiting_on(&mut inner.ops, account, id);
-            inner.settle_state_edits(self.clock.now());
-        }
-        Ok(refused)
+            cell.cancel();
+            None
+        })
     }
 
     /// [`Store::retry_pending_op_now`](crate::Store::retry_pending_op_now).

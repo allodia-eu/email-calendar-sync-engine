@@ -4,7 +4,9 @@
 //! send that may have been handed over is never withdrawn or sent again as if it had not.
 
 use engine_core::{ids::AccountId, time::UtcDateTime, write::PendingOpId};
-use engine_store::{Confirmation, OpRejection, PendingOpState, Result, stays_listed};
+use engine_store::{
+    Confirmation, OpRejection, PendingOpState, Result, is_withdrawable, stays_listed,
+};
 use rusqlite::{Connection, Transaction};
 
 use super::{
@@ -37,8 +39,7 @@ fn host_verb(
     Ok(refusal)
 }
 
-/// Why withdrawing or hurrying `op` is refused. A send that settled `Failed` is still the
-/// host's to act on.
+/// Why hurrying `op` is refused. A send that settled `Failed` is still the host's to act on.
 fn refusal(op: &LoadedOp) -> Option<OpRejection> {
     match op.state {
         PendingOpState::Pending => None,
@@ -66,12 +67,12 @@ fn rearm(tx: &Transaction<'_>, op: &LoadedOp) -> Result<()> {
 }
 
 /// Settles `op` as `Cancelled`, bumping the token so a worker still holding the old lease cannot
-/// resolve it.
+/// resolve it. It carries no detail, which tells a withdrawal from an op let go.
 fn settle_cancelled(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime) -> Result<()> {
     tx.execute(
         "UPDATE pending_op
             SET state = 'Cancelled', token = token + 1, lease_expiry = NULL,
-                next_attempt_at = NULL, settled_at = ?2
+                next_attempt_at = NULL, handed_over = NULL, detail = NULL, settled_at = ?2
           WHERE id = ?1",
         (op.id, convert::instant_to_text(now)),
     )
@@ -82,8 +83,26 @@ fn settle_cancelled(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime) -> Re
     Ok(())
 }
 
-/// Withdraws a queued op, or a send that settled `Failed`, as `Cancelled`, and with it every op
-/// that waits on it: none of those could ever be claimed.
+/// Withdraws every op of `account` that waits on `id`, however far down the chain: none of them
+/// could ever be claimed.
+pub(super) fn withdraw_waiting_on(
+    tx: &Transaction<'_>,
+    account: &str,
+    id: PendingOpId,
+    now: UtcDateTime,
+) -> Result<()> {
+    let mut gone = vec![id];
+    while let Some(id) = gone.pop() {
+        for waiting in load_waiting_on(tx, account, id)? {
+            settle_cancelled(tx, &waiting, now)?;
+            gone.push(convert::op_id_from_i64(waiting.id)?);
+        }
+    }
+    Ok(())
+}
+
+/// Withdraws an op the host may withdraw (`engine_store::is_withdrawable`) as `Cancelled`, and
+/// with it every op that waits on it.
 ///
 /// # Errors
 ///
@@ -95,17 +114,11 @@ pub(crate) fn cancel(
     now: UtcDateTime,
 ) -> Result<Option<OpRejection>> {
     let withdraw = |tx: &Transaction<'_>, op: &LoadedOp| {
-        if let Some(refused) = refusal(op) {
-            return Ok(Some(refused));
+        if !is_withdrawable(op.kind, op.state) {
+            return Ok(refusal(op));
         }
         settle_cancelled(tx, op, now)?;
-        let mut gone = vec![convert::op_id_from_i64(op.id)?];
-        while let Some(id) = gone.pop() {
-            for waiting in load_waiting_on(tx, account.as_str(), id)? {
-                settle_cancelled(tx, &waiting, now)?;
-                gone.push(convert::op_id_from_i64(waiting.id)?);
-            }
-        }
+        withdraw_waiting_on(tx, account.as_str(), op_id, now)?;
         Ok(None)
     };
     super::durably(conn, |conn| host_verb(conn, account, op_id, now, withdraw))

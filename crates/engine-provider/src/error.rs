@@ -160,18 +160,16 @@ impl ProviderError {
         }
     }
 
-    /// The outcome is **genuinely ambiguous** and must not be blindly retried: an SMTP send
-    /// whose post-`DATA` acknowledgement was lost, which may or may not have delivered, a send or
-    /// a mail import a server error answered without refusing it, or a
-    /// calendar or contact write whose answer was lost after the server may have applied it
-    /// (`providers.md`). Classified [`FailureClass::InvalidState`] so it is never
-    /// plain-retryable.
+    /// The outcome of a write is **unknown** and it must not be blindly retried: the server may
+    /// have carried it out, and no answer says so. The answer was lost or could not be read, or it
+    /// is a server error that refuses nothing (`providers.md`). Classified
+    /// [`FailureClass::InvalidState`] so it is never plain-retryable.
     ///
-    /// A send is parked as
+    /// The outbox records it as
     /// [`PendingOutcome::NeedsConfirmation`](engine_core::write::PendingOutcome::NeedsConfirmation)
-    /// until sync reconciliation or the user resolves it. A calendar or contact write settles
-    /// `Failed`, and its caller is told the change may have been applied. On a write, every
-    /// failure that is **not** this one means the write was not applied.
+    /// and never repeats it: a send is held until its copy syncs back or the user resolves it, and
+    /// any other change is let go, its caller told that it may have been made. On a write, every
+    /// failure that is **not** this one means the write was not made.
     #[must_use]
     pub fn needs_confirmation(detail: impl Into<String>) -> Self {
         Self {
@@ -400,8 +398,8 @@ impl ProviderError {
         self.class.requires_resync()
     }
 
-    /// Whether this is an ambiguous outcome that must be confirmed rather than
-    /// retried (the outbox records it as `NeedsConfirmation`).
+    /// Whether the outcome is unknown, so the write must not be repeated blindly
+    /// ([`needs_confirmation`](Self::needs_confirmation)).
     #[must_use]
     pub fn requires_confirmation(&self) -> bool {
         self.confirmation_needed

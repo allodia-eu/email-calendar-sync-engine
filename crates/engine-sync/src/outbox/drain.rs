@@ -35,7 +35,9 @@ use engine_store::{
 };
 
 pub use super::drain_report::{DrainOutcome, DrainReport, DrainedOp};
-use super::{drafts::DraftPut, mailbox_plan::MailboxChange, record_failure, submit::Attempt};
+use super::{
+    drafts::DraftPut, mailbox_plan::MailboxChange, record_failure, submit::Attempt, write_applied,
+};
 use crate::SyncError;
 
 /// Attempts every op in `account`'s outbox that is due and that this pass can dispatch.
@@ -211,7 +213,10 @@ where
         // start-up recovery) is no longer this pass's: it must not stop the rest of the queue.
         MailOp::Write(write) => match run_write(provider, store, account, leased, write).await {
             Ok(ran) => Ok(Some(ran)),
-            Err(SyncError::Store(StoreError::StaleLease)) => Ok(None),
+            Err(
+                SyncError::Store(StoreError::StaleLease)
+                | SyncError::Unrecorded(StoreError::StaleLease),
+            ) => Ok(None),
             Err(err) => Err(err),
         },
     }
@@ -245,7 +250,7 @@ where
             Attempt::Unknown(err) => Ran::bare(DrainOutcome::AwaitingConfirmation {
                 detail: err.detail().to_owned(),
             }),
-            Attempt::Refused(err) => Ran::bare(settled(store, leased, err.class()).await?),
+            Attempt::Refused(err) => Ran::bare(settled(store, leased, &err).await?),
             Attempt::Superseded(_) => return Ok(None),
         },
     ))
@@ -278,14 +283,7 @@ where
                 .await
             {
                 Ok(DraftReceipt { key, .. }) => {
-                    store
-                        .mark_pending_op(
-                            &leased.lease,
-                            PendingOutcome::Succeeded {
-                                provider_key: key.clone(),
-                            },
-                        )
-                        .await?;
+                    write_applied(store, leased, key.clone()).await?;
                     // The key travels back in the report, because it is not necessarily
                     // the one that went in: a caller that queued this save while offline
                     // has to learn what the draft is stored under before it saves again,
@@ -301,14 +299,7 @@ where
             };
             match provider.delete_draft(account, &key).await {
                 Ok(()) => {
-                    store
-                        .mark_pending_op(
-                            &leased.lease,
-                            PendingOutcome::Succeeded {
-                                provider_key: key.clone(),
-                            },
-                        )
-                        .await?;
+                    write_applied(store, leased, key.clone()).await?;
                     Ok(Ran::keyed(DrainOutcome::Succeeded, key))
                 }
                 Err(err) => settle(store, leased, &err).await.map(Ran::bare),
@@ -323,7 +314,7 @@ where
                     outcome: DrainOutcome::Succeeded,
                     key: mailbox.map(|id| id.key().clone()),
                 }),
-                Err(err) => Ok(Ran::bare(settled(store, leased, err.class()).await?)),
+                Err(err) => Ok(Ran::bare(settled(store, leased, &err).await?)),
             }
         }
         Write::Label => {
@@ -337,7 +328,7 @@ where
                         ProviderKey::new(id.to_string()).expect("a label id's text is never empty")
                     }),
                 }),
-                Err(err) => Ok(Ran::bare(settled(store, leased, err.class()).await?)),
+                Err(err) => Ok(Ran::bare(settled(store, leased, &err).await?)),
             }
         }
         Write::Edit => {
@@ -347,14 +338,7 @@ where
             match provider.edit_mail(account, &edit).await {
                 Ok(receipt) => {
                     let edited = receipt.message_key.clone();
-                    store
-                        .mark_pending_op(
-                            &leased.lease,
-                            PendingOutcome::Succeeded {
-                                provider_key: receipt.message_key,
-                            },
-                        )
-                        .await?;
+                    write_applied(store, leased, receipt.message_key).await?;
                     Ok(Ran::keyed(DrainOutcome::Succeeded, edited))
                 }
                 Err(err) => settle(store, leased, &err).await.map(Ran::bare),
@@ -367,14 +351,7 @@ where
             match provider.report_message(account, &report).await {
                 Ok(receipt) => {
                     let reported = receipt.message_key.clone();
-                    store
-                        .mark_pending_op(
-                            &leased.lease,
-                            PendingOutcome::Succeeded {
-                                provider_key: receipt.message_key,
-                            },
-                        )
-                        .await?;
+                    write_applied(store, leased, receipt.message_key).await?;
                     Ok(Ran::keyed(DrainOutcome::Succeeded, reported))
                 }
                 Err(err) => settle(store, leased, &err).await.map(Ran::bare),
@@ -383,7 +360,8 @@ where
     }
 }
 
-/// Records a provider failure and reports whether the store parked or settled it.
+/// Records a provider failure and reports what the store made of it: queued again, settled, or
+/// never to be repeated because its outcome is unknown.
 ///
 /// The store owns that decision (`store-and-sync.md`): it counts the attempt and compares
 /// the class against the attempt bound. Reading the state back after the write is what
@@ -394,15 +372,21 @@ async fn settle<S: Store + StoreRead>(
     err: &engine_provider::ProviderError,
 ) -> Result<DrainOutcome, SyncError> {
     record_failure(store, leased, err).await?;
-    settled(store, leased, err.class()).await
+    settled(store, leased, err).await
 }
 
 /// Whether the store parked or settled a failure already recorded against `leased`.
 async fn settled<S: Store + StoreRead>(
     store: &S,
     leased: &LeasedPendingOp,
-    class: FailureClass,
+    err: &engine_provider::ProviderError,
 ) -> Result<DrainOutcome, SyncError> {
+    if err.requires_confirmation() {
+        return Ok(DrainOutcome::AwaitingConfirmation {
+            detail: err.detail().to_owned(),
+        });
+    }
+    let class = err.class();
     let row = store
         .list_pending_ops(leased.lease.account().clone())
         .await?

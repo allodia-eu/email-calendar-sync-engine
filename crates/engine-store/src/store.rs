@@ -292,6 +292,12 @@ pub trait Store: Send + Sync {
     /// a conflict or an auth failure needs recomputation or a human, and backing off
     /// changes neither.
     ///
+    /// A [`NeedsConfirmation`](PendingOutcome::NeedsConfirmation) outcome holds a send or a draft
+    /// save, and lets any other op go: it settles as
+    /// [`Cancelled`](crate::PendingOpState::Cancelled) with the detail kept, and takes the ops
+    /// that wait on it with it ([`is_held_when_unknown`](crate::is_held_when_unknown)). A state
+    /// change it carried stays shown until a sync that began later says what the server holds.
+    ///
     /// # Errors
     ///
     /// Returns `StoreError::StaleLease` if the op was re-claimed (its token is
@@ -308,7 +314,9 @@ pub trait Store: Send + Sync {
     ///
     /// A send that settled `Failed` is withdrawn the same way: it is listed until the host
     /// sends it again or withdraws it. An `InFlight` op whose lease has lapsed is recovered
-    /// first, so one that may have been handed over is refused as awaiting confirmation.
+    /// first, so one that may have been handed over is refused as awaiting confirmation. A draft
+    /// save held because its outcome is unknown can be withdrawn: a later save, or the draft's
+    /// removal, makes it pointless ([`is_withdrawable`](crate::is_withdrawable)).
     ///
     /// Every op still waiting on it (`depends_on`) is withdrawn with it, however far down the
     /// chain: none of them could ever be claimed.
@@ -349,12 +357,12 @@ pub trait Store: Send + Sync {
         op: PendingOpId,
     ) -> Result<Option<OpRejection>>;
 
-    /// Resolves a send parked in
+    /// Resolves a send, or a draft save, held in
     /// [`NeedsConfirmation`](crate::PendingOpState::NeedsConfirmation) with what the host
     /// learned ([`Confirmation`]), returning `None` when it took effect.
     ///
-    /// The only way out of `NeedsConfirmation` besides its copy syncing back into a Sent
-    /// mailbox, and the one a user reaches: "it was sent" settles it, "it was not" sends it
+    /// The only way out of `NeedsConfirmation` for a send, besides its copy syncing back into a
+    /// Sent mailbox, and the one a user reaches: "it was sent" settles it, "it was not" sends it
     /// again. Withdrawing it is refused (`cancel_pending_op`), because it may already be in front
     /// of its recipients. An `InFlight` op whose lease has lapsed is recovered first.
     ///

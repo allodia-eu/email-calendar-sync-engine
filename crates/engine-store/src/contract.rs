@@ -303,6 +303,10 @@ where
 
     let (store, clock) = make();
     outbox_cases::a_queued_keyword_change_shows_at_once_and_survives_a_sync(&store, &clock).await;
+    outbox_cases::a_change_with_an_unknown_outcome_is_let_go(&store, &clock).await;
+    outbox_cases::a_draft_save_with_an_unknown_outcome_is_held(&store, &clock).await;
+    outbox_cases::a_change_let_go_shows_until_the_server_says(&store, &clock).await;
+    outbox_cases::a_change_let_go_never_covers_a_later_one(&store, &clock).await;
     let (store, clock) = make();
     outbox_cases::only_a_change_that_will_not_happen_goes_back(&store, &clock).await;
     let (store, clock) = make();

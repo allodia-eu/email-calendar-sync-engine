@@ -68,9 +68,16 @@ impl Engine {
     /// replaces what was queued, so an edited draft costs the server one write rather
     /// than one per save.
     ///
+    /// A save the server may have stored, with no answer to say so, is never repeated on its own.
+    /// It stays in [`outbox`](Self::outbox) awaiting confirmation, with the words it carries, until
+    /// the draft is saved again, the host resolves it
+    /// ([`confirm_pending_op`](Self::confirm_pending_op)) or withdraws it. A copy the lost save did
+    /// store is a draft of its own, with this one's `Message-ID`, that the next sync brings.
+    ///
     /// # Errors
     ///
     /// [`ApiError`] if the save failed; the op is recorded either way.
+    /// [`may_have_applied`](ApiError::may_have_applied) says whether it may have been stored.
     pub async fn put_draft<P: Provider>(
         &self,
         provider: &P,
@@ -210,8 +217,10 @@ impl Engine {
     ///
     /// Returns [`ApiError::Sync`] when the server refused the edit for good, after the store has
     /// taken back a keyword change it showed (a stale-target `Conflict`, such as an IMAP UID
-    /// under a changed `UIDVALIDITY`, means re-sync then retry); when the op is unknown or already
-    /// settled; or when the store fails.
+    /// under a changed `UIDVALIDITY`, means re-sync then retry); when the server may have made the
+    /// edit and no answer says so ([`may_have_applied`](ApiError::may_have_applied): it is not sent
+    /// again, and the change stays shown until the next sync says what the server holds); when the
+    /// op is unknown or already settled; or when the store fails.
     pub async fn send_mail_edit<P: Provider>(
         &self,
         provider: &P,
@@ -256,7 +265,8 @@ impl Engine {
     /// # Errors
     ///
     /// Returns [`ApiError::Sync`] if the report fails: the op is first recorded `Failed`
-    /// (with the failure class), and the error then returns. A store failure also
+    /// (with the failure class), and the error then returns. A report that may have been taken
+    /// ([`may_have_applied`](ApiError::may_have_applied)) is not sent again. A store failure also
     /// surfaces as [`ApiError::Sync`].
     pub async fn report_message<P: Provider>(
         &self,
@@ -400,8 +410,8 @@ impl Engine {
         Ok(self.store.retry_pending_op_now(account.clone(), op).await?)
     }
 
-    /// Resolves a send awaiting confirmation with what the user knows, returning `None` when
-    /// it took effect.
+    /// Resolves a send, or a draft save, awaiting confirmation with what the user knows, returning
+    /// `None` when it took effect.
     ///
     /// The answer to the question a [`NeedsConfirmation`](PendingOpState::NeedsConfirmation)
     /// row asks: [`Delivered`](Confirmation::Delivered) settles it, and

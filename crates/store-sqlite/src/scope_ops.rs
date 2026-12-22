@@ -227,7 +227,13 @@ pub(crate) fn apply(
     // The server's word on these messages' state is in; a change still queued goes back on top
     // of it.
     let written = derived.state_written();
-    crate::state_edits::synced(&tx, scope_key, &written, observed_from)?;
+    crate::state_edits::synced(
+        &tx,
+        scope_key,
+        &written,
+        observed_from,
+        next_state.is_some(),
+    )?;
 
     for rec in reconcile {
         if reconcile_op(&tx, rec, now)? {
