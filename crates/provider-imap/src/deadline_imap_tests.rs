@@ -51,6 +51,16 @@ fn assert_timed_out<T: std::fmt::Debug>(outcome: ImapResult<T>) -> ImapError {
     err
 }
 
+/// Asserts `outcome` is a changing command the server never answered: timed out, and unconfirmed
+/// rather than retryable, since it may have been carried out.
+fn assert_unanswered<T: std::fmt::Debug>(outcome: ImapResult<T>) {
+    let err = outcome.expect_err("a silent server is a failure");
+    let ImapError::Unanswered(lost) = err else {
+        panic!("{err:?}");
+    };
+    assert_timed_out::<T>(Err(*lost));
+}
+
 /// A session past its greeting whose server answers `replies` and then nothing.
 fn session(replies: &[&str]) -> (Connection<MockStream>, crate::mock::Recorded) {
     let (stream, recorded) = MockStream::silent_after(script(replies));
@@ -58,7 +68,7 @@ fn session(replies: &[&str]) -> (Connection<MockStream>, crate::mock::Recorded) 
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_server_silent_after_any_command_fails_retryable_after_the_reply_bound() {
+async fn a_server_silent_after_any_command_fails_after_the_reply_bound() {
     // One of each kind of command a session sends: signing in, negotiating, opening a
     // mailbox, listing, searching, fetching, and the writes. None of them may wait on a
     // server that has stopped answering for longer than any other.
@@ -99,17 +109,17 @@ async fn a_server_silent_after_any_command_fails_retryable_after_the_reply_bound
 
     let (mut c, _) = session(&[]);
     let (outcome, elapsed) = timed(c.uid_store("1", "+FLAGS.SILENT (\\Seen)")).await;
-    assert_timed_out(outcome);
+    assert_unanswered(outcome);
     assert_took(elapsed, BOUNDS.reply());
 
     let (mut c, _) = session(&[]);
     let (outcome, elapsed) = timed(c.uid_move("1", "Archive")).await;
-    assert_timed_out(outcome);
+    assert_unanswered(outcome);
     assert_took(elapsed, BOUNDS.reply());
 
     let (mut c, _) = session(&[]);
     let (outcome, elapsed) = timed(c.create("Sent", None)).await;
-    assert_timed_out(outcome);
+    assert_unanswered(outcome);
     assert_took(elapsed, BOUNDS.reply());
 }
 
@@ -144,7 +154,7 @@ async fn an_append_the_server_never_invites_fails_retryable() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_append_whose_literal_goes_unanswered_fails_retryable() {
+async fn an_append_whose_literal_goes_unanswered_may_be_stored() {
     let (mut c, recorded) = session(&["+ Ready for literal data\r\n"]);
 
     let (outcome, elapsed) = timed(async {
@@ -154,7 +164,7 @@ async fn an_append_whose_literal_goes_unanswered_fails_retryable() {
     })
     .await;
 
-    assert_timed_out(outcome);
+    assert_unanswered(outcome);
     assert_took(elapsed, BOUNDS.reply());
     assert!(written(&recorded).contains("a message"));
 }

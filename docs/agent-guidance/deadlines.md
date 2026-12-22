@@ -80,9 +80,10 @@ that never sends a message twice.
 | every one | connect, TLS handshake | `dial` | `Retryable`: nothing reached the server |
 | IMAP, SMTP | asking the credential source for a credential, or for a replacement after a refusal | `dial`, each ask | `Retryable`, and a credential failure (`ProviderError::is_credential_failure`): no session was opened and no message sent (SMTP's `AUTH` precedes `MAIL FROM`) |
 | JMAP, CalDAV, CardDAV, Talk, Graph, Google (every HTTP adapter, on `AuthenticatedClient`) | asking the credential source for a credential, or for a replacement after a `401` | `reply`, each ask | `Retryable`, and a credential failure: the request was not sent, a submission included |
-| IMAP | greeting, `LOGIN`, `AUTHENTICATE`, `CAPABILITY`, `ENABLE`, `STARTTLS`, `SELECT`/`EXAMINE`, `LIST`, `SEARCH`, metadata `FETCH`, `STORE`, `MOVE`, `EXPUNGE`, `CREATE`, `APPEND`'s continuation and completion, `IDLE`'s start and `DONE` | `reply` per line | `Retryable` |
+| IMAP | greeting, `LOGIN`, `AUTHENTICATE`, `CAPABILITY`, `ENABLE`, `STARTTLS`, `SELECT`/`EXAMINE`, `LIST`, `SEARCH`, metadata `FETCH`, `APPEND`'s continuation, `IDLE`'s start and `DONE` | `reply` per line | `Retryable` |
+| IMAP | `STORE`, `MOVE`, `EXPUNGE`, `CREATE`, `RENAME`, `DELETE`, `APPEND`'s completion | `reply` per line | needs confirming: the change may have been made |
 | IMAP | a `BODY[]` literal, single or batched | `stall` per read | `Retryable` |
-| IMAP | every write, an `APPEND` literal included | `stall` per 8 KiB | `Retryable` |
+| IMAP | sending a command or an `APPEND` literal | `stall` per 8 KiB | `Retryable`; a changing command, and the end of an `APPEND`, need confirming |
 | SMTP | greeting, `EHLO`, `AUTH`, `MAIL`, `RCPT`, `DATA`'s `354` | `reply` | `Retryable` |
 | SMTP | the message | `stall` per 8 KiB | `Retryable`: its end never left |
 | SMTP | the final `.` itself (written after the hand-over) | `stall` | `NeedsConfirmation`: it may have reached the server |

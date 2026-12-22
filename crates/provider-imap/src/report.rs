@@ -23,6 +23,7 @@ use engine_provider::{MessageReport, ProviderError, ProviderResult, ReportReceip
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
+    mutate::after,
     target::{reject_control_chars, select_target},
     transport::Connection,
 };
@@ -53,7 +54,9 @@ const fn keywords_for(verdict: ReportVerdict) -> (&'static str, &'static [&'stat
 ///   discard.
 /// - [`ProviderError::conflict`] if the target mailbox's `UIDVALIDITY` has moved (the key is stale;
 ///   re-sync, then retry).
-/// - A classified [`ProviderError`] from the underlying command.
+/// - One that needs confirming ([`ProviderError::requires_confirmation`]) where a command's answer
+///   was lost, or a later one failed once the keyword was set.
+/// - A classified [`ProviderError`] from the underlying command otherwise.
 pub(crate) async fn report_message<S>(
     connection: &mut Connection<S>,
     report: &MessageReport,
@@ -62,6 +65,8 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let key = &report.target;
+    let destination = report.destination.as_str();
+    reject_control_chars(destination)?;
     let (mailbox, uid, selected) = select_target(connection, key).await?;
 
     let (set, clear) = keywords_for(report.verdict);
@@ -77,17 +82,17 @@ where
     connection
         .uid_store(&uid_set, &format!("+FLAGS.SILENT ({set})"))
         .await?;
-    connection
+    let cleared = connection
         .uid_store(&uid_set, &format!("-FLAGS.SILENT ({})", clear.join(" ")))
-        .await?;
+        .await;
+    cleared.map_err(|err| after(true, err))?;
 
-    let destination = report.destination.as_str();
-    reject_control_chars(destination)?;
     // Only move when the message is not already where the verdict wants it; `UID MOVE`
     // into the mailbox that is currently selected is a copy-and-expunge onto itself on
     // some servers, and a no-op is cheaper than finding out which.
     if destination != mailbox {
-        connection.uid_move(&uid_set, destination).await?;
+        let moved = connection.uid_move(&uid_set, destination).await;
+        moved.map_err(|err| after(true, err))?;
     }
 
     Ok(ReportReceipt::new(ProviderKey::clone(key)))

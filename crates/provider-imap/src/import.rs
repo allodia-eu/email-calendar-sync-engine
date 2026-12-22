@@ -184,11 +184,7 @@ where
             Ok(Err(refused.into()))
         }
         Err(AppendFailure::NotStored(lost)) => Err(lost.into()),
-        Err(AppendFailure::Unanswered(lost)) => Err(ProviderError::needs_confirmation(
-            "the message went out and no answer came back: it may be stored",
-        )
-        .with_cause(lost.cause())
-        .with_source(lost)),
+        Err(unanswered @ AppendFailure::Unanswered(_)) => Err(unanswered.into_error().into()),
     }
 }
 

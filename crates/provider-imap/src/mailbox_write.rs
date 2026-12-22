@@ -15,8 +15,8 @@
 //! A create may give the folder a role: `CREATE … (USE (\Archive))` (RFC 6154 §3), only where
 //! the server advertises `CREATE-SPECIAL-USE`, and only for a role with an attribute. Anything
 //! else is refused before a command is sent. A refusal is told apart by the folder list, never
-//! by the server's prose: a folder of that name already there with the role is the retry of a
-//! create that landed; one without the role, or a `[USEATTR]` refusal while another folder of
+//! by the server's prose: a folder of that name already there with the role is the one
+//! asked for; one without the role, or a `[USEATTR]` refusal while another folder of
 //! the store holds the role, is a conflict; a `[USEATTR]` with no holder is a role this server
 //! will not give. A server may also take the role from another folder, or let two folders
 //! share it (RFC 6154 §3): that is its choice, and the create succeeds.
@@ -256,7 +256,7 @@ fn child_path(
 
 /// `CREATE`s the folder at `path`, with the special-use `attribute` where a role was asked for.
 ///
-/// A folder already at `path` is the retry of a create that landed, so it is not created again,
+/// A folder already at `path` is the one asked for, so it is not created again,
 /// unless a role was asked for and it lacks it. A folder made with a role is listed once more
 /// to see that it has it; where it does not, it is subscribed as any create's folder is and
 /// named in [`CreateRoleError::NotKept`]. The same holds for one
@@ -280,7 +280,11 @@ where
         Ok(()) => match attribute {
             None => Ok(()),
             // Success is read, not assumed: one `LIST` of the new folder, its roles asked for.
-            Some(attribute) => match Tree::read_matching(connection, path).await?.get(path) {
+            Some(attribute) => match Tree::read_matching(connection, path)
+                .await
+                .map_err(ProviderError::after_a_step_was_made)?
+                .get(path)
+            {
                 Some(made) if made.has_attribute(attribute) => Ok(()),
                 // The one refusal with a side effect: the folder is there without the role, so
                 // it is finished as any create finishes it, and named, never deleted.
@@ -358,7 +362,7 @@ where
         connection.quoted_name(from),
         connection.quoted_name(to)
     );
-    if let Err(err) = connection.command(&command).await {
+    if let Err(err) = connection.write_command(&command).await {
         let delimiter = tree.delimiter(Some(from));
         let in_place =
             parent_path(from, delimiter.as_deref()) == parent_path(to, delimiter.as_deref());
@@ -408,7 +412,7 @@ where
 }
 
 /// `DELETE`s `target` and every folder beneath it, deepest first. A folder already gone
-/// is not an error: a retry meets what the first attempt removed.
+/// is not an error: gone is what was asked.
 async fn delete_subtree<S>(
     connection: &mut Connection<S>,
     tree: &Tree,
@@ -423,8 +427,8 @@ where
     let delimiter = tree.delimiter(Some(target));
     for folder in tree.subtree(target, delimiter.as_deref()) {
         let command = format!("DELETE {}", connection.quoted_name(&folder.path));
-        match connection.command(&command).await {
-            Ok(_) => {}
+        match connection.write_command(&command).await {
+            Ok(()) => {}
             Err(err) if carries_code(&err, "NONEXISTENT") => {}
             Err(err) => return Err(err.into()),
         }

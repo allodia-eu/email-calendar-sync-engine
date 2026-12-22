@@ -74,7 +74,8 @@ is authoritative for the `provider-caldav` calendar client.
   `transport_auth`/`smtp_auth` (the `AUTHENTICATE`/`AUTH` exchanges those drive),
   `transport` (connect + the tagged line protocol: `LOGIN`/`CAPABILITY`/
   `ENABLE`/`SELECT [(CONDSTORE)]`/`UID FETCH [(CHANGEDSINCE … VANISHED)]`/`LIST`/
-  `CREATE`/`APPEND`, literal handling), `transport_starttls` (the plaintext `STARTTLS`
+  literal handling), `transport_write` (every command that changes mail or folders but `APPEND`,
+  which is `transport_append`'s), `transport_starttls` (the plaintext `STARTTLS`
   preamble + the raw-socket unwrap and greeting-less `resume` for the upgrade — see
   **STARTTLS** below), `parse` (pure response parsers,
   panic-resistant on hostile input), `mail` (normalize rows → `Message`/`Mailbox`),
@@ -920,14 +921,15 @@ credential.
   `\Draft \Seen`, so keeping a draft works against any IMAP server even where SMTP
   submission cannot. The keywords of the metadata `put_draft` is given ride the same `APPEND`, by
   the one rule (`permanent.rs`), reported in `DraftReceipt::kept` either way. Unlike Sent placement an `APPEND` failure surfaces: saving the
-  draft is the whole op. `ImapProvider::save_draft` remains as the first-save
+  draft is the whole op. One whose answer was lost needs confirming, since a second `APPEND` could
+  store a second draft. `ImapProvider::save_draft` remains as the first-save
   convenience the example and the live suite use, and is the same code path.
 - **A re-save is `APPEND` then `UID STORE +FLAGS (\Deleted)` + `UID EXPUNGE`, in that
   order, and the removal may fail without failing the save.** An IMAP message is
   immutable, so "replace" is two commands with nothing around them; appending first
   means a partial failure leaves the user two drafts rather than none, which is the
   right way round for a message nobody has sent. Returning an error once the new copy
-  is stored would be worse still: the caller retries and appends a third. The key
+  is stored would be worse still: it would deny a save that was made. The key
   therefore **moves** on every save, and the caller keeps whatever `put_draft` returned.
 - **A key minted without UIDPLUS names the draft by its `Message-ID`.** `APPENDUID`
   (RFC 4315) gives the real key where the server offers it; otherwise the key is
@@ -1059,6 +1061,19 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   was renumbered and every prior key is stale, so the edit is a **`Conflict`** (the
   caller re-syncs, then retries) rather than a blind write against the wrong message.
   An unparseable target key is `InvalidState` (rejected before any command).
+- **Once a changing command is being sent, only its tagged `NO` or `BAD` says it was not done.**
+  `UID STORE`, `UID MOVE`, `UID EXPUNGE`, `CREATE`, `RENAME` and `DELETE` go through
+  `Connection::write_command`: a connection that fails, a `BYE`, a silence and a line that is no
+  completion are all `ImapError::Unanswered`, which needs confirming and is never sent again. A
+  second `UID STORE` would set a flag another client cleared since, and a second `\Deleted` would
+  destroy a message somebody undeleted. Every write follows a command that reads (`SELECT`,
+  `LIST`), so a pooled connection that died at rest fails there, where it is still `Retryable`.
+- **An edit of several commands is not started again once one was carried out.** Both sides of a
+  `SetKeywords`, `\Deleted` then `EXPUNGE`, and a report's keywords then its move: a failure after
+  the first, a refusal included, needs confirming (`ProviderError::after_a_step_was_made`). A
+  folder tree's delete, a trash that empties folders and a label's delete are lists of separate
+  changes instead: a refusal for now is retried and goes on from what is left, and a lost answer
+  ends them. Proof: `mail_write_outcome_tests.rs`, through the outbox's drain.
 
 ## Labels (`MailLabels`)
 
@@ -1098,8 +1113,7 @@ protocol on both dialects.
   store it is below the store's root (see "Shared mailboxes"). Names go through `quoted_name`,
   so rev1 sends modified UTF-7 (`Reçus` → `Re&AOc-us`).
 - **`Create`** → `CREATE "<path>"`, then `SUBSCRIBE`. A path the `LIST` already holds is not
-  created again, and `NO [ALREADYEXISTS]` is success: a retry meets what the first attempt
-  made.
+  created again, and `NO [ALREADYEXISTS]` is success: the folder asked for is there.
 - **A create with a role** → `CREATE "<path>" (USE (\Archive))` (RFC 6154 §3). A client must
   not send `USE` unless the server advertises `CREATE-SPECIAL-USE` (§3), a capability apart
   from `SPECIAL-USE`; RFC 9051 does not fold it in (Appendix E item 2 takes only SPECIAL-USE's
@@ -1200,7 +1214,8 @@ folders into Trash is proven offline only: all three servers file a folder insid
   waits `reply` (1 min) for each line, so the greeting and every command's response are
   bounded without a call site having to ask; each read of a body literal waits `stall`
   (1 min) of *silence*, never the whole body; and every write, an `APPEND` literal included,
-  goes out 8 KiB a piece under `stall` (`deadline::write`). Each fails `Retryable`, and the
+  goes out 8 KiB a piece under `stall` (`deadline::write`). Each fails `Retryable`, unless a
+  changing command was going out or awaiting its answer, which needs confirming, and the
   pool discards the connection (`PooledConnection::settle`); a single fetch that lost its
   connection is tried once more on one proved alive (`fetch::fetch_from_pool`). The one
   read without a bound of its own is a connection in `IDLE`, which the watch bounds by its

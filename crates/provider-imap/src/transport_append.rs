@@ -1,9 +1,6 @@
-//! The two commands that **place a message in a mailbox**: `CREATE` and `APPEND`.
-//!
-//! Split from `transport` (which is at the file-size limit) but operating on the same
-//! [`Connection`], exactly as the STARTTLS half is. They are the write side of the
-//! transport — everything else it speaks reads or reconciles — and they are what
-//! [`crate::store_message`] stores every message with: a sent copy, a draft, an import.
+//! `APPEND`, the command that **places a message in a mailbox**, with the synchronizing literal no
+//! other command here sends. [`crate::store_message`] stores every message with it: a sent copy, a
+//! draft, an import. The other commands that change something are [`crate::transport_write`]'s.
 
 use engine_core::time::UtcDateTime;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -25,31 +22,17 @@ pub(crate) enum AppendFailure {
 }
 
 impl AppendFailure {
-    /// The underlying error, for a caller that does not tell the two apart.
+    /// The error as any changing command reports it: [`ImapError::Unanswered`] where the message
+    /// may have been stored.
     pub(crate) fn into_error(self) -> ImapError {
         match self {
-            Self::NotStored(err) | Self::Unanswered(err) => err,
+            Self::NotStored(err) => err,
+            Self::Unanswered(err) => ImapError::Unanswered(Box::new(err)),
         }
     }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
-    /// `CREATE <mailbox>`, or `CREATE <mailbox> (USE (<attribute>))` to give it the
-    /// special-use `attribute` too (RFC 6154 §3), which only a server advertising
-    /// `CREATE-SPECIAL-USE` may be sent. An "already exists" rejection is the caller's to judge.
-    pub(crate) async fn create(
-        &mut self,
-        mailbox: &str,
-        special_use: Option<&str>,
-    ) -> ImapResult<()> {
-        let with_use = special_use
-            .map(|attribute| format!(" (USE ({attribute}))"))
-            .unwrap_or_default();
-        let command = format!("CREATE {}{with_use}", self.quoted_name(mailbox));
-        self.command(&command).await?;
-        Ok(())
-    }
-
     /// `APPEND <mailbox> (<flags>) ["<date-time>"] {N}` followed by the message literal,
     /// stamping the stored message's `INTERNALDATE` with `received_at` where given (the server
     /// stamps the time of the `APPEND` otherwise).

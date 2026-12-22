@@ -20,6 +20,7 @@ use engine_provider::{MailEdit, MailEditReceipt, ProviderError, ProviderResult};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
+    error::ImapError,
     mail::keyword_to_flag,
     target::{reject_control_chars, select_target},
     transport::Connection,
@@ -36,7 +37,9 @@ use crate::{
 ///   the protocol stream.
 /// - [`ProviderError::conflict`] if the target mailbox's `UIDVALIDITY` has changed since the key
 ///   was synthesized (the key is stale; re-sync before editing).
-/// - A classified [`ProviderError`] from the underlying IMAP command on failure.
+/// - One that needs confirming ([`ProviderError::requires_confirmation`]) where a command's answer
+///   was lost, or a later command of the edit failed after an earlier one was carried out.
+/// - A classified [`ProviderError`] from the underlying IMAP command otherwise.
 pub(crate) async fn edit_mail<S>(
     connection: &mut Connection<S>,
     edit: &MailEdit,
@@ -64,9 +67,10 @@ where
                     .await?;
             }
             if !remove.is_empty() {
-                connection
+                let removed = connection
                     .uid_store(&set, &flags_item('-', remove.iter()))
-                    .await?;
+                    .await;
+                removed.map_err(|err| after(!add.is_empty(), err))?;
             }
             // Both sides empty is a no-op (no STORE issued); the receipt still
             // resolves the pending op.
@@ -77,14 +81,39 @@ where
             connection.uid_move(&set, destination.as_str()).await?;
         }
         MailEdit::Delete { .. } => {
-            connection
-                .uid_store(&set, "+FLAGS.SILENT (\\Deleted)")
-                .await?;
-            connection.uid_expunge(&set).await?;
+            delete_uids(connection, &set).await?;
         }
     }
 
     Ok(MailEditReceipt::new(key.clone()))
+}
+
+/// Deletes the messages `set` names in the open mailbox: `\\Deleted`, then `UID EXPUNGE`.
+///
+/// # Errors
+///
+/// A classified [`ProviderError`]. Once they are marked, any failure needs confirming: a second
+/// attempt would mark a message somebody has undeleted since, and destroy it.
+pub(crate) async fn delete_uids<S>(connection: &mut Connection<S>, set: &str) -> ProviderResult<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    connection
+        .uid_store(set, "+FLAGS.SILENT (\\Deleted)")
+        .await?;
+    let expunged = connection.uid_expunge(set).await;
+    expunged.map_err(|err| after(true, err))
+}
+
+/// `err` as the outcome of an edit whose earlier command was carried out where `changed`: the edit
+/// is part made, and starting it again would undo what others did meanwhile.
+pub(crate) fn after(changed: bool, err: ImapError) -> ProviderError {
+    let err = ProviderError::from(err);
+    if changed {
+        err.after_a_step_was_made()
+    } else {
+        err
+    }
 }
 
 /// Builds a `±FLAGS.SILENT (<flags>)` STORE item from a set of keywords, with `sign`

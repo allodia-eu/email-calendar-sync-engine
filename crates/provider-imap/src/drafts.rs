@@ -10,8 +10,7 @@
 //! them, and the order decides which way a partial failure falls: append-then-remove
 //! leaves the user two drafts, remove-then-append can leave them none. For a message
 //! nobody has sent, a duplicate is recoverable and a loss is not. A removal that fails
-//! therefore returns the new key rather than an error: the alternative is an op the
-//! caller retries, appending a further copy each time.
+//! therefore returns the new key rather than an error: the save itself was made.
 //!
 //! **A draft's keywords ride its `APPEND`**, like a Sent copy's, those the Drafts folder keeps
 //! ([`crate::store_message`]). Every save appends a new message,
@@ -27,6 +26,7 @@ use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
+    mutate::delete_uids,
     place::{Filing, append_to_role_folder, find_placed_copy, placed_key, resolve_filing_folder},
     store::MailStore,
     target::select_target,
@@ -44,7 +44,8 @@ use crate::{
 ///
 /// # Errors
 ///
-/// A classified [`ProviderError`] if the `APPEND` itself failed. A failure to remove the
+/// A classified [`ProviderError`] if the `APPEND` itself failed, one that needs confirming where
+/// its answer was lost: a second `APPEND` could store a second draft. A failure to remove the
 /// superseded copy is **not** one (see the module note).
 pub(crate) async fn put_draft<S>(
     connection: &mut Connection<S>,
@@ -62,7 +63,7 @@ where
 
     if let Some(superseded) = replacing {
         // Best effort by design: the new copy is stored, and reporting this as a failure
-        // would have the caller append another.
+        // would deny a save that was made.
         let _ = remove(connection, store, superseded).await;
     }
     let key = placed_key(
@@ -116,13 +117,9 @@ where
     };
 
     let set = uid.to_string();
-    // A `UID STORE` naming a UID the folder no longer holds is a no-op, not an error, so
-    // a repeated delete settles rather than parking the op that drives it.
-    connection
-        .uid_store(&set, "+FLAGS.SILENT (\\Deleted)")
-        .await?;
-    connection.uid_expunge(&set).await?;
-    Ok(())
+    // A `UID STORE` naming a UID the folder no longer holds is a no-op, not an error, so a draft
+    // that is gone is deleted.
+    delete_uids(connection, &set).await
 }
 
 /// The `Message-ID` inside a `draft:<id>` key, i.e. one minted for a server without
