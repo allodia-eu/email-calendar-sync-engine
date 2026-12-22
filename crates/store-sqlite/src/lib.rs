@@ -300,20 +300,23 @@ impl<C: Clock> SqliteStore<C> {
     /// separate and untouched.
     ///
     /// It rewrites the whole database, so it needs transient free disk space about the size
-    /// of the database and briefly holds the store's single connection. Call it off the hot
-    /// path, once the deletions are committed (a host runs it after a reset's re-sync has
-    /// settled), not on every sync.
+    /// of the database and holds the writer until it is done; reads go on meanwhile. Call it
+    /// off the hot path, once the deletions are committed (a host runs it after a reset's
+    /// re-sync has settled), not on every sync.
     ///
     /// # Errors
     ///
     /// Returns [`engine_store::StoreError::Backend`] on a backend failure.
     pub async fn vacuum(&self) -> Result<()> {
-        self.call(|conn| {
-            // execute_batch tolerates the rows the checkpoint pragma echoes back; VACUUM
-            // runs in autocommit (the bare connection holds no transaction), as it requires.
-            conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
-                .map_err(backend)
-        })
+        let pool = Arc::clone(&self.pool);
+        join::joined(tokio::task::spawn_blocking(move || {
+            pool.with_readers_unmapped(|conn| {
+                // execute_batch tolerates the rows the checkpoint pragma echoes back; VACUUM
+                // runs in autocommit (the bare connection holds no transaction), as it requires.
+                conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+                    .map_err(backend)
+            })
+        }))
         .await
     }
 }

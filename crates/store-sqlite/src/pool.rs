@@ -27,9 +27,23 @@ use rusqlite::{Connection, ErrorCode};
 
 use crate::convert::backend;
 
-/// The mmap window for file-backed databases (256 MiB): fewer read syscalls on the
-/// hot search path, so query cost tracks index size.
-const MMAP_BYTES: i64 = 256 * 1024 * 1024;
+/// The mmap window for file-backed databases: fewer read syscalls on the hot search path,
+/// so query cost tracks index size.
+///
+/// It is meant to cover the whole file. A mapped page is the system's own copy, shared by
+/// every connection and given back under pressure; a page past the window is copied into
+/// the page cache of each connection that reads it ([`CACHE_KIB`]), and stays there.
+///
+/// Every connection maps the file for itself, so the address space this can take is one
+/// window for the writer and one for each of [`READERS`]. Where that is scarce the window
+/// is smaller: iOS caps what a process may have, by an amount it does not document. Where a
+/// mapping is refused, SQLite reads the file instead.
+const MMAP_BYTES: i64 = MMAP_MIB * 1024 * 1024;
+const MMAP_MIB: i64 = if cfg!(any(target_os = "ios", target_pointer_width = "32")) {
+    256
+} else {
+    1024
+};
 
 /// The page cache each connection keeps, in KiB (SQLite reads a negative `cache_size`
 /// that way; a positive one counts *pages*, which changes meaning with the page size).
@@ -78,10 +92,9 @@ pub(crate) fn tune(conn: &Connection, on_disk: bool) -> Result<()> {
     crate::mail_ops::ordered::register_functions(conn)?;
     if on_disk {
         enter_wal(conn, BUSY_TIMEOUT, || std::thread::sleep(WAL_RETRY))?;
-        conn.execute_batch(&format!(
-            "PRAGMA synchronous = NORMAL; PRAGMA mmap_size = {MMAP_BYTES};"
-        ))
-        .map_err(backend)?;
+        conn.execute_batch("PRAGMA synchronous = NORMAL;")
+            .map_err(backend)?;
+        map_window(conn, MMAP_BYTES)?;
     }
     Ok(())
 }
@@ -107,6 +120,12 @@ fn enter_wal(conn: &Connection, patience: Duration, mut pause: impl FnMut()) -> 
             done => return done.map_err(backend),
         }
     }
+}
+
+/// Lets `conn` map up to `bytes` of its file, dropping the mapping it holds when that is 0.
+fn map_window(conn: &Connection, bytes: i64) -> Result<()> {
+    conn.execute_batch(&format!("PRAGMA mmap_size = {bytes};"))
+        .map_err(backend)
 }
 
 /// Opens the reader connections for a file database, each `query_only`.
@@ -148,6 +167,30 @@ impl Pool {
         self.writer.lock().expect("sqlite writer mutex poisoned")
     }
 
+    /// Runs `f` on the writer while no reader maps the file. Whatever shortens the file
+    /// goes through here.
+    ///
+    /// Windows refuses to shorten a file that another connection still maps, and SQLite
+    /// reports that refusal as success. Readers go on answering meanwhile, out of the file
+    /// rather than the mapping: each is held only while its own window changes.
+    pub(crate) fn with_readers_unmapped<R>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<R>,
+    ) -> Result<R> {
+        let writer = self.writer();
+        let outcome = self.map_readers(0).and_then(|()| f(&writer));
+        // Put back whatever came of `f`, whose own error is the one to report.
+        let mapped = self.map_readers(MMAP_BYTES);
+        let value = outcome?;
+        mapped.map(|()| value)
+    }
+
+    fn map_readers(&self, bytes: i64) -> Result<()> {
+        self.readers.iter().try_for_each(|reader| {
+            map_window(&reader.lock().expect("sqlite reader mutex poisoned"), bytes)
+        })
+    }
+
     /// A free reader — or the writer, when the database is in-memory and there are
     /// none.
     ///
@@ -175,7 +218,7 @@ mod tests {
     use core::cell::Cell;
     use std::time::Duration;
 
-    use super::{Pool, READERS, enter_wal};
+    use super::{MMAP_BYTES, Pool, READERS, enter_wal, open_readers, tune};
 
     /// A new database file with a write lock held on it, as another opener switching it to WAL
     /// holds one, and a second connection to it.
@@ -237,6 +280,53 @@ mod tests {
 
     fn connection() -> rusqlite::Connection {
         rusqlite::Connection::open_in_memory().expect("open")
+    }
+
+    /// The window each reader has, as SQLite answers rather than as it was asked.
+    fn reader_windows(pool: &Pool) -> Vec<i64> {
+        pool.readers
+            .iter()
+            .map(|reader| {
+                reader
+                    .lock()
+                    .expect("reader")
+                    .query_row("PRAGMA mmap_size", [], |row| row.get(0))
+                    .expect("mmap_size")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn readers_map_the_whole_window_except_while_the_file_may_shrink() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("store.db");
+        let writer = rusqlite::Connection::open(&path).expect("open");
+        tune(&writer, true).expect("tune");
+        let pool = Pool::new(writer, open_readers(&path).expect("readers"));
+        // SQLite caps the window at what it was built for, and says nothing when it does.
+        assert_eq!(reader_windows(&pool), [MMAP_BYTES; READERS]);
+
+        let during = pool
+            .with_readers_unmapped(|_| Ok(reader_windows(&pool)))
+            .expect("unmapped");
+        assert_eq!(during, [0; READERS]);
+        assert_eq!(reader_windows(&pool), [MMAP_BYTES; READERS]);
+    }
+
+    #[test]
+    fn readers_map_the_file_again_after_a_failure() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("store.db");
+        let writer = rusqlite::Connection::open(&path).expect("open");
+        tune(&writer, true).expect("tune");
+        let pool = Pool::new(writer, open_readers(&path).expect("readers"));
+
+        let failed = pool.with_readers_unmapped(|conn| {
+            conn.execute_batch("SELECT * FROM no_such_table;")
+                .map_err(crate::convert::backend)
+        });
+        assert!(failed.is_err(), "the failure is the caller's to see");
+        assert_eq!(reader_windows(&pool), [MMAP_BYTES; READERS]);
     }
 
     #[test]
