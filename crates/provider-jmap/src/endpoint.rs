@@ -29,8 +29,8 @@ use reqwest::Url;
 use serde_json::Value;
 
 use crate::{
-    JmapClient, JmapError, Session, SessionUrlPolicy, auth::NegotiatedScheme, fetch_session,
-    transport::Transport,
+    JmapClient, JmapError, Session, SessionUrlPolicy, auth::NegotiatedScheme,
+    session_fetch::fetch_session, transport::Transport,
 };
 
 /// How to reach one JMAP server, whoever signs in to it.

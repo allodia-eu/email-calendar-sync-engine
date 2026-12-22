@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use engine_provider::{ConnectObserver, ConnectStep};
 
 use super::*;
+use crate::{Credentials, JmapClient, JmapConfig};
 
 /// A single-shot mock serving `http_responses` in order, one per connection.
 fn mock_server(http_responses: Vec<String>) -> String {
