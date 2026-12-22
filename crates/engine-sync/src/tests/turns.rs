@@ -206,6 +206,31 @@ async fn a_keyword_that_cannot_go_holds_no_move() {
     assert_eq!(provider.made(), made(&[&moved]));
 }
 
+/// A keyword change that goes before a waiting move, and itself waits on a send further down the
+/// queue: refused in the move's turn, it is made in its own, in the same pass.
+#[tokio::test]
+async fn an_op_refused_in_anothers_turn_still_gets_its_own() {
+    let (provider, (store, clock)) = (answering(), store_and_clock());
+    let (moved, read) = (to("One"), MailEdit::mark_seen(target(), true));
+    queue(&store, &[&moved]).await;
+    let send = PendingOp::new(
+        IdempotencyKey::new("send").unwrap(),
+        PendingOpKind::MailSubmit,
+        ResourceKey::new("send").unwrap(),
+        serde_json::to_value(draft("on-its-way@test.local")).unwrap(),
+    );
+    let send = store.enqueue_pending_op(account(), send).await.unwrap();
+    let mut op = mail_edit_op("read", &read).unwrap();
+    op.depends_on.push(send);
+    store.enqueue_pending_op(account(), op).await.unwrap();
+
+    let report = drain(&provider, &store, &clock).await;
+    let [moved, read] = [&moved, &read].map(|edit| format!("edit {edit:?}"));
+    assert_eq!(provider.made(), [moved, "send".to_owned(), read]);
+    assert_eq!((report.delivered(), report.deferred), (3, 0), "{report:?}");
+    nothing_left(&store).await;
+}
+
 /// A pass that only withdrew something changed the outbox, and says so.
 #[tokio::test]
 async fn a_pass_that_only_withdrew_something_is_not_idle() {

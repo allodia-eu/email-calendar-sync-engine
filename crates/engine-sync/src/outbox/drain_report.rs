@@ -11,6 +11,7 @@ use engine_core::{
 /// A pass that attempted nothing is not an error: an empty outbox, ops still waiting out a
 /// backoff, and a queue of kinds this pass cannot dispatch all reach it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct DrainReport {
     /// The ops this pass attempted, in the order it took them.
     pub attempted: Vec<DrainedOp>,
@@ -51,12 +52,15 @@ impl DrainReport {
 
 /// A waiting op that is not made, because of one asked for after it.
 ///
-/// Its state is `Cancelled`, with no detail. What its user asked for last stands, so there is
-/// nothing to ask them; a host that lists what is to be sent takes it off the list. The cases:
+/// Its state is `Cancelled`, with no detail. A host that lists what is to be sent takes it off the
+/// list. There is nothing to ask the user, unless the later change is refused: a message or a label
+/// is then left as the server has it, with neither change made, and only for a folder is the older
+/// one still made. The cases:
 ///
 /// - The move of a message, or a report of it, that waits when the message is moved or reported
-///   again: it goes where it was last put. Not one that moves it out of another mailbox than the
-///   later move does, or into the mailbox the later one moves it out of: both are made.
+///   again. Not one that moves it out of another mailbox than the later move does, or into the
+///   mailbox the later one moves it out of: both are made. A report that gives way to a move is
+///   never sent, so the provider is not told the verdict.
 /// - The deletion of a message that is moved, reported or given a label mailbox since.
 /// - The change of a label's name, or of its colour, when the same is changed again; either when
 ///   the label is deleted; and the deletion of a label renamed or recoloured since.
@@ -69,6 +73,7 @@ impl DrainReport {
 /// the waiting ones the same way, and a send or a draft save the waiting saves of the draft; the
 /// answer to the change asked for says nothing of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WithdrawnOp {
     /// The op that is not made.
     pub id: PendingOpId,

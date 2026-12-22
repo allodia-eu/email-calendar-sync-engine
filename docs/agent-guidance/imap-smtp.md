@@ -1076,7 +1076,8 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   draft's removal does not ask: a draft that is gone is what it wants.
   So a change of keywords made after a move that waited would be lost, and the outbox makes it
   first (`store-and-sync.md`, "Ops on one resource"). A permanent delete asked for behind a move
-  that waits is made after it, and is a `Conflict`: the message stays where it was moved.
+  that waits is made after it, and is a `Conflict`: the message stays where it was moved. So is a
+  move out of the folder a waiting move or report puts the message in: it stays in that folder (#518).
 - **Once a changing command is being sent, only its tagged `NO` or `BAD` says it was not done.**
   `UID STORE`, `UID MOVE`, `UID EXPUNGE`, `CREATE`, `RENAME` and `DELETE` go through
   `Connection::write_command`: a connection that fails, a `BYE`, a silence and a line that is no

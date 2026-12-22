@@ -246,9 +246,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
     change back by itself. Nothing is to be retried: the user looks, and makes the change again if
     it is missing.
   - **An older change a newer one replaced is withdrawn** without being sent, and leaves `outbox`
-    too: a folder renamed twice while offline gets its last name alone, a message moved twice goes
-    where it was last put. That is no failure. A drain lists them in `DrainReport::withdrawn`
-    (`WithdrawnOp` has every case), and such a pass is not idle.
+    too: a folder renamed twice while offline gets its last name alone, a message moved twice out of
+    one mailbox goes to the last one alone. That is no failure. A drain lists them in
+    `DrainReport::withdrawn` (`WithdrawnOp` has every case), and such a pass is not idle.
 - **A write can be queued behind an older one.** Writes to one message, draft, folder tree or label
   list are made in the order they were asked for, so one asked for while an older one waits is not
   sent at once. `edit_mail` answers `MailEditSent::Queued`; every other mail write, a send included,
@@ -268,15 +268,30 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   - *A change let go.* `ApiError::may_have_applied()`: not listed, not retried, shown by the next sync.
   - *Withdrawn work.* Take the ops in `DrainReport::withdrawn` off any list of what is to be sent;
     `is_idle()` is `false` when there are any. A write made at once withdraws the same ones and
-    names none, so read `outbox` again after it.
+    names none, and a pass that ends in an error has no report, so read `outbox` again after either.
+  - *The newer change refused.* A message or a label then has neither change: the older was
+    withdrawn before the newer was sent. Say that nothing was changed, and show what the next sync
+    brings. For a folder the older change is still made, by the next drain.
+  - *A report withdrawn by a move.* Junk reported while offline, then moved: the message is moved and
+    the provider is never told the verdict.
+  - *Moves in a chain.* A→B waits and B→C is asked for: both are made. The message ends in C on
+    JMAP, Gmail and Graph. On IMAP the second is a `Conflict` and the message stays in B, because
+    the first gave it a new key; "not junk" and then a move out of the Inbox ends in the Inbox. On
+    JMAP and Gmail A→B, B→C, A→D ends in C and D (#518).
+  - *A second move of a message whose first is on its way, or not synced yet.* Sync before offering
+    it. The host still names the old place: on JMAP and Gmail a move out of it leaves the message in
+    both destinations, on IMAP it is a `Conflict` (#519).
   - *Recovery.* `recover_interrupted_ops` returns a count of what it recovered, made or not; `outbox`
     shows what is due or held.
   - *Permanent delete on IMAP without UIDPLUS* fails as `InvalidState` before anything is sent: move
     the message to Trash instead.
-  - *A change to an IMAP message that is no longer in its folder* is a `Conflict`: sync, then ask
-    again on the key the message has now.
+  - *A change to a message that is no longer there* is a `Conflict` on JMAP and IMAP (on IMAP also
+    where it only left the folder its key names) and `Permanent` on Gmail and Graph. Nothing was
+    changed: sync, and ask again on the key the message has now, if it has one. A permanent delete of
+    a message that is gone is done instead, except on IMAP, which cannot tell gone from moved.
   - *Permanent delete on JMAP* takes the message out of Trash alone while it is filed elsewhere too,
-    and is a `Conflict` if it has left Trash. Other adapters delete the message wherever it is.
+    and is a `Conflict` if it has left Trash. IMAP deletes it from the folder its key names, and is a
+    `Conflict` where it has left that; Gmail and Graph delete it wherever it is.
   - *A move with a source* (`MailEdit::move_from`) keeps the message's other mailboxes; *without one*
     (`MailEdit::move_to`) the destination replaces them all. "Delete" that is to put a message in
     Trash everywhere is a move without a source.

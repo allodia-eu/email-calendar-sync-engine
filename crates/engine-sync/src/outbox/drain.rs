@@ -53,6 +53,9 @@ use crate::SyncError;
 /// or may have been. A **provider** failure is not an error: it is recorded against its op and
 /// reported in the [`DrainReport`], because one unreachable recipient must not stop the
 /// rest of the queue going out.
+///
+/// An error ends the pass without its report. What was made is recorded, and what was withdrawn is
+/// `Cancelled`; a host that needs to know reads the outbox again.
 pub async fn drain_outbox<P, S>(
     provider: &P,
     store: &S,
@@ -105,7 +108,7 @@ struct Pass<'a, P, S> {
     ttl: Duration,
     /// The ops this pass is finished with, whatever became of them.
     done: BTreeSet<PendingOpId>,
-    /// Those of them that wait on an op that did not succeed.
+    /// The ops that wait on another that did not succeed, or not yet: they hold nothing back.
     stuck: BTreeSet<PendingOpId>,
     report: DrainReport,
 }
@@ -114,6 +117,8 @@ impl<P: Provider, S: Store + StoreRead> Pass<'_, P, S> {
     /// Gives op `row` its turn: first to each op that goes before it or takes its place, then to
     /// itself, unless one of those waits still.
     async fn take(&mut self, row: &PendingOpRow, op: MailOp) -> Result<(), SyncError> {
+        // What it waits on may have gone out since it was tried in the turn of another.
+        self.stuck.remove(&row.id);
         while !self.done.contains(&row.id) {
             let (queue, withdrawn) =
                 queue_of(self.store, self.account, &row.resource_key, &self.stuck).await?;
@@ -123,6 +128,9 @@ impl<P: Provider, S: Store + StoreRead> Pass<'_, P, S> {
                 .and_then(|(id, kind)| Some((id, MailOp::of(kind)?)));
             let (id, op) = other.unwrap_or((row.id, op));
             let goes_on = self.run(id, op, queue.turn_of(id)).await?;
+            if id != row.id && self.stuck.contains(&id) {
+                self.done.remove(&id);
+            }
             if !goes_on && self.done.insert(row.id) {
                 self.report.deferred += 1;
             }

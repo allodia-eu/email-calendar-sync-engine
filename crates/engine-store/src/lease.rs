@@ -86,6 +86,7 @@ impl FenceToken {
 
 /// A request to acquire a scope or outbox lease.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LeaseRequest {
     /// The worker that will hold the lease.
     pub owner: WorkerId,

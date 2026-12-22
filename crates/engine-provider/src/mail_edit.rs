@@ -91,9 +91,10 @@ pub enum MailEdit {
     ///
     /// A JMAP message in Trash and in other mailboxes leaves Trash alone, as the server has it
     /// filed when the delete runs; one that is no longer in the account's Trash is left as it is,
-    /// a [`Conflict`](engine_core::error::FailureClass::Conflict). Other adapters delete it
-    /// wherever it is, so a host offers this for a message it shows in Trash, and syncs after a
-    /// `Conflict`.
+    /// a [`Conflict`](engine_core::error::FailureClass::Conflict). An IMAP message is deleted
+    /// from the folder its key names, and is a `Conflict` where it has left that; Gmail and Graph
+    /// delete it wherever it is. So a host offers this for a message it shows in Trash, and syncs
+    /// after a `Conflict`.
     Delete {
         /// The message to delete.
         target: ProviderKey,

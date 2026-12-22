@@ -408,3 +408,34 @@ async fn a_rename_taken_back_offline_is_not_made() {
     assert_eq!(tree.sent(), []);
     assert_eq!(store.list_pending_ops(account()).await.unwrap(), []);
 }
+
+/// Renamed, then put in Trash from a list that shows the new name already: the rename is made
+/// first, so the folder is where its user saw it, and it ends in Trash.
+#[tokio::test]
+async fn a_folder_trashed_as_a_waiting_rename_shows_it_ends_in_trash() {
+    let tree = Tree::new().offline_for(1);
+    let (store, clock) = drain::store_and_clock();
+    change(&tree, &store, "rename", &rename_work("Projects"))
+        .await
+        .expect_err("offline");
+    let trash = MailboxId::try_from("trash").unwrap();
+    let trashed = MailboxChange::Trash {
+        target: work(),
+        seen: top("Projects"),
+        trash: trash.clone(),
+    };
+    let queued = change(&tree, &store, "trash", &trashed).await;
+    assert!(
+        matches!(queued, Err(crate::SyncError::Queued { .. })),
+        "{queued:?}"
+    );
+    clock.advance(Duration::from_hours(1));
+    drain(&tree, &store).await;
+
+    let folder = tree.folder("work").unwrap();
+    assert_eq!(
+        (folder.name.as_str(), folder.parent),
+        ("Projects", Some(trash))
+    );
+    assert_eq!(store.list_pending_ops(account()).await.unwrap(), []);
+}

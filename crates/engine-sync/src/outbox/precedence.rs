@@ -151,7 +151,12 @@ fn of_folders(later: &MailboxChange, older: &MailboxChange) -> Precedence {
         return Precedence::Apart;
     }
     match (later, older) {
-        (Update { seen, .. }, Update { seen: before, .. }) if seen != before => Precedence::After,
+        // Its user saw the folder as the older one leaves it.
+        (Update { seen, .. } | Trash { seen, .. }, Update { seen: before, .. })
+            if seen != before =>
+        {
+            Precedence::After
+        }
         (_, Update { .. }) | (Delete { .. }, Trash { .. }) => Precedence::InPlaceOf,
         _ => Precedence::Withdraws,
     }

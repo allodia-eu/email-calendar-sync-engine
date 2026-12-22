@@ -1066,7 +1066,7 @@ one event never race on either provider.
   | The older op | The newer one | What is made |
   |---|---|---|
   | a move or a report | keywords or categories (over a report, not the keywords it sets itself) | the newer first: on IMAP a move ends the key the newer one names |
-  | a move, a report or a permanent delete | a move or a report | the newer alone, or an older move leaves the message where it was put first. Both, in turn, where the newer one moves it out of where the older one puts it, or each names another source |
+  | a move, a report or a permanent delete | a move or a report | the newer alone, or an older move leaves the message where it was put first. Both are made, in turn, where the newer one moves it out of where the older one puts it, or each names another source. On IMAP the second of those is a `Conflict`, because the first ended its key, and the message stays where the first put it (#518) |
   | a permanent delete | `SetMailboxes` that adds one | the newer alone |
   | a label's name | its colour | the newer first: a rename can give the label a new id |
   | any other change of a label | another of that label | the newer alone; a name after a colour is made after it |
@@ -1076,6 +1076,10 @@ one event never race on either provider.
   A draft's waiting saves are given up in the same way when it is saved again or sent. A drain lists
   what it withdrew in `DrainReport::withdrawn`. The message rows withdraw before the newer change
   is made, not after: a process that ends in between would otherwise make the older move over it.
+  So where the server refuses the newer one, neither is made, and the same goes for a label; only a
+  folder's older change is still made then. A move that withdraws a report leaves the provider untold
+  of the verdict. None of this covers a second move asked for once the first is on its way, or made
+  and not yet synced (#519).
 - **An older op never undoes a newer one.** A newer op can still have gone out over one that waits:
   the older one could not run then and can now (a held send it depends on was delivered), or an
   earlier engine, which kept no order, left the file so. `engine_store::left_to_do` decides what is left of a waiting op once a newer one
