@@ -44,7 +44,7 @@ pub(super) use self::{
     lifecycle::{
         claim_filters_dependencies_and_resources, claim_respects_limit, enqueue_is_idempotent,
         expired_op_lease_is_rejected, outcomes_record_failure_and_ambiguity,
-        unknown_op_is_rejected_and_stateless,
+        unknown_op_is_rejected_and_stateless, withdrawing_an_op_withdraws_what_waits_on_it,
     },
     queue::{
         a_cancelled_op_is_never_attempted, a_parked_retry_can_be_hurried,

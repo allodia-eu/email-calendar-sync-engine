@@ -307,9 +307,9 @@ advertise `sent_copy_keywords` (`crate::categories`).
 - **After the send, never inside it, and not while the send waits.** `sendMail` answers `202`
   and files the copy a moment later, with no id, so the adapter keeps nothing within the send:
   the receipt's `sent_copy_kept` is empty and the adapter advertises
-  `sent_copy_keywords_deferred`. The outbox then records a `MailEdit::SetKeywords` on the copy's
-  `sent:<Message-ID>` placeholder key (`engine-sync`'s `record_deferred_keywords`), and the drainer
-  applies it. The adapter resolves a placeholder by looking the copy up in Sent Items by the
+  `sent_copy_keywords_deferred`. The outbox queues a `MailEdit::SetKeywords` on the copy's
+  `sent:<Message-ID>` placeholder key behind the send (`engine-sync`'s `sent_keywords`), and the
+  drainer applies it once the send is known to have gone, however that was found out. The adapter resolves a placeholder by looking the copy up in Sent Items by the
   `internetMessageId` the MIME carried (`$filter=internetMessageId eq '<…>'`; a live mailbox shows
   it within about three seconds), answers **retryable** while it is not there, so the outbox tries
   again on its own backoff, and gives it the category with a `PATCH {categories}` that keeps any

@@ -78,6 +78,14 @@ impl OpCell {
         Ok(())
     }
 
+    /// Settles the op as withdrawn, fencing out a worker still holding its lease.
+    fn cancel(&mut self) {
+        self.token = self.token.bump();
+        self.state = PendingOpState::Cancelled;
+        self.lease_expiry = None;
+        self.next_attempt_at = None;
+    }
+
     /// Takes the op from whatever worker held it and makes it due at once, clearing any
     /// hand-over so a late answer from that worker cannot settle the next attempt.
     fn rearm(&mut self) {
@@ -122,6 +130,23 @@ fn dependencies_met(ops: &Ops, account: &AccountId, cell: &OpCell) -> bool {
         ops.get(d)
             .is_some_and(|dep| dep.account == *account && dep.state.is_success())
     })
+}
+
+/// Withdraws every op of `account` that waits on `id`, however far down the chain: none of them
+/// could ever be claimed.
+fn cancel_waiting_on(ops: &mut Ops, account: &AccountId, id: PendingOpId) {
+    let mut gone = vec![id];
+    while let Some(on) = gone.pop() {
+        for (id, cell) in ops.iter_mut() {
+            if cell.account == *account
+                && cell.state == PendingOpState::Pending
+                && cell.op.depends_on.contains(&on)
+            {
+                cell.cancel();
+                gone.push(*id);
+            }
+        }
+    }
 }
 
 /// Leases `cell` until `expiry`.
@@ -330,17 +355,19 @@ impl<C: Clock> MemStore<C> {
         account: &AccountId,
         id: PendingOpId,
     ) -> Result<Option<OpRejection>> {
-        self.host_verb(account, id, |cell| {
-            if let Some(refusal) = host_refusal(cell) {
-                return Some(refusal);
+        let refused = self.host_verb(account, id, |cell| {
+            let refusal = host_refusal(cell);
+            if refusal.is_none() {
+                cell.cancel();
             }
-            // Bump the token so a worker still holding the old lease cannot resolve it.
-            cell.token = cell.token.bump();
-            cell.state = PendingOpState::Cancelled;
-            cell.lease_expiry = None;
-            cell.next_attempt_at = None;
-            None
-        })
+            refusal
+        })?;
+        if refused.is_none() {
+            let mut inner = self.lock();
+            cancel_waiting_on(&mut inner.ops, account, id);
+            inner.settle_state_edits(self.clock.now());
+        }
+        Ok(refused)
     }
 
     /// [`Store::retry_pending_op_now`](crate::Store::retry_pending_op_now).

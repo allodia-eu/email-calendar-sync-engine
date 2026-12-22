@@ -9,7 +9,7 @@ use rusqlite::{Connection, Transaction};
 
 use super::{
     recover::recover,
-    row::{LoadedOp, load_one_op},
+    row::{LoadedOp, load_one_op, load_waiting_on},
 };
 use crate::convert;
 
@@ -65,7 +65,25 @@ fn rearm(tx: &Transaction<'_>, op: &LoadedOp) -> Result<()> {
     Ok(())
 }
 
-/// Withdraws a queued op, or a send that settled `Failed`, as `Cancelled`.
+/// Settles `op` as `Cancelled`, bumping the token so a worker still holding the old lease cannot
+/// resolve it.
+fn settle_cancelled(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime) -> Result<()> {
+    tx.execute(
+        "UPDATE pending_op
+            SET state = 'Cancelled', token = token + 1, lease_expiry = NULL,
+                next_attempt_at = NULL, settled_at = ?2
+          WHERE id = ?1",
+        (op.id, convert::instant_to_text(now)),
+    )
+    .map_err(convert::backend)?;
+    if let Some(edit) = &op.keyword_edit {
+        crate::state_edits::settled(tx, &op.account, edit, PendingOpState::Cancelled)?;
+    }
+    Ok(())
+}
+
+/// Withdraws a queued op, or a send that settled `Failed`, as `Cancelled`, and with it every op
+/// that waits on it: none of those could ever be claimed.
 ///
 /// # Errors
 ///
@@ -80,17 +98,13 @@ pub(crate) fn cancel(
         if let Some(refused) = refusal(op) {
             return Ok(Some(refused));
         }
-        // Bump the token so a worker still holding the old lease cannot resolve it.
-        tx.execute(
-            "UPDATE pending_op
-                SET state = 'Cancelled', token = token + 1, lease_expiry = NULL,
-                    next_attempt_at = NULL, settled_at = ?2
-              WHERE id = ?1",
-            (op.id, convert::instant_to_text(now)),
-        )
-        .map_err(convert::backend)?;
-        if let Some(edit) = &op.keyword_edit {
-            crate::state_edits::settled(tx, &op.account, edit, PendingOpState::Cancelled)?;
+        settle_cancelled(tx, op, now)?;
+        let mut gone = vec![convert::op_id_from_i64(op.id)?];
+        while let Some(id) = gone.pop() {
+            for waiting in load_waiting_on(tx, account.as_str(), id)? {
+                settle_cancelled(tx, &waiting, now)?;
+                gone.push(convert::op_id_from_i64(waiting.id)?);
+            }
         }
         Ok(None)
     };

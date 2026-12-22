@@ -30,9 +30,11 @@ impl Capabilities {
     /// Some transports file the copy on their own a moment after accepting the message, so
     /// the adapter cannot tag it without holding the send's answer until it appears. Such an
     /// adapter keeps none of them in the
-    /// [`SubmissionReceipt`](crate::SubmissionReceipt), and the outbox records a
-    /// [`MailEdit::SetKeywords`](crate::MailEdit::SetKeywords) on the copy's key for the
-    /// drainer to apply, retrying while the copy is not there yet. What the copy carries is
+    /// [`SubmissionReceipt`](crate::SubmissionReceipt), and the outbox queues a
+    /// [`MailEdit::SetKeywords`](crate::MailEdit::SetKeywords) on the copy's
+    /// [placeholder key](crate::SubmissionReceipt::placeholder_key) behind the send. It runs once
+    /// the message is known to have gone, retrying while the copy is not there yet, so the
+    /// adapter's edit has to resolve that key. What the copy carries is
     /// then read from sync.
     #[must_use]
     pub const fn with_sent_copy_keywords_deferred(mut self) -> Self {

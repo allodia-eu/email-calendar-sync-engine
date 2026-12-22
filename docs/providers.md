@@ -130,8 +130,8 @@ The organiser identity has a different authority on each transport:
   it under and every name it may already exist under, which sync also reads back as the keyword
   ([`graph.md`](agent-guidance/graph.md)). Graph files the copy on its own a moment after the send,
   so it keeps them **after** it (`sent_copy_keywords_deferred`): the receipt reports none, the
-  outbox records a `MailEdit::SetKeywords` on the copy's key that the drainer applies, retrying
-  until the copy is there, and what the copy carries is read from sync. Gmail also needs a
+  outbox queues a `MailEdit::SetKeywords` behind the send, which the drainer applies once the send
+  is known to have gone, retrying until the copy is there, and what the copy carries is read from sync. Gmail also needs a
   `KeywordName`, and keeps the keyword within the send as a label hidden from its label list,
   which sync reads as the keyword rather than as a folder
   (`GmailProvider::with_keyword_names`, [`google.md`](agent-guidance/google.md)). A keyword never
@@ -491,7 +491,7 @@ The `engine_provider::Capabilities` bitset tells the engine what a connected acc
 | `scheduling_submission` | Submission can carry an iTIP object as an iMIP scheduling part (RFC 6047), rather than as a plain calendar attachment. |
 | `sent_copy_keywords` | The adapter sets the keywords of a draft's `sent_copy_metadata` on the filed Sent copy; the server may still decline, so the receipt says which were kept. |
 | `draft_keywords` | The adapter keeps `put_draft`'s keywords on the stored draft; the server may still decline, so the receipt says which were kept. |
-| `sent_copy_keywords_deferred` | The adapter keeps them after the send rather than within it: the receipt reports none, and the outbox records a `MailEdit::SetKeywords` for the drainer to apply. |
+| `sent_copy_keywords_deferred` | The adapter keeps them after the send rather than within it: the receipt reports none, and the outbox queues a `MailEdit::SetKeywords` behind the send for the drainer to apply. |
 | `idle` | The provider can watch for push notifications and emit `WatchEvent`s. |
 | `calendars` | The account can read/sync calendars and events. |
 | `calendar_writes` | The account can create/update/delete calendar events; query its guard strength. |

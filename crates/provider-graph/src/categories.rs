@@ -8,8 +8,8 @@
 //! `sendMail` answers `202` with no body and files the copy itself, a moment later, so the send
 //! does not wait for it. The adapter keeps nothing within the send and says so
 //! ([`Capabilities::sent_copy_keywords_deferred`](engine_provider::Capabilities::sent_copy_keywords_deferred));
-//! the outbox then records a [`MailEdit::SetKeywords`](engine_provider::MailEdit::SetKeywords)
-//! on the copy's `sent:<Message-ID>` placeholder key, and draining it lands here
+//! the outbox queues a [`MailEdit::SetKeywords`](engine_provider::MailEdit::SetKeywords) on
+//! the copy's `sent:<Message-ID>` placeholder key behind the send, and draining it lands here
 //! ([`Categories::apply`]). A placeholder is resolved by looking the copy up in Sent Items by
 //! the `Message-ID` the MIME carried (Graph keeps it verbatim, `crate::submit`); a copy not
 //! there yet is a retryable failure, so the outbox tries again on its own schedule. A live
@@ -32,13 +32,12 @@ use std::{
 };
 
 use engine_core::{ids::ProviderKey, mail::Keyword};
-use engine_provider::{KeywordName, ProviderError, ProviderResult, keyword_named};
+use engine_provider::{
+    KeywordName, ProviderError, ProviderResult, SubmissionReceipt, keyword_named,
+};
 use serde_json::{Map, Value, json};
 
 use crate::{error::GraphError, transport::GraphClient};
-
-/// The prefix of the key a sent copy goes by until Sent Items syncs it back (`crate::submit`).
-const SENT_PLACEHOLDER: &str = "sent:";
 
 /// The names a host registered, and the category name settled on for each keyword.
 #[derive(Debug, Default)]
@@ -87,20 +86,21 @@ impl Categories {
         remove: &[&KeywordName],
         mut body: Map<String, Value>,
     ) -> ProviderResult<ProviderKey> {
-        let (id, mut categories) =
-            if let Some(message_id) = target.as_str().strip_prefix(SENT_PLACEHOLDER) {
-                find_sent_copy(client, message_id).await?.ok_or_else(|| {
-                    ProviderError::retryable("the sent copy is not in Sent Items yet")
-                })?
-            } else {
-                let doc = client
-                    .get(&client.url(&format!(
-                        "/messages/{}?$select=id,categories",
-                        target.as_str()
-                    )))
-                    .await?;
-                (target.as_str().to_owned(), categories(&doc))
-            };
+        let (id, mut categories) = if let Some(message_id) =
+            target.as_str().strip_prefix(SubmissionReceipt::PLACEHOLDER)
+        {
+            find_sent_copy(client, message_id)
+                .await?
+                .ok_or_else(|| ProviderError::retryable("the sent copy is not in Sent Items yet"))?
+        } else {
+            let doc = client
+                .get(&client.url(&format!(
+                    "/messages/{}?$select=id,categories",
+                    target.as_str()
+                )))
+                .await?;
+            (target.as_str().to_owned(), categories(&doc))
+        };
         categories.retain(|held| !remove.iter().any(|named| named.is_named(held)));
         for named in add {
             if !categories.iter().any(|held| named.is_named(held)) {

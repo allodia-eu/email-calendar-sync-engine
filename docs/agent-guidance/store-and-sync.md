@@ -1033,9 +1033,11 @@ one event never race on either provider.
   `ApiError::may_have_applied` is the host's one question over both (`engine-api.md`).
 - **A send can leave one follow-up.** On an adapter that keeps the keywords of a draft's
   `sent_copy_metadata` after the send (`Capabilities::sent_copy_keywords_deferred`: Graph, whose `sendMail` files the
-  copy itself a moment later), a delivered send queues, without claiming, a `MailEdit::SetKeywords`
-  on the copy's key, idempotent by `sent-copy-keywords:<Message-ID>`. The one attempt the inline
-  `submit_mail` and the drainer share records it, so the send's answer never waits for the copy. The
+  copy itself a moment later), an attempt queues a `MailEdit::SetKeywords` on the copy's placeholder
+  key (`SubmissionReceipt::placeholder_key`) before it hands the message over, idempotent by
+  `sent-copy-keywords:<Message-ID>` and **dependent on the send's op**. So the send's answer never
+  waits for the copy, and the keywords are applied once the send has settled as delivered, whether
+  its answer said so, its copy did, or the host. Withdrawing the send withdraws the edit. The
   adapter answers the edit **retryable** while the copy is not there yet, so it rides the store's
   backoff like any other write. A store failure recording it is not the send's: the op is settled
   and the message has gone, so it only leaves the keywords off the copy.
@@ -1139,7 +1141,8 @@ one event never race on either provider.
   `Store::cancel_pending_op` settles a queued op as `Cancelled` (a state of its own: a user
   deleting a queued message is not a failure) and bumps its fence, refusing rather than
   erroring when the op is under a live lease or awaiting confirmation, neither of which can be
-  called back.
+  called back. Every op that depends on the withdrawn one goes with it: it could never be claimed,
+  and would stay listed for ever.
 
 - **The drainer is what comes back for a queued op.** `engine_sync::drain_outbox` reads the
   account's queue, keeps the ops it dispatches, and takes each under a **targeted** claim,

@@ -310,6 +310,9 @@ pub trait Store: Send + Sync {
     /// sends it again or withdraws it. An `InFlight` op whose lease has lapsed is recovered
     /// first, so one that may have been handed over is refused as awaiting confirmation.
     ///
+    /// Every op still waiting on it (`depends_on`) is withdrawn with it, however far down the
+    /// chain: none of them could ever be claimed.
+    ///
     /// The row itself stays: it is the `(account, idempotency_key)` record that makes
     /// enqueuing idempotent, and deleting one re-arms a replay of that write.
     ///

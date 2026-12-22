@@ -101,6 +101,8 @@ enum Fault {
     ThrottledEdit,
     /// The send is lost *after* `DATA` — the ambiguous, unretryable case.
     AmbiguousSubmit,
+    /// The send is handed over, and the attempt then never returns: a process that ends there.
+    HangingSubmit,
     /// Every write's revision guard is refused (a CalDAV `412`, a JMAP `stateMismatch`).
     WriteGuard,
     /// The calendar-container fetch fails — so a pass that touches the container scope
@@ -146,6 +148,8 @@ struct FakeMail {
     draft_puts: Arc<Mutex<Vec<DraftPutSeen>>>,
     /// Every draft removal that reached the provider.
     draft_deletes: Arc<Mutex<Vec<ProviderKey>>>,
+    /// Every mail edit that took effect at the provider.
+    edits: Mutex<Vec<MailEdit>>,
 }
 
 impl FakeMail {
@@ -172,6 +176,7 @@ impl FakeMail {
             failing_drafts: Mutex::new(0),
             draft_puts: Arc::new(Mutex::new(Vec::new())),
             draft_deletes: Arc::new(Mutex::new(Vec::new())),
+            edits: Mutex::default(),
         }
     }
 

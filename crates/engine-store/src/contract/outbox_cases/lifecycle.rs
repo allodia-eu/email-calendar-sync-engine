@@ -268,3 +268,37 @@ pub(in crate::contract) async fn claim_respects_limit<S: Store + StoreRead>(
         .unwrap();
     assert_eq!(claimed.len(), 1);
 }
+
+/// Withdrawing an op withdraws what waits on it, however far down the chain: none of it could
+/// ever be claimed, so it would stay listed for ever.
+pub(in crate::contract) async fn withdrawing_an_op_withdraws_what_waits_on_it<
+    S: Store + StoreRead,
+>(
+    store: &S,
+) {
+    let account = acct("dependents");
+    let op = |key: &str, on: Option<PendingOpId>| {
+        let mut op = pending_op(key, key);
+        op.depends_on.extend(on);
+        store.enqueue_pending_op(account.clone(), op)
+    };
+    let first = op("first", None).await.unwrap();
+    let second = op("second", Some(first)).await.unwrap();
+    let third = op("third", Some(second)).await.unwrap();
+    let other = op("other", None).await.unwrap();
+
+    let refusal = store
+        .cancel_pending_op(account.clone(), first)
+        .await
+        .unwrap();
+
+    assert_eq!(refusal, None);
+    for gone in [first, second, third] {
+        assert_eq!(
+            store.pending_op_state(gone).await.unwrap(),
+            Some(PendingOpState::Cancelled)
+        );
+    }
+    let listed = store.list_pending_ops(account).await.unwrap();
+    assert_eq!(listed.iter().map(|row| row.id).collect::<Vec<_>>(), [other]);
+}

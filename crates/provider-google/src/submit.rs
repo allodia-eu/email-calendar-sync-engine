@@ -62,7 +62,7 @@ pub(crate) async fn send(
     };
     let key = sent_key(&response, draft);
     // A placeholder key addresses nothing Gmail knows, so there is no copy to label.
-    let kept = if key.as_str().starts_with("sent:") {
+    let kept = if key.as_str().starts_with(SubmissionReceipt::PLACEHOLDER) {
         std::collections::BTreeSet::new()
     } else {
         labels.tag_sent_copy(client, &key, draft).await
@@ -84,10 +84,7 @@ fn sent_key(response: &serde_json::Value, draft: &Draft) -> ProviderKey {
         .get("id")
         .and_then(serde_json::Value::as_str)
         .and_then(|id| ProviderKey::new(id).ok())
-        .unwrap_or_else(|| {
-            ProviderKey::new(format!("sent:{}", draft.message_id.as_str()))
-                .expect("a Message-ID-derived placement key is never empty")
-        })
+        .unwrap_or_else(|| SubmissionReceipt::placeholder_key(&draft.message_id))
 }
 
 #[cfg(test)]
