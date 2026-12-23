@@ -54,6 +54,7 @@ mod contact_details;
 mod contact_normalize;
 mod contact_photo;
 mod contact_write;
+mod delta_link;
 mod directory;
 mod drafts;
 mod drafts_attachments;

@@ -20,8 +20,8 @@ use engine_provider::{
 use serde_json::Value;
 
 use crate::{
-    contact_normalize, contact_photo, contact_write, error::GraphError, transport::GraphClient,
-    write_outcome::unread_answer,
+    contact_normalize, contact_photo, contact_write, delta_link::delta_link, error::GraphError,
+    transport::GraphClient, write_outcome::unread_answer,
 };
 
 const ROOT_BOOK: &str = "graph-personal-root";
@@ -167,19 +167,17 @@ impl GraphContactProvider {
         &self,
         cursor: Option<&SyncState>,
     ) -> Result<ContactSourceSync<ContactCard>, GraphError> {
-        let mut recovered = false;
-        let mut delta = cursor.is_some();
-        let mut url = cursor.map_or_else(
-            || self.initial_delta_url(),
-            |cursor| cursor.as_str().to_owned(),
-        );
+        let link = cursor.and_then(|cursor| delta_link(cursor.as_str()));
+        let mut recovered = cursor.is_some() && link.is_none();
+        let mut delta = link.is_some();
+        let mut url = link.map_or_else(|| self.initial_delta_url(), str::to_owned);
         let mut changed = Vec::new();
         let mut removed = Vec::new();
         loop {
             let page = match self.client.get(&url).await {
                 Ok(page) => page,
                 Err(error)
-                    if cursor.is_some()
+                    if delta
                         && changed.is_empty()
                         && error.failure_class() == FailureClass::NeedsResync =>
                 {

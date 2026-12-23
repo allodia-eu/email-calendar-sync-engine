@@ -9,6 +9,8 @@
 
 use engine_core::sync::SyncState;
 
+use crate::delta_link::delta_link;
+
 /// The mark of the current reading. A URL has no space, so no delta link starts with it.
 const READING: &str = "utc-series ";
 
@@ -17,7 +19,8 @@ pub(crate) fn taken(delta_link: &str) -> SyncState {
     SyncState::new(format!("{READING}{delta_link}"))
 }
 
-/// The delta link `cursor` holds, if this reading took it; `None` for an older cursor.
+/// The delta link `cursor` holds, if this reading took it; `None` for an older cursor, or one that
+/// holds no link.
 pub(crate) fn link(cursor: &SyncState) -> Option<&str> {
-    cursor.as_str().strip_prefix(READING)
+    delta_link(cursor.as_str().strip_prefix(READING)?)
 }

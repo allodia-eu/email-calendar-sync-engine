@@ -46,7 +46,7 @@ longer finds a scope or returns another cursor for it, and when a shape an adapt
 no row here. A new variant of `SyncScope` or `JmapDataType` does not compile there until it is
 named, as one that is synced or one that is not. The cursors themselves are read by the code that
 wrote them: the depth stamped on an `Email` cursor in `stored_scopes.rs`, and the forms of IMAP,
-Graph's calendars, Gmail, Google's calendars and DAV in each adapter's `stored_cursor_tests.rs`. The
+Graph, Gmail, Google's calendars and DAV in each adapter's `stored_cursor_tests.rs`. The
 rest are a server's own token or link, or a constant, and no code parses them. What a server does
 with a token of its own is not covered. **A difference is not fixed by recording
 again**: a key that changed means every account of every host is fetched afresh. Record again only
