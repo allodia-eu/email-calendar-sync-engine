@@ -102,8 +102,8 @@ Projection decisions (settled with the user):
   called or addressed that and `from:a@example.com` never finds
   `ba@example.com`. Separately, the address text is also folded into the FTS `body`
   (see "FTS5"), so an *unscoped* search-box term prefix-matches an address.
-- **`OccurrenceRow`s are not projected by `search_index`** — expanding recurrence
-  to UTC instants needs bundled tzdata, so it lives in `engine_recurrence::expand`
+- **`OccurrenceRow`s are defined in `search_index` and not projected by it**: expanding
+  recurrence to UTC instants needs bundled tzdata, so it lives in `engine_recurrence::expand`
   (`calendar-semantics.md`), which the ingest/maintenance path runs before the store
   call. The executor consumes the materialized `event_occurrence` rows unchanged;
   calendar `before:`/`after:` matches occurrences within the host horizon.

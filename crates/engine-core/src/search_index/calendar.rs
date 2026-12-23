@@ -89,8 +89,8 @@ impl OwnerAddresses {
 
 /// All search-index rows derived from one calendar event.
 ///
-/// Note this does **not** include the `OccurrenceRow`s used for `before:`/`after:`
-/// time-range search: expanding recurrence to UTC instants needs tzdata and is a
+/// Note this does **not** include the [`OccurrenceRow`](super::OccurrenceRow)s used for
+/// `before:`/`after:` time-range search: expanding recurrence to UTC instants needs tzdata and is a
 /// separate step (`calendar-semantics.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventProjection {

@@ -13,9 +13,9 @@
 //! domain model, so it is engine-core logic, and `engine-store` cannot depend on
 //! it the other way around. The row *types* therefore live beside the projection,
 //! and `DerivedWrite` (the atomic-write carrier) composes them. The one derived
-//! row this module does **not** produce is the calendar `OccurrenceRow`: expanding
-//! recurrence to UTC instants needs bundled tzdata and is not engine-core work
-//! (`calendar-semantics.md`), so that type stays with the store carrier.
+//! row defined here that this module does **not** produce is the calendar
+//! [`OccurrenceRow`]: expanding recurrence to UTC instants needs bundled tzdata and
+//! is `engine-recurrence`'s work (`calendar-semantics.md`).
 //!
 //! The DSL→row mapping (which filter hits which table) is fixed in
 //! `north-star.md`'s Search Contract and realized by the `store-sqlite` V2 schema.
@@ -46,7 +46,10 @@ pub use mail_refs::{MailRefRow, project_refs};
 pub use mail_state::{MailStateRow, MailThreadRow, project_state_change};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::ProviderKey;
+use crate::{
+    ids::ProviderKey,
+    time::{TzdataVersion, UtcDateTime},
+};
 
 /// Field-tagged searchable text for one object — one logical FTS document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +91,30 @@ impl FtsRow {
     pub fn new(key: ProviderKey, fields: Vec<FtsField>) -> Self {
         Self { key, fields }
     }
+}
+
+/// One materialized occurrence of a (possibly recurring) event, within the
+/// rolling horizon.
+///
+/// Range queries use these rows, not the master event (`store-and-sync.md`).
+/// `start`/`end` are resolved UTC instants for indexing; the floating/zoned
+/// semantics stay on the master event. `recurrence_id` is set for an overridden
+/// instance. `tzdata_version` records the bundled tzdb release the resolution used
+/// (`calendar-semantics.md`). Unlike the other rows here, it is **not** produced by a
+/// projection of this module: expanding recurrence to UTC instants needs bundled tzdata
+/// and lives in `engine-recurrence`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OccurrenceRow {
+    /// The master event this occurrence expands from.
+    pub event: ProviderKey,
+    /// The occurrence start instant.
+    pub start: UtcDateTime,
+    /// The occurrence end instant (exclusive).
+    pub end: UtcDateTime,
+    /// The `RECURRENCE-ID` instant if this is an overridden instance.
+    pub recurrence_id: Option<UtcDateTime>,
+    /// The bundled tzdata release this occurrence was expanded under.
+    pub tzdata_version: TzdataVersion,
 }
 
 /// The collection axis a [`MembershipRow`] indexes.
@@ -152,6 +179,25 @@ mod tests {
         );
         let json = serde_json::to_string(&row).unwrap();
         assert_eq!(serde_json::from_str::<FtsRow>(&json).unwrap(), row);
+    }
+
+    #[test]
+    fn occurrence_row_roundtrips_with_optional_override() {
+        let occ = OccurrenceRow {
+            event: key("evt-1"),
+            start: "2026-03-01T09:00:00Z".parse().unwrap(),
+            end: "2026-03-01T10:00:00Z".parse().unwrap(),
+            recurrence_id: Some("2026-03-01T09:00:00Z".parse().unwrap()),
+            tzdata_version: TzdataVersion::new("2025b"),
+        };
+        let json = serde_json::to_string(&occ).unwrap();
+        // The stored shape: stored rows are read back by it.
+        assert_eq!(
+            json,
+            r#"{"event":"evt-1","start":"2026-03-01T09:00:00Z","end":"2026-03-01T10:00:00Z","recurrence_id":"2026-03-01T09:00:00Z","tzdata_version":"2025b"}"#
+        );
+        assert_eq!(serde_json::from_str::<OccurrenceRow>(&json).unwrap(), occ);
+        assert_eq!(occ.tzdata_version.as_str(), "2025b");
     }
 
     #[test]

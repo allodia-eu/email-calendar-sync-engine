@@ -58,16 +58,18 @@ mod series_end;
 mod transitions;
 mod zone;
 
-// The window the expander materializes within lives in the tzdata-free value layer, so the
-// store can bound its occurrence range reads by the same type (it cannot depend on this crate,
-// which depends on it). Re-exported so a caller still names it alongside `expand`.
+// The window the expander materializes within and the rows it makes live in the tzdata-free value
+// layer, so the store reads and writes by the same types without this crate and its tzdata.
+// Re-exported so a caller still names them alongside `expand`.
 use core::ops::RangeInclusive;
 
-pub use engine_core::time::Horizon;
 use engine_core::time::{
     CalendarDate, CalendarDateTime, Duration, LocalDateTime, TimeError, TimeZoneId, UtcDateTime,
 };
-pub use engine_store::{OccurrenceRow, TzdataVersion};
+pub use engine_core::{
+    search_index::OccurrenceRow,
+    time::{Horizon, TzdataVersion},
+};
 pub use expand::expand;
 pub use series_end::series_end;
 pub use transitions::{ZoneTransition, zone_transitions};
