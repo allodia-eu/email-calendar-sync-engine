@@ -11,14 +11,14 @@ use engine_core::{
     mail::{Keyword, MessageMetadata},
     membership::Memberships,
     raw::RawMime,
-    sync::SyncState,
+    sync::{SyncScope, SyncState},
     time::UtcDateTime,
 };
 
 use super::{
     CreationMark, GuardedImport, ImportedMessage, MailImportLimits, MailImporter, MessageImport,
 };
-use crate::{ProviderError, ProviderResult};
+use crate::{Checkpoint, FeedScope, ProviderError, ProviderResult};
 
 fn mailbox(id: &str) -> MailboxId {
     MailboxId::try_from(id).unwrap()
@@ -26,6 +26,11 @@ fn mailbox(id: &str) -> MailboxId {
 
 fn account() -> AccountId {
     AccountId::try_from("acct").unwrap()
+}
+
+fn at(state: &str) -> Checkpoint {
+    let scope = SyncScope::GmailMessages { account: account() };
+    Checkpoint::new(FeedScope::new(scope, 1), SyncState::new(state))
 }
 
 fn key(value: &str) -> ProviderKey {
@@ -184,11 +189,11 @@ impl MailImporter for Recording {
         &self,
         account: &AccountId,
         batch: &[MessageImport],
-        guard: &SyncState,
+        guard: &Checkpoint,
     ) -> GuardedImport {
         GuardedImport {
             answers: self.import_messages(account, batch).await,
-            next: Some(SyncState::new(format!("{}+", guard.as_str()))),
+            next: Some(at(&format!("{}+", guard.state().as_str()))),
         }
     }
 }
@@ -237,9 +242,13 @@ async fn drive<I: MailImporter + ?Sized>(importer: &I) -> (MailImportLimits, Syn
         .await;
     assert!(importer.guards_imports());
     let guarded = importer
-        .import_guarded(&account(), &[message_of(1, &["inbox"])], &cursor)
+        .import_guarded(
+            &account(),
+            &[message_of(1, &["inbox"])],
+            &at(cursor.as_str()),
+        )
         .await;
-    assert_eq!(guarded.next, Some(SyncState::new("n1+")));
+    assert_eq!(guarded.next, Some(at("n1+")));
     (limits, cursor, answers.len() + guarded.answers.len())
 }
 
@@ -294,7 +303,7 @@ async fn an_importer_that_does_not_say_has_no_creation_mark_and_no_guard() {
     assert_eq!(Silent.creation_mark(&key("u1")), None);
     assert!(!Silent.guards_imports());
     let batch = [message_of(1, &["inbox"]), message_of(1, &["inbox"])];
-    let state = SyncState::new("n1");
+    let state = at("n1");
     let refused = Silent.import_guarded(&account(), &batch, &state).await;
     assert_eq!((refused.answers.len(), refused.next), (2, Some(state)));
     for answer in &refused.answers {
@@ -382,7 +391,7 @@ impl MailImporter for ImportingProvider {
         &self,
         account: &AccountId,
         batch: &[MessageImport],
-        guard: &SyncState,
+        guard: &Checkpoint,
     ) -> GuardedImport {
         self.importer.import_guarded(account, batch, guard).await
     }

@@ -23,7 +23,6 @@
 //! - named nowhere, or a `serverPartialFail` → `requires_confirmation`: it may be stored.
 
 use engine_core::{
-    error::FailureClass,
     ids::{BlobId, ProviderKey},
     sync::SyncState,
 };
@@ -207,8 +206,9 @@ pub(crate) fn uploaded_blob(
 pub(crate) struct Read {
     /// The answer of each entry, in order.
     pub(crate) answers: Vec<ProviderResult<ImportedMessage>>,
-    /// A throttle the answer met (an inline blob over the upload quota), which reaches every
-    /// message after this request too.
+    /// A failure the answer met that reaches every message after this request too
+    /// ([`ProviderError::ends_batch`]): a throttle of the import, of the upload quota or of one
+    /// message.
     pub(crate) ending: Option<ProviderError>,
 }
 
@@ -227,17 +227,17 @@ pub(crate) fn read(built: &Built, response: &Response, entries: &[Entry<'_>]) ->
     let ending = blobs
         .iter()
         .find_map(|blob| match blob {
-            BlobRead::Refused(why) if why.class() == FailureClass::RateLimited => Some(why),
+            BlobRead::Refused(why) if why.ends_batch() => Some(why),
             _ => None,
         })
-        .map(copy_throttle);
+        .map(super::copy);
     let import = response.result(&built.import);
     // Only a failure of the references themselves says the import stored nothing for them.
     let references_failed = matches!(
         &import,
         Err(JmapError::Method { error_type, .. }) if error_type == "invalidResultReference"
     );
-    let answers = entries
+    let answers: Vec<_> = entries
         .iter()
         .zip(blobs)
         .map(|(entry, blob)| {
@@ -274,6 +274,8 @@ pub(crate) fn read(built: &Built, response: &Response, entries: &[Entry<'_>]) ->
             }
         })
         .collect();
+    let mut refusals = answers.iter().filter_map(|answer| answer.as_ref().err());
+    let ending = ending.or_else(|| refusals.find(|why| why.ends_batch()).map(super::copy));
     Read { answers, ending }
 }
 
@@ -305,12 +307,6 @@ fn read_blob(creation: &str, upload: &Result<&Value, JmapError>) -> BlobRead {
             }
         }
     }
-}
-
-/// A throttle again, for the batch it ends.
-pub(crate) fn copy_throttle(throttle: &ProviderError) -> ProviderError {
-    ProviderError::rate_limited(throttle.detail(), throttle.retry_after())
-        .with_cause(throttle.cause().cloned())
 }
 
 /// The answer for a message stored under `id`, keeping what it asked for.

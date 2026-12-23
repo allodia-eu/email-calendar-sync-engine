@@ -13,9 +13,7 @@
 
 use std::sync::atomic::Ordering;
 
-use engine_core::{
-    error::FailureClass, ids::ProviderKey, membership::Memberships, sync::SyncState,
-};
+use engine_core::{error::FailureClass, ids::ProviderKey, membership::Memberships};
 use engine_provider::{
     Account, Checkpoint, MailEdit, MailEditReceipt, NotApplied, ProviderError, WriteEvidence,
     import::{GuardedImport, MessageImport, conformance::raw_message},
@@ -117,7 +115,7 @@ fn message(own: &OwnMailbox, subject: &str) -> MessageImport {
     MessageImport::new(raw_message(subject, 1), inbox)
 }
 
-async fn import(jmap: &JmapAccount, batch: &[MessageImport], guard: &SyncState) -> GuardedImport {
+async fn import(jmap: &JmapAccount, batch: &[MessageImport], guard: &Checkpoint) -> GuardedImport {
     let importer = jmap.importers().unwrap();
     assert!(importer.guards_imports());
     let account = jmap.info().account;
@@ -175,7 +173,7 @@ async fn held_back(own: &OwnMailbox, batch: &[MessageImport]) -> (Vec<u8>, Check
     let jmap = own.jmap().await;
     let start = at(&jmap, &own.state());
     let (origin, kept) = keeping_the_import(own).await;
-    let lost = import(&own.jmap_at(&origin).await, batch, start.state()).await;
+    let lost = import(&own.jmap_at(&origin).await, batch, &start).await;
     assert!(refusal(&lost).requires_confirmation(), "{lost:?}");
     assert_eq!(lost.next, None, "nothing to guard by before a new read");
     let read = finished(&jmap, Some(&start)).await;
@@ -199,10 +197,10 @@ async fn an_import_that_arrives_after_its_replay_stores_nothing() {
     };
     let batch = [message(&own, "replayed")];
     let (late, read) = held_back(&own, &batch).await;
-    let replay = import(&own.jmap().await, &batch, read.state()).await;
+    let replay = import(&own.jmap().await, &batch, &read).await;
     assert!(replay.answers[0].is_ok(), "{replay:?}");
     let next = replay.next.expect("the state the import left");
-    assert_eq!(next.as_str(), own.state());
+    assert_eq!(next.state().as_str(), own.state());
     arrive_late(&own, &late).await;
     assert_eq!(own.mail().len(), 1);
 }
@@ -219,12 +217,12 @@ async fn an_import_that_arrives_after_another_change_stores_nothing() {
 
     // The replay was decided before that change too: it is refused, and made after a new read.
     let jmap = own.jmap().await;
-    let refused = import(&jmap, &batch, read.state()).await;
+    let refused = import(&jmap, &batch, &read).await;
     assert_eq!(refusal(&refused).class(), FailureClass::Conflict);
     assert_eq!(refused.next, None);
     assert_eq!(own.mail().len(), 1, "the unrelated message alone");
     let read = finished(&jmap, Some(&read)).await;
-    let made = import(&jmap, &batch, read.to().state()).await;
+    let made = import(&jmap, &batch, read.to()).await;
     assert!(made.answers[0].is_ok(), "{made:?}");
     assert_eq!(own.mail().len(), 2);
 }
@@ -240,13 +238,13 @@ async fn an_import_stored_before_a_server_error_is_found_and_not_made_again() {
     let failed = Instead::Error("500 Internal Server Error");
     let (origin, imports) = proxy(own.upstream.clone(), "Email/import", failed).await;
     let through = own.jmap_at(&origin).await;
-    let lost = import(&through, &batch, start.state()).await;
+    let lost = import(&through, &batch, &start).await;
     assert!(refusal(&lost).requires_confirmation(), "{lost:?}");
     assert_eq!(lost.next, None);
     assert_eq!(imports.load(Ordering::SeqCst), 1, "sent once");
 
     // Sent again without reading first, the guard refuses it.
-    let again = import(&jmap, &batch, start.state()).await;
+    let again = import(&jmap, &batch, &start).await;
     assert_eq!(refusal(&again).class(), FailureClass::Conflict);
 
     let read = finished(&jmap, Some(&start)).await;

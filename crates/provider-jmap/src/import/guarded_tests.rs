@@ -2,6 +2,7 @@
 //! by the state the one before it left, and nothing stored late or twice.
 
 use engine_core::error::FailureClass;
+use engine_provider::{FeedScope, Provider, RAW_STATE_FEED};
 use serde_json::Value;
 
 use super::{
@@ -13,6 +14,16 @@ use crate::{request::Request, response::Response};
 
 fn state(state: &str) -> SyncState {
     SyncState::new(state)
+}
+
+/// The checkpoint a host holds of `provider`'s account at `at`.
+fn from(provider: &JmapProvider, at: &str) -> Checkpoint {
+    let scope = FeedScope::new(provider.email_scope(&account()), RAW_STATE_FEED);
+    Checkpoint::new(scope, state(at))
+}
+
+fn next(done: &GuardedImport) -> Option<&str> {
+    done.next.as_ref().map(|next| next.state().as_str())
 }
 
 fn uploaded(indexes: &[usize]) -> Value {
@@ -80,11 +91,11 @@ async fn the_guarded_call_carries_no_bytes_and_each_leaves_the_guard_of_the_next
     let (provider, scripted) = target(one_at_a_time(), replies, vec![]);
     let batch = [message(100, 1), message(100, 1)];
     // The state may carry a widening's place, which the server does not know.
-    let guard = state("band:e9\ns1");
+    let guard = from(&provider, "band:e9\ns1");
     let done = provider.import_guarded(&account(), &batch, &guard).await;
 
     assert_eq!((key(&done.answers[0]), key(&done.answers[1])), ("M0", "M1"));
-    assert_eq!(done.next, Some(state("s3")));
+    assert_eq!(next(&done), Some("s3"));
     assert_eq!(
         sent(&scripted),
         [
@@ -109,7 +120,7 @@ async fn an_import_of_an_account_that_moved_on_stores_nothing_and_ends_the_batch
     let (provider, scripted) = target(one_at_a_time(), replies, vec![]);
     let batch = [message(100, 1), message(100, 1), message(100, 1)];
     let done = provider
-        .import_guarded(&account(), &batch, &state("s1"))
+        .import_guarded(&account(), &batch, &from(&provider, "s1"))
         .await;
     assert_eq!(key(&done.answers[0]), "M0");
     for answer in &done.answers[1..] {
@@ -137,7 +148,7 @@ async fn a_lost_answer_leaves_nothing_to_guard_with() {
         let (provider, scripted) = target(one_at_a_time(), replies, vec![]);
         let batch = [message(100, 1), message(100, 1)];
         let done = provider
-            .import_guarded(&account(), &batch, &state("s1"))
+            .import_guarded(&account(), &batch, &from(&provider, "s1"))
             .await;
         assert_eq!(done.next, None, "{name}");
         match &done.answers[0] {
@@ -169,11 +180,11 @@ async fn a_failure_that_stored_nothing_keeps_the_guard() {
         let requests = replies.len();
         let (provider, scripted) = target(session(|_| {}), replies, vec![]);
         let done = provider
-            .import_guarded(&account(), &[message(100, 1)], &state("s1"))
+            .import_guarded(&account(), &[message(100, 1)], &from(&provider, "s1"))
             .await;
         let failed = failed(&done.answers[0]);
         assert!(!failed.requires_confirmation(), "{name}: {failed}");
-        assert_eq!(done.next, Some(state("s1")), "{name}");
+        assert_eq!(next(&done), Some("s1"), "{name}");
         assert_eq!(scripted.sent.lock().unwrap().len(), requests, "{name}");
     }
 }
@@ -188,11 +199,68 @@ async fn a_message_whose_bytes_are_refused_does_not_hold_back_the_others() {
     let (provider, _) = target(session(|_| {}), replies, vec![]);
     let batch = [message(100, 1), message(100, 1), message(100, 1)];
     let done = provider
-        .import_guarded(&account(), &batch, &state("s1"))
+        .import_guarded(&account(), &batch, &from(&provider, "s1"))
         .await;
     assert_eq!((key(&done.answers[0]), key(&done.answers[2])), ("M0", "M2"));
     assert!(failed(&done.answers[1]).is_item_unavailable());
-    assert_eq!(done.next, Some(state("s2")));
+    assert_eq!(next(&done), Some("s2"));
+}
+
+/// A throttle of the import reaches every message after it: no more bytes go up to be refused.
+#[tokio::test]
+async fn a_throttled_import_ends_the_batch_and_keeps_the_guard() {
+    let replies = vec![Ok(uploaded(&[0])), Ok(method_error("rateLimit"))];
+    let (provider, scripted) = target(one_at_a_time(), replies, vec![]);
+    let batch = [message(100, 1), message(100, 1), message(100, 1)];
+    let guard = from(&provider, "s1");
+    let done = provider.import_guarded(&account(), &batch, &guard).await;
+    for answer in &done.answers {
+        assert_eq!(failed(answer).class(), FailureClass::RateLimited);
+    }
+    assert_eq!(next(&done), Some("s1"));
+    assert_eq!(scripted.sent.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_guard_of_another_account_is_refused_before_anything_is_sent() {
+    let (provider, scripted) = target(session(|_| {}), vec![], vec![]);
+    let guard = from(&provider, "s1");
+    let other = AccountId::try_from("other").unwrap();
+    let done = provider
+        .import_guarded(&other, &[message(100, 1)], &guard)
+        .await;
+    let refused = failed(&done.answers[0]);
+    assert_eq!(refused.class(), FailureClass::Permanent, "{refused}");
+    assert!(!refused.requires_confirmation(), "{refused}");
+    assert_eq!(done.next, None);
+    assert!(scripted.sent.lock().unwrap().is_empty());
+}
+
+/// A guard that is spent sends nothing, guarded or not: the message may be stored already.
+#[tokio::test]
+async fn a_spent_guard_never_sends_an_import_unguarded() {
+    for (mut guard, class) in [
+        (Guard::Moved, FailureClass::Conflict),
+        (Guard::Lost, FailureClass::Retryable),
+    ] {
+        let (_, scripted) = target(session(|_| {}), vec![], vec![]);
+        let message = message(100, 1);
+        let entry = Entry {
+            index: 0,
+            message: &message,
+            blob: Blob::Inline,
+        };
+        let session = session(|_| {});
+        let to = session.mail_account_id().unwrap();
+        let read = guarded::send(&scripted, to, &[entry], &mut guard)
+            .await
+            .unwrap();
+        let refused = failed(&read.answers[0]);
+        assert_eq!(refused.class(), class, "{guard:?}: {refused}");
+        assert!(!refused.requires_confirmation(), "{guard:?}: {refused}");
+        assert!(read.ending.is_some(), "{guard:?}");
+        assert!(scripted.sent.lock().unwrap().is_empty(), "{guard:?}");
+    }
 }
 
 /// What a [`Late`] server does with the next import it receives.
@@ -228,8 +296,8 @@ impl Late {
         (provider, late)
     }
 
-    fn state(&self) -> SyncState {
-        state(&self.changes.lock().unwrap().0.to_string())
+    fn at(&self, provider: &JmapProvider) -> Checkpoint {
+        from(provider, &self.changes.lock().unwrap().0.to_string())
     }
 
     fn stored(&self) -> usize {
@@ -303,13 +371,13 @@ impl Executor for LateHandle {
 async fn an_import_held_back_until_after_its_replay_is_refused() {
     let (provider, server) = Late::new(Next::HoldBack);
     let batch = [message(100, 1)];
-    let before = server.state();
+    let before = server.at(&provider);
     let lost = provider.import_guarded(&account(), &batch, &before).await;
     assert!(failed(&lost.answers[0]).requires_confirmation());
     assert_eq!((lost.next, server.stored()), (None, 0));
 
     let replay = provider
-        .import_guarded(&account(), &batch, &server.state())
+        .import_guarded(&account(), &batch, &server.at(&provider))
         .await;
     assert!(replay.answers[0].is_ok(), "{:?}", replay.answers);
     let late = server.release();
@@ -320,7 +388,7 @@ async fn an_import_held_back_until_after_its_replay_is_refused() {
 #[tokio::test]
 async fn an_import_held_back_until_after_an_unrelated_change_is_refused() {
     let (provider, server) = Late::new(Next::HoldBack);
-    let before = server.state();
+    let before = server.at(&provider);
     let batch = [message(100, 1)];
     let lost = provider.import_guarded(&account(), &batch, &before).await;
     assert!(failed(&lost.answers[0]).requires_confirmation());
@@ -335,7 +403,7 @@ async fn an_import_held_back_until_after_an_unrelated_change_is_refused() {
 #[tokio::test]
 async fn an_import_stored_before_a_server_error_is_not_stored_again() {
     let (provider, server) = Late::new(Next::LoseAnswer);
-    let before = server.state();
+    let before = server.at(&provider);
     let batch = [message(100, 1)];
     let lost = provider.import_guarded(&account(), &batch, &before).await;
     assert!(failed(&lost.answers[0]).requires_confirmation());

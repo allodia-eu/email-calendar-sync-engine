@@ -39,7 +39,7 @@ use engine_core::{
     sync::SyncState,
 };
 use engine_provider::{
-    ProviderError, ProviderResult,
+    Checkpoint, ProviderError, ProviderResult,
     import::{
         GuardedImport, ImportedMessage, MailImportLimits, MailImporter, MessageImport, not_sent,
     },
@@ -98,19 +98,9 @@ impl MailImporter for JmapProvider {
         &self,
         account: &AccountId,
         batch: &[MessageImport],
-        unless_changed_since: &SyncState,
+        unless_changed_since: &Checkpoint,
     ) -> GuardedImport {
-        let mut guard = Guard::Held(crate::email_band::split(unless_changed_since).0);
-        let executor = self.executor();
-        let answers = match executor.session().mail_account_id() {
-            Ok(target) => import(executor, target, batch, &mut guard).await,
-            // Answers the session's failure for each, and sends nothing.
-            Err(_) => self.import_messages(account, batch).await,
-        };
-        GuardedImport {
-            answers,
-            next: guard.into_next(),
-        }
+        guarded::import(self, account, batch, unless_changed_since).await
     }
 }
 

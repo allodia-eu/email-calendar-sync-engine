@@ -470,7 +470,7 @@ fn a_throttle_copied_to_end_a_batch_keeps_what_the_server_answered() {
             .with_cause(Some(
                 engine_provider::FailureCause::http(429).with_code("limit"),
             ));
-    let copy = copy_throttle(&throttle);
+    let copy = super::super::copy(&throttle);
     assert_eq!(copy.retry_after(), throttle.retry_after());
     assert_eq!(
         copy.cause().map(ToString::to_string).as_deref(),
