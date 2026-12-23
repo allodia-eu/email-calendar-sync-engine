@@ -7,7 +7,9 @@ use engine_core::{
     sync::{MailboxWindows, SyncState, SyncWindow},
     time::CalendarDate,
 };
-use engine_provider::{EmailChunk, PassMode, Provider};
+use engine_provider::{
+    Account, Bridged, Checkpoint, Collected, EmailChunk, FeedTuning, PassMode, Provider, Stopped,
+};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 
@@ -254,6 +256,42 @@ async fn the_reconcile_lists_the_window_without_fetching_a_message() {
         requests.iter().all(|r| r.url.contains("maxResults=500")),
         "{requests:?}"
     );
+}
+
+/// An expired historyId fetches the window again and lists it in the pass that resumes. What was
+/// deleted in between is in neither, and that second pass's end says so to a host that reads the
+/// account's feed.
+#[tokio::test]
+async fn an_expired_history_ends_in_a_listing_a_host_can_tell_from_a_delta() {
+    let provider = routed(&[
+        vec![
+            (
+                "/history?startHistoryId=1532",
+                Err((404, fixture(HISTORY_GONE))),
+            ),
+            ("/profile", Ok(fixture(PROFILE))),
+            ("/messages?maxResults", Ok(fixture(LIST))),
+        ],
+        messages(),
+    ]);
+    let bridged = Bridged::new(provider, AccountId::try_from("acct-1").unwrap());
+    let feed = bridged.mail_feed().unwrap();
+    let scope = feed.scopes().remove(0);
+    let mut from = Checkpoint::new(scope.clone(), SyncState::new("1532"));
+    let mut ends = Vec::new();
+    for _ in 0..2 {
+        let (window, tuning) = (SyncWindow::full().into(), FeedTuning::default());
+        match Collected::read(feed, &scope, Some(&from), window, tuning).await {
+            Ok(Collected::Unfinished(part)) => {
+                assert_eq!(part.seen().destroyed(), []);
+                ends.push(part.why());
+                from = part.resume().clone();
+            }
+            other => panic!("a bridged pass that proves nothing: {other:?}"),
+        }
+    }
+    assert_eq!(ends, [Stopped::Unproven, Stopped::Listed]);
+    assert_eq!(from.state().as_str(), PROFILE_HISTORY);
 }
 
 #[tokio::test]

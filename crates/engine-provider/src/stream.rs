@@ -237,8 +237,12 @@ impl EmailChunk {
     /// chunks carry: it listed keys without reading what changed, or its server documents an
     /// answer that can be behind or capped.
     ///
-    /// A store applies such a pass like any other, and the delta after it brings the rest. A host
-    /// that decides from a pass may conclude nothing from this one.
+    /// `Provider`'s sync applies such a pass like any other reconcile. The delta after it brings
+    /// what a listing that was merely behind lacked, but never what the server destroyed before
+    /// it: only the keys tell of that, by what they leave out, and an unproven listing's
+    /// keys can leave out a message that still exists. So a host that decides from a pass deletes
+    /// nothing by this one, and knows its copy can hold messages the server no longer has
+    /// ([`Stopped::Listed`](crate::Stopped::Listed)).
     #[must_use]
     pub fn is_unproven(&self) -> bool {
         self.unproven

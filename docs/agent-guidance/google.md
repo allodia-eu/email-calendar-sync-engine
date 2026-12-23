@@ -254,7 +254,9 @@ part way; `reconcile;h=…` is a backfill finished and not yet reconciled.
   its own because a pass is one mode throughout, and a backfill must be additive to be
   checkpointed.
   It reads no history, so mail that arrived and changes made since that `historyId` are not in it,
-  and its last chunk is marked `with_unproven`: the bridge calls it progress.
+  and its last chunk is marked `with_unproven`: the bridge ends it as `Listed` (`providers.md`), so
+  what was deleted before that `historyId` is in no pass. After an expired `historyId` a host reads
+  `Progress` from the backfill first, and `Listed` from the pass that resumes it.
 - **Delta** (cursor `Some`): `history.list?startHistoryId=…` returns
   `messagesAdded`/`labelsAdded`/`labelsRemoved` — whose message objects are **partials**
   (id + labelIds only) — and `messagesDeleted`, which tombstones. This is an **additive**

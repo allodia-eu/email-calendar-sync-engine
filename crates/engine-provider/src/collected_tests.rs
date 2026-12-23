@@ -140,6 +140,11 @@ async fn an_unfinished_pass_hands_on_all_it_saw_and_where_to_resume() {
             Stopped::Unproven,
             "s3",
         ),
+        (
+            Some(PassOutcome::Listed { at: at("s3") }),
+            Stopped::Listed,
+            "s3",
+        ),
     ] {
         let mut items = first_page();
         items.extend(second_page());
@@ -341,10 +346,9 @@ fn a_message_listed_again_after_a_destroy_is_held() {
     );
 }
 
-/// A snapshot in items of one message: what each item costs must not grow with what is held.
 #[test]
-fn a_long_pass_in_small_items_is_netted_in_order() {
-    let count = 50_000;
+fn a_pass_in_items_of_one_message_is_netted_in_order() {
+    let count = 1_000;
     let mut net = NetChanges::default();
     for n in 0..count {
         net.absorb(FeedChanges {

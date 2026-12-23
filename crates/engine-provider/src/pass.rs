@@ -119,9 +119,17 @@ impl FeedChanges {
 #[must_use]
 pub enum PassOutcome {
     /// Progress through `at`. Persist the work covered and resume; unseen items are unknown.
-    /// What a feed that cannot prove its end reports, and a listing that may lack a change from
-    /// before the pass began, whose keys are then no present set.
+    /// What a feed that cannot prove its end reports.
     Progress {
+        /// Where to resume.
+        at: Checkpoint,
+    },
+    /// A listing instead of a delta, that may lack a message or change from before the pass
+    /// began. Its keys are no present set, so nothing is deleted by them, and no pass reports what
+    /// was destroyed before it: a reader that already held messages of the scope may from here on
+    /// hold some the server no longer has. The outcome alone carries the checkpoint, so none is
+    /// stored without that fact.
+    Listed {
         /// Where to resume.
         at: Checkpoint,
     },
@@ -154,7 +162,7 @@ impl PassOutcome {
     #[must_use]
     pub fn checkpoint(&self) -> &Checkpoint {
         match self {
-            Self::Progress { at } | Self::CutShort { at } => at,
+            Self::Progress { at } | Self::Listed { at } | Self::CutShort { at } => at,
             Self::Exhausted { to, .. } | Self::Complete { to, .. } => to,
         }
     }

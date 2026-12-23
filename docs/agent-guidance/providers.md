@@ -261,11 +261,12 @@ Each capability family is one accessor answering `Option`, and a present family 
 one request or guarantee with a typed answer.
 
 - **A pass ends explicitly.** `MailFeed::pass` yields changes, checkpoints and one terminal
-  `PassOutcome`: `Exhausted { from, to }` (a delta with every change of the interval),
-  `Complete` (a snapshot), `CutShort` (a delta that stopped early) or `Progress` (the feed cannot
-  tell). A bare end of the stream is `PassFailure::Interrupted`, whatever it delivered. An adapter
-  emits `Exhausted` only where it knows the server's changes ran out, including a server that ends
-  a paged walk where the walk began (`jmap.md`, "The JMAP `Account`").
+  `PassOutcome`: `Exhausted { from, to }` (a delta with every change of the interval), `Complete`
+  (a snapshot), `CutShort` (a delta that stopped early), `Progress` (the feed cannot tell) or
+  `Listed` (a listing that cannot prove it is whole). A bare end of the stream is
+  `PassFailure::Interrupted`, whatever it delivered. An adapter emits `Exhausted` only where it
+  knows the server's changes ran out, including a server that ends a paged walk where the walk
+  began (`jmap.md`, "The JMAP `Account`").
 - **Only a finished pass may be decided from.** Absence proves something (a write that did not
   land, a message that is gone) only when the pass reached its end. `Collected::read` drives a pass
   and answers `Finished` or `Unfinished`, two types that share nothing, so a match arm cannot hand
@@ -275,10 +276,18 @@ one request or guarantee with a typed answer.
   a message from before the window is then missing from it whether it exists or not.
 - **A pass that fails late keeps its progress.** `Collected::read` fails with a `ReadFailure`: the
   failure, and beside it what had arrived up to the last checkpoint, to record and resume from.
-- **What an unfinished pass saw is not lost.** Its `resume` checkpoint lies behind every change in
-  `Seen`, a destroy included, and the resumed pass does not repeat them: the host records them
-  before it resumes. `NetChanges` nets a pass's items, so a message created and then
-  destroyed within one is only destroyed.
+- **What an unfinished pass saw is recorded before resuming.** Its `resume` checkpoint lies behind
+  every change in `Seen`, a destroy it names included, and the resumed pass does not repeat them.
+  `NetChanges` nets a pass's items, so a message created and then destroyed within one is only
+  destroyed.
+- **After `Stopped::Listed`, destroys are lost.** The server no longer knew the checkpoint (or
+  there was none) and the feed listed the scope, without proof that the listing is whole. A host
+  records what it saw and resumes, and deletes nothing for being absent. What the server destroyed
+  between the last pass and this one is in no pass, so a host that already held messages of the
+  scope notes that its copy can hold some the server no longer has, and lets nothing rest on their
+  presence. That lasts until a `Finished` covers everything, which a feed that ends this way
+  (Graph and the Gmail API, bridged) never yields: it takes an adapter with an `Account` of its
+  own.
 - **A checkpoint is bound to its scope and feed version.** `FeedScope` holds the stored `SyncScope`
   and, beside it and never inside it, the version of the feed that wrote the cursor; a checkpoint
   of another scope or version is refused before any I/O (`refuse_mismatch`). The stored key stays
@@ -310,16 +319,16 @@ one request or guarantee with a typed answer.
 the old stream proves. A delta that ends after its first page looks the same whether the second
 was never delivered or never existed, so a bridged delta is `Progress` at best, and never yields a
 `Finished`. A chunk marked cut short is `CutShort`, and a reconcile's final chunk is `Complete`
-unless the adapter marked it `with_unproven`: a reconcile that may lack a change the server had
-accepted before it began is `Progress` too, and its keys are no present set to delete by.
+unless the adapter marked it `with_unproven`: a reconcile that may lack a message or change the
+server had accepted before it began is `Listed`, and its keys are no present set to delete by.
 
 | Adapter | `Account` | A delta's end | A snapshot's end | A guarded edit |
 |---|---|---|---|---|
 | JMAP | `JmapAccount` | `Exhausted`, or `CutShort` past the first page | `Complete` | `ifInState` |
 | IMAP | bridged | `Progress` | `Complete`: everything below the `UIDNEXT` read in the pass, with its flags. A backfill that was resumed is `Progress` | refused as unsupported |
 | Google over IMAP | bridged | `Progress` | `Complete`: every message in the window, or, where a count fell, the arrivals and changed states up to the pass's start and then the keys | refused as unsupported |
-| Google API | bridged | `Progress` | `Progress`: the reconcile lists keys and reads no history (`google.md`) | refused as unsupported |
-| Graph | bridged | `Progress` | `Progress`: the answer can be behind or capped (`graph.md`) | refused as unsupported |
+| Google API | bridged | `Progress` | `Listed`: the reconcile lists keys and reads no history (`google.md`) | refused as unsupported |
+| Graph | bridged | `Progress` | `Listed`: the answer can be behind or capped (`graph.md`) | refused as unsupported |
 
 ## Import
 

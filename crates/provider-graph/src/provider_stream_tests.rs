@@ -1,7 +1,7 @@
 //! A folder's message pass: snapshot and delta, paging, chunking, and the recovery when a stored
 //! deltaLink has aged out.
 
-use engine_provider::PassMode;
+use engine_provider::{Account, Bridged, Checkpoint, Collected, FeedTuning, PassMode, Stopped};
 
 use super::*;
 
@@ -191,4 +191,32 @@ async fn the_resync_restarts_the_whole_pass_so_every_page_feeds_the_present_set(
         "page two feeds `present` too — otherwise the reconcile tombstones it"
     );
     assert!(chunks.last().unwrap().is_reconcile_final());
+}
+
+/// What the server destroyed while the deltaLink aged out is in no delta, so a host reading the
+/// folder as an account's feed has to learn that this pass was a listing.
+#[tokio::test]
+async fn an_aged_out_delta_link_reads_as_a_listing_not_as_a_delta() {
+    let read = async |stored: Result<serde_json::Value, (u16, serde_json::Value)>| {
+        let provider = GraphProvider::new(
+            fake_client_fallible(vec![
+                ("deltatoken=STORED", stored),
+                ("messages/delta", Ok(json(SNAPSHOT))),
+            ]),
+            MailboxId::try_from("folder-inbox").unwrap(),
+        );
+        let bridged = Bridged::new(provider, account());
+        let feed = bridged.mail_feed().unwrap();
+        let scope = feed.scopes().remove(0);
+        let link = "https://graph.test/me/mailFolders/folder-inbox/delta?$deltatoken=STORED";
+        let from = Checkpoint::new(scope.clone(), SyncState::new(link));
+        let (window, tuning) = (SyncWindow::full().into(), FeedTuning::default());
+        match Collected::read(feed, &scope, Some(&from), window, tuning).await {
+            Ok(Collected::Unfinished(part)) => part.why(),
+            other => panic!("a bridged pass that proves nothing: {other:?}"),
+        }
+    };
+    assert_eq!(read(Ok(json(CHANGED_FULL))).await, Stopped::Unproven);
+    let aged_out = Err((410, sync_state_not_found()));
+    assert_eq!(read(aged_out).await, Stopped::Listed);
 }
