@@ -204,6 +204,7 @@ async fn address_book_snapshot_and_contact_delta_use_contacts_capability() {
             ["ContactCard/changes", {
                 "oldState": "contacts-1",
                 "newState": "contacts-2",
+                "hasMoreChanges": false,
                 "created": ["new"],
                 "updated": ["updated"],
                 "destroyed": ["gone"]

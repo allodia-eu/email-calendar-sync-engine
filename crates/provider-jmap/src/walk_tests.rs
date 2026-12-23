@@ -11,12 +11,12 @@ use engine_core::{
     sync::{Keyed, SyncState, SyncUpdate},
 };
 use engine_provider::{CalendarSync, Provider};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{
     JmapProvider,
     bounded_server::{BoundedServer, email, event},
-    provider_test_support::account,
+    provider_test_support::{account, provider},
 };
 use crate::walk::anchors;
 
@@ -170,7 +170,7 @@ async fn a_flag_set_during_the_walk_arrives_with_the_next_delta() {
     let server = mailbox_of(1203);
     server.change_after(0, "Email", |store| {
         let mut seen = email(0);
-        seen["keywords"] = serde_json::json!({ "$seen": true });
+        seen["keywords"] = json!({ "$seen": true });
         store.upsert(seen);
     });
     let provider = provider_over(&server);
@@ -342,6 +342,35 @@ async fn a_walk_whose_every_anchor_is_gone_starts_again_from_the_top() {
     };
     assert_eq!(objects.len(), 1203);
     assert_eq!(present.len(), 1203, "nothing handed on twice");
+}
+
+/// A snapshot deletes what it does not list, so an answer that lists nothing is taken only where
+/// the server says there is nothing.
+#[tokio::test]
+async fn an_empty_first_page_is_an_empty_scope_only_where_the_server_counts_none() {
+    let page = |query: Value| {
+        let get = json!({ "state": "s9", "list": [], "notFound": [] });
+        let answers = json!([["Email/query", query, "0"], ["Email/get", get, "1"]]);
+        json!({ "methodResponses": answers })
+    };
+    let first_sync = async |query: Value| {
+        let jmap = provider(vec![page(query)]);
+        jmap.sync_email(&account(), None).await
+    };
+    let empty = first_sync(json!({ "queryState": "q", "ids": [], "position": 0, "total": 0 }));
+    assert!(empty.await.unwrap().is_snapshot());
+
+    let no_ids = first_sync(json!({ "queryState": "q", "position": 0, "total": 0 })).await;
+    let error = no_ids.expect_err("an answer without ids lists nothing, not none");
+    assert_eq!(error.class(), FailureClass::Permanent, "{error}");
+
+    for query in [
+        json!({ "queryState": "q", "ids": [], "position": 0, "total": 3 }),
+        json!({ "queryState": "q", "ids": [], "total": 3 }),
+    ] {
+        let error = first_sync(query).await.expect_err("three are not listed");
+        assert_eq!(error.class(), FailureClass::Retryable, "{error}");
+    }
 }
 
 /// A server that sends no `queryState` gives the closing listing nothing to compare, so it is

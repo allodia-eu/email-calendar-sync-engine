@@ -312,7 +312,7 @@ async fn calendar_first_sync_snapshots_collections_and_events() {
 async fn mailbox_delta_with_cursor_uses_changes_then_get() {
     let response = json!({
         "methodResponses": [
-            ["Mailbox/changes", { "newState": "s2", "created": ["x"], "updated": [], "destroyed": ["y"] }, "0"],
+            ["Mailbox/changes", { "newState": "s2", "hasMoreChanges": false, "created": ["x"], "updated": [], "destroyed": ["y"] }, "0"],
             ["Mailbox/get", { "state": "s2", "list": [{ "id": "x", "name": "New Folder", "role": null }] }, "1"],
             ["Mailbox/get", { "state": "s2", "list": [] }, "2"]
         ]

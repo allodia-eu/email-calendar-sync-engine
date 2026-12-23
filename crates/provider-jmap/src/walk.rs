@@ -210,7 +210,17 @@ impl<'f, 'a> Walk<'f, 'a> {
                 .and_then(Value::as_u64)
                 .and_then(|n| usize::try_from(n).ok())
         };
-        let (position, page_limit) = (count("position"), count("limit").unwrap_or(self.limit));
+        // The first page is asked for at position 0; every other names its own.
+        let position = count("position").or(self.trail.is_empty().then_some(0));
+        let page_limit = count("limit").unwrap_or(self.limit);
+        let unlisted = total(&query)
+            .zip(position)
+            .is_some_and(|(all, at)| all > at);
+        if ids.is_empty() && unlisted {
+            // The answer counts objects it does not list. What a snapshot leaves out is deleted,
+            // so the pass fails as one to ask again.
+            return Err(self.unsettled());
+        }
         self.served = page_limit.max(1);
         let query_state = query
             .get("queryState")

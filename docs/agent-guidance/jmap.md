@@ -768,7 +768,16 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   string that is no state of its own gets; Stalwart answers `invalidArguments`. The state is the
   only argument of a `Foo/changes` that comes from storage, so `fetch::changes_result` reads both
   as `cannotCalculateChanges` and every kind of object recovers with a snapshot, where it would
-  otherwise fail the same way on every pass. Offline: `unreadable_state_tests.rs`.
+  otherwise fail the same way on every pass. It first asks once more from the server's current
+  state: a server that refuses that too refuses another argument (`maxChanges: 0`, from a session
+  that states `maxObjectsInGet: 0`), and the pass fails with that answer rather than fetch the
+  whole scope every time. Offline: `unreadable_state_tests.rs`.
+- **An answer that leaves something out is no answer.** `hasMoreChanges`, the three lists of a
+  `Foo/changes` and the `ids` of a `Foo/query` are required (RFC 8620 §5.2, §5.5), and one that is
+  missing fails the pass (`sync_ops.rs`): read as "no more" or "none", it would end a delta early
+  or have a snapshot delete the whole scope. For the same reason a page with no ids while `total`
+  counts more fails as `Retryable` (`JmapError::Unsettled`). Both hold for `stream_email`, the
+  whole-scope passes and the `Account` feed alike, since a store deletes by all of them.
 - **An `Email/changes` `updated` id is a state change, never a content change.** RFC 8621
   §4.1 makes `keywords` and `mailboxIds` the *only* mutable `Email` properties — the bytes are
   immutable, and editing a draft creates a new object — so an id in `updated` cannot be

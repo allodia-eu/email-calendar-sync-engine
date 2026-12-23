@@ -17,7 +17,7 @@ use crate::{
     executor::Executor,
     request::{CallId, Request, ResultRef, with_back_reference},
     response::Response,
-    sync_ops::{Changes, clamp_limit, objects},
+    sync_ops::{Changes, clamp_limit, objects, state},
     walk::{Order, Walk},
 };
 
@@ -267,7 +267,7 @@ pub(crate) async fn delta_page<T: SyncObject>(
     // An updated id costs only the type's mutable half.
     let call = changes_request(fetch, since, limit, Some(updated_handling.properties));
     let resp = fetch.executor.execute(&call.request).await?;
-    let diff = Changes::parse(changes_result(&resp, &call.changes)?)?;
+    let diff = Changes::parse(changes_result(fetch, limit, &resp, &call.changes).await?)?;
     if diff.has_more && diff.new_state == *since {
         return Err(cannot_calculate_changes(call.changes));
     }
@@ -288,18 +288,39 @@ pub(crate) async fn delta_page<T: SyncObject>(
 ///
 /// RFC 8620 §5.2 names `cannotCalculateChanges` for a state too old to answer from, and says
 /// nothing of one that is no state at all; Stalwart answers that with `invalidArguments`
-/// (`docs/agent-guidance/jmap.md`). The state is the only argument of this call that comes from
-/// storage, so both are the same dead end, and both recover with a snapshot.
-pub(crate) fn changes_result<'r>(
+/// (`docs/agent-guidance/jmap.md`). Both are the same dead end, and both recover with a snapshot.
+/// The state is the only argument of this call that comes from storage, but not the only one: a
+/// server that refuses its own current state as well refuses another, no snapshot would help, and
+/// that refusal is the error.
+pub(crate) async fn changes_result<'r>(
+    fetch: &MemberFetch<'_>,
+    limit: usize,
     resp: &'r Response,
     call_id: &CallId,
 ) -> Result<&'r Value, JmapError> {
     match resp.result(call_id) {
         Err(JmapError::Method { error_type, .. }) if error_type == "invalidArguments" => {
+            let mut current = Request::new(fetch.using.iter().copied());
+            let get = current.invoke(
+                format!("{}/get", fetch.type_name),
+                json!({ "accountId": fetch.account, "ids": [] }),
+            );
+            let answer = fetch.executor.execute(&current).await?;
+            let current = state(answer.result(&get)?, "state")?;
+            let mut again = Request::new(fetch.using.iter().copied());
+            let changes = again.invoke(
+                format!("{}/changes", fetch.type_name),
+                changes_arguments(fetch.account, &current, limit),
+            );
+            fetch.executor.execute(&again).await?.result(&changes)?;
             Err(cannot_calculate_changes(call_id.clone()))
         }
         other => other,
     }
+}
+
+fn changes_arguments(account: &str, since: &SyncState, limit: usize) -> Value {
+    json!({ "accountId": account, "sinceState": since.as_str(), "maxChanges": limit })
 }
 
 /// The `cannotCalculateChanges` method error (RFC 8620 §5.2) for `call_id`, which the caller
@@ -336,7 +357,7 @@ pub(crate) fn changes_request(
     let changes_method = format!("{}/changes", fetch.type_name);
     let changes = request.invoke(
         changes_method.clone(),
-        json!({ "accountId": fetch.account, "sinceState": since.as_str(), "maxChanges": limit }),
+        changes_arguments(fetch.account, since, limit),
     );
     let mut get = |path: &str, properties: Option<&[&str]>| {
         request.invoke(

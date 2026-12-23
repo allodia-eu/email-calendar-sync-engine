@@ -1,21 +1,36 @@
 //! A stored state the server answers with `invalidArguments` starts its scope over with a
-//! snapshot, in every kind of object, as one it answers with `cannotCalculateChanges` does.
+//! snapshot, in every kind of object, as one it answers with `cannotCalculateChanges` does; but not
+//! where the server answers so for its own state too.
 
-use engine_core::sync::SyncState;
+use engine_core::{error::FailureClass, sync::SyncState};
 use engine_provider::{CalendarSync, ContactSourceSync, ContactsProvider, Provider, ScopeSync};
 use serde_json::{Value, json};
 
 use super::{
     JmapProvider,
-    provider_test_support::{account, provider},
+    provider_test_support::{account, provider, recording},
 };
 
 const STORED: &str = "no-state-of-this-server";
 
-/// A server that cannot read the state, and holds nothing of `kind`.
-fn rejecting(kind: &str) -> JmapProvider {
-    let refused = json!({ "methodResponses": [
+fn refused() -> Value {
+    json!({ "methodResponses": [
         ["error", { "type": "invalidArguments", "description": "Failed to parse sinceState" }, "0"]
+    ]})
+}
+
+/// The state `kind` is at now.
+fn current(kind: &str) -> Value {
+    json!({ "methodResponses": [
+        [format!("{kind}/get"), { "accountId": "c", "state": "s9", "list": [], "notFound": [] }, "0"]
+    ]})
+}
+
+/// A server that cannot read the state, but can read its own, and holds nothing of `kind`.
+fn rejecting(kind: &str) -> JmapProvider {
+    let nothing_new = json!({ "methodResponses": [
+        [format!("{kind}/changes"), { "oldState": "s9", "newState": "s9", "hasMoreChanges": false,
+            "created": [], "updated": [], "destroyed": [] }, "0"]
     ]});
     let get = json!({ "accountId": "c", "state": "s9", "list": [], "notFound": [] });
     let calls = if kind == "Calendar" {
@@ -30,7 +45,9 @@ fn rejecting(kind: &str) -> JmapProvider {
         ])
     };
     provider(vec![
-        refused,
+        refused(),
+        current(kind),
+        nothing_new,
         Value::from_iter([("methodResponses", calls)]),
     ])
 }
@@ -82,4 +99,27 @@ async fn calendars_events_and_contacts_start_over() {
         panic!("the contacts start over");
     };
     assert_starts_over(&sync);
+}
+
+/// Stated a limit of no objects, a server refuses `maxChanges: 0`, whatever the state. Starting
+/// over would answer every pass with the whole scope and never say why.
+#[tokio::test]
+async fn a_server_that_refuses_its_own_state_too_fails_the_pass() {
+    let stored = SyncState::new(STORED);
+    let refusing = |kind: &str| recording(vec![refused(), current(kind), refused()]);
+    let (jmap, server) = refusing("Email");
+    let mail = jmap.sync_email(&account(), Some(&stored)).await;
+    let error = mail.unwrap_err();
+    assert_eq!(error.class(), FailureClass::Permanent, "{error}");
+    assert!(error.detail().contains("invalidArguments"), "{error}");
+    let requests = server.requests.lock().unwrap().clone();
+    let asked = |n: usize| &requests[n]["methodCalls"][0][1]["sinceState"];
+    assert_eq!((asked(0), asked(2)), (&json!(STORED), &json!("s9")));
+
+    let (jmap, _) = refusing("Mailbox");
+    let mailboxes = jmap.sync_mailboxes(&account(), Some(&stored)).await;
+    assert_eq!(mailboxes.unwrap_err().class(), FailureClass::Permanent);
+    let (jmap, _) = refusing("Calendar");
+    let calendars = jmap.sync_calendars(&account(), Some(&stored)).await;
+    assert_eq!(calendars.unwrap_err().class(), FailureClass::Permanent);
 }
