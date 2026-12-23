@@ -174,8 +174,8 @@ async fn small_messages_go_inline_in_one_request_and_are_answered_in_order() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["methodCalls"][0][0], "Blob/upload");
     assert_eq!(
-        sent[0]["methodCalls"][1][1]["emails"]["m2"]["blobId"],
-        "#b2"
+        sent[0]["methodCalls"][1][1]["emails"]["m0000000002"]["blobId"],
+        "#b0000000002"
     );
     assert!(scripted.uploaded.lock().unwrap().is_empty());
 }
@@ -203,8 +203,8 @@ async fn a_message_too_large_for_a_blob_goes_by_the_upload_url_first() {
     );
     let sent = scripted.sent.lock().unwrap();
     let emails = &sent[0]["methodCalls"][1][1]["emails"];
-    assert_eq!(emails["m0"]["blobId"], "U0");
-    assert_eq!(emails["m1"]["blobId"], "#b1");
+    assert_eq!(emails["m0000000000"]["blobId"], "U0");
+    assert_eq!(emails["m0000000001"]["blobId"], "#b0000000001");
 }
 
 #[tokio::test]

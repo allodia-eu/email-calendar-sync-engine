@@ -1658,6 +1658,7 @@ dependencies = [
  "engine-tls",
  "futures-util",
  "provider-caldav",
+ "provider-imap",
  "reqwest",
  "serde",
  "serde_json",
@@ -1668,6 +1669,7 @@ dependencies = [
  "thiserror",
  "time",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

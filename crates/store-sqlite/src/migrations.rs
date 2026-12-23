@@ -4,7 +4,13 @@
 //! table). On open, [`migrate`] reads it, runs every not-yet-applied step in
 //! order — each in its own transaction so a step and its version bump commit
 //! atomically — and stops. A fresh database is at version 0 and gets every step;
-//! an up-to-date database is a no-op.
+//! an up-to-date database is a no-op, which takes no write lock.
+//!
+//! **Several openers may run this at once** on one file, as threads or as processes: each step is
+//! applied by whichever takes the write lock first, and the others skip it ([`apply_from`]). One
+//! that waits a whole busy timeout in which no step is committed fails, leaving the store as the
+//! steps committed so far made it, and opens on a later try. An upgrade that takes longer in all
+//! does not fail it.
 //!
 //! **Forward-only.** There are no down-migrations: the store is a re-derivable
 //! cache of provider data, so a reshaping change can drop and rebuild
@@ -23,7 +29,7 @@
 //! dialects differ, while the portable query layer lives in `engine-search`.
 
 use engine_store::{Result, SchemaStatus, StoreError};
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
 use crate::{backfill, convert::backend, dav_rekey, schema};
 
@@ -106,6 +112,21 @@ pub(crate) fn migrate_to(conn: &mut Connection, version: usize) -> Result<Schema
 
 /// The version-driven runner, parameterized over the step list for testing.
 fn run(conn: &mut Connection, migrations: &[Migration]) -> Result<SchemaStatus> {
+    let found = applied_steps(conn, migrations)?;
+    let moved = apply_from(conn, migrations, found)?;
+    let expected = u32::try_from(migrations.len()).map_err(backend)?;
+    Ok(SchemaStatus {
+        version: expected,
+        expected,
+        // `None` when nothing moved: an already-current store, or a fresh one that had no
+        // version to move *from*. A host logs the pair, so "0 → 9" would be noise on every
+        // first launch while "7 → 9" is the answer to a support question.
+        migrated_from: (moved && found > 0).then(|| u32::try_from(found).unwrap_or(u32::MAX)),
+    })
+}
+
+/// How many of `migrations` the database holds: its `user_version`.
+fn applied_steps(conn: &Connection, migrations: &[Migration]) -> Result<usize> {
     let current: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(backend)?;
@@ -116,30 +137,62 @@ fn run(conn: &mut Connection, migrations: &[Migration]) -> Result<SchemaStatus> 
             migrations.len()
         )));
     }
-    for (index, step) in migrations.iter().enumerate().skip(applied) {
-        let version = i64::try_from(index + 1).map_err(backend)?;
-        let tx = conn.transaction().map_err(backend)?;
+    Ok(applied)
+}
+
+/// Refuses a database whose schema is newer than this build's, for a write whose meaning a newer
+/// build may have changed. Inside a write transaction the answer holds until it ends.
+pub(crate) fn refuse_newer(conn: &Connection) -> Result<()> {
+    applied_steps(conn, MIGRATIONS).map(drop)
+}
+
+/// Applies every step after the first `applied` that the database does not hold yet, and says
+/// whether it applied any.
+///
+/// Another opener of the same file may be upgrading it too, and `applied` was read before this
+/// one held any lock. Each step therefore takes the write lock first (`BEGIN IMMEDIATE`) and
+/// reads the version again under it, where nobody else can move it.
+///
+/// SQLite's waiting for a lock is a poll, not a queue, and an opener in the middle of an upgrade
+/// takes the lock again as soon as it has committed a step, so another may wait out its busy
+/// timeout though no step lasts that long. That is a failure only where the version stood still
+/// meanwhile: where it moved, this one waits again, and where the store is current it is done
+/// without the lock.
+fn apply_from(conn: &mut Connection, migrations: &[Migration], mut applied: usize) -> Result<bool> {
+    let mut moved = false;
+    while applied < migrations.len() {
+        // "Unchecked" is about nesting, which the exclusive borrow of `conn` rules out; a shared
+        // one here leaves the connection free to read where the lock was not to be had.
+        let tx = match Transaction::new_unchecked(conn, TransactionBehavior::Immediate) {
+            Ok(tx) => tx,
+            Err(err) => {
+                let locked = err.sqlite_error_code() == Some(ErrorCode::DatabaseBusy);
+                let now = applied_steps(conn, migrations)?;
+                if !locked || now == applied {
+                    return Err(backend(err));
+                }
+                applied = now;
+                continue;
+            }
+        };
+        applied = applied_steps(&tx, migrations)?;
+        let Some(step) = migrations.get(applied) else {
+            break;
+        };
         tx.execute_batch(step.sql).map_err(backend)?;
         if let Some(fill) = step.fill {
             fill(&tx)?;
         }
+        applied += 1;
         // `user_version` is a transaction-safe header write, so the step and the
         // version bump commit together; it cannot be bound, so format the checked
         // integer in directly.
-        tx.execute_batch(&format!("PRAGMA user_version = {version};"))
+        tx.execute_batch(&format!("PRAGMA user_version = {applied};"))
             .map_err(backend)?;
         tx.commit().map_err(backend)?;
+        moved = true;
     }
-    let expected = u32::try_from(migrations.len()).map_err(backend)?;
-    Ok(SchemaStatus {
-        version: expected,
-        expected,
-        // `None` when nothing moved — an already-current store, or a fresh one that had no
-        // version to move *from*. A host logs the pair, so "0 → 9" would be noise on every
-        // first launch while "7 → 9" is the answer to a support question.
-        migrated_from: (applied > 0 && applied < migrations.len())
-            .then(|| u32::try_from(applied).unwrap_or(u32::MAX)),
-    })
+    Ok(moved)
 }
 
 #[cfg(test)]
@@ -150,5 +203,7 @@ mod tests_account_label;
 mod tests_expansion_tzdata;
 #[cfg(test)]
 mod tests_mailbox_date;
+#[cfg(test)]
+mod tests_open_race;
 #[cfg(test)]
 mod tests_server_state;

@@ -194,6 +194,14 @@ account with neither could send no message, so it imports nothing.
   that the largest blob's base64 still fits its 10 MB request. The offline suite sweeps message
   sizes and checks every request it sends is within the limit and leaves no room for another
   message beyond the budget's fixed slack.
+- **A batch leaves in its order.** Creation ids are the message's position in ten digits
+  (`m0000000002`), because the `emails` map is written sorted by key as text, where `m10` comes
+  before `m2`. Requests go one after another, so on a server that works in the order it is sent,
+  what a request carried out in part stored is the first messages of the batch, less those it
+  refused. RFC 8621 §4.8 promises no order, so a host still looks for what landed
+  (`live_import_order.rs` reports the order the harness's server keeps). The other
+  `create` maps of this adapter hold one object each, and its many-object `update` maps are
+  keyed by the server's ids and change each object alone, so no order matters there.
 - **A server may hold requests to less than it states** (Stalwart v1.0.2 did, at about its
   `maxUploadSize`: STALWART-13, resolved on v1.2.1; a limit may also change after the session
   is read). A refused request (`400`, `limit: maxSizeRequest`) ran nothing, so it is

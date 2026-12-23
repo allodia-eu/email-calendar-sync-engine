@@ -19,10 +19,11 @@ use std::{
         Mutex, MutexGuard,
         atomic::{AtomicUsize, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use engine_store::Result;
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode};
 
 use crate::convert::backend;
 
@@ -39,6 +40,12 @@ const MMAP_BYTES: i64 = 256 * 1024 * 1024;
 /// walk, and across the writer plus [`READERS`] it is ~40 MiB — a budget a phone can
 /// carry.
 const CACHE_KIB: i64 = 8 * 1024;
+
+/// How long a connection waits for another connection's lock before the call fails.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The pause between two tries at [`enter_wal`].
+const WAL_RETRY: Duration = Duration::from_millis(5);
 
 /// Prepared statements kept compiled per connection.
 ///
@@ -62,19 +69,44 @@ pub(crate) fn tune(conn: &Connection, on_disk: bool) -> Result<()> {
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
     conn.execute_batch(&format!(
         "PRAGMA foreign_keys = ON;
-         PRAGMA busy_timeout = 5000;
+         PRAGMA busy_timeout = {};
          PRAGMA cache_size = -{CACHE_KIB};
-         PRAGMA temp_store = MEMORY;"
+         PRAGMA temp_store = MEMORY;",
+        BUSY_TIMEOUT.as_millis()
     ))
     .map_err(backend)?;
     crate::mail_ops::ordered::register_functions(conn)?;
     if on_disk {
+        enter_wal(conn, BUSY_TIMEOUT, || std::thread::sleep(WAL_RETRY))?;
         conn.execute_batch(&format!(
-            "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA mmap_size = {MMAP_BYTES};"
+            "PRAGMA synchronous = NORMAL; PRAGMA mmap_size = {MMAP_BYTES};"
         ))
         .map_err(backend)?;
     }
     Ok(())
+}
+
+/// Switches the database to WAL, trying again while another connection holds a lock, until
+/// `patience` is spent; `pause` runs between two tries.
+///
+/// The busy timeout does not cover this pragma. On a file not yet in WAL it reads the header and
+/// then asks for the write lock while it still holds its read lock, and SQLite runs no busy
+/// handler for that, as waiting there can deadlock: of two connections opening one new file, the
+/// loser fails at once with `SQLITE_BUSY`. Tried again, it finds the file in WAL and changes
+/// nothing.
+fn enter_wal(conn: &Connection, patience: Duration, mut pause: impl FnMut()) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        match conn.execute_batch("PRAGMA journal_mode = WAL;") {
+            Err(err)
+                if err.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && started.elapsed() < patience =>
+            {
+                pause();
+            }
+            done => return done.map_err(backend),
+        }
+    }
 }
 
 /// Opens the reader connections for a file database, each `query_only`.
@@ -140,7 +172,68 @@ impl Pool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pool, READERS};
+    use core::cell::Cell;
+    use std::time::Duration;
+
+    use super::{Pool, READERS, enter_wal};
+
+    /// A new database file with a write lock held on it, as another opener switching it to WAL
+    /// holds one, and a second connection to it.
+    fn new_file_being_written() -> (
+        tempfile::TempDir,
+        rusqlite::Connection,
+        rusqlite::Connection,
+    ) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("store.db");
+        let other = rusqlite::Connection::open(&path).expect("open");
+        other.execute_batch("BEGIN IMMEDIATE;").expect("lock");
+        let conn = rusqlite::Connection::open(&path).expect("open again");
+        (dir, other, conn)
+    }
+
+    #[test]
+    fn a_new_file_another_opener_is_writing_still_enters_wal() {
+        // SQLite refuses the switch at once here, whatever the busy timeout: the pragma asks for
+        // the write lock while it holds a read lock, where the busy handler does not run.
+        let (_dir, other, conn) = new_file_being_written();
+        let waits = Cell::new(0);
+        enter_wal(&conn, Duration::from_secs(60), || {
+            waits.set(waits.get() + 1);
+            if waits.get() == 2 {
+                other.execute_batch("COMMIT;").expect("release");
+            }
+        })
+        .expect("enters WAL once the other opener is done");
+        assert_eq!(waits.get(), 2);
+        let mode: String = conn
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .expect("mode");
+        assert_eq!(mode, "wal");
+    }
+
+    #[test]
+    fn a_file_that_stays_locked_is_a_failure_to_retry() {
+        let (_dir, other, conn) = new_file_being_written();
+        let refused = enter_wal(&conn, Duration::ZERO, || {}).expect_err("still locked");
+        assert!(refused.to_string().contains("locked"), "{refused}");
+        assert!(refused.failure_class().is_retryable(), "{refused}");
+        // Nothing was left behind: the same connection enters once the lock is gone.
+        other.execute_batch("COMMIT;").expect("release");
+        enter_wal(&conn, Duration::ZERO, || {}).expect("enters WAL");
+    }
+
+    #[test]
+    fn a_failure_other_than_a_lock_is_not_waited_for() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("store.db");
+        std::fs::write(&path, [b'x'; 4096]).expect("write");
+        let conn = rusqlite::Connection::open(&path).expect("open");
+        enter_wal(&conn, Duration::from_secs(60), || {
+            panic!("not a lock: waiting does not help")
+        })
+        .expect_err("not a database");
+    }
 
     fn connection() -> rusqlite::Connection {
         rusqlite::Connection::open_in_memory().expect("open")

@@ -29,7 +29,11 @@ async fn a_failed_upload_answers_its_message_alone_and_never_as_possibly_stored(
     );
     assert_eq!(key(&answers[1]), "M1");
     let sent = scripted.sent.lock().unwrap();
-    assert!(sent[0]["methodCalls"][1][1]["emails"].get("m0").is_none());
+    assert!(
+        sent[0]["methodCalls"][1][1]["emails"]
+            .get("m0000000000")
+            .is_none()
+    );
 }
 
 /// Uploads overlap, as many at once as the session's `maxConcurrentUpload`, and no more.
@@ -51,7 +55,7 @@ async fn uploads_run_as_wide_as_the_session_allows() {
     let sent = scripted.sent.lock().unwrap();
     for n in 0..5 {
         assert_eq!(
-            sent[0]["methodCalls"][0][1]["emails"][format!("m{n}")]["blobId"],
+            sent[0]["methodCalls"][0][1]["emails"][wire::email_creation(n)]["blobId"],
             format!("U{n}")
         );
     }
@@ -251,7 +255,7 @@ async fn an_inline_blob_over_the_upload_quota_sends_nothing_after_it() {
     let (provider, scripted) = target(
         session(one_per_request),
         vec![Ok(json!({ "methodResponses": [
-            ["Blob/upload", { "notCreated": { "b0": { "type": "overQuota" } } }, "0"],
+            ["Blob/upload", { "notCreated": { "b0000000000": { "type": "overQuota" } } }, "0"],
             ["error", { "type": "invalidResultReference" }, "1"]
         ] }))],
         vec![],

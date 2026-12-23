@@ -51,11 +51,17 @@ time = { workspace = true }
 # `StreamExt` to drain the email chunk stream in the offline sync tests.
 futures-util = { workspace = true }
 stalwart-harness = { path = "../stalwart-harness" }
+# The harness's self-signed certificate, for the same test.
+engine-tls = { workspace = true, features = ["dangerous-testing"] }
 # The import claims every adapter's live suite shares (`tests/live_import.rs`).
 engine-provider = { workspace = true, features = ["import-conformance"] }
 # The live scheduling tests observe organiser and attendee copies over CalDAV and clean
 # both scheduling inboxes after creating and changing the meeting through JMAP.
 provider-caldav = { workspace = true }
+# The live import order test reads the order a folder stored a batch in from its IMAP UIDs, as
+# JMAP names none, through the live IMAP suites' own plumbing (`tests/live_import_order.rs`).
+provider-imap = { workspace = true, features = ["import"] }
+tokio-rustls = { workspace = true }
 # The live iMIP test reads the message the *server* built back through the engine's own
 # inbound scheduling bridge — the same detection an arriving invitation goes through — so
 # the assertion is about what a client would see, not about a string in the raw source.
