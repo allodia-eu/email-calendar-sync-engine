@@ -265,7 +265,7 @@ one request or guarantee with a typed answer.
   `Complete` (a snapshot), `CutShort` (a delta that stopped early) or `Progress` (the feed cannot
   tell). A bare end of the stream is `PassFailure::Interrupted`, whatever it delivered. An adapter
   emits `Exhausted` only where it knows the server's changes ran out, including a server that ends
-  a paged walk where the walk began.
+  a paged walk where the walk began (`jmap.md`, "The JMAP `Account`").
 - **Only a finished pass may be decided from.** Absence proves something (a write that did not
   land, a message that is gone) only when the pass reached its end. `Collected::read` drives a pass
   and answers `Finished` or `Unfinished`, two types that share nothing, so a match arm cannot hand
@@ -298,7 +298,8 @@ was never delivered or never existed, so a bridged delta is `Progress` at best, 
 
 | Adapter | `Account` | A delta's end | A guarded edit |
 |---|---|---|---|
-| JMAP, IMAP, Graph, Google | bridged | `Progress` | refused as unsupported |
+| JMAP | `JmapAccount` | `Exhausted`, or `CutShort` past the first page | `ifInState` |
+| IMAP, Graph, Google | bridged | `Progress` | refused as unsupported |
 
 ## Import
 

@@ -217,12 +217,18 @@ impl<'f, 'a> MemberPass<'f, 'a> {
 }
 
 /// One `Foo/changes` page, its created ids fetched whole and its updated ids as state.
-struct DeltaPage<T: SyncObject> {
-    changed: Vec<T>,
-    patched: Vec<T::Patch>,
-    removed: Vec<ProviderKey>,
-    new_state: SyncState,
-    has_more: bool,
+pub(crate) struct DeltaPage<T: SyncObject> {
+    pub(crate) changed: Vec<T>,
+    pub(crate) patched: Vec<T::Patch>,
+    pub(crate) removed: Vec<ProviderKey>,
+    pub(crate) new_state: SyncState,
+    /// `hasMoreChanges`.
+    pub(crate) has_more: bool,
+    /// Whether the updated objects were read at another state than `new_state`: the type had
+    /// changed again. A `has_more` of `false` should rule that out, since RFC 8620 §5.2 makes
+    /// `newState` the current state then, but Stalwart fixes a walk's end when the walk begins
+    /// (STALWART-TBD-2 in `spec-deviations.md`).
+    pub(crate) behind: bool,
 }
 
 /// Fetches `ids` of `fetch`'s type by name, with `fetch.properties`. An id destroyed since it was
@@ -251,7 +257,7 @@ pub(crate) async fn get_ids<T>(
 /// objects via two `Foo/get` back-references. A page that claims more changes without moving its
 /// state is answered as `cannotCalculateChanges` (RFC 8620 §5.2), the answer a server with no
 /// intermediate state to offer gives, so it is never paged forever.
-async fn delta_page<T: SyncObject>(
+pub(crate) async fn delta_page<T: SyncObject>(
     fetch: &MemberFetch<'_>,
     since: &SyncState,
     limit: usize,
@@ -265,10 +271,13 @@ async fn delta_page<T: SyncObject>(
     if diff.has_more && diff.new_state == *since {
         return Err(cannot_calculate_changes(call.changes));
     }
+    let updated = resp.result(&call.updated)?;
+    let read_at = updated.get("state").and_then(Value::as_str);
     Ok(DeltaPage {
         changed: objects(resp.result(&call.created)?, normalize)?,
-        patched: objects(resp.result(&call.updated)?, updated_handling.normalize)?,
+        patched: objects(updated, updated_handling.normalize)?,
         removed: diff.destroyed,
+        behind: read_at != Some(diff.new_state.as_str()),
         new_state: diff.new_state,
         has_more: diff.has_more,
     })

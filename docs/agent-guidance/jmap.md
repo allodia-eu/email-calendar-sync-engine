@@ -157,6 +157,29 @@ are what this replaces.
 
 Kept internal: `Walk` and the sync passes, the normalizers, and the `Executor` test seam.
 
+## The JMAP `Account`
+
+`JmapAccount` is a `JmapProvider` as an `engine_provider::Account` (`providers.md`, "One account,
+explicit endings"). Its cursors are the ones `stream_email` stores, a widening's place included,
+so a host changes between the two without a new sync.
+
+- **The feed ends explicitly.** Each delta page's `newState` is a point to resume from (RFC 8620
+  §5.2) and is checkpointed. A `cannotCalculateChanges` on the first page falls back to a snapshot;
+  past it the pass is `CutShort` at the last page.
+- **`hasMoreChanges: false` does not end a delta by itself.** The RFC makes `newState` the current
+  state then, but Stalwart fixes a paged walk's end when the walk begins (STALWART-TBD-2 in
+  `spec-deviations.md`). The `Email/get`s of the same request carry the state they were read at, so
+  where that is another one the pass walks once more from the end it reached. That second walk
+  begins inside the pass, so it holds everything from before it, and an account in constant change
+  still lets a pass end.
+- **A guarded edit sends `ifInState`**, and each edit of a batch is guarded by the `newState` the
+  one before it left. An edit whose answer names none, or was lost, leaves the old guard, so the
+  next is refused rather than sent on a state nobody read. A permanent delete reads the message's
+  mailboxes first (`mail_delete.rs`); under a caller's guard it does not read again when the
+  account has moved, and answers stale.
+- **The evidence** comes from `JmapError::Unconfirmed` alone, which `executor::write` sets. The same
+  failure of a delete's read is `NeverSent`: no write followed it.
+
 ## Labels (`MailLabels`)
 
 `JmapProvider::mail_labels` (`keyword_labels`) is the keyword account: `LabelSupport::keywords()`,

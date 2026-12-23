@@ -33,6 +33,8 @@
 //!   blob sub-step. Calendar raw (`RawJsCalendar`) *is* preserved on the object
 //!   (`docs/agent-guidance/jmap.md`).
 
+mod account;
+mod account_writes;
 mod adapter;
 mod auth;
 mod base64;
@@ -104,6 +106,7 @@ mod write_outcome;
 
 use core::fmt;
 
+pub use account::JmapAccount;
 pub use adapter::JmapProvider;
 pub use config::{Credentials, JmapConfig};
 pub use endpoint::{JmapBinding, JmapEndpoint, JmapEndpointConfig};

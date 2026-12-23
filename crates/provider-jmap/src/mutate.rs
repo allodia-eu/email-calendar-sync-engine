@@ -25,6 +25,7 @@
 //!
 //! [`Conflict`]: engine_core::error::FailureClass::Conflict
 
+use engine_core::sync::SyncState;
 use engine_provider::{MailEdit, MailEditReceipt};
 use serde_json::{Map, Value, json};
 
@@ -39,25 +40,53 @@ use crate::{
 ///
 /// # Errors
 ///
-/// Returns [`JmapError`] on a transport/method failure, [`JmapError::Set`] when the
-/// server rejects the object with a `SetError`, or [`JmapError::Unconfirmed`] when the edit may
-/// have been made and no answer says so.
+/// As [`edit_mail_guarded`], without a guard to be refused by.
 pub(crate) async fn edit_mail(
     executor: &dyn Executor,
     mail_account: &str,
     edit: &MailEdit,
 ) -> Result<MailEditReceipt, JmapError> {
+    let (receipt, _) = edit_mail_guarded(executor, mail_account, edit, None).await?;
+    Ok(receipt)
+}
+
+/// [`edit_mail`], applied only while the account's mail is in the state `guard` names
+/// (`ifInState`, RFC 8620 §5.3). Also returns the state the edit left it in, where the server
+/// named one.
+///
+/// # Errors
+///
+/// Returns [`JmapError`] on a transport/method failure (a `stateMismatch` among them when the
+/// mail had left `guard`), [`JmapError::Set`] when the server rejects the object with a
+/// `SetError`, or [`JmapError::Unconfirmed`] when the edit may have been made and no answer says
+/// so.
+pub(crate) async fn edit_mail_guarded(
+    executor: &dyn Executor,
+    mail_account: &str,
+    edit: &MailEdit,
+    guard: Option<&SyncState>,
+) -> Result<(MailEditReceipt, Option<SyncState>), JmapError> {
     let target = edit.target();
-    if let Some(patch) = patch(edit)? {
+    let new_state = if let Some(patch) = patch(edit)? {
         let mut req = Request::new([capability::CORE, capability::MAIL]);
-        let arguments = update_args(mail_account, target.as_str(), patch);
+        let mut arguments = update_args(mail_account, target.as_str(), patch);
+        if let Some(guard) = guard {
+            arguments["ifInState"] = json!(guard.as_str());
+        }
         let call = req.invoke("Email/set", arguments);
         let result = write(executor, &req, &call).await?;
         check_set_result_for(&result, target.as_str(), "updated", "notUpdated")?;
+        new_state(&result)
     } else {
-        crate::mail_delete::delete(executor, mail_account, target).await?;
-    }
-    Ok(MailEditReceipt::new(target.clone()))
+        crate::mail_delete::delete(executor, mail_account, target, guard).await?
+    };
+    Ok((MailEditReceipt::new(target.clone()), new_state))
+}
+
+/// The state a write's answer says it left its type in (`newState`, RFC 8620 §5.3).
+pub(crate) fn new_state(result: &Value) -> Option<SyncState> {
+    let state = result.get("newState").and_then(Value::as_str)?;
+    Some(SyncState::new(state))
 }
 
 /// The PatchObject `edit` makes of its message; none for a delete, which only the server's

@@ -124,7 +124,8 @@ pub enum JmapError {
     #[error("message '{0}' is not in Trash")]
     NotInTrash(String),
     /// The account changed between every read of a message's mailboxes and the write decided on
-    /// it, so the server refused each write. Nothing was done; a later attempt can succeed.
+    /// it, so the server refused each write, or had left the state the caller named. Nothing was
+    /// done; a later attempt can succeed, on a new read.
     #[error("the account kept changing while message '{0}' was to be changed")]
     Overtaken(String),
 
