@@ -63,5 +63,7 @@ pub(crate) async fn read(
     from: Option<&Checkpoint>,
 ) -> Result<Collected, PassFailure> {
     let window = MailboxWindows::new(SyncWindow::full());
-    Collected::read(feed, scope, from, window, FeedTuning::default()).await
+    Collected::read(feed, scope, from, window, FeedTuning::default())
+        .await
+        .map_err(|stopped| stopped.failure)
 }

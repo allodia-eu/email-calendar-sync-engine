@@ -123,6 +123,10 @@ pub trait MailWrites: Send + Sync {
     /// change later, so two overlapping writers can both succeed. An adapter whose server cannot
     /// guard a write applies nothing and answers
     /// [`NotApplied::Unsupported`](crate::NotApplied::Unsupported).
+    ///
+    /// The evidence is the answer of the whole call. A caller that drops the future before it
+    /// returns has none for any of the edits, not even one the server had already answered, and
+    /// treats every one as [`WriteEvidence::Unknown`].
     async fn edit(
         &self,
         edits: &[MailEdit],

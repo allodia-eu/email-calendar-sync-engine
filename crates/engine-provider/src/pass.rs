@@ -3,7 +3,6 @@
 //! as [`PassFailure::Interrupted`].
 
 use core::{fmt, pin::Pin};
-use std::collections::BTreeSet;
 
 use engine_core::{
     ids::ProviderKey,
@@ -74,7 +73,8 @@ impl Checkpoint {
     }
 }
 
-/// One slice of a pass's changes, or all of them, each message as it last was.
+/// One slice of a pass's changes, or all of them
+/// ([`NetChanges`](crate::NetChanges)), each message as it last was.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FeedChanges {
     /// Messages created or replaced.
@@ -89,33 +89,6 @@ pub struct FeedChanges {
 }
 
 impl FeedChanges {
-    /// Adds what a later item of the same pass said, so that each message stands as it last was:
-    /// one destroyed after it was listed is only destroyed, and one listed again is held once.
-    pub fn absorb(&mut self, later: FeedChanges) {
-        let listed: BTreeSet<&ProviderKey> = later.changed.iter().map(|m| m.id.key()).collect();
-        let moved: BTreeSet<&ProviderKey> = later.patched.iter().map(|p| &p.key).collect();
-        let gone: BTreeSet<&ProviderKey> = later.removed.iter().collect();
-        if !listed.is_empty() || !gone.is_empty() {
-            self.changed.retain(|m| {
-                let key = m.id.key();
-                !listed.contains(key) && !gone.contains(key)
-            });
-        }
-        if !(listed.is_empty() && moved.is_empty() && gone.is_empty()) {
-            self.patched.retain(|p| {
-                !listed.contains(&p.key) && !moved.contains(&p.key) && !gone.contains(&p.key)
-            });
-        }
-        if !listed.is_empty() || !gone.is_empty() {
-            self.removed
-                .retain(|key| !listed.contains(key) && !gone.contains(key));
-        }
-        self.changed.extend(later.changed);
-        self.patched.extend(later.patched);
-        self.removed.extend(later.removed);
-        self.present.extend(later.present);
-    }
-
     /// Splits these changes into items of at most `size` messages (`0`: one item). Keys ride on
     /// the first; [`patched`](Self::patched) rides on the last, behind every message it may name.
     #[must_use]
@@ -146,7 +119,8 @@ impl FeedChanges {
 #[must_use]
 pub enum PassOutcome {
     /// Progress through `at`. Persist the work covered and resume; unseen items are unknown.
-    /// What a feed that cannot prove its end reports.
+    /// What a feed that cannot prove its end reports, and a listing that may lack a change from
+    /// before the pass began, whose keys are then no present set.
     Progress {
         /// Where to resume.
         at: Checkpoint,
@@ -170,7 +144,7 @@ pub enum PassOutcome {
         to: Checkpoint,
         /// The coverage the present set is complete for.
         window: MailboxWindows,
-        /// Whether it replaced a delta the server could not calculate.
+        /// Whether a baseline was given, and this lists everything instead of a delta from it.
         fell_back: bool,
     },
 }
@@ -271,6 +245,12 @@ impl<'a> FeedPass<'a> {
     #[must_use]
     pub fn refused(failure: PassFailure) -> Self {
         Self::new(Box::pin(futures_util::stream::once(async { Err(failure) })))
+    }
+
+    /// The last checkpoint delivered, if any: where to resume when the pass fails.
+    #[must_use]
+    pub fn last(&self) -> Option<&Checkpoint> {
+        self.last.as_ref()
     }
 
     /// The next step.

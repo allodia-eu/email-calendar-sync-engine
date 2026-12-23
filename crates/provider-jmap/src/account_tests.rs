@@ -281,7 +281,7 @@ async fn a_delta_the_server_cannot_calculate_is_a_complete_snapshot_that_fell_ba
     assert_eq!(finished.coverage(), &everything);
     assert_eq!(finished.to().state().as_str(), "10");
     assert_eq!(finished.changes().present.len(), 10);
-    assert!(finished.covers(feed, &MailboxId::try_from("any").unwrap()));
+    assert!(finished.covers(feed, &MailboxId::try_from("any").unwrap(), None));
 }
 
 fn delta(new_state: &str, more: bool, created: &[&str]) -> Value {

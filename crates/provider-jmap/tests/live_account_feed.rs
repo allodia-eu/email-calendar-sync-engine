@@ -10,7 +10,7 @@
 //! ```
 
 use engine_core::ids::ProviderKey;
-use engine_provider::{Bridged, Checkpoint, FeedChanges, FeedItem, PassOutcome};
+use engine_provider::{Bridged, Checkpoint, FeedItem, NetChanges, PassOutcome};
 use serde_json::json;
 
 #[allow(
@@ -85,9 +85,9 @@ async fn a_snapshot_and_a_delta_of_many_pages_hold_what_the_server_does() {
     assert!(checkpoints(&delta).len() > 2, "several pages: {delta:?}");
     assert_exhausted(&own, &delta, start);
     let net = |items: &[FeedItem]| {
-        let mut net = FeedChanges::default();
+        let mut net = NetChanges::default();
         changes(items).for_each(|page| net.absorb(page.clone()));
-        net
+        net.into_changes()
     };
     // The bridge over the same adapter hands on the same changes, and claims no end.
     let old = own.provider_at(&format!("http://{}", own.upstream)).await;

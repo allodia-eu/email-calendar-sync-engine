@@ -85,6 +85,7 @@ mod mailbox_edit;
 mod mailbox_write;
 mod meeting;
 mod message_detail;
+mod net_changes;
 mod page;
 mod pass;
 mod provider;
@@ -126,7 +127,7 @@ pub use capability::Capabilities;
 pub use capability_calendar::{OverrideSurvival, RsvpControls};
 pub use cause::{CauseCode, CauseStatus, FailureCause, ReplyStatus};
 pub use change_log::{ChangeLog, before_change, recording_changes};
-pub use collected::{Collected, Coverage, Finished, Seen, Stopped, Unfinished};
+pub use collected::{Collected, Coverage, Finished, ReadFailure, Seen, Stopped, Unfinished};
 pub use collection::{AddressBookCollections, CalendarCollections, NewAddressBook, NewCalendar};
 pub use connect_observer::{ConnectObserver, ConnectService, ConnectStep, IgnoreConnectSteps};
 pub use connection::{ConnectionInfo, HttpVersion, ObservedTlsVersion, TlsVersion};
@@ -163,6 +164,7 @@ pub use meeting::{
     JitsiMeetings, JitsiServerError, MeetingKey, MeetingKeyError, MeetingRequest, MeetingService,
 };
 pub use message_detail::MessageDetail;
+pub use net_changes::NetChanges;
 pub use page::{PageToken, SyncKind, SyncPage};
 pub use pass::{
     Checkpoint, FeedChanges, FeedItem, FeedPass, FeedScope, FeedStream, PassFailure, PassOutcome,

@@ -1,6 +1,6 @@
 //! Which passes may be decided from, and what an unfinished one hands on.
 
-use engine_core::{ids::MailboxId, sync::MailboxWindows};
+use engine_core::{ids::MailboxId, sync::SyncWindow};
 
 use super::*;
 use crate::{
@@ -12,6 +12,8 @@ use crate::{
 struct Replayed {
     guarantee: FeedGuarantee,
     items: Vec<FeedItem>,
+    /// What the stream fails with behind its items, if it fails.
+    failure: Option<fn() -> PassFailure>,
 }
 
 impl Replayed {
@@ -19,6 +21,15 @@ impl Replayed {
         Self {
             guarantee: FeedGuarantee::EndsExplicitly,
             items,
+            failure: None,
+        }
+    }
+
+    fn throttled_after(items: Vec<FeedItem>) -> Self {
+        let failure = || PassFailure::Failed(ProviderError::rate_limited("429", None));
+        Self {
+            failure: Some(failure),
+            ..Self::explicit(items)
         }
     }
 }
@@ -43,7 +54,8 @@ impl MailFeed for Replayed {
         _: MailboxWindows,
         _: FeedTuning,
     ) -> FeedPass<'a> {
-        let items = self.items.clone().into_iter().map(Ok);
+        let failure = self.failure.map(|failure| Err(failure()));
+        let items = self.items.clone().into_iter().map(Ok).chain(failure);
         let stream: FeedStream<'a> = Box::pin(futures_util::stream::iter(items));
         FeedPass::new(stream)
     }
@@ -169,7 +181,7 @@ async fn a_destroy_seen_by_an_unfinished_pass_reaches_the_next_one() {
 async fn a_feed_that_proves_no_end_finishes_no_delta() {
     let feed = Replayed {
         guarantee: FeedGuarantee::ProgressOnly,
-        items: vec![exhausted("s1", "s2")],
+        ..Replayed::explicit(vec![exhausted("s1", "s2")])
     };
     assert_eq!(unfinished(&feed).await.why(), Stopped::Unproven);
 }
@@ -197,32 +209,152 @@ async fn an_answer_for_another_baseline_or_scope_is_refused() {
     }
 }
 
+/// A delta throttled late: what came before the checkpoint is not asked for again, so the failure
+/// hands on both.
+#[tokio::test]
+async fn a_pass_that_fails_after_a_checkpoint_says_how_far_it_got() {
+    let window = || MailboxWindows::new(SyncWindow::full());
+    let throttled = async |items| {
+        let feed = Replayed::throttled_after(items);
+        let from = at("s1");
+        Collected::read(
+            &feed,
+            &scope(),
+            Some(&from),
+            window(),
+            FeedTuning::default(),
+        )
+        .await
+        .expect_err("the pass failed")
+    };
+    let stopped = throttled(first_page()).await;
+    assert!(
+        matches!(&stopped.failure, PassFailure::Failed(e)
+            if e.class() == engine_core::error::FailureClass::RateLimited),
+        "{stopped:?}"
+    );
+    let reached = stopped.reached.expect("a checkpoint was reached");
+    assert_eq!(
+        (reached.resume(), reached.seen().destroyed()),
+        (&at("s2"), &[key("m5")][..])
+    );
+
+    let mut unmarked = first_page();
+    unmarked.pop();
+    assert!(throttled(unmarked).await.reached.is_none());
+
+    let elsewhere = Checkpoint::new(
+        FeedScope::new(scope().scope().clone(), RAW_STATE_FEED + 1),
+        at("s2").state().clone(),
+    );
+    let foreign = throttled(vec![FeedItem::Checkpoint(elsewhere)]).await;
+    assert!(foreign.reached.is_none(), "{foreign:?}");
+}
+
+/// The compile-fail example on [`Finished`] names this function; a rename must fail here.
+#[tokio::test]
+async fn only_this_module_collects_a_stream() {
+    let stream: FeedStream<'_> = Box::pin(futures_util::stream::iter([Ok(exhausted("s1", "s2"))]));
+    let collected = Collected::collect(FeedPass::new(stream), true).await;
+    assert!(matches!(collected, Ok(Collected::Finished(_))));
+}
+
+fn received(at: &str) -> UtcDateTime {
+    at.parse().unwrap()
+}
+
 #[tokio::test]
 async fn a_pass_covers_only_the_folders_its_scope_lists() {
     let feed = Replayed::explicit(vec![exhausted("s1", "s2")]);
     let Ok(Collected::Finished(finished)) = read(&feed, &scope(), Some(&at("s1"))).await else {
         panic!("finishes");
     };
-    assert!(finished.covers(&feed, &folder("inbox")));
-    assert!(!finished.covers(&feed, &folder("archive")));
+    // A delta reports a change to a message of any age, so its date does not matter.
+    for date in [Some(received("2020-01-31T09:00:00Z")), None] {
+        assert!(finished.covers(&feed, &folder("inbox"), date));
+        assert!(!finished.covers(&feed, &folder("archive"), date));
+    }
+}
+
+/// Mail from before the window is not listed, whether it is in the folder or not, so its absence
+/// says nothing: a delta that became a snapshot would otherwise read as "gone".
+#[tokio::test]
+async fn a_snapshot_covers_no_message_from_before_its_window() {
+    let april = SyncWindow::since(CalendarDate::new(2026, 4, 1).unwrap());
+    let finish = async |window: MailboxWindows| {
+        let feed = Replayed::explicit(vec![FeedItem::End(PassOutcome::Complete {
+            to: at("s9"),
+            window,
+            fell_back: true,
+        })]);
+        match read(&feed, &scope(), Some(&at("s1"))).await {
+            Ok(Collected::Finished(finished)) => (feed, finished),
+            other => panic!("a complete snapshot finishes: {other:?}"),
+        }
+    };
+    let inbox = folder("inbox");
+
+    let (feed, bounded) = finish(MailboxWindows::new(april)).await;
+    for (date, covered) in [
+        (Some(received("2026-01-15T12:00:00Z")), false),
+        (Some(received("2026-03-31T23:59:59Z")), false),
+        // The floor's own day may have begun elsewhere at another hour.
+        (Some(received("2026-04-01T12:00:00Z")), false),
+        (Some(received("2026-04-02T00:00:00Z")), true),
+        (None, false),
+    ] {
+        assert_eq!(bounded.covers(&feed, &inbox, date), covered, "{date:?}");
+    }
+    assert!(!bounded.covers(
+        &feed,
+        &folder("archive"),
+        Some(received("2026-05-01T00:00:00Z"))
+    ));
+
+    let january = SyncWindow::since(CalendarDate::new(2026, 1, 1).unwrap());
+    let deepened = MailboxWindows::new(april).deepen(inbox.clone(), january);
+    let (feed, deepened) = finish(deepened).await;
+    assert!(deepened.covers(&feed, &inbox, Some(received("2026-01-15T12:00:00Z"))));
+
+    let (feed, whole) = finish(MailboxWindows::new(SyncWindow::full())).await;
+    assert!(whole.covers(&feed, &inbox, Some(received("1999-01-15T12:00:00Z"))));
+    assert!(whole.covers(&feed, &inbox, None));
 }
 
 #[test]
 fn a_message_listed_again_after_a_destroy_is_held() {
-    let mut held = FeedChanges {
+    let mut net = NetChanges::default();
+    net.absorb(FeedChanges {
         patched: vec![flagged("m1")],
         removed: vec![key("m1"), key("m2")],
         ..FeedChanges::default()
-    };
-    held.absorb(FeedChanges {
+    });
+    net.absorb(FeedChanges {
         changed: vec![message("m1")],
         ..FeedChanges::default()
     });
+    let held = net.into_changes();
     assert_eq!(ids(&held.changed), ["m1"]);
     assert_eq!(
         (held.patched.len(), &held.removed[..]),
         (0, &[key("m2")][..])
     );
+}
+
+/// A snapshot in items of one message: what each item costs must not grow with what is held.
+#[test]
+fn a_long_pass_in_small_items_is_netted_in_order() {
+    let count = 50_000;
+    let mut net = NetChanges::default();
+    for n in 0..count {
+        net.absorb(FeedChanges {
+            changed: vec![message(&format!("m{n}"))],
+            ..FeedChanges::default()
+        });
+    }
+    let held = net.into_changes().changed;
+    assert_eq!(held.len(), count);
+    assert_eq!(held.last(), Some(&message(&format!("m{}", count - 1))));
 }
 
 #[test]
@@ -240,9 +372,9 @@ fn a_split_keeps_every_change_in_an_order_that_reads_back_whole() {
         .map(|item| (item.changed.len(), item.removed.len()))
         .collect();
     assert_eq!(sizes, [(2, 1), (2, 0), (1, 0)]);
-    let mut whole = FeedChanges::default();
+    let mut whole = NetChanges::default();
     for item in items {
         whole.absorb(item);
     }
-    assert_eq!(whole, changes());
+    assert_eq!(whole.into_changes(), changes());
 }

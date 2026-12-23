@@ -270,10 +270,14 @@ one request or guarantee with a typed answer.
   land, a message that is gone) only when the pass reached its end. `Collected::read` drives a pass
   and answers `Finished` or `Unfinished`, two types that share nothing, so a match arm cannot hand
   an unfinished pass to a function that takes a `Finished`; the compile-fail examples in
-  `collected.rs` pin it. `Finished::covers` says whether the pass lists a folder at all.
+  `collected.rs` pin it. `Finished::covers` says whether the pass reports a message of that date in
+  that folder at all: a delta the server could not calculate becomes a snapshot of the window, and
+  a message from before the window is then missing from it whether it exists or not.
+- **A pass that fails late keeps its progress.** `Collected::read` fails with a `ReadFailure`: the
+  failure, and beside it what had arrived up to the last checkpoint, to record and resume from.
 - **What an unfinished pass saw is not lost.** Its `resume` checkpoint lies behind every change in
   `Seen`, a destroy included, and the resumed pass does not repeat them: the host records them
-  before it resumes. `FeedChanges::absorb` nets a pass's items, so a message created and then
+  before it resumes. `NetChanges` nets a pass's items, so a message created and then
   destroyed within one is only destroyed.
 - **A checkpoint is bound to its scope and feed version.** `FeedScope` holds the stored `SyncScope`
   and, beside it and never inside it, the version of the feed that wrote the cursor; a checkpoint
@@ -301,12 +305,17 @@ one request or guarantee with a typed answer.
 **`Bridged` serves any `Provider` as an `Account` until its adapter has one**, claiming only what
 the old stream proves. A delta that ends after its first page looks the same whether the second
 was never delivered or never existed, so a bridged delta is `Progress` at best, and never yields a
-`Finished`. A chunk marked cut short is `CutShort`, and a reconcile's final chunk is `Complete`.
+`Finished`. A chunk marked cut short is `CutShort`, and a reconcile's final chunk is `Complete`
+unless the adapter marked it `with_unproven`: a reconcile that may lack a change the server had
+accepted before it began is `Progress` too, and its keys are no present set to delete by.
 
-| Adapter | `Account` | A delta's end | A guarded edit |
-|---|---|---|---|
-| JMAP | `JmapAccount` | `Exhausted`, or `CutShort` past the first page | `ifInState` |
-| IMAP, Graph, Google | bridged | `Progress` | refused as unsupported |
+| Adapter | `Account` | A delta's end | A snapshot's end | A guarded edit |
+|---|---|---|---|---|
+| JMAP | `JmapAccount` | `Exhausted`, or `CutShort` past the first page | `Complete` | `ifInState` |
+| IMAP | bridged | `Progress` | `Complete`: everything below the `UIDNEXT` read in the pass, with its flags. A backfill that was resumed is `Progress` | refused as unsupported |
+| Google over IMAP | bridged | `Progress` | `Complete`: every message in the window, or, where a count fell, the arrivals and changed states up to the pass's start and then the keys | refused as unsupported |
+| Google API | bridged | `Progress` | `Progress`: the reconcile lists keys and reads no history (`google.md`) | refused as unsupported |
+| Graph | bridged | `Progress` | `Progress`: the answer can be behind or capped (`graph.md`) | refused as unsupported |
 
 ## Import
 
