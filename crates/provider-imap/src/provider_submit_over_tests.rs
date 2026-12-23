@@ -403,6 +403,45 @@ async fn only_a_reply_to_the_end_of_the_message_refuses_the_message() {
     }
 }
 
+/// Only a 4xx or 5xx refuses the message (RFC 5321 §4.2.1). Any other reply to its end, or one that
+/// cannot be read, says nothing about it: the message may be on its way.
+#[tokio::test]
+async fn a_reply_to_the_end_that_neither_accepts_nor_refuses_leaves_the_send_open() {
+    let ok = "250 2.1.0 OK\r\n";
+    let to_the_end = async |reply: &str| {
+        let provider = connected_provider(script(&[GREETING, LOGIN_OK])).await;
+        let go_ahead = "354 go ahead\r\n";
+        let replies = ["220 mail\r\n", "250 OK\r\n", ok, ok, go_ahead, reply];
+        let (smtp, _) = MockStream::new(script(&replies));
+        let hand_over = engine_provider::HandOver::new(&engine_provider::Unrecorded);
+        let sent = provider
+            .submit_over(smtp, &submit_draft(), None, &hand_over)
+            .await;
+        let err = sent.unwrap_err();
+        (err.refused_the_message(), err.requires_confirmation())
+    };
+    for reply in [
+        "354 go ahead\r\n",
+        "150 working\r\n",
+        "334 \r\n",
+        "600 what\r\n",
+        "099 what\r\n",
+        "queued\r\n",
+        "\r\n",
+        "",
+    ] {
+        assert_eq!(to_the_end(reply).await, (false, true), "{reply:?}");
+    }
+    for reply in [
+        "421 4.3.2 closing\r\n",
+        "499 later\r\n",
+        "550 no\r\n",
+        "599 no\r\n",
+    ] {
+        assert_eq!(to_the_end(reply).await, (true, false), "{reply:?}");
+    }
+}
+
 /// Nothing about the sender's copy is left to go wrong once the message is delivered: a blind
 /// copy's name that no header can carry refuses the send before the server is asked anything.
 #[tokio::test]

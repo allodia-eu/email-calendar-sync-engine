@@ -694,7 +694,7 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   | CalDAV, CardDAV | `CalDavError::after_write`, from `DavClient::send_write` and `HttpResponse::into_write_etag` | `501`, a method the server does not do (RFC 9110 §15.6.2); `507`, a representation it cannot store (RFC 4918 §11.5) | nothing: a write needs only its status and `ETag` header, so a lost body changes nothing |
   | IMAP `APPEND` | `AppendFailure` | none: only a tagged `NO` or `BAD` refuses | any other end once the closing CRLF may have left |
   | IMAP, any other changing command | `Connection::write_command`; `SUBSCRIBE` and `UNSUBSCRIBE`, which only follow a folder change already made, are plain commands whose answer changes nothing | none: only a tagged `NO` or `BAD` refuses | any other end once the command may have left |
-  | SMTP | `smtp::Disposition` | not HTTP: a `4xx` or `5xx` reply to the end of the message is the server's refusal | a reply that never came or does not parse |
+  | SMTP | `smtp::Disposition` | not HTTP: a `4xx` or `5xx` reply to the end of the message is the server's refusal | a reply that never came, does not parse, or is neither `2xx`, `4xx` nor `5xx` (a stray second `354`) |
 
   **Whether the server refused this very message is a fact of its own**
   (`ProviderError::refused_the_message`), for a host that sends without an outbox and has to tell a

@@ -324,10 +324,14 @@ where
     // The post-DATA reply decides delivery. ANY failure to read the acknowledgement — a
     // dropped connection, a reply that never came, OR a malformed reply — is the ambiguous
     // case: it may have delivered, so it must be confirmed, never blind-retried (never a
-    // plain transport error here). A reply that came is the server's answer either way.
+    // plain transport error here). A reply that came is an answer to the message only as 2xx, 4xx
+    // or 5xx (RFC 5321 §4.2.1): any other, a stray second `354` say, tells nothing about it.
     let disposition = match smtp.read_reply_lines_within(BOUNDS.submission()).await {
         Ok((code, _)) if is_success(code) => Disposition::Delivered,
-        Ok((code, lines)) => classify(code, &lines.join(" ")),
+        Ok((code, lines)) if (400..600).contains(&code) => classify(code, &lines.join(" ")),
+        Ok((code, _)) => Disposition::Ambiguous(format!(
+            "the end of the message was answered with {code}, which neither accepts nor refuses it"
+        )),
         Err(_) => Disposition::Ambiguous("post-DATA acknowledgement unreadable".to_owned()),
     };
     let _ = smtp.write_line("QUIT").await;
