@@ -207,7 +207,8 @@ impl GraphCalendarProvider {
     ) -> ProviderResult<ScopeSync<Event>> {
         // Drain every `calendarView/delta` page into one update. A snapshot reconciles
         // (its `present` set tombstones absent rows); a delta carries explicit removals.
-        // A cursor an older reading took is not followed: the scope starts over.
+        // A cursor an older reading took, or one with no link, is not followed: the scope starts
+        // over.
         let link = cursor.map(cal_cursor::link);
         if link == Some(None) {
             // A new cursor opens a window, which is bounded.

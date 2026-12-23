@@ -1,10 +1,10 @@
-//! A calendar cursor an earlier engine stored still reads: one this adapter cannot read makes the
-//! calendar start over (`store-sqlite/tests/fixtures/README.md`). Its mail and contact cursors
-//! are Graph's own links, followed as they are.
+//! A cursor an earlier engine stored still reads: one this adapter cannot read makes its listing
+//! start over (`store-sqlite/tests/fixtures/README.md`).
 
 use engine_core::sync::{SyncScope, SyncState};
+use engine_provider::MessageDetail;
 
-use crate::cal_cursor;
+use crate::{cal_cursor, delta_link::delta_link, mail_cursor};
 
 /// The cursors recorded for the scopes `reads` picks, as an earlier engine stored them.
 fn recorded(reads: impl Fn(&SyncScope) -> bool) -> Vec<SyncState> {
@@ -30,4 +30,28 @@ fn the_recorded_calendar_cursor_gives_its_delta_link() {
              delta?$deltatoken=Y2Fs"
         )]
     );
+}
+
+#[test]
+fn the_recorded_mail_and_contact_cursors_are_followed_as_they_are() {
+    let mail = recorded(|scope| matches!(scope, SyncScope::GraphFolder { .. }));
+    assert_eq!(mail.len(), 1);
+    for cursor in &mail {
+        assert_eq!(
+            mail_cursor::link(cursor, MessageDetail::Full),
+            Some(cursor.as_str())
+        );
+    }
+    let contacts = recorded(|scope| {
+        matches!(
+            scope,
+            SyncScope::GraphContacts { .. }
+                | SyncScope::GraphDirectoryUsers { .. }
+                | SyncScope::GraphOrgContacts { .. }
+        )
+    });
+    assert_eq!(contacts.len(), 4);
+    for cursor in &contacts {
+        assert_eq!(delta_link(cursor.as_str()), Some(cursor.as_str()));
+    }
 }

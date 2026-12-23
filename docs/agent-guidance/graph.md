@@ -193,6 +193,12 @@ each over its own `GraphClient` on the same token. The mail layers:
   link keeps the `$select` it was opened with and does not show it, so the cursor records its
   detail (`mail_cursor`: a full-detail cursor is the link itself, an identity one carries a
   mark), and a listing handed a cursor of another detail starts over as a snapshot.
+- **A stored cursor that holds no link starts its listing over** (`delta_link`), for mail, contacts
+  and calendars. A mail or calendar snapshot that Graph ends without an `@odata.deltaLink` stores a
+  placeholder. A request for a string that is no URL fails before it is sent, as retryable, so
+  Graph can never answer `410` and the listing would fail on every pass
+  (`tests/live_cursor_without_link.rs`). A contact pass that ends without a link is an error, and
+  a snapshot that is itself answered `410` ends as `NeedsResync` in all three.
 - **Incremental delta: full objects, except lightweight changes.** Microsoft's
   [delta-query-messages](https://learn.microsoft.com/graph/delta-query-messages)
   guidance says a changed entry is a *full* object — and it is for substantive
