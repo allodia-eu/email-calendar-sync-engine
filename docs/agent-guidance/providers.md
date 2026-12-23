@@ -299,7 +299,9 @@ one request or guarantee with a typed answer.
   conversation, for a host that keeps no copy. A conversation carries its messages from every
   mailbox, and the page the account's mailboxes as id and role, so a host can tell a copy in Sent
   or Trash. It is a read for drawing: rows are not whole messages, and no pass starts from its
-  state. Sorting, filtering and text search over the same accessor are designed in
+  state. The mailboxes are read anew with every page, so a role changed elsewhere is never shown
+  from memory: on JMAP that is one call in the page's own request, and an account with more
+  mailboxes than one `Mailbox/get` takes pays the requests of a mailbox sync on every page. Sorting, filtering and text search over the same accessor are designed in
   `docs/design/query-and-engine-direct.md`. Bridged adapters have none.
 
 **`Bridged` serves any `Provider` as an `Account` until its adapter has one**, claiming only what
@@ -664,7 +666,9 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   received, a status that can follow a request carried out
   (`engine_http::may_follow_acceptance`: any `5xx`, a `408`, an unfollowed `3xx`) and any answer
   that cannot be read is `ProviderError::needs_confirmation`: the server can have carried the
-  request out and failed afterwards. Any other status is a refusal and keeps its class, however
+  request out and failed afterwards. A `5xx` is a refusal in one case only, a body or status the
+  table below names, such as a JMAP request-level problem type, which is given before any call
+  runs. Any other status is a refusal and keeps its class, however
   little of its body arrived, and so does a request that was never received whole
   (`SendError::may_have_been_received`): a connect or handshake that did not complete, or an
   answer given before the server had all of it. A body under one of the open statuses counts as

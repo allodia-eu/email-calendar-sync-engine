@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use engine_core::{
-    ids::MailboxId,
+    ids::{AccountId, MailboxId},
     mail::{MailboxRole, Message},
 };
 use engine_provider::{Account, ListFolder, ListPage, ListState, MailList};
@@ -210,4 +210,58 @@ async fn a_refused_query_is_the_pages_failure() {
     let queries = jmap.mail_queries().unwrap();
     let error = queries.page(&MailList::messages(inbox()), 0, 50).await;
     assert!(error.unwrap_err().class().is_retryable());
+}
+
+/// Ids are unique within one JMAP account only (RFC 8620 §1.2): two stores hold a message `e1` of
+/// a conversation `t1` in a mailbox `a`, and each list shows its own, however the reads interleave.
+#[tokio::test]
+async fn two_stores_with_the_same_ids_never_show_each_others_mail() {
+    let named = |id: &str, sender: &str| {
+        let mut email = email(id, "t1");
+        email["subject"] = json!(sender);
+        email
+    };
+    let store = |login: &str, target: &str, role: &str, rows: usize| {
+        let session = json!({
+            "capabilities": {
+                "urn:ietf:params:jmap:core": { "maxObjectsInGet": 500 },
+                "urn:ietf:params:jmap:mail": {}
+            },
+            "primaryAccounts": { "urn:ietf:params:jmap:mail": target },
+            "apiUrl": "https://jmap.test.local/api/"
+        });
+        let threads = json!([{ "id": "t1", "emailIds": ["e0", "e1"] }]);
+        let mut first = page(&[("e1", "t1")], Some(threads));
+        first["methodResponses"][1][1]["list"] = json!([named("e1", login)]);
+        first["methodResponses"][2][1]["list"] = json!([{ "id": "a", "role": role }]);
+        let rest = json!({ "state": "s", "list": [named("e0", login)] });
+        let one = [first, response(vec![("Email/get", rest)])];
+        let answers = one.iter().cloned().cycle().take(rows * 2).collect();
+        let (provider, exec) = over(FakeExecutor::from_session(&session, answers));
+        let account = AccountId::try_from(login).unwrap();
+        (JmapAccount::new(provider, account), exec)
+    };
+    let (alice, asked_alice) = store("alice", "c", "inbox", 2);
+    let (bob, asked_bob) = store("bob", "d", "archive", 2);
+    let list = MailList::conversations(inbox());
+    for _ in 0..2 {
+        for (jmap, login, role) in [
+            (&alice, "alice", MailboxRole::Inbox),
+            (&bob, "bob", MailboxRole::Archive),
+        ] {
+            let page = ask(jmap, &list, 50).await;
+            assert_eq!(ids(&page.messages), ["e1"]);
+            assert_eq!(ids(&page.threads[0].members), ["e0", "e1"]);
+            for message in page.messages.iter().chain(&page.threads[0].members) {
+                assert_eq!(message.envelope.subject.as_deref(), Some(login));
+            }
+            assert_eq!(page.folders[0].role, Some(role));
+        }
+    }
+    for (exec, target) in [(asked_alice, "c"), (asked_bob, "d")] {
+        assert_eq!(exec.request_count(), 4);
+        for call in (0..4).flat_map(|request| calls(&exec, request)) {
+            assert_eq!(call[1]["accountId"], target);
+        }
+    }
 }

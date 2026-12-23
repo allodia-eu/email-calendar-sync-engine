@@ -115,3 +115,27 @@ async fn a_conversation_is_one_row_with_its_messages_from_every_mailbox() {
     let page = queries.page(&list, 0, 10).await.unwrap();
     assert_eq!(page.total, Some(3));
 }
+
+/// The server names mailboxes and messages from the start of each account, so two accounts share
+/// ids: a list reads its own account's all the same.
+#[tokio::test]
+async fn two_accounts_that_share_ids_each_list_their_own_mail() {
+    let (Some(one), Some(two)) = (OwnMailbox::new("listone"), OwnMailbox::new("listtwo")) else {
+        return;
+    };
+    let mut planted = Vec::new();
+    for (own, subject) in [(&one, "of one"), (&two, "of two")] {
+        planted.push(own.plant("inbox", subject, "2026-03-04T10:00:00Z"));
+    }
+    assert_eq!(planted[0], planted[1], "both accounts name it the same");
+    assert_eq!(one.mailbox("inbox"), two.mailbox("inbox"));
+    let (first, second) = (one.jmap().await, two.jmap().await);
+    let list = MailList::conversations(one.mailbox("inbox"));
+    let of_one = first.mail_queries().unwrap().page(&list, 0, 10);
+    let of_two = second.mail_queries().unwrap().page(&list, 0, 10);
+    let (of_one, of_two) = tokio::join!(of_one, of_two);
+    for (page, subject) in [(of_one.unwrap(), "of one"), (of_two.unwrap(), "of two")] {
+        assert_eq!(subjects(&page.messages), [subject]);
+        assert_eq!(subjects(&page.threads[0].members), [subject]);
+    }
+}

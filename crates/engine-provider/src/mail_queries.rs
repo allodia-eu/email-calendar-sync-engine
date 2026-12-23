@@ -75,6 +75,8 @@ pub struct ListPage {
     /// no longer finds is absent.
     pub threads: Vec<ListThread>,
     /// The account's mailboxes as this read saw them: what a row's mailboxes are read against.
+    /// Read with every page, which costs an account with more mailboxes than one request lists
+    /// some further requests each time.
     pub folders: Vec<ListFolder>,
 }
 

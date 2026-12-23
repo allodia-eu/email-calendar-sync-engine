@@ -126,7 +126,8 @@ impl MailQueries for JmapAccount {
 
 impl JmapAccount {
     /// The mailboxes `call` answered. An account with more than one `/get` carries refuses to
-    /// list them so, and has them read by the pages of a sync.
+    /// list them so, and has them read by the pages of a sync: that many requests more for every
+    /// page of the list, since nothing here says when a kept answer would be out of date.
     async fn folders(&self, response: &Response, call: &CallId) -> ProviderResult<Vec<ListFolder>> {
         match response.result(call) {
             Err(JmapError::Method { error_type, .. }) if error_type == "requestTooLarge" => {

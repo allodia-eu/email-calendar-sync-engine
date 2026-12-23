@@ -9,7 +9,7 @@ use std::{
 };
 
 use engine_core::{
-    ids::MailboxId,
+    ids::{AccountId, MailboxId},
     mail::Keyword,
     sync::{MailboxWindows, SyncState, SyncWindow},
 };
@@ -24,7 +24,7 @@ use crate::{
     JmapProvider,
     provider::{
         bounded_server::{BoundedServer, email},
-        provider_test_support::{FakeExecutor, account, over, provider},
+        provider_test_support::{FakeExecutor, account, over, provider, recording},
     },
 };
 
@@ -400,4 +400,25 @@ async fn a_session_without_mail_offers_no_mail() {
     let jmap = JmapAccount::new(provider, account());
     assert!(jmap.mail_feed().is_none() && jmap.mail_writes().is_none());
     assert_eq!(jmap.info().account, account());
+}
+
+/// One byte more in the key and a stored account is fetched again from the start.
+#[test]
+fn the_scope_of_its_mail_is_the_stored_one_to_the_byte() {
+    let mut read = 0;
+    for line in include_str!("../../store-sqlite/tests/fixtures/stored_scopes.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let stored = row["scope_key"].as_str().unwrap();
+        if !(stored.contains("JmapType") && stored.contains(r#""data_type":"Email""#)) {
+            continue;
+        }
+        let id = AccountId::try_from(row["account"].as_str().unwrap()).unwrap();
+        let jmap = JmapAccount::new(recording(Vec::new()).0, id);
+        let [offered] = &jmap.mail_feed().unwrap().scopes()[..] else {
+            panic!("one scope");
+        };
+        assert_eq!(serde_json::to_string(offered.scope()).unwrap(), stored);
+        read += 1;
+    }
+    assert_eq!(read, 3);
 }
