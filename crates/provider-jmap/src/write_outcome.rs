@@ -9,13 +9,20 @@ impl JmapError {
     /// What this error is as the failure of a submission, of the exchange or of its answer: the
     /// class it always has, except where the message may have been sent
     /// ([`may_have_been_applied`](Self::may_have_been_applied)). That one needs confirming and is
-    /// never retried (`ProviderError::needs_confirmation`).
+    /// never retried (`ProviderError::needs_confirmation`). A `SetError` is the server's answer
+    /// about the message or its submission (`ProviderError::refused_the_message`); a method error
+    /// of the same type is about the call.
     pub(crate) fn into_submission_error(self) -> ProviderError {
         if self.may_have_been_applied() {
             let detail = format!("{self}; the message may have been sent");
-            self.carrying(ProviderError::needs_confirmation(detail))
+            return self.carrying(ProviderError::needs_confirmation(detail));
+        }
+        let of_the_message = matches!(self, Self::Set { .. });
+        let error = ProviderError::from(self);
+        if of_the_message {
+            error.of_refused_message()
         } else {
-            self.into()
+            error
         }
     }
 

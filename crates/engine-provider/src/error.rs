@@ -42,6 +42,7 @@ pub struct ProviderError {
     detail: String,
     retry_after: Option<Duration>,
     confirmation_needed: bool,
+    pub(crate) message_refused: bool,
     item_fault: Option<ItemFault>,
     target_refusal: Option<TargetRefusal>,
     credential_failure: Option<CredentialFailureKind>,
@@ -60,6 +61,7 @@ impl ProviderError {
             detail: detail.into(),
             retry_after: None,
             confirmation_needed: false,
+            message_refused: false,
             item_fault: None,
             target_refusal: None,
             credential_failure: None,
@@ -191,6 +193,7 @@ impl ProviderError {
             detail: format!("{}; an earlier step of the change was made", self.detail),
             retry_after: None,
             confirmation_needed: true,
+            message_refused: false,
             ..self
         }
     }
@@ -288,6 +291,7 @@ impl ProviderError {
 
     /// The same failure under `detail`, without its source: every fact a caller reads (the
     /// class, the wait, [`requires_confirmation`](Self::requires_confirmation),
+    /// [`refused_the_message`](Self::refused_the_message),
     /// [`is_item_unavailable`](Self::is_item_unavailable),
     /// [`target_refusal`](Self::target_refusal),
     /// [`credential_failure`](Self::credential_failure)) is kept, and only the words
@@ -317,6 +321,7 @@ impl ProviderError {
             detail: detail.into(),
             retry_after: self.retry_after,
             confirmation_needed: self.confirmation_needed,
+            message_refused: self.message_refused,
             item_fault: self.item_fault,
             target_refusal: self.target_refusal,
             credential_failure: self.credential_failure,
@@ -336,6 +341,7 @@ impl ProviderError {
     pub(crate) fn of_credential(self, kind: CredentialFailureKind) -> Self {
         Self {
             confirmation_needed: false,
+            message_refused: false,
             item_fault: None,
             target_refusal: None,
             credential_failure: Some(kind),

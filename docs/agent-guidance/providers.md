@@ -286,9 +286,11 @@ one request or guarantee with a typed answer.
   cursor (`store-sqlite/tests/fixtures/README.md`) through these types.
 - **A write answers with evidence.** `WriteEvidence` is `Applied`, `Unapplied` (with why:
   `NotApplied`), `Unknown` or, for a batch, `Partial` with an answer per item. The host decides
-  recovery, and never replays what `forbids_replay`. The evidence rests on the rule below ("A
-  write is refused only where the answer says so"), not on the error's class. An adapter that
-  sends a batch item by item collects it in `BatchEvidence`, which ends it at a failure that
+  recovery, and never replays what `forbids_replay`. The error beside `Unapplied` keeps every fact
+  the adapter gave it, a send's `ProviderError::refused_the_message` included; the contract has no
+  accessor for submission, which stays `Provider::submit_email`. The evidence rests on the rule
+  below ("A write is refused only where the answer says so"), not on the error's class. An adapter
+  that sends a batch item by item collects it in `BatchEvidence`, which ends it at a failure that
   reaches every later item (`ProviderError::ends_batch`) and answers those as never sent.
 - **A guard is the state of the read that justified the write** (`unless_changed_since`). It
   refuses a write decided on a stale read; it is not a lock, since a server may compare the state
@@ -684,6 +686,15 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   | IMAP `APPEND` | `AppendFailure` | none: only a tagged `NO` or `BAD` refuses | any other end once the closing CRLF may have left |
   | IMAP, any other changing command | `Connection::write_command`; `SUBSCRIBE` and `UNSUBSCRIBE`, which only follow a folder change already made, are plain commands whose answer changes nothing | none: only a tagged `NO` or `BAD` refuses | any other end once the command may have left |
   | SMTP | `smtp::Disposition` | not HTTP: a `4xx` or `5xx` reply to the end of the message is the server's refusal | a reply that never came or does not parse |
+
+  **Whether the server refused this very message is a fact of its own**
+  (`ProviderError::refused_the_message`), for a host that sends without an outbox and has to tell a
+  person that the message did not go. It is set where the protocol answers for the message: a JMAP
+  `notCreated` for the message or its submission, and an SMTP reply of `4xx` or `5xx` to the end of
+  the message. It is not set for a method error, an HTTP status, an SMTP refusal of an earlier
+  command, a timeout or an unreadable answer, though class and cause can be the same (`forbidden`
+  as a `SetError` and as a method error). Graph's `sendMail` and Gmail's `messages.send` answer
+  with an HTTP status and nothing else, so a send through either never has it.
 
   JMAP's `serverFail` is a refusal: RFC 8620 §3.6.2 says it made no changes. Each adapter
   classifies where the exchange happens, never earlier, so a validation, a read or an upload

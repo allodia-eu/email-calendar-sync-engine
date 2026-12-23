@@ -1052,7 +1052,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   piece of its body (`providers.md`). A `5xx`, a `408`, an unreadable body, a response missing the
   submission and a `serverPartialFail` need confirming too. A `SetError`, any other method error
   (RFC 8620 §3.6.2: nothing changed) and a request-level problem (§3.6.1: nothing ran), under a
-  `5xx` included, are refusals and keep their class.
+  `5xx` included, are refusals and keep their class. Of these only the `SetError` is the server's
+  answer about the message (`ProviderError::refused_the_message`, `providers.md`).
   A refused submission whose draft was created has that draft destroyed again
   (`submit::remove_unsent`): the outbox keeps the send and its next attempt creates the message
   anew, so each refusal would otherwise leave a draft nobody wrote. Where that call fails too, the

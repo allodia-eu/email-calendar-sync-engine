@@ -376,3 +376,56 @@ async fn a_delivered_send_whose_sent_copy_cannot_be_filed_says_so() {
     );
     assert_eq!(receipt.message_id.as_str(), "offline-send@host");
 }
+
+/// The server's reply to the end of the message is about the message. The same reply before it is
+/// about the envelope or the session: the server has not been given the message.
+#[tokio::test]
+async fn only_a_reply_to_the_end_of_the_message_refuses_the_message() {
+    let (hello, end) = (&["220 mail\r\n", "250 OK\r\n"], "354 go ahead\r\n");
+    let ok = "250 2.1.0 OK\r\n";
+    for reply in ["451 4.3.0 try later\r\n", "554 5.7.1 refused\r\n"] {
+        for (step, replies, of_the_message) in [
+            ("MAIL FROM", vec![reply], false),
+            ("RCPT TO", vec![ok, reply], false),
+            ("DATA", vec![ok, ok, reply], false),
+            ("the end", vec![ok, ok, end, reply], true),
+        ] {
+            let provider = connected_provider(script(&[GREETING, LOGIN_OK])).await;
+            let (smtp, _) = MockStream::new(script(&[&hello[..], &replies].concat()));
+            let hand_over = engine_provider::HandOver::new(&engine_provider::Unrecorded);
+            let err = provider
+                .submit_over(smtp, &submit_draft(), None, &hand_over)
+                .await
+                .unwrap_err();
+            assert_eq!(err.refused_the_message(), of_the_message, "{step}: {err}");
+            assert!(!err.requires_confirmation(), "{step}: {err}");
+        }
+    }
+}
+
+/// Nothing about the sender's copy is left to go wrong once the message is delivered: a blind
+/// copy's name that no header can carry refuses the send before the server is asked anything.
+#[tokio::test]
+async fn a_blind_copy_that_cannot_be_written_down_is_refused_before_the_send() {
+    let provider = connected_provider(script(&[GREETING, LOGIN_OK])).await;
+    let (smtp, recorded) = MockStream::new(script(&[
+        "220 mail\r\n",
+        "250 OK\r\n",
+        "250 2.1.0 OK\r\n",
+        "250 2.1.5 OK\r\n",
+        "250 2.1.5 OK\r\n",
+        "354 go ahead\r\n",
+        "250 2.0.0 queued\r\n",
+        "221 bye\r\n",
+    ]));
+    let draft = submit_draft().with_bcc(vec![EmailAddress::named(
+        "Dave\r\nX-Other: 1",
+        "dave@test.local",
+    )]);
+    let hand_over = engine_provider::HandOver::new(&engine_provider::Unrecorded);
+    let sent = provider.submit_over(smtp, &draft, None, &hand_over).await;
+    let err = sent.expect_err("the copy cannot be assembled");
+    assert!(!err.requires_confirmation() && !err.is_retryable(), "{err}");
+    assert_eq!(written(&recorded), "", "nothing reached the server");
+    assert!(!hand_over.is_committed());
+}

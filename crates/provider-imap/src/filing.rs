@@ -48,10 +48,12 @@ use crate::{
 /// so a STARTTLS send (which negotiates before transmitting) and a plaintext/implicit
 /// one run identical preparation and filing around the differing transmit step.
 struct Submission {
-    /// One timestamp for both the transmitted and filed copy (they differ only in Bcc).
-    now: OffsetDateTime,
-    /// The over-the-wire message — **without** the `Bcc` header.
+    /// The over-the-wire message, **without** the `Bcc` header.
     message: Vec<u8>,
+    /// The sender's copy, where it differs from `message`: **with** the `Bcc` header. Assembled
+    /// before the send, so a header value it cannot carry refuses a message that has not left
+    /// rather than failing one that was delivered.
+    filed: Option<Vec<u8>>,
     /// Envelope `MAIL FROM` address.
     from: String,
     /// De-duplicated envelope `RCPT TO` list (To + Cc + Bcc).
@@ -167,6 +169,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> ImapProvider<S> 
         // The over-the-wire message OMITS the Bcc header — Bcc recipients are reached via the
         // envelope only, so no recipient can see them.
         let message = assemble_message(draft, now)?;
+        // The filed Sent copy INCLUDES the Bcc header (it is APPENDed locally, never
+        // transmitted), so the sender's Sent folder records whom they Bcc'd, as Outlook and
+        // Thunderbird do. Identical to the wire message when there's no Bcc.
+        let filed = if draft.bcc.is_empty() {
+            None
+        } else {
+            Some(assemble_filed_message(draft, now)?)
+        };
         let from = draft.from.email.as_str();
         // Every envelope recipient gets a `RCPT TO`: To + Cc + Bcc, de-duplicated
         // case-insensitively (the same address can appear in more than one field — e.g. To and
@@ -186,8 +196,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> ImapProvider<S> 
             .map_or("localhost", |(_, domain)| domain)
             .to_owned();
         Ok(Submission {
-            now,
             message,
+            filed,
             from: from.to_owned(),
             to,
             ehlo,
@@ -203,16 +213,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> ImapProvider<S> 
         draft: &Draft,
         hand_over: &HandOver<'_>,
     ) -> ProviderResult<SubmissionReceipt> {
+        // The hand-over is recorded right before the end of the message, so a reply read after it
+        // answers the message, and one read before it the envelope or the session.
+        let of_the_message = |error: ProviderError| {
+            if hand_over.is_committed() {
+                error.of_refused_message()
+            } else {
+                error
+            }
+        };
         match result.disposition {
             Disposition::Delivered => {}
             Disposition::Withheld(detail) => return Err(ProviderError::retryable(detail)),
             Disposition::RejectedPermanent(reply) => {
-                return Err(ProviderError::permanent(format!("SMTP rejected: {reply}"))
-                    .with_cause(reply.cause().cloned()));
+                let rejected = ProviderError::permanent(format!("SMTP rejected: {reply}"));
+                return Err(of_the_message(rejected).with_cause(reply.cause().cloned()));
             }
             Disposition::RejectedTransient(reply) => {
-                return Err(ProviderError::retryable(format!("SMTP deferred: {reply}"))
-                    .with_cause(reply.cause().cloned()));
+                let deferred = ProviderError::retryable(format!("SMTP deferred: {reply}"));
+                return Err(of_the_message(deferred).with_cause(reply.cause().cloned()));
             }
             Disposition::Ambiguous(text) => {
                 return Err(ProviderError::needs_confirmation(format!(
@@ -225,19 +244,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> ImapProvider<S> 
         // the proof.
         let handed_over: HandedOver = hand_over.commit().await?;
 
-        // The filed Sent copy INCLUDES the Bcc header (it is APPENDed locally, never
-        // transmitted), so the sender's Sent folder records whom they Bcc'd — Outlook/
-        // Thunderbird behavior. Identical to the wire message when there's no Bcc, so only
-        // re-assemble then.
-        let filed = if draft.bcc.is_empty() {
-            sub.message.clone()
-        } else {
-            assemble_filed_message(draft, sub.now)?
-        };
         // The Sent folder is resolved by its `\Sent` SPECIAL-USE role (falling back to
         // the conventional "Sent"), so the copy lands in the account's real Sent
         // folder — not a stray one on servers that name it differently.
-        match self.file_sent_copy(&filed, draft).await {
+        let filed = sub.filed.as_deref().unwrap_or(&sub.message);
+        match self.file_sent_copy(filed, draft).await {
             Ok(placed) => Ok(SubmissionReceipt::filed(
                 placed_key(
                     &placed.folder,

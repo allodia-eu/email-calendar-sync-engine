@@ -803,7 +803,8 @@ credential.
   delivers the mail and loses the copy.
   Three rules follow, and the third is the one that was missing:
   1. A delivered send is **never** returned as an error for a filing failure. The mail has
-     gone; a caller that saw `Err` would re-send it.
+     gone; a caller that saw `Err` would re-send it. So the copy is assembled before the send,
+     `Bcc` header included: a value no header can carry refuses the message while it is still here.
   2. The placement is **retried once on a connection proved alive** (`acquire_checked`: a
      parked one that answers `NOOP`, else a fresh dial), because a dead pooled connection
      is the expected cause, not an exotic one — the failed one is discarded, not parked. The retry first asks whether the copy
