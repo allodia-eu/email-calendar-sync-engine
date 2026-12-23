@@ -49,9 +49,12 @@ pub struct GuardedImport {
     /// As [`MailImporter::import_messages`]'s. A message not stored because the account had
     /// changed answers [`Conflict`](engine_core::error::FailureClass::Conflict).
     pub answers: Vec<ProviderResult<ImportedMessage>>,
-    /// What guards the next import. `None` once the account had changed, or a
-    /// message may have been stored: the host then reads a finished pass of the feed, finds what
-    /// is there, and guards with the checkpoint that pass ended on.
+    /// What guards the next import, or `None` where nothing does: the account had changed, a
+    /// message may have been stored, or the guard given is not of this account's mail, in which
+    /// case nothing was sent and each answer is
+    /// [`Permanent`](engine_core::error::FailureClass::Permanent). In all three the host reads a
+    /// finished pass of this account's feed, finds what is there, and guards with the checkpoint
+    /// that pass ended on.
     pub next: Option<Checkpoint>,
 }
 

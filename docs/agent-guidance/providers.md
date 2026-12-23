@@ -257,6 +257,9 @@ If product pressure changes the order, the domain model tests still need JMAP an
 `engine_provider::Account` is the contract every kind of host moves to: a sync host that keeps a
 store, a direct host that asks the server for each page, and a transfer host that reads one
 account and imports into another. It stands beside `Provider`, which `engine-sync` still drives.
+It is provider-layer API, usable without a store, so `engine-api`, the store-backed facade of a
+sync host, does not re-export it: a direct or transfer host depends on `engine-provider` and its
+adapters (`engine-api.md`).
 Each capability family is one accessor answering `Option`, and a present family may still refuse
 one request or guarantee with a typed answer.
 
@@ -305,14 +308,14 @@ one request or guarantee with a typed answer.
   refuses a write decided on a stale read; it is not a lock, since a server may compare the state
   when a call starts and store later. An adapter whose server cannot guard answers
   `NotApplied::Unsupported` and applies nothing.
-
 - **A list is the server's** (`MailQueries`): a page of one mailbox, a row per message or per
   conversation, for a host that keeps no copy. A conversation carries its messages from every
   mailbox, and the page the account's mailboxes as id and role, so a host can tell a copy in Sent
   or Trash. It is a read for drawing: rows are not whole messages, and no pass starts from its
   state. The mailboxes are read anew with every page, so a role changed elsewhere is never shown
   from memory: on JMAP that is one call in the page's own request, and an account with more
-  mailboxes than one `Mailbox/get` takes pays the requests of a mailbox sync on every page. Sorting, filtering and text search over the same accessor are designed in
+  mailboxes than one `Mailbox/get` takes pays the requests of a mailbox sync on every page.
+  Sorting, filtering and text search over the same accessor are designed in
   `docs/design/query-and-engine-direct.md`. Bridged adapters have none.
 
 **`Bridged` serves any `Provider` as an `Account` until its adapter has one**, claiming only what
@@ -353,11 +356,13 @@ it. An adapter that can import implements the trait; there is no capability flag
 - **A guarded import: `MailImporter::import_guarded`** (`guards_imports` says whether the target
   has one; the default stores nothing). It stores only while the account's mail is where the
   checkpoint of the read by which the host knows the batch is not there has it, and hands back the
-  checkpoint that guards the next batch; one of another account is refused before anything is sent. It exists for an import whose answer was lost: the request may still reach the
-  target after the host has read the account and sent the batch again, and the changed state then
-  refuses it. A message refused for that answers `Conflict` and was not stored. `next: None` means
-  an outcome is open or the account moved, so the host reads a finished pass first. It is not a
-  lock: a target may compare the state when a request starts and store later.
+  checkpoint that guards the next batch; one of another account is refused before anything is
+  sent. It exists for an import whose answer was lost: the request may still reach the target
+  after the host has read the account and sent the batch again, and the changed state then refuses
+  it. A message refused for that answers `Conflict` and was not stored. `next: None` means an
+  outcome is open, the account moved, or the guard was another account's (nothing was sent, and
+  each answer is `Permanent`), so the host reads a finished pass of this account first. It is not
+  a lock: a target may compare the state when a request starts and store later.
 - **The metadata is the one every write that stores a message uses**
   (`engine_core::mail::MessageMetadata`, above under drafts and Sent copies), and
   `Message::metadata` maps a message read at a source onto it. The import types are
@@ -704,6 +709,9 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   command, a timeout or an unreadable answer, though class and cause can be the same (`forbidden`
   as a `SetError` and as a method error). Graph's `sendMail` and Gmail's `messages.send` answer
   with an HTTP status and nothing else, so a send through either never has it.
+  The fact is on the error the sending call returns (`SyncError::Provider` through the outbox).
+  The outbox stores a failed send's class and detail and not this fact, so neither a row read back
+  later (`PendingOpRow`) nor a drain pass's report (`DrainOutcome`) has it.
 
   JMAP's `serverFail` is a refusal: RFC 8620 §3.6.2 says it made no changes. Each adapter
   classifies where the exchange happens, never earlier, so a validation, a read or an upload

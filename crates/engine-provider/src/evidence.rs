@@ -22,9 +22,9 @@ pub enum NotApplied {
     /// is gone or filed elsewhere. Read again before deciding; the same write again is refused
     /// again, so the error is a [`Conflict`](FailureClass::Conflict), never a retryable one.
     Stale,
-    /// The server refused it, the state it was decided on does not allow it (a message to delete
-    /// for good that is not in Trash, where the adapter can tell), or it failed before anything
-    /// was changed in a way the adapter does not tell apart. The error's class says whether trying
+    /// The server refused it, its target is not where the change needs it (a message to delete for
+    /// good that is not in Trash, where the adapter can tell), or it failed before anything was
+    /// changed in a way the adapter does not tell apart. The error's class says whether trying
     /// again can help.
     Refused,
     /// The server answered that it is throttling.

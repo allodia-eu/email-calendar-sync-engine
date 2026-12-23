@@ -36,8 +36,10 @@
 //! - The wall clock lives here, not in `engine-store`, so the store keeps a single injected time
 //!   seam and never reads the system clock itself (`north-star.md`).
 //!
-//! The types that appear in the facade's own signatures are re-exported, so a host
-//! can depend on `engine-api` alone and still name everything it needs to call it.
+//! The types that appear in the facade's own signatures are re-exported, so a sync host
+//! can depend on `engine-api` and its adapters alone and still name everything it needs to
+//! call it. The store-less `Account` contract (`engine_provider::Account`) appears in none of
+//! them and is not re-exported: a host that keeps no store depends on `engine-provider`.
 
 mod body;
 mod clock;

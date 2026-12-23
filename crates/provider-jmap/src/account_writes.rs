@@ -56,9 +56,10 @@ impl MailWrites for JmapAccount {
 
 /// What a failed [`edit_mail_guarded`] says of its message.
 ///
-/// [`NotApplied::Stale`] is every [`Conflict`](FailureClass::Conflict) but one: a message to
-/// delete that is not in Trash is so in the state the guard names too, and another read would find
-/// the same.
+/// [`NotApplied::Stale`] is every [`Conflict`](FailureClass::Conflict) but one. A message to
+/// delete that is not in Trash was refused for where it is, which the delete read for itself, and
+/// not for a read of the caller's gone stale: under a guard it was outside Trash in the guard's
+/// state too, and without one the caller named no state. Another read finds it in the same place.
 ///
 /// The write itself reports an unknown outcome as [`JmapError::Unconfirmed`], so any other error
 /// that could leave one unknown came from the read a delete makes first.
