@@ -34,6 +34,7 @@
 //!   (`docs/agent-guidance/jmap.md`).
 
 mod account;
+mod account_queries;
 mod account_writes;
 mod adapter;
 mod auth;

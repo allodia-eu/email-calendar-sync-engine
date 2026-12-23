@@ -14,7 +14,9 @@ use engine_core::{
     sync::MailboxWindows,
 };
 
-use crate::{Checkpoint, FeedPass, FeedScope, MailEdit, MailEditReceipt, WriteEvidence};
+use crate::{
+    Checkpoint, FeedPass, FeedScope, MailEdit, MailEditReceipt, MailQueries, WriteEvidence,
+};
 
 /// What an account is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,10 @@ pub trait Account: Send + Sync + 'static {
     fn info(&self) -> AccountInfo;
     /// Changes since a checkpoint.
     fn mail_feed(&self) -> Option<&dyn MailFeed> {
+        None
+    }
+    /// Lists answered by the server.
+    fn mail_queries(&self) -> Option<&dyn MailQueries> {
         None
     }
     /// Changes to messages.

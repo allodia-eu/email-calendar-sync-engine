@@ -291,6 +291,13 @@ one request or guarantee with a typed answer.
   when a call starts and store later. An adapter whose server cannot guard answers
   `NotApplied::Unsupported` and applies nothing.
 
+- **A list is the server's** (`MailQueries`): a page of one mailbox, a row per message or per
+  conversation, for a host that keeps no copy. A conversation carries its messages from every
+  mailbox, and the page the account's mailboxes as id and role, so a host can tell a copy in Sent
+  or Trash. It is a read for drawing: rows are not whole messages, and no pass starts from its
+  state. Sorting, filtering and text search over the same accessor are designed in
+  `docs/design/query-and-engine-direct.md`. Bridged adapters have none.
+
 **`Bridged` serves any `Provider` as an `Account` until its adapter has one**, claiming only what
 the old stream proves. A delta that ends after its first page looks the same whether the second
 was never delivered or never existed, so a bridged delta is `Progress` at best, and never yields a

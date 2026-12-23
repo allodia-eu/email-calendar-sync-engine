@@ -177,6 +177,14 @@ so a host changes between the two without a new sync.
   next is refused rather than sent on a state nobody read. A permanent delete reads the message's
   mailboxes first (`mail_delete.rs`); under a caller's guard it does not read again when the
   account has moved, and answers stale.
+- **A list page is one request** (`account_queries.rs`): `Email/query` on the mailbox, newest first,
+  with `Email/get`, `Mailbox/get` (id and role) and, for conversations, `Thread/get` by
+  back-reference, so a page holds at most `maxObjectsInGet` rows. The other members of its
+  conversations are read after it, 5,000 a page shared evenly among them, each conversation's
+  newest first in line. A mailbox count over one `/get` is refused alone (`requestTooLarge`), and the
+  mailboxes are then read by the pages of a sync.
+- **`JmapProvider::from_client`** wraps a client the host connected, so a process that serves many
+  users builds a provider per request over a `JmapEndpoint` binding, whose session is cached.
 - **The evidence** comes from `JmapError::Unconfirmed` alone, which `executor::write` sets. The same
   failure of a delete's read is `NeverSent`: no write followed it.
 

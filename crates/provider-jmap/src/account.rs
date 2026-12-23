@@ -1,5 +1,5 @@
-//! The JMAP adapter as an [`Account`]: a feed that ends every pass explicitly, and writes that
-//! report evidence (`crate::account_writes`).
+//! The JMAP adapter as an [`Account`]: a feed that ends every pass explicitly, lists the server
+//! pages (`crate::account_queries`), and writes that report evidence (`crate::account_writes`).
 //!
 //! The feed says what [`Provider::stream_email`] cannot, because it sees the protocol: where a
 //! delta ends, and a `cannotCalculateChanges` past the first page, which is a delta cut short.
@@ -15,8 +15,8 @@ use engine_core::{
 };
 use engine_provider::{
     Account, AccountInfo, Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope,
-    FeedTuning, MailFeed, MailWrites, PassFailure, PassOutcome, Provider, RAW_STATE_FEED, SyncKind,
-    refuse_mismatch,
+    FeedTuning, MailFeed, MailQueries, MailWrites, PassFailure, PassOutcome, Provider,
+    RAW_STATE_FEED, SyncKind, refuse_mismatch,
 };
 use serde_json::json;
 
@@ -70,6 +70,10 @@ impl Account for JmapAccount {
 
     fn mail_feed(&self) -> Option<&dyn MailFeed> {
         self.has_mail().then_some(self as &dyn MailFeed)
+    }
+
+    fn mail_queries(&self) -> Option<&dyn MailQueries> {
+        self.has_mail().then_some(self as &dyn MailQueries)
     }
 
     fn mail_writes(&self) -> Option<&dyn MailWrites> {
