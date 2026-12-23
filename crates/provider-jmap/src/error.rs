@@ -116,9 +116,14 @@ pub enum JmapError {
     #[error("refused before sending: {0}")]
     Refused(String),
     /// A scope larger than one request moved under every attempt to page it whole, so no
-    /// attempt is a complete answer to store. Carries the type name; the next pass tries again.
-    #[error("{0}/query kept changing while it was paged")]
-    Unsettled(String),
+    /// attempt is a complete answer to store; the next pass tries again.
+    #[error("{type_name}/query gave no complete answer: {why}")]
+    Unsettled {
+        /// The type asked for.
+        type_name: String,
+        /// What the server's answers did.
+        why: String,
+    },
     /// A message to delete for good is in other mailboxes and not in the account's Trash: it was
     /// taken out since the delete was asked for. Nothing was done to it.
     #[error("message '{0}' is not in Trash")]
@@ -251,7 +256,7 @@ impl JmapError {
             Self::Credential(source) => source.class(),
             Self::Set { error_type, .. } => set_error_class(error_type),
             Self::UidHeld(_) | Self::NotInTrash(_) | Self::LeftBehind(_) => FailureClass::Conflict,
-            Self::Unsettled(_) | Self::Overtaken(_) => FailureClass::Retryable,
+            Self::Unsettled { .. } | Self::Overtaken(_) => FailureClass::Retryable,
             // Never retried as it stands: the first attempt may have landed.
             Self::Unconfirmed(_) => FailureClass::InvalidState,
         }

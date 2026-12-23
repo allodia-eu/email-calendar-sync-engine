@@ -78,6 +78,9 @@ pub(crate) struct BoundedServer {
     order_by: Option<&'static str>,
     query_state: bool,
     fixed_walks: bool,
+    overcount: bool,
+    /// The requests (0-based) whose queries answer with no ids, whatever they count.
+    no_ids: Mutex<Vec<usize>>,
     stores: Mutex<HashMap<String, TypeStore>>,
     /// Changes applied right after the request with that index (0-based) was answered.
     between: Mutex<Vec<(usize, Mutation)>>,
@@ -113,6 +116,8 @@ impl BoundedServer {
             order_by: None,
             query_state: true,
             fixed_walks: false,
+            overcount: false,
+            no_ids: Mutex::new(Vec::new()),
             stores: Mutex::new(HashMap::new()),
             between: Mutex::new(Vec::new()),
             within: Mutex::new(Vec::new()),
@@ -145,6 +150,17 @@ impl BoundedServer {
     pub(crate) fn with_fixed_walks(mut self) -> Self {
         self.fixed_walks = true;
         self
+    }
+
+    /// Counts one more in `total` than it ever lists.
+    pub(crate) fn with_overcount(mut self) -> Self {
+        self.overcount = true;
+        self
+    }
+
+    /// Answers the queries of request number `index` (0-based) with no ids.
+    pub(crate) fn answer_no_ids(&self, index: usize) {
+        self.no_ids.lock().unwrap().push(index);
     }
 
     /// Seeds `objects` of `type_name` as the store's starting state, with no logged changes.
@@ -257,10 +273,15 @@ impl BoundedServer {
             (Some(asked), Some(cap)) => Some(asked.min(cap)),
             (asked, cap) => asked.or(cap),
         };
+        let left_out = self.no_ids.lock().unwrap().contains(&self.request_count());
         let ids: Vec<&String> = ordered
             .into_iter()
             .skip(position)
-            .take(limit.unwrap_or(usize::MAX))
+            .take(if left_out {
+                0
+            } else {
+                limit.unwrap_or(usize::MAX)
+            })
             .collect();
         let mut result = json!({
             "accountId": args["accountId"],
@@ -273,7 +294,7 @@ impl BoundedServer {
             result.as_object_mut().unwrap().remove("queryState");
         }
         if args["calculateTotal"].as_bool() == Some(true) {
-            result["total"] = json!(store.objects.len());
+            result["total"] = json!(store.objects.len() + usize::from(self.overcount));
         }
         if let Some(limit) = limit.filter(|&limit| Some(limit) != asked) {
             result["limit"] = json!(limit);

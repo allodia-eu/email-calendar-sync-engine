@@ -73,7 +73,7 @@ impl JmapError {
             | Self::Credential(_)
             | Self::Refused(_)
             | Self::UidHeld(_)
-            | Self::Unsettled(_)
+            | Self::Unsettled { .. }
             | Self::NotInTrash(_)
             | Self::Overtaken(_)
             | Self::LeftBehind(_)
