@@ -29,7 +29,12 @@
 //! can I open*, and stop there — a discovered store becomes an ordinary account bound with
 //! the same credential, so no scope, cursor or account kind is added.
 //!
-//! The trait is deliberately **shaped by JMAP** and kept minimal: it covers the
+//! [`Account`] is the contract hosts move to: every capability behind one accessor, a feed whose
+//! passes end explicitly ([`PassOutcome`], [`Collected`]) and writes that answer with evidence
+//! ([`WriteEvidence`]). [`Bridged`] serves any [`Provider`] as an `Account`, claiming only what a
+//! `Provider` can prove.
+//!
+//! The [`Provider`] trait is deliberately **shaped by JMAP** and kept minimal: it covers the
 //! mail spine (mailboxes + email), calendar, submission, and contact contracts.
 //! It depends on `engine-core`, and on tokio's timer alone (no runtime) to bound an ask to a
 //! credential source; network access and the runtime live in the concrete provider crates and
@@ -37,7 +42,9 @@
 //! plus `provider-imap`/`provider-smtp`/`provider-caldav`). `engine-sync` drives
 //! the provider-neutral scopes.
 
+mod account;
 mod boxed;
+mod bridge;
 mod calendar_sync;
 mod calendar_user;
 mod calendar_write;
@@ -50,6 +57,7 @@ mod capability_window;
 mod capability_write;
 mod cause;
 mod change_log;
+mod collected;
 mod collection;
 mod connect_observer;
 mod connection;
@@ -60,6 +68,9 @@ mod credential;
 mod deadline;
 mod draft_receipt;
 mod error;
+mod evidence;
+#[cfg(test)]
+mod feed_test_support;
 mod free_busy;
 mod hand_over;
 mod identity;
@@ -74,6 +85,7 @@ mod mailbox_write;
 mod meeting;
 mod message_detail;
 mod page;
+mod pass;
 mod provider;
 mod rebuild;
 #[cfg(feature = "http")]
@@ -95,6 +107,10 @@ mod vacation;
 mod watch;
 mod write_guard;
 
+pub use account::{
+    Account, AccountInfo, FeedGuarantee, FeedTuning, MailFeed, MailWrites, refuse_mismatch,
+};
+pub use bridge::{Bridged, RAW_STATE_FEED};
 pub use calendar_sync::CalendarSync;
 pub use calendar_user::CalendarUserAddresses;
 pub use calendar_write::{
@@ -109,6 +125,7 @@ pub use capability::Capabilities;
 pub use capability_calendar::{OverrideSurvival, RsvpControls};
 pub use cause::{CauseCode, CauseStatus, FailureCause, ReplyStatus};
 pub use change_log::{ChangeLog, before_change, recording_changes};
+pub use collected::{Collected, Coverage, Finished, Seen, Stopped, Unfinished};
 pub use collection::{AddressBookCollections, CalendarCollections, NewAddressBook, NewCalendar};
 pub use connect_observer::{ConnectObserver, ConnectService, ConnectStep, IgnoreConnectSteps};
 pub use connection::{ConnectionInfo, HttpVersion, ObservedTlsVersion, TlsVersion};
@@ -127,6 +144,7 @@ pub use credential::{
 pub use deadline::Deadlines;
 pub use draft_receipt::DraftReceipt;
 pub use error::{CredentialFailureKind, ProviderError, ProviderResult, TargetRefusal};
+pub use evidence::{BatchEvidence, NotApplied, WriteEvidence};
 pub use free_busy::{
     BusyUnknown, FreeBusy, FreeBusyEntry, FreeBusyQuery, FreeBusyQueryError, FreeBusyReport,
     FreeBusyReportBuilder, PersonBusy,
@@ -144,6 +162,9 @@ pub use meeting::{
 };
 pub use message_detail::MessageDetail;
 pub use page::{PageToken, SyncKind, SyncPage};
+pub use pass::{
+    Checkpoint, FeedChanges, FeedItem, FeedPass, FeedScope, FeedStream, PassFailure, PassOutcome,
+};
 pub use provider::Provider;
 pub use rebuild::{LeftOut, MessageRebuilder, RebuiltSource};
 #[cfg(feature = "http")]

@@ -252,6 +252,54 @@ If product pressure changes the order, the domain model tests still need JMAP an
 - Sync cursors are provider-specific (state strings, MODSEQ, sync-tokens, history ids, delta tokens); calendar sync may be inherently time-windowed (a date-bounded view). Such an adapter advertises `Capabilities::windowed_events` and takes the window from the engine (the `window` of `CalendarSync::sync_events`, which a transport fetching whole ignores), which records the window each cursor was opened over and reopens it over a wider one when a host reaches past it (`store-and-sync.md` → "The fetch window is the store's too"). Graph and Google are windowed; CalDAV and JMAP fetch a calendar whole.
 - Providers that support push or idle signals emit wake hints; the engine still performs pull sync to fetch changes. This is a **provider-neutral** capability: the `idle` capability flag advertises it, and a `Watch` session (`engine-provider`) yields a `WatchEvent` stream (`Changed` | `KeepAlive`) for one scope. A watch event carries **no data** and is never a source of truth — it means only "run the scope's normal sync," which is the authoritative, idempotent reconciliation. So a missed/coalesced/spurious notification cannot corrupt the store; push only lowers the *latency* of seeing a change, and a poll-only host is fully correct. (**Implemented** for IMAP `IDLE` — `imap-smtp.md` — and for **JMAP EventSource** (`StateChange`, RFC 8620 §7.3) via `JmapWatcher` — `jmap.md`; a Graph webhook is a later slice over the same `Watch` contract.)
 
+## One account, explicit endings (`Account`)
+
+`engine_provider::Account` is the contract every kind of host moves to: a sync host that keeps a
+store, a direct host that asks the server for each page, and a transfer host that reads one
+account and imports into another. It stands beside `Provider`, which `engine-sync` still drives.
+Each capability family is one accessor answering `Option`, and a present family may still refuse
+one request or guarantee with a typed answer.
+
+- **A pass ends explicitly.** `MailFeed::pass` yields changes, checkpoints and one terminal
+  `PassOutcome`: `Exhausted { from, to }` (a delta with every change of the interval),
+  `Complete` (a snapshot), `CutShort` (a delta that stopped early) or `Progress` (the feed cannot
+  tell). A bare end of the stream is `PassFailure::Interrupted`, whatever it delivered. An adapter
+  emits `Exhausted` only where it knows the server's changes ran out, including a server that ends
+  a paged walk where the walk began.
+- **Only a finished pass may be decided from.** Absence proves something (a write that did not
+  land, a message that is gone) only when the pass reached its end. `Collected::read` drives a pass
+  and answers `Finished` or `Unfinished`, two types that share nothing, so a match arm cannot hand
+  an unfinished pass to a function that takes a `Finished`; the compile-fail examples in
+  `collected.rs` pin it. `Finished::covers` says whether the pass lists a folder at all.
+- **What an unfinished pass saw is not lost.** Its `resume` checkpoint lies behind every change in
+  `Seen`, a destroy included, and the resumed pass does not repeat them: the host records them
+  before it resumes. `FeedChanges::absorb` nets a pass's items, so a message created and then
+  destroyed within one is only destroyed.
+- **A checkpoint is bound to its scope and feed version.** `FeedScope` holds the stored `SyncScope`
+  and, beside it and never inside it, the version of the feed that wrote the cursor; a checkpoint
+  of another scope or version is refused before any I/O (`refuse_mismatch`). The stored key stays
+  byte-identical, so no account is fetched again: `bridge_tests.rs` reads every recorded scope and
+  cursor (`store-sqlite/tests/fixtures/README.md`) through these types.
+- **A write answers with evidence.** `WriteEvidence` is `Applied`, `Unapplied` (with why:
+  `NotApplied`), `Unknown` or, for a batch, `Partial` with an answer per item. The host decides
+  recovery, and never replays what `forbids_replay`. The evidence rests on the rule below ("A
+  write is refused only where the answer says so"), not on the error's class. An adapter that
+  sends a batch item by item collects it in `BatchEvidence`, which ends it at a failure that
+  reaches every later item (`ProviderError::ends_batch`) and answers those as never sent.
+- **A guard is the state of the read that justified the write** (`unless_changed_since`). It
+  refuses a write decided on a stale read; it is not a lock, since a server may compare the state
+  when a call starts and store later. An adapter whose server cannot guard answers
+  `NotApplied::Unsupported` and applies nothing.
+
+**`Bridged` serves any `Provider` as an `Account` until its adapter has one**, claiming only what
+the old stream proves. A delta that ends after its first page looks the same whether the second
+was never delivered or never existed, so a bridged delta is `Progress` at best, and never yields a
+`Finished`. A chunk marked cut short is `CutShort`, and a reconcile's final chunk is `Complete`.
+
+| Adapter | `Account` | A delta's end | A guarded edit |
+|---|---|---|---|
+| JMAP, IMAP, Graph, Google | bridged | `Progress` | refused as unsupported |
+
 ## Import
 
 Importing stores an object that already exists in a target, as it was: the bytes it has, the
