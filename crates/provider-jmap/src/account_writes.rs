@@ -56,13 +56,17 @@ impl MailWrites for JmapAccount {
 
 /// What a failed [`edit_mail_guarded`] says of its message.
 ///
+/// [`NotApplied::Stale`] is every [`Conflict`](FailureClass::Conflict) but one: a message to
+/// delete that is not in Trash is so in the state the guard names too, and another read would find
+/// the same.
+///
 /// The write itself reports an unknown outcome as [`JmapError::Unconfirmed`], so any other error
 /// that could leave one unknown came from the read a delete makes first.
 fn evidence(error: JmapError) -> WriteEvidence<MailEditReceipt> {
     let why = match &error {
         JmapError::Unconfirmed(_) => return WriteEvidence::Unknown(error.into()),
         JmapError::Refused(_) => NotApplied::Unsupported,
-        JmapError::NotInTrash(_) | JmapError::Overtaken(_) => NotApplied::Stale,
+        JmapError::NotInTrash(_) => NotApplied::Refused,
         JmapError::Transport(_) | JmapError::Credential(_) => NotApplied::NeverSent,
         read if read.may_have_been_applied() => NotApplied::NeverSent,
         answered => match answered.failure_class() {

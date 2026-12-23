@@ -124,10 +124,14 @@ pub enum JmapError {
     #[error("message '{0}' is not in Trash")]
     NotInTrash(String),
     /// The account changed between every read of a message's mailboxes and the write decided on
-    /// it, so the server refused each write, or had left the state the caller named. Nothing was
-    /// done; a later attempt can succeed, on a new read.
+    /// it, so the server refused each write. Nothing was done; a later attempt can succeed, on a
+    /// new read.
     #[error("the account kept changing while message '{0}' was to be changed")]
     Overtaken(String),
+    /// The account has left the state the caller decided a change of a message on. Nothing was
+    /// done, and nothing can be under that state: the caller reads again.
+    #[error("the account changed since the read on which message '{0}' was to be changed")]
+    LeftBehind(String),
 
     /// A `/set` that may have been applied: its request may have reached the server and no
     /// answer of the server's own about the object came back. Becomes
@@ -246,7 +250,7 @@ impl JmapError {
             Self::Method { error_type, .. } => method_class(error_type),
             Self::Credential(source) => source.class(),
             Self::Set { error_type, .. } => set_error_class(error_type),
-            Self::UidHeld(_) | Self::NotInTrash(_) => FailureClass::Conflict,
+            Self::UidHeld(_) | Self::NotInTrash(_) | Self::LeftBehind(_) => FailureClass::Conflict,
             Self::Unsettled(_) | Self::Overtaken(_) => FailureClass::Retryable,
             // Never retried as it stands: the first attempt may have landed.
             Self::Unconfirmed(_) => FailureClass::InvalidState,

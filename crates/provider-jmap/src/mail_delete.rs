@@ -46,9 +46,10 @@ struct Place {
 ///
 /// # Errors
 ///
-/// [`JmapError::Overtaken`] if the account had left `guard`, or, without one, if it changed
-/// between every read and its write; [`JmapError::NotInTrash`] if the account has a Trash and the
-/// message is not in it; or the read's or the write's own error.
+/// [`JmapError::LeftBehind`] if the account had left `guard`, or, without one,
+/// [`JmapError::Overtaken`] if it changed between every read and its write;
+/// [`JmapError::NotInTrash`] if the account has a Trash and the message is not in it; or the read's
+/// or the write's own error.
 pub(crate) async fn delete(
     executor: &dyn Executor,
     mail_account: &str,
@@ -56,11 +57,11 @@ pub(crate) async fn delete(
     guard: Option<&SyncState>,
 ) -> Result<Option<SyncState>, JmapError> {
     let target = target.as_str();
-    let overtaken = || Err(JmapError::Overtaken(target.to_owned()));
+    let left_behind = || Err(JmapError::LeftBehind(target.to_owned()));
     for _ in 0..ATTEMPTS {
         let (state, place) = place_of(executor, mail_account, target).await?;
         if guard.is_some_and(|guard| *guard != state) {
-            return overtaken();
+            return left_behind();
         }
         let Some(place) = place else {
             return Ok(Some(state));
@@ -83,7 +84,7 @@ pub(crate) async fn delete(
         let result = match write(executor, &request, &call).await {
             Err(JmapError::Method { error_type, .. }) if error_type == "stateMismatch" => {
                 if guard.is_some() {
-                    return overtaken();
+                    return left_behind();
                 }
                 continue;
             }
@@ -96,7 +97,7 @@ pub(crate) async fn delete(
             other => other.map(|()| new_state(&result)),
         };
     }
-    overtaken()
+    Err(JmapError::Overtaken(target.to_owned()))
 }
 
 /// The state of the account's messages, and where the server has `target`: `None` if it has no

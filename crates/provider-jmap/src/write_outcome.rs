@@ -69,6 +69,7 @@ impl JmapError {
             | Self::Unsettled(_)
             | Self::NotInTrash(_)
             | Self::Overtaken(_)
+            | Self::LeftBehind(_)
             | Self::Unconfirmed(_) => false,
         }
     }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use engine_core::{ids::ProviderKey, sync::SyncState};
+use engine_core::{error::FailureClass, ids::ProviderKey, sync::SyncState};
 use engine_provider::{
     Account, Checkpoint, FeedScope, MailEdit, MailEditReceipt, NotApplied, RAW_STATE_FEED,
     WriteEvidence,
@@ -231,8 +231,49 @@ fn a_refusal_says_why_and_a_server_error_after_the_write_is_unknown() {
         (JmapError::status(429, ""), NotApplied::Throttled),
         (JmapError::set("e1", "forbidden"), NotApplied::Refused),
         (JmapError::set("e1", "notFound"), NotApplied::Stale),
-        (JmapError::NotInTrash("e1".to_owned()), NotApplied::Stale),
+        (JmapError::NotInTrash("e1".to_owned()), NotApplied::Refused),
     ] {
         assert_eq!(why(&after_write(error)), Err(expected));
     }
+}
+
+/// One meaning, one class: whichever call the account's move refuses, the error is a conflict,
+/// which is never sent again as it stands.
+#[tokio::test]
+async fn a_stale_edit_is_a_conflict_whatever_refused_it() {
+    let moved = || method_error("stateMismatch");
+    for (name, edits, replies) in [
+        ("a flag", flag("e1"), vec![moved()]),
+        (
+            "a read",
+            MailEdit::delete(key("e1")),
+            vec![place("s2", true)],
+        ),
+        (
+            "a delete",
+            MailEdit::delete(key("e1")),
+            vec![place("s1", true), moved()],
+        ),
+    ] {
+        let (jmap, _) = over(replies);
+        let from = guard(&jmap, "s1");
+        match edit(&jmap, &[edits], Some(&from)).await {
+            WriteEvidence::Unapplied(NotApplied::Stale, error) => {
+                assert_eq!(error.class(), FailureClass::Conflict, "{name}: {error}");
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+}
+
+/// The message is where the guard's own read had it, so reading again would change nothing.
+#[tokio::test]
+async fn a_delete_of_a_message_outside_trash_is_refused_and_not_stale() {
+    let mut place = place("s1", true);
+    place["methodResponses"][1][1]["list"][0]["mailboxIds"] = json!({ "in": true });
+    let (jmap, exec) = over(vec![place]);
+    let from = guard(&jmap, "s1");
+    let evidence = edit(&jmap, &[MailEdit::delete(key("e1"))], Some(&from)).await;
+    assert_eq!(why(&evidence), Err(NotApplied::Refused), "{evidence:?}");
+    assert_eq!(exec.request_count(), 1);
 }

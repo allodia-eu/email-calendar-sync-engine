@@ -983,7 +983,9 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
 
   The write carries that read's `state` as `ifInState`, so a mailbox added in between has the server
   refuse it (`stateMismatch`) and the mailboxes are read again, five times at most; then the delete
-  is `JmapError::Overtaken`, `Retryable`, and the outbox tries later. The state is the account's, so
+  is `JmapError::Overtaken`, `Retryable`, and the outbox tries later. A guarded delete
+  (`MailWrites::edit`) reads once, and is `JmapError::LeftBehind`, a `Conflict` as every write
+  under a state the account has left is. The state is the account's, so
   any other change to its mail costs a read too. The guard does not hold between two calls that
   overlap on Stalwart (STALWART-18). A caller that wants a stored draft gone uses `delete_draft`,
   which destroys. Live: `tests/live_delete_memberships.rs`, with a second client filing the message
