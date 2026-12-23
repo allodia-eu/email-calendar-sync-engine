@@ -75,6 +75,9 @@ pub enum JmapError {
         /// empty when it named none. Property names only: a `SetError`'s `description` is
         /// the server's own prose and may quote the values it refused.
         properties: Vec<String>,
+        /// Whether the object was a message or submission to create. It is no target that can
+        /// have moved on, so a `notFound` is about something the request names, and permanent.
+        created: bool,
     },
 
     /// A create refused because the account already holds an object of the `uid` it carries,
@@ -212,6 +215,7 @@ impl JmapError {
             object_id: object_id.into(),
             error_type: crate::error_cause::token_or_other(&error_type.into()).to_owned(),
             properties: Vec::new(),
+            created: false,
         }
     }
 
@@ -229,7 +233,17 @@ impl JmapError {
                 .filter_map(Value::as_str)
                 .map(crate::error_cause::property_or_other)
                 .collect(),
+            created: false,
         }
+    }
+
+    /// [`refused`](Self::refused) of a message or submission to create.
+    pub(crate) fn refused_create(creation: impl Into<String>, set_error: &Value) -> Self {
+        let mut refused = Self::refused(creation, set_error);
+        if let Self::Set { created, .. } = &mut refused {
+            *created = true;
+        }
+        refused
     }
 
     /// Whether this is an `invalidProperties` that names `uid` and nothing else. On a create
@@ -254,6 +268,11 @@ impl JmapError {
             | Self::Refused(_) => FailureClass::Permanent,
             Self::Method { error_type, .. } => method_class(error_type),
             Self::Credential(source) => source.class(),
+            Self::Set {
+                error_type,
+                created: true,
+                ..
+            } if error_type == "notFound" => FailureClass::Permanent,
             Self::Set { error_type, .. } => set_error_class(error_type),
             Self::UidHeld(_) | Self::NotInTrash(_) | Self::LeftBehind(_) => FailureClass::Conflict,
             Self::Unsettled { .. } | Self::Overtaken(_) => FailureClass::Retryable,

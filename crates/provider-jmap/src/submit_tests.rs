@@ -83,6 +83,20 @@ async fn rate_limited_submission_is_retryable() {
     assert!(err.failure_class().is_retryable());
 }
 
+/// There is no target that could have moved on: what is not found is something the request names,
+/// an identity or a blob, and the same request fails again.
+#[tokio::test]
+async fn something_a_send_names_and_the_server_lacks_is_permanent() {
+    let proof = proof().await;
+    let made = json!({ "created": { "draft": { "id": "e1" } } });
+    let lacking = |creation: &str| json!({ "notCreated": { creation: { "type": "notFound" } } });
+    for (email, submission) in [(made, lacking("sub")), (lacking("draft"), lacking("sub"))] {
+        let err = receipt(&email, &submission, &proof).unwrap_err();
+        assert_eq!(err.failure_class(), FailureClass::Permanent, "{err}");
+        assert!(err.into_submission_error().refused_the_message());
+    }
+}
+
 /// A `SetError` answers for the message; a method error of the same type answers for the call. All
 /// else the two say can be the same, so the difference is a fact of its own.
 #[tokio::test]

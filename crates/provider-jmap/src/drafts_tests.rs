@@ -117,6 +117,18 @@ async fn a_save_refused_for_quota_is_worth_retrying() {
 }
 
 #[tokio::test]
+async fn a_save_that_names_something_the_server_lacks_is_permanent() {
+    let refused = json!({ "notCreated": { "draft": { "type": "notFound" } } });
+    let (p, _executor) = recording(vec![
+        fixture("drafts_mailbox_get.json"),
+        json!({ "methodResponses": [["Email/set", refused, "0"]] }),
+    ]);
+    let none = MessageMetadata::default();
+    let saved = p.put_draft(&account(), &draft(), None, &none).await;
+    assert_eq!(saved.unwrap_err().class(), FailureClass::Permanent);
+}
+
+#[tokio::test]
 async fn an_account_with_no_drafts_mailbox_says_so() {
     let (p, _executor) = recording(vec![json!({
         "methodResponses": [["Mailbox/get", { "list": [] }, "0"]]

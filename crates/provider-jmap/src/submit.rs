@@ -394,7 +394,7 @@ pub(crate) fn created<'a>(resp: &'a Response, call: &CallId, creation: &str) -> 
     if let Some(id) = created_id(result, creation) {
         Created::As(id)
     } else if let Some(refusal) = set_refusal(result, "notCreated", creation) {
-        Created::Refused(JmapError::refused(creation, refusal))
+        Created::Refused(JmapError::refused_create(creation, refusal))
     } else {
         Created::Unsaid(JmapError::protocol(format!(
             "the answer gave '{creation}' neither an id nor a refusal"
