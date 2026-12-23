@@ -247,6 +247,8 @@ async fn the_reconcile_lists_the_window_without_fetching_a_message() {
         .collect();
     assert_eq!(present, ["message-2", "message-1", "message-0"]);
     assert_eq!(checkpoints(&chunks), ["1681"]);
+    // Nothing was read of what changed since that history id.
+    assert!(chunks.last().unwrap().is_unproven());
     let requests = log.lock().unwrap();
     assert!(
         requests.iter().all(|r| r.url.contains("maxResults=500")),

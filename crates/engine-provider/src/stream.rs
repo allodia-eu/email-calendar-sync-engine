@@ -108,6 +108,8 @@ pub struct EmailChunk {
     pub advance_to: Option<SyncState>,
     /// See [`is_cut_short`](EmailChunk::is_cut_short).
     cut_short: bool,
+    /// See [`is_unproven`](EmailChunk::is_unproven).
+    unproven: bool,
 }
 
 impl EmailChunk {
@@ -129,6 +131,7 @@ impl EmailChunk {
             total,
             advance_to: Some(checkpoint),
             cut_short: false,
+            unproven: false,
         }
     }
 
@@ -151,6 +154,7 @@ impl EmailChunk {
             total,
             advance_to: None,
             cut_short: false,
+            unproven: false,
         }
     }
 
@@ -171,6 +175,7 @@ impl EmailChunk {
             total,
             advance_to: None,
             cut_short: false,
+            unproven: false,
         }
     }
 
@@ -193,6 +198,7 @@ impl EmailChunk {
             total,
             advance_to: Some(cursor),
             cut_short: false,
+            unproven: false,
         }
     }
 
@@ -218,6 +224,24 @@ impl EmailChunk {
     #[must_use]
     pub fn is_cut_short(&self) -> bool {
         self.cut_short
+    }
+
+    /// Marks this as the last chunk of a reconcile that may lack changes from before it began.
+    #[must_use]
+    pub fn with_unproven(mut self) -> Self {
+        self.unproven = true;
+        self
+    }
+
+    /// Whether the server may have accepted changes before this reconcile began that none of its
+    /// chunks carry: it listed keys without reading what changed, or its server documents an
+    /// answer that can be behind or capped.
+    ///
+    /// A store applies such a pass like any other, and the delta after it brings the rest. A host
+    /// that decides from a pass may conclude nothing from this one.
+    #[must_use]
+    pub fn is_unproven(&self) -> bool {
+        self.unproven
     }
 
     /// Whether this is the final chunk of a [`PassMode::Reconcile`] pass (the one
@@ -262,6 +286,7 @@ pub fn split_page(
                 total,
                 advance_to: None,
                 cut_short: false,
+                unproven: false,
             },
         };
     if changed.is_empty() {
@@ -444,57 +469,5 @@ pub(crate) async fn drain_whole<P: Provider + ?Sized>(
 }
 
 #[cfg(test)]
-mod tests {
-    use engine_core::{
-        ids::{MailboxId, MessageId},
-        mail::Message,
-        membership::Memberships,
-    };
-
-    use super::*;
-
-    fn message(id: &str) -> Message {
-        Message::new(
-            MessageId::try_from(id).unwrap(),
-            Memberships::of_one(MailboxId::try_from("a").unwrap()),
-        )
-    }
-
-    fn key(value: &str) -> ProviderKey {
-        ProviderKey::new(value).unwrap()
-    }
-
-    #[test]
-    fn additive_chunk_checkpoints_and_never_tombstones() {
-        let chunk = EmailChunk::additive(
-            vec![message("m1")],
-            vec![key("gone")],
-            Some(10),
-            SyncState::new("v1;n5;b3"),
-        );
-        assert_eq!(chunk.mode, PassMode::Additive);
-        assert!(!chunk.mode.tombstones());
-        assert!(!chunk.is_reconcile_final());
-        assert_eq!(chunk.advance_to, Some(SyncState::new("v1;n5;b3")));
-        assert_eq!(chunk.present, []);
-    }
-
-    #[test]
-    fn reconcile_pages_hold_then_tombstone_on_the_last() {
-        let intermediate =
-            EmailChunk::reconcile_page(vec![message("m1")], vec![key("m1")], Some(2));
-        assert_eq!(intermediate.mode, PassMode::Reconcile);
-        assert!(intermediate.mode.tombstones());
-        assert!(intermediate.advance_to.is_none());
-        assert!(!intermediate.is_reconcile_final());
-
-        let last = EmailChunk::reconcile_last(
-            vec![message("m2")],
-            vec![key("m2")],
-            Some(2),
-            SyncState::new("v1;n9"),
-        );
-        assert!(last.is_reconcile_final());
-        assert_eq!(last.advance_to, Some(SyncState::new("v1;n9")));
-    }
-}
+#[path = "stream_tests.rs"]
+mod tests;

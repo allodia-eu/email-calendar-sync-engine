@@ -343,14 +343,15 @@ impl Provider for GraphProvider {
                 }
                 page_token = page.next_page;
             };
-            // The final marker carries the cursor (and, for reconcile, tombstones against
-            // the accumulated present set).
+            // The final marker carries the cursor and, for reconcile, tombstones against the present
+            // set. A snapshot can be behind or capped (graph.md, "What a snapshot does not prove").
             yield match mode.unwrap_or(PassMode::Additive) {
                 PassMode::Additive => {
                     EmailChunk::additive(Vec::new(), Vec::new(), total, final_cursor)
                 }
                 PassMode::Reconcile => {
                     EmailChunk::reconcile_last(Vec::new(), Vec::new(), total, final_cursor)
+                        .with_unproven()
                 }
             };
         })

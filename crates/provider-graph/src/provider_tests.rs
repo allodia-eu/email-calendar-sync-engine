@@ -141,7 +141,7 @@ async fn snapshot_stream_reconciles_and_chunks_a_single_page() {
         "intermediate chunks hold the cursor"
     );
     let last = chunks.last().unwrap();
-    assert!(last.is_reconcile_final());
+    assert!(last.is_reconcile_final() && last.is_unproven());
     assert!(
         last.advance_to
             .as_ref()

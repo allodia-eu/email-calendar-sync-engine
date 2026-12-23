@@ -210,7 +210,8 @@ fn additive<'a>(
     })
 }
 
-/// The window's ids, every listing's, listed and not fetched, ending on `history`.
+/// The window's ids, every listing's, listed and not fetched, ending on `history`. What changed
+/// since `history` is the next delta's to say, so the pass is marked unproven.
 fn reconcile(client: &GoogleClient, history: SyncState, listed: Vec<Listing>) -> EmailStream<'_> {
     Box::pin(async_stream::try_stream! {
         let last = listed.len() - 1;
@@ -223,7 +224,8 @@ fn reconcile(client: &GoogleClient, history: SyncState, listed: Vec<Listing>) ->
                 let next = opt_str(&doc, "nextPageToken");
                 if next.is_none() && at == last {
                     let done = GmailCursor::Delta { history: history.clone() }.state();
-                    yield EmailChunk::reconcile_last(Vec::new(), present, None, done);
+                    let listed = EmailChunk::reconcile_last(Vec::new(), present, None, done);
+                    yield listed.with_unproven();
                     break;
                 }
                 yield EmailChunk::reconcile_page(Vec::new(), present, None);

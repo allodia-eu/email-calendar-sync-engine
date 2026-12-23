@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use engine_core::{
     ids::AccountId,
     mail::Mailbox,
-    sync::{JmapDataType, MailboxWindows, StampedCursor, SyncScope, SyncState},
+    sync::{JmapDataType, MailboxWindows, StampedCursor, SyncScope, SyncState, SyncWindow},
 };
 
 use super::*;
@@ -100,6 +100,21 @@ async fn outcome(chunks: Vec<EmailChunk>) -> Result<Collected, PassFailure> {
     read(bridged.mail_feed().unwrap(), &scope(), Some(&at("s1"))).await
 }
 
+/// How a pass over `chunks` ends, as the bridge itself says it: `Collected` would hide an end the
+/// bridge has no right to claim behind the feed's guarantee.
+async fn raw_end(chunks: Vec<EmailChunk>) -> PassOutcome {
+    let bridged = Bridged::new(Scripted::streaming(chunks), account());
+    let (scope, from) = (scope(), at("s1"));
+    let window = MailboxWindows::new(SyncWindow::full());
+    let feed = bridged.mail_feed().unwrap();
+    let mut pass = feed.pass(&scope, Some(&from), window, FeedTuning::default());
+    loop {
+        if let FeedItem::End(outcome) = pass.next().await.expect("the pass ends") {
+            return outcome;
+        }
+    }
+}
+
 /// A valid delta of one page: an arrival, a flag, a move and a destroy, and its cursor.
 fn one_page_delta() -> Vec<EmailChunk> {
     vec![
@@ -125,6 +140,8 @@ fn two_page_delta() -> Vec<EmailChunk> {
 
 #[tokio::test]
 async fn identical_inputs_get_identical_terminal_results() {
+    let progress = PassOutcome::Progress { at: at("s2") };
+    assert_eq!(raw_end(one_page_delta()).await, progress);
     let whole = outcome(one_page_delta()).await.unwrap();
     // The second page and the end are never delivered.
     let mut first_page = two_page_delta();
@@ -204,6 +221,49 @@ async fn a_reconcile_final_chunk_is_a_complete_snapshot_that_fell_back() {
         }
     ));
     assert_eq!(finished.to(), &at("s9"));
+}
+
+/// A pass that lists keys and drains no change: `m2` may have arrived, and `m1` changed, before it
+/// began, and it says so of neither.
+fn listing() -> Vec<EmailChunk> {
+    vec![
+        EmailChunk::reconcile_page(Vec::new(), vec![key("m1")], None),
+        EmailChunk::reconcile_last(Vec::new(), vec![key("m2")], None, SyncState::new("s1"))
+            .with_unproven(),
+    ]
+}
+
+#[tokio::test]
+async fn a_listing_that_may_lack_earlier_changes_is_only_progress() {
+    assert_eq!(
+        raw_end(listing()).await,
+        PassOutcome::Progress { at: at("s1") }
+    );
+    let Collected::Unfinished(partial) = outcome(listing()).await.unwrap() else {
+        panic!("a listing alone finishes nothing");
+    };
+    assert_eq!(
+        (partial.resume(), partial.why()),
+        (&at("s1"), Stopped::Unproven)
+    );
+}
+
+/// A reconcile that did read the changes before it began names the messages it had no news of by
+/// their keys alone, and hands those keys on.
+#[tokio::test]
+async fn a_complete_snapshot_hands_on_keys_it_has_no_content_for() {
+    let chunks = vec![
+        EmailChunk::reconcile_page(vec![message("m3")], vec![key("m1"), key("m2")], None)
+            .with_patched(vec![flagged("m1")]),
+        EmailChunk::reconcile_last(Vec::new(), vec![key("m3")], None, SyncState::new("s2")),
+    ];
+    let Collected::Finished(finished) = outcome(chunks).await.unwrap() else {
+        panic!("a reconcile that read every change finishes");
+    };
+    let changes = finished.changes();
+    assert_eq!(changes.present, [key("m1"), key("m2"), key("m3")]);
+    assert_eq!(changes.changed, [message("m3")]);
+    assert_eq!(changes.patched, [flagged("m1")]);
 }
 
 #[tokio::test]
@@ -384,74 +444,5 @@ async fn one_edit_is_answered_by_its_own_evidence() {
     );
 }
 
-/// The scope keys and cursors an earlier engine stored, one row for every shape of scope an adapter
-/// constructs (`store-sqlite/tests/fixtures/README.md`).
-fn stored() -> Vec<(String, SyncState)> {
-    include_str!("../../store-sqlite/tests/fixtures/stored_scopes.jsonl")
-        .lines()
-        .map(|line| {
-            let row: serde_json::Value = serde_json::from_str(line).unwrap();
-            let text = |field: &str| row[field].as_str().unwrap().to_owned();
-            (text("scope_key"), SyncState::new(text("cursor")))
-        })
-        .collect()
-}
-
-fn bytes(scope: &FeedScope) -> String {
-    serde_json::to_string(scope.scope()).unwrap()
-}
-
-/// The feed version stays beside the scope: one byte more in the stored key and the account is
-/// fetched again from the start. Calendar, contact and DAV scopes are read by the same types,
-/// though no feed offers them.
-#[test]
-fn every_stored_scope_and_cursor_comes_back_from_the_feed_types_unchanged() {
-    let rows = stored();
-    assert_ne!(rows.len(), 0);
-    for (stored_key, cursor) in rows {
-        let scope = FeedScope::new(serde_json::from_str(&stored_key).unwrap(), RAW_STATE_FEED);
-        let checkpoint = Checkpoint::new(scope, cursor.clone());
-        assert_eq!(bytes(checkpoint.scope()), stored_key);
-        assert_eq!(checkpoint.state().as_str(), cursor.as_str());
-        assert_eq!(checkpoint.scope().version(), RAW_STATE_FEED);
-    }
-}
-
-/// A bridged adapter offers the scope its mail was stored under, and is handed its own cursor: the
-/// stored one without the depth the sync layer stamps on it.
-#[tokio::test]
-async fn a_bridged_feed_continues_every_stored_mail_scope() {
-    let mut continued = 0;
-    for (stored_key, cursor) in stored() {
-        let sync_scope: SyncScope = serde_json::from_str(&stored_key).unwrap();
-        let holds_mail = matches!(
-            &sync_scope,
-            SyncScope::ImapMailbox { .. }
-                | SyncScope::GraphFolder { .. }
-                | SyncScope::GmailMessages { .. }
-                | SyncScope::JmapType {
-                    data_type: JmapDataType::Email,
-                    ..
-                }
-        );
-        if !holds_mail {
-            continue;
-        }
-        let own = StampedCursor::parse(cursor).cursor().clone();
-        let mut scripted = Scripted::streaming(one_page_delta());
-        scripted.scope = sync_scope;
-        let account = scripted.scope.account().clone();
-        let bridged = Bridged::new(scripted, account);
-        let feed = bridged.mail_feed().unwrap();
-        let [offered] = &feed.scopes()[..] else {
-            panic!("one scope each");
-        };
-        assert_eq!(bytes(offered), stored_key);
-        let from = Checkpoint::new(offered.clone(), own.clone());
-        let pass = read(feed, offered, Some(&from)).await;
-        assert!(matches!(pass, Ok(Collected::Unfinished(_))), "{pass:?}");
-        assert_eq!(*bridged.provider.given.lock().unwrap(), [Some(own)]);
-        continued += 1;
-    }
-    assert_eq!(continued, 9);
-}
+#[path = "bridge_scope_tests.rs"]
+mod stored_scopes;
