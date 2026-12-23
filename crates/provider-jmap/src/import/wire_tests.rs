@@ -49,13 +49,13 @@ fn account() -> JmapAccountId {
 }
 
 fn read_fixture(name: &str, entries: &[Entry<'_>]) -> Vec<ProviderResult<ImportedMessage>> {
-    let built = build(&account(), entries);
+    let built = build(&account(), entries, None);
     let response = Response::parse(&fixture(name)).unwrap();
     read(&built, &response, entries).answers
 }
 
 fn read_whole(answers: &Value, entries: &[Entry<'_>]) -> Read {
-    let built = build(&account(), entries);
+    let built = build(&account(), entries, None);
     let response = Response::parse(&json!({ "methodResponses": answers })).unwrap();
     read(&built, &response, entries)
 }
@@ -67,7 +67,7 @@ fn read_answer(answers: &Value, entries: &[Entry<'_>]) -> Vec<ProviderResult<Imp
 #[test]
 fn an_inline_message_is_uploaded_in_the_request_and_referenced_by_its_creation_id() {
     let one = dated(message("From: a@example.com\r\n\r\nbody", &["ec"]));
-    let built = build(&account(), &[inline(3, &one)]);
+    let built = build(&account(), &[inline(3, &one)], None);
     let wire = built.request.to_json();
 
     assert_eq!(
@@ -104,7 +104,7 @@ fn an_uploaded_message_is_referenced_by_its_blob_id_and_an_undated_one_carries_n
         message: &one,
         blob: Blob::Uploaded(BlobId::try_from("G1").unwrap()),
     }];
-    let wire = build(&account(), &entries).request.to_json();
+    let wire = build(&account(), &entries, None).request.to_json();
 
     // Nothing inline: no `Blob/upload`, and no blob capability declared.
     assert_eq!(wire["using"], json!([capability::CORE, capability::MAIL]));

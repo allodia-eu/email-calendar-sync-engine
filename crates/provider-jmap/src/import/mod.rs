@@ -14,6 +14,7 @@
 //! - **A request that fails whole ends the batch.** Its messages are answered by whether it may
 //!   have reached the server, and every message after them as not sent, so the count still matches.
 //!   A failure's detail names its class and code, never the server's text.
+//! - **A guarded batch** (`guarded`) uploads its bytes first, then imports them under `ifInState`.
 //! - **The import cursor is the account's `Email` state**, read in the request that checks the
 //!   mailbox exists; a delta from it through `stream_email` lists what was stored after it, in any
 //!   mailbox.
@@ -22,6 +23,7 @@
 //! - **Mail rules and the reply** (`rules`): `RulesImporter`, through the engine's one import over
 //!   this adapter's own `MailRules` and `Vacation`, the folders the rules name asked of the server.
 
+mod guarded;
 mod plan;
 mod rules;
 mod wire;
@@ -38,9 +40,12 @@ use engine_core::{
 };
 use engine_provider::{
     ProviderError, ProviderResult,
-    import::{ImportedMessage, MailImportLimits, MailImporter, MessageImport, not_sent},
+    import::{
+        GuardedImport, ImportedMessage, MailImportLimits, MailImporter, MessageImport, not_sent,
+    },
 };
 use futures_util::{StreamExt, stream};
+use guarded::Guard;
 use plan::{Budget, Item, Route};
 use serde_json::json;
 use wire::{Blob, Entry};
@@ -77,11 +82,34 @@ impl MailImporter for JmapProvider {
     ) -> Vec<ProviderResult<ImportedMessage>> {
         let executor = self.executor();
         match executor.session().mail_account_id() {
-            Ok(account) => import(executor, account, batch).await,
+            Ok(account) => import(executor, account, batch, &mut Guard::Off).await,
             Err(err) => {
                 let err = coded(err);
                 batch.iter().map(|_| Err(copy(&err))).collect()
             }
+        }
+    }
+
+    fn guards_imports(&self) -> bool {
+        true
+    }
+
+    async fn import_guarded(
+        &self,
+        account: &AccountId,
+        batch: &[MessageImport],
+        unless_changed_since: &SyncState,
+    ) -> GuardedImport {
+        let mut guard = Guard::Held(crate::email_band::split(unless_changed_since).0);
+        let executor = self.executor();
+        let answers = match executor.session().mail_account_id() {
+            Ok(target) => import(executor, target, batch, &mut guard).await,
+            // Answers the session's failure for each, and sends nothing.
+            Err(_) => self.import_messages(account, batch).await,
+        };
+        GuardedImport {
+            answers,
+            next: guard.into_next(),
         }
     }
 }
@@ -145,11 +173,12 @@ async fn cursor_of(
         .ok_or_else(|| coded(JmapError::protocol("Email/get answered no state")))
 }
 
-/// Imports `batch` into `account`, answering each message in order.
+/// Imports `batch` into `account` under `guard`, answering each message in order.
 async fn import(
     executor: &dyn Executor,
     account: &JmapAccountId,
     batch: &[MessageImport],
+    guard: &mut Guard,
 ) -> Vec<ProviderResult<ImportedMessage>> {
     let session = executor.session();
     let limits = limits_of(session);
@@ -223,7 +252,7 @@ async fn import(
     while !pending.is_empty() {
         if let Some(ending) = &ended {
             for (entry, _) in pending.drain(..) {
-                answers[entry.index] = Some(Err(not_sent(ending)));
+                answers[entry.index] = Some(Err(guard.not_sent(ending)));
             }
             break;
         }
@@ -242,10 +271,8 @@ async fn import(
         let queued: Vec<Item> = pending.iter().map(|(_, item)| *item).collect();
         let sent: Vec<(Entry<'_>, Item)> = pending.drain(..budget.first_len(&queued)).collect();
         let group: Vec<Entry<'_>> = sent.iter().map(|(entry, _)| entry.clone()).collect();
-        let built = wire::build(account, &group);
-        match executor.execute(&built.request).await {
-            Ok(response) => {
-                let read = wire::read(&built, &response, &group);
+        match guarded::send(executor, account, &group, guard).await {
+            Ok(read) => {
                 for (entry, answer) in group.iter().zip(read.answers) {
                     answers[entry.index] = Some(answer);
                 }
@@ -449,6 +476,8 @@ fn copy(err: &ProviderError) -> ProviderError {
 
 #[cfg(test)]
 mod batch_tests;
+#[cfg(test)]
+mod guarded_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]

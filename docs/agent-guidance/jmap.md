@@ -268,6 +268,13 @@ account with neither could send no message, so it imports nothing.
   `5xx` included (`providers.md`), and every later message by `not_sent`. An upload that fails stored no
   message, whatever the transport says. A failure's detail names its status or method error,
   never the server's text.
+- **A guarded batch sends its bytes first** (`guarded.rs`): `Blob/upload` in a request of its own,
+  then an `Email/import` that holds blob ids and `ifInState` alone. Stalwart compares the state
+  when the call starts and stores later (STALWART-18), so the call is kept short. The answer's
+  `newState` guards the next request. A `stateMismatch` ends the batch as a conflict; an answer
+  that is lost, or names no state or leaves a message out, ends it with nothing to guard by; any
+  other refusal stored nothing and keeps the guard. A refused blob is then its message's alone,
+  since the import does not name it.
 - **The import cursor is the account's `Email` state**, read in one request beside a
   `Mailbox/get` that says the mailbox exists (`TargetRefusal::NoSuchContainer` when it does
   not, as on IMAP). A delta from it lists what was stored in any mailbox. Its failure names its

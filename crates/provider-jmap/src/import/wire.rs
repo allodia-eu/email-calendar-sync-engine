@@ -25,6 +25,7 @@
 use engine_core::{
     error::FailureClass,
     ids::{BlobId, ProviderKey},
+    sync::SyncState,
 };
 use engine_provider::{
     ProviderError, ProviderResult, TargetRefusal,
@@ -65,7 +66,7 @@ pub(crate) struct Entry<'a> {
 pub(crate) struct Built {
     pub(crate) request: Request,
     upload: Option<CallId>,
-    import: CallId,
+    pub(crate) import: CallId,
 }
 
 /// The digits of a position in a creation id: the most a 32-bit position takes, so every id of a
@@ -112,9 +113,9 @@ pub(crate) fn entry_bytes(index: usize, message: &MessageImport) -> u64 {
     entry as u64 + email_creation(index).len() as u64 + 4
 }
 
-/// The request that imports `entries` into `account`.
-pub(crate) fn build(account: &JmapAccountId, entries: &[Entry<'_>]) -> Built {
-    let inline: Map<String, Value> = entries
+/// The `Blob/upload` creations of the entries whose bytes travel inline.
+fn inline_blobs(entries: &[Entry<'_>]) -> Map<String, Value> {
+    entries
         .iter()
         .filter(|entry| matches!(entry.blob, Blob::Inline))
         .map(|entry| {
@@ -122,7 +123,17 @@ pub(crate) fn build(account: &JmapAccountId, entries: &[Entry<'_>]) -> Built {
             let blob = json!({ "data": [{ "data:asBase64": data }], "type": MESSAGE });
             (blob_creation(entry.index), blob)
         })
-        .collect();
+        .collect()
+}
+
+/// The request that imports `entries` into `account`; with a `guard`, only while its mail is in
+/// that state (`ifInState`, RFC 8621 §4.8).
+pub(crate) fn build(
+    account: &JmapAccountId,
+    entries: &[Entry<'_>],
+    guard: Option<&SyncState>,
+) -> Built {
+    let inline = inline_blobs(entries);
     let mut request = if inline.is_empty() {
         Request::new([capability::CORE, capability::MAIL])
     } else {
@@ -147,15 +158,47 @@ pub(crate) fn build(account: &JmapAccountId, entries: &[Entry<'_>]) -> Built {
             )
         })
         .collect();
-    let import = request.invoke(
-        "Email/import",
-        json!({ "accountId": account, "emails": emails }),
-    );
+    let mut arguments = json!({ "accountId": account, "emails": emails });
+    if let Some(guard) = guard {
+        arguments["ifInState"] = json!(guard.as_str());
+    }
+    let import = request.invoke("Email/import", arguments);
     Built {
         request,
         upload,
         import,
     }
+}
+
+/// The request that uploads the bytes of `entries` that travel inline, and imports nothing.
+pub(crate) fn build_upload(account: &JmapAccountId, entries: &[Entry<'_>]) -> (Request, CallId) {
+    let mut request = Request::new([capability::CORE, capability::BLOB]);
+    let create = inline_blobs(entries);
+    let call = request.invoke(
+        "Blob/upload",
+        json!({ "accountId": account, "create": create }),
+    );
+    (request, call)
+}
+
+/// The blob the message at `index` was uploaded as, in `upload`, the answer to a
+/// [`build_upload`]. Nothing was imported, so a blob the answer says nothing of was not stored as
+/// a message.
+pub(crate) fn uploaded_blob(
+    index: usize,
+    upload: &Result<&Value, JmapError>,
+) -> ProviderResult<BlobId> {
+    let creation = blob_creation(index);
+    if let BlobRead::Refused(why) = read_blob(&creation, upload) {
+        return Err(why);
+    }
+    let named = upload.as_ref().ok().and_then(|result| {
+        let id = result.pointer(&format!("/created/{creation}/id"))?;
+        BlobId::try_from(id.as_str()?).ok()
+    });
+    named.ok_or_else(|| {
+        ProviderError::retryable("not stored: the upload answered nothing for the message")
+    })
 }
 
 /// What an answer says: each message's answer, and the failure that ends the batch, if the
@@ -265,7 +308,7 @@ fn read_blob(creation: &str, upload: &Result<&Value, JmapError>) -> BlobRead {
 }
 
 /// A throttle again, for the batch it ends.
-fn copy_throttle(throttle: &ProviderError) -> ProviderError {
+pub(crate) fn copy_throttle(throttle: &ProviderError) -> ProviderError {
     ProviderError::rate_limited(throttle.detail(), throttle.retry_after())
         .with_cause(throttle.cause().cloned())
 }

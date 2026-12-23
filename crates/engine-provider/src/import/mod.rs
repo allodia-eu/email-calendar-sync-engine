@@ -43,6 +43,18 @@ pub use rules::{ImportDialect, RulesImporter, append_rules};
 
 use crate::{ProviderError, ProviderResult};
 
+/// A guarded batch's answers, and what guards the next.
+#[derive(Debug)]
+pub struct GuardedImport {
+    /// As [`MailImporter::import_messages`]'s. A message not stored because the account had
+    /// changed answers [`Conflict`](engine_core::error::FailureClass::Conflict).
+    pub answers: Vec<ProviderResult<ImportedMessage>>,
+    /// The state to guard the next import with. `None` once the account had changed, or a
+    /// message may have been stored: the host then reads a finished pass of the feed, finds what
+    /// is there, and guards with the state that pass ended on.
+    pub next: Option<SyncState>,
+}
+
 /// Imports messages into a target account.
 #[async_trait]
 pub trait MailImporter: Send + Sync {
@@ -108,6 +120,36 @@ pub trait MailImporter: Send + Sync {
         account: &AccountId,
         batch: &[MessageImport],
     ) -> Vec<ProviderResult<ImportedMessage>>;
+
+    /// Whether [`import_guarded`](Self::import_guarded) stores anything (the default: no).
+    fn guards_imports(&self) -> bool {
+        false
+    }
+
+    /// As [`import_messages`](Self::import_messages), storing only while the account's mail is
+    /// in the state `unless_changed_since`: the state of the read by which the host knows the
+    /// batch is not there yet. Each request of the batch is guarded by the state the one before
+    /// it left.
+    ///
+    /// This keeps out an import that reaches the target late, such as one whose answer was lost
+    /// and which the host has since replaced: the account has changed, so it is refused. It is
+    /// not a lock: a target may compare the state when a request starts and store later, so a
+    /// host lets a request that got no answer end before it reads and sends again.
+    ///
+    /// A target that cannot guard an import stores nothing and refuses every message.
+    async fn import_guarded(
+        &self,
+        _account: &AccountId,
+        batch: &[MessageImport],
+        unless_changed_since: &SyncState,
+    ) -> GuardedImport {
+        let unsupported =
+            || ProviderError::permanent("not sent: the target cannot guard an import");
+        GuardedImport {
+            answers: batch.iter().map(|_| Err(unsupported())).collect(),
+            next: Some(unless_changed_since.clone()),
+        }
+    }
 }
 
 /// The answer for a message a batch never sent, because `ending` ended the batch first: an
@@ -184,6 +226,21 @@ impl<T: MailImporter + ?Sized> MailImporter for Box<T> {
     ) -> Vec<ProviderResult<ImportedMessage>> {
         (**self).import_messages(account, batch).await
     }
+
+    fn guards_imports(&self) -> bool {
+        (**self).guards_imports()
+    }
+
+    async fn import_guarded(
+        &self,
+        account: &AccountId,
+        batch: &[MessageImport],
+        unless_changed_since: &SyncState,
+    ) -> GuardedImport {
+        (**self)
+            .import_guarded(account, batch, unless_changed_since)
+            .await
+    }
 }
 
 /// A shared importer is an importer, as for [`Box`]: a host that keeps one adapter as both its
@@ -212,6 +269,21 @@ impl<T: MailImporter + ?Sized> MailImporter for Arc<T> {
         batch: &[MessageImport],
     ) -> Vec<ProviderResult<ImportedMessage>> {
         (**self).import_messages(account, batch).await
+    }
+
+    fn guards_imports(&self) -> bool {
+        (**self).guards_imports()
+    }
+
+    async fn import_guarded(
+        &self,
+        account: &AccountId,
+        batch: &[MessageImport],
+        unless_changed_since: &SyncState,
+    ) -> GuardedImport {
+        (**self)
+            .import_guarded(account, batch, unless_changed_since)
+            .await
     }
 }
 

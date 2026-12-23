@@ -321,6 +321,14 @@ it. An adapter that can import implements the trait; there is no capability flag
   that crashed mid-batch finds what was stored through the target's own `stream_email` delta.
   `mail_import_limits` is what the target states (largest message, mailboxes per message);
   `MailImportLimits::check` is the one rule every adapter refuses an over-limit message by.
+- **A guarded import: `MailImporter::import_guarded`** (`guards_imports` says whether the target
+  has one; the default stores nothing). It stores only while the account's mail is in the state of
+  the read by which the host knows the batch is not there, and hands back the state that guards the
+  next batch. It exists for an import whose answer was lost: the request may still reach the
+  target after the host has read the account and sent the batch again, and the changed state then
+  refuses it. A message refused for that answers `Conflict` and was not stored. `next: None` means
+  an outcome is open or the account moved, so the host reads a finished pass first. It is not a
+  lock: a target may compare the state when a request starts and store later.
 - **The metadata is the one every write that stores a message uses**
   (`engine_core::mail::MessageMetadata`, above under drafts and Sent copies), and
   `Message::metadata` maps a message read at a source onto it. The import types are
