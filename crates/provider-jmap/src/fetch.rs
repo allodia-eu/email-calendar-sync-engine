@@ -16,6 +16,7 @@ use crate::{
     error::JmapError,
     executor::Executor,
     request::{CallId, Request, ResultRef, with_back_reference},
+    response::Response,
     sync_ops::{Changes, clamp_limit, objects},
     walk::{Order, Walk},
 };
@@ -260,7 +261,7 @@ async fn delta_page<T: SyncObject>(
     // An updated id costs only the type's mutable half.
     let call = changes_request(fetch, since, limit, Some(updated_handling.properties));
     let resp = fetch.executor.execute(&call.request).await?;
-    let diff = Changes::parse(resp.result(&call.changes)?)?;
+    let diff = Changes::parse(changes_result(&resp, &call.changes)?)?;
     if diff.has_more && diff.new_state == *since {
         return Err(cannot_calculate_changes(call.changes));
     }
@@ -271,6 +272,25 @@ async fn delta_page<T: SyncObject>(
         new_state: diff.new_state,
         has_more: diff.has_more,
     })
+}
+
+/// A `Foo/changes` call's result, a state the server cannot read answered as one it cannot
+/// calculate from.
+///
+/// RFC 8620 §5.2 names `cannotCalculateChanges` for a state too old to answer from, and says
+/// nothing of one that is no state at all; Stalwart answers that with `invalidArguments`
+/// (`docs/agent-guidance/jmap.md`). The state is the only argument of this call that comes from
+/// storage, so both are the same dead end, and both recover with a snapshot.
+pub(crate) fn changes_result<'r>(
+    resp: &'r Response,
+    call_id: &CallId,
+) -> Result<&'r Value, JmapError> {
+    match resp.result(call_id) {
+        Err(JmapError::Method { error_type, .. }) if error_type == "invalidArguments" => {
+            Err(cannot_calculate_changes(call_id.clone()))
+        }
+        other => other,
+    }
 }
 
 /// The `cannotCalculateChanges` method error (RFC 8620 §5.2) for `call_id`, which the caller

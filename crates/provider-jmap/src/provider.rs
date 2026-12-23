@@ -364,6 +364,10 @@ mod event_fetch_tests;
 mod fetch_scope_tests;
 
 #[cfg(test)]
+#[path = "unreadable_state_tests.rs"]
+mod unreadable_state_tests;
+
+#[cfg(test)]
 #[path = "walk_tests.rs"]
 mod walk_tests;
 
