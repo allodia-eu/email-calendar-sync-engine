@@ -9,8 +9,10 @@
 //!   with the list. An anchor that was itself destroyed is answered with `anchorNotFound`, and the
 //!   walk steps back through the ids it was given, further each time ([`anchors`]); an id it is
 //!   given again is not handed on twice.
-//! - **The cursor is the type's `state` read with the first page**, so whatever changes during the
-//!   walk is replayed by the next delta: a destroy, a create above the walk, a flag.
+//! - **The cursor is the type's `state` read before the first page**, by a call of its own ahead of
+//!   the query in the same request, so whatever changes during the walk is replayed by the next
+//!   delta: a destroy, a create above the walk, a flag. The state of the page's own `/get` is too
+//!   late: an object that arrives between the query and that `/get` is in neither.
 //! - **A walk of more than one page ends with a listing of the ids** ([`Walk::settle`]), and any
 //!   the walk did not see are fetched. An object can move from ahead of the walk to behind it
 //!   unseen, and a delta does not name it if it moved without changing. In the server's own order
@@ -51,6 +53,8 @@ const LISTINGS: usize = 3;
 /// `maxObjectsInGet` does not bound it; a server caps it as it likes and says so in `limit`, and
 /// a listing answered in one page is answered at once.
 const LISTING_PAGE: usize = 5_000;
+/// The call id of the `/get` that reads the state ahead of the first page.
+pub(crate) const STATE_CALL: &str = "state";
 /// How many times a walk starts again from the top when every anchor it tried was destroyed.
 const RESTARTS: usize = 1;
 
@@ -71,6 +75,16 @@ pub(crate) struct WalkPage<T> {
     pub(crate) present: Vec<ProviderKey>,
     /// The scope's size as the server last counted it.
     pub(crate) total: Option<usize>,
+}
+
+/// What the server answered to one page's request.
+struct Page {
+    /// The type's state before the query, asked for until the walk has one.
+    before: Option<SyncState>,
+    /// The `Foo/query` result.
+    query: Value,
+    /// The `Foo/get` result, when the walk fetches objects.
+    objects: Option<Value>,
 }
 
 /// One walk over a whole `Foo/query`.
@@ -160,7 +174,7 @@ impl<'f, 'a> Walk<'f, 'a> {
         self.done
     }
 
-    /// The type's state read with the first page: the cursor the snapshot records.
+    /// The type's state read before the first page: the cursor the snapshot records.
     ///
     /// # Errors
     ///
@@ -181,7 +195,14 @@ impl<'f, 'a> Walk<'f, 'a> {
         &mut self,
         normalize: impl Fn(&Value) -> Result<T, JmapError>,
     ) -> Result<WalkPage<T>, JmapError> {
-        let (query, objects_result) = self.fetch_page().await?;
+        let Page {
+            before,
+            query,
+            objects,
+        } = self.fetch_page().await?;
+        if self.cursor.is_none() {
+            self.cursor = before;
+        }
         let ids = keys(&query, "ids")?;
         let count = |field: &str| {
             query
@@ -215,11 +236,8 @@ impl<'f, 'a> Walk<'f, 'a> {
             .cloned()
             .collect();
         self.trail.extend(ids);
-        let changed = match objects_result {
+        let changed = match objects {
             Some(result) => {
-                if self.cursor.is_none() {
-                    self.cursor = Some(state(&result, "state")?);
-                }
                 let wanted: BTreeSet<&str> = fresh.iter().map(ProviderKey::as_str).collect();
                 result
                     .get("list")
@@ -331,9 +349,8 @@ impl<'f, 'a> Walk<'f, 'a> {
         Err(self.unsettled())
     }
 
-    /// One page's `Foo/query` result and, when the walk fetches objects, its `Foo/get` result,
-    /// stepping back along the trail while the anchor tried was destroyed.
-    async fn fetch_page(&mut self) -> Result<(Value, Option<Value>), JmapError> {
+    /// One page's answers, stepping back along the trail while the anchor tried was destroyed.
+    async fn fetch_page(&mut self) -> Result<Page, JmapError> {
         if self.trail.is_empty() {
             return self.request(None).await;
         }
@@ -358,10 +375,7 @@ impl<'f, 'a> Walk<'f, 'a> {
         self.request(None).await
     }
 
-    async fn request(
-        &self,
-        anchor: Option<&ProviderKey>,
-    ) -> Result<(Value, Option<Value>), JmapError> {
+    async fn request(&self, anchor: Option<&ProviderKey>) -> Result<Page, JmapError> {
         let fetch = self.fetch;
         let mut req = Request::new(fetch.using.iter().copied());
         let query_method = format!("{}/query", fetch.type_name);
@@ -400,13 +414,28 @@ impl<'f, 'a> Walk<'f, 'a> {
                 ),
             )
         });
+        let before = (self.with_objects && self.cursor.is_none()).then(|| {
+            req.precede(
+                STATE_CALL,
+                format!("{}/get", fetch.type_name),
+                json!({ "accountId": fetch.account, "ids": [] }),
+            )
+        });
         let resp = fetch.executor.execute(&req).await?;
-        let query_result = resp.result(&query)?.clone();
-        let get_result = match get {
+        let query = resp.result(&query)?.clone();
+        let before = match before {
+            Some(before) => Some(state(resp.result(&before)?, "state")?),
+            None => None,
+        };
+        let objects = match get {
             Some(get) => Some(resp.result(&get)?.clone()),
             None => None,
         };
-        Ok((query_result, get_result))
+        Ok(Page {
+            before,
+            query,
+            objects,
+        })
     }
 
     fn unsettled(&self) -> JmapError {

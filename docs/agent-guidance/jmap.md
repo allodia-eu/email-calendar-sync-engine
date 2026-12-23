@@ -655,9 +655,11 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
     tried is gone; an id it is given again is not handed on twice. The pages a step back
     re-reads are allowed for in the page size the server serves, which may be smaller
     than the one asked for.
-  - The cursor is the type's `state` read with the **first** page, so whatever changes
-    during the walk (a destroy, a create above the walk, a flag) is replayed by the next
-    delta.
+  - The cursor is the type's `state` read **before** the first page, by a `Foo/get` of no ids
+    ahead of the query in the same request, so whatever changes during the walk (a destroy, a
+    create above the walk, a flag) is replayed by the next delta. The state of the page's own
+    `/get` is too late: a message stored between the query and that `/get` is in neither, and a
+    snapshot of one page has no closing listing to find it.
   - A walk of more than one page ends with a listing of the ids, and any the walk did not
     see are fetched by id. The listing fetches no objects, so `maxObjectsInGet` does not
     bound it: it asks for 5,000 ids a page and usually takes one request, which is
@@ -693,7 +695,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   Stalwart: `tests/live_scope_limits.rs` fails on unpaged code; `tests/live_snapshot_walk.rs`
   deletes the newest message and the next page's anchor between two pages of a first mail
   sync (position paging loses two messages), and stores a message just before one (a walk
-  without the closing listing loses it).
+  without the closing listing loses it); `tests/live_account_feed.rs` has another client's
+  message stored between the calls of one request.
 - **Streaming member fetch (`stream_email` re-chunks a `MemberPass`).** Email streams
   as `EmailChunk`s so a host stays responsive. The JMAP round trip is atomic (a page
   arrives whole), so `stream_email` pulls one `MemberPass` page at a time and re-chunks

@@ -24,7 +24,8 @@ fn gets(server: &BoundedServer) -> Vec<Vec<String>> {
         .unwrap()
         .iter()
         .flat_map(|request| request["methodCalls"].as_array().unwrap().clone())
-        .filter(|call| call[0] == "Email/get")
+        // The one ahead of a walk reads the state and names no message.
+        .filter(|call| call[0] == "Email/get" && call[1]["ids"] != json!([]))
         .map(|call| {
             call[1]["properties"]
                 .as_array()

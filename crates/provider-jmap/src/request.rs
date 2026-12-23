@@ -262,6 +262,24 @@ impl Request {
         call_id
     }
 
+    /// Puts a call ahead of every other, under the id `id`, which no [`invoke`](Self::invoke)
+    /// hands out: a word, not a number.
+    pub(crate) fn precede(
+        &mut self,
+        id: &str,
+        method: impl Into<String>,
+        arguments: Value,
+    ) -> CallId {
+        let call_id = CallId(id.to_owned());
+        let call = Invocation {
+            method: method.into(),
+            arguments,
+            call_id: call_id.clone(),
+        };
+        self.calls.insert(0, call);
+        call_id
+    }
+
     /// A query where every call is one of the standard methods that only read (RFC 8620 §5.1, §5.2,
     /// §5.5, §5.6), or `Core/echo`. A method this does not know counts as one that changes
     /// something.

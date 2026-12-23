@@ -81,6 +81,8 @@ pub(crate) struct BoundedServer {
     stores: Mutex<HashMap<String, TypeStore>>,
     /// Changes applied right after the request with that index (0-based) was answered.
     between: Mutex<Vec<(usize, Mutation)>>,
+    /// Changes applied within a request, right after its first call of the named method.
+    within: Mutex<Vec<(&'static str, Mutation)>>,
     pub(crate) requests: Mutex<Vec<Value>>,
 }
 
@@ -113,6 +115,7 @@ impl BoundedServer {
             fixed_walks: false,
             stores: Mutex::new(HashMap::new()),
             between: Mutex::new(Vec::new()),
+            within: Mutex::new(Vec::new()),
             requests: Mutex::new(Vec::new()),
         }
     }
@@ -179,6 +182,21 @@ impl BoundedServer {
         ));
     }
 
+    /// Changes `type_name`'s store right after the next call of `method` is answered, before the
+    /// next call of the same request: a server runs a request's calls in order, and no other
+    /// client waits for the last.
+    pub(crate) fn change_within(
+        &self,
+        method: &'static str,
+        type_name: &'static str,
+        change: impl FnOnce(&mut TypeStore) + Send + 'static,
+    ) {
+        self.within.lock().unwrap().push((
+            method,
+            Box::new(move |stores| change(stores.entry(type_name.to_owned()).or_default())),
+        ));
+    }
+
     /// The state string `type_name` is at now.
     pub(crate) fn state(&self, type_name: &str) -> String {
         let stores = self.stores.lock().unwrap();
@@ -210,6 +228,10 @@ impl BoundedServer {
                 Ok(result) => json!([method, result, id]),
                 Err(error_type) => json!(["error", { "type": error_type }, id]),
             });
+            let mut within = self.within.lock().unwrap();
+            if let Some(at) = within.iter().position(|(after, _)| *after == method) {
+                (within.remove(at).1)(&mut stores);
+            }
         }
         json!({ "methodResponses": responses, "sessionState": "s" })
     }

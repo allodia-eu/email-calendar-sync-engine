@@ -137,6 +137,33 @@ async fn mail_arriving_during_the_walk_is_not_lost() {
     assert!(keys(changed).contains("x00000new"));
 }
 
+/// A page is a query and then a `/get`, and a message can arrive between the two: the query did not
+/// list it, so the cursor must be from before it, or no delta ever names it.
+#[tokio::test]
+async fn mail_arriving_between_the_calls_of_a_one_page_snapshot_is_not_lost() {
+    let server = mailbox_of(3);
+    let before = server.state("Email");
+    server.change_within("Email/query", "Email", |store| store.upsert(email(3)));
+    let provider = provider_over(&server);
+
+    let sync = provider.sync_email(&account(), None).await.unwrap();
+    let SyncUpdate::Snapshot { objects, .. } = &sync.update else {
+        panic!("a first sync is a snapshot");
+    };
+    assert_eq!(objects.len(), 3, "the query was answered before it arrived");
+    assert_eq!(server.request_count(), 1);
+    assert_eq!(sync.next_cursor.as_str(), before);
+
+    let delta = provider
+        .sync_email(&account(), Some(&sync.next_cursor))
+        .await
+        .unwrap();
+    let SyncUpdate::Delta { changed, .. } = &delta.update else {
+        panic!("a cursor gives a delta");
+    };
+    assert_eq!(keys(changed), BTreeSet::from(["x00003".to_owned()]));
+}
+
 /// A flag set on a message after it was read arrives with the next delta.
 #[tokio::test]
 async fn a_flag_set_during_the_walk_arrives_with_the_next_delta() {

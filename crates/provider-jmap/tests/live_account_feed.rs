@@ -13,6 +13,9 @@ use engine_core::ids::ProviderKey;
 use engine_provider::{Bridged, Checkpoint, FeedItem, NetChanges, PassOutcome};
 use serde_json::json;
 
+mod between_calls;
+#[allow(dead_code, reason = "shared with the suites that lose an answer")]
+mod lost_answer;
 #[allow(
     dead_code,
     reason = "shared with the suites on lists and guarded writes"
@@ -200,4 +203,38 @@ async fn a_state_the_server_cannot_answer_from_starts_the_scope_over() {
         read_into(&mut copy, &items);
         assert_eq!(copy, own.mail(), "{state}");
     }
+}
+
+/// A snapshot's page is a query and then a `/get`, and a message stored between the two is not in
+/// the query's answer. The next delta has it, because the cursor is from before the query.
+#[tokio::test]
+async fn a_message_stored_within_a_one_page_snapshot_is_in_the_next_delta() {
+    let Some(own) = OwnMailbox::new("feedwithin") else {
+        return;
+    };
+    own.plant("inbox", "before", "2026-01-01T08:00:00Z");
+    let before = own.state();
+    let arrival = json!({
+        "create": { "m": {
+            "mailboxIds": { own.mailbox("inbox").as_str(): true },
+            "subject": "within",
+            "receivedAt": "2026-01-02T08:00:00Z",
+            "from": [{ "email": "sender@test.local" }],
+        } }
+    });
+    let base =
+        between_calls::proxy(own.upstream.clone(), "Email/query", ("Email/set", arrival)).await;
+    let jmap = own.jmap_at(&base).await;
+
+    let snapshot = pass(&jmap, None).await;
+    let PassOutcome::Complete { to, .. } = end(&snapshot) else {
+        panic!("not complete: {:?}", end(&snapshot));
+    };
+    let mut copy = Mail::new();
+    read_into(&mut copy, &snapshot);
+    assert_eq!((copy.len(), own.mail().len()), (1, 2), "stored within it");
+    assert_eq!(to.state().as_str(), before);
+
+    read_into(&mut copy, &pass(&jmap, Some(to)).await);
+    assert_eq!(copy, own.mail());
 }
