@@ -68,10 +68,13 @@ pub(crate) struct Disk {
     pub(crate) good_writes: AtomicU64,
     pub(crate) failing_writes: AtomicU64,
     pub(crate) reads_fail: AtomicBool,
-    /// Writes that hang once [`good_writes`](Self::good_writes) are used up, until
-    /// [`unhang`](Self::unhang).
+    /// Writes that never return, once [`good_writes`](Self::good_writes) are used up.
     pub(crate) hanging_writes: AtomicU64,
-    pub(crate) unhang: Notify,
+    /// Writes that land, once those are used up, and return only when `returns` is told.
+    pub(crate) late_returns: AtomicU64,
+    pub(crate) returns: Notify,
+    /// How many milliseconds a write takes once they are used up, as on another thread.
+    pub(crate) awaits: AtomicU64,
 }
 
 fn take_one(count: &AtomicU64) -> bool {
@@ -149,9 +152,32 @@ impl GrantStore for Disk {
     }
 
     async fn replace(&self, _: &GrantId, decide: &Decide<'_>) -> Result<(), PortError> {
-        if self.good_writes.load(Ordering::SeqCst) == 0 && take_one(&self.hanging_writes) {
-            self.unhang.notified().await;
+        let none_good = self.good_writes.load(Ordering::SeqCst) == 0;
+        if none_good && take_one(&self.hanging_writes) {
+            std::future::pending::<()>().await;
         }
+        let awaits = Duration::from_millis(self.awaits.load(Ordering::SeqCst));
+        if none_good && !awaits.is_zero() {
+            if self.pauses.swap(false, Ordering::SeqCst) {
+                tokio::time::pause();
+            }
+            tokio::time::sleep(awaits).await;
+        }
+        self.write(decide)?;
+        if none_good && take_one(&self.late_returns) {
+            self.returns.notified().await;
+        }
+        Ok(())
+    }
+
+    async fn erase(&self, _: &GrantId) -> Result<(), PortError> {
+        *self.record.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+impl Disk {
+    fn write(&self, decide: &Decide<'_>) -> Result<(), PortError> {
         let mut record = self.record.lock().unwrap();
         if let Some(meddle) = self.meddling.lock().unwrap().take() {
             meddle(&mut record);
@@ -172,11 +198,6 @@ impl GrantStore for Disk {
         if !good && take_one(&self.lying_writes) {
             return Err(PortError::new("the disk went away"));
         }
-        Ok(())
-    }
-
-    async fn erase(&self, _: &GrantId) -> Result<(), PortError> {
-        *self.record.lock().unwrap() = None;
         Ok(())
     }
 }

@@ -1,9 +1,9 @@
 //! Storing an answer, which may be the only copy of the next refresh token.
 //!
 //! The issuer has replaced the token in the record by then, so everybody else who reads the record
-//! would present a spent one. A store that fails is therefore asked again under the guard, for a
-//! few seconds at a time that is bounded, and after that from a task of its own, whether or not
-//! anybody calls. The write needs no guard: it is made only over the record the answer is for.
+//! would present a spent one. A store that fails is therefore asked again under the guard for 20 s,
+//! and after that from a task of its own, whether or not anybody calls. The write needs no guard:
+//! it is made only over the record the answer is for.
 
 use std::{sync::Arc, time::Duration};
 
@@ -22,6 +22,9 @@ use crate::{
 /// How long the store is asked again before the guard is let go of, and the first and the longest
 /// pause between two tries.
 const UNDER_GUARD: Duration = Duration::from_secs(20);
+/// How long the last of those tries has: a store that works on another thread is never done at
+/// once.
+const LAST_TRY: Duration = Duration::from_secs(2);
 const FIRST_PAUSE: Duration = Duration::from_millis(100);
 const LONGEST_PAUSE: Duration = Duration::from_secs(1);
 /// How long one write may take after that.
@@ -88,9 +91,11 @@ impl Unsaved {
     /// Whether `record` is what this answer made of the one its request left.
     fn is_in(&self, record: &GrantRecord) -> bool {
         if let Answer::Tokens(tokens) = &self.answer {
-            let stored = record.access_token();
-            return record.generation() == self.committed.generation()
-                && stored.is_some_and(|stored| stored.is(tokens.access_token()));
+            // The expiry as well: an issuer may give the access token there was a longer life.
+            let landed = record.access_token().is_some_and(|stored| {
+                stored.is(tokens.access_token()) && stored.expires_at() == tokens.expires_at()
+            });
+            return landed && record.generation() == self.committed.generation();
         }
         self.outcome().is_some_and(|outcome| {
             let token = self.refresh_token();
@@ -158,13 +163,14 @@ impl Inner {
     async fn keep_storing(&self, unsaved: Arc<Unsaved>) -> Result<(), GrantError> {
         let until = Instant::now() + UNDER_GUARD;
         let mut pause = FIRST_PAUSE;
+        // Its own reason says more than that time ran out.
+        let mut error = PortError::new("the store did not answer in time");
         loop {
-            let stored = timeout_at(until, self.store_answer(&unsaved)).await;
-            let error = match stored {
+            match timeout_at(until + LAST_TRY, self.store_answer(&unsaved)).await {
                 Ok(Ok(())) => return Ok(()),
-                Ok(Err(error)) => error,
-                Err(_) => PortError::new("the store did not answer in time"),
-            };
+                Ok(Err(said)) => error = said,
+                Err(_) => {}
+            }
             // Stored by another task meanwhile, which has reported it.
             if !self.waits(&unsaved) {
                 return Ok(());
@@ -239,6 +245,7 @@ impl Inner {
     /// Stores `unsaved` once, over the record it is the answer for. One whose record is gone or
     /// another's is dropped, which is a success.
     async fn store_answer(&self, unsaved: &Arc<Unsaved>) -> Result<(), PortError> {
+        let sign_ins = self.memory().sign_ins;
         let written = self.rewrite(&|record| unsaved.over(record)).await?;
         let record = match written {
             Some(record) => Some(record),
@@ -263,6 +270,8 @@ impl Inner {
         };
         let result = unsaved.result();
         match &result {
+            // The person signed in again since it was stored: it is not about that sign-in.
+            _ if memory.sign_ins != sign_ins => {}
             AttemptResult::Refused(error) | AttemptResult::Declined(error) => {
                 memory.said = Some(error.clone());
             }

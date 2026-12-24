@@ -2,7 +2,7 @@
 
 use std::{sync::atomic::Ordering, time::Duration};
 
-use engine_oauth::{AttemptResult, Grant, GrantError};
+use engine_oauth::{AttemptResult, Grant, GrantError, SignInReason, Standing};
 use engine_provider::Secret;
 use serde_json::json;
 
@@ -75,6 +75,55 @@ async fn the_same_access_token_again_is_an_answer() {
     assert_eq!(stored["expires_at"], T0 + LIFE - 30 + 3600);
     assert_eq!(stored.get("sending"), None);
     assert_eq!(results(&world), [REFRESHED]);
+}
+
+/// With the access token there was, and overtaken: its new expiry is not stored, so nothing was
+/// refreshed.
+#[tokio::test]
+async fn the_same_access_token_again_is_not_a_refresh_when_it_is_not_stored() {
+    let world = World::with_access(Reuse::NeverReplaced);
+    world.clock.pass(LIFE);
+    let body = r#"{"access_token":"at-1","expires_in":3600,"scope":"mail"}"#;
+    world.issuer.next([Fault::Says("200 OK", "", body)]);
+    with_an_unsaved_answer(&world).await;
+    // Another process has presented the refresh token since and got no answer.
+    let sending = json!({"tries": 2, "last": T0 + LIFE});
+    world.disk.edit("sending", sending);
+    let stored = world.disk.json();
+    world.disk.fail_writes_after(0, 0);
+    eventually(|| world.events().len() == 2).await;
+    assert_eq!(world.disk.json(), stored);
+    assert_eq!(results(&world)[1..], [AttemptResult::Dropped]);
+}
+
+/// The answer is stored, and the person has signed in again before the store says so.
+#[tokio::test]
+async fn an_error_from_before_a_new_sign_in_is_not_held_against_it() {
+    let world = World::new(Reuse::NeverReplaced);
+    let error = r#"{"error":"invalid_client","error_description":"unknown"}"#;
+    world
+        .issuer
+        .next([Fault::Says("401 Unauthorized", "", error)]);
+    world.disk.good_writes.store(1, Ordering::SeqCst);
+    world.disk.late_returns.store(1, Ordering::SeqCst);
+    let grant = world.process();
+    let asking = tokio::spawn({
+        let grant = grant.clone();
+        async move { grant.access_token().await }
+    });
+    eventually(|| world.disk.late_returns.load(Ordering::SeqCst) == 0).await;
+    let tokens = a_new_sign_in(T0).await;
+    grant.sign_in(&tokens, None).await.unwrap();
+    world.disk.returns.notify_one();
+    assert_eq!(given(asking.await.unwrap()), "at-9");
+
+    // Whatever comes to be wrong with the new one, this issuer has not said why.
+    world.disk.edit("failing_since", T0);
+    world.disk.edit("notice", true);
+    world.clock.pass(24 * 3600);
+    let standing = grant.standing().await.unwrap();
+    let unexplained = Standing::SignInAgain(SignInReason::Failing(None));
+    assert_eq!(standing, unexplained);
 }
 
 /// The person signs out, or in again, while the issuer answers.
@@ -151,6 +200,42 @@ async fn a_store_that_fails_fast_is_asked_for_twenty_seconds() {
     assert!(asked > 20, "{asked}");
 }
 
+/// A store that works on another thread is never done at once, and its own reason is what a host
+/// can act on: "the keychain is locked", not "it did not answer in time".
+#[tokio::test]
+async fn a_store_that_takes_its_time_to_fail_is_quoted() {
+    // The last of the longer writes is cut off while it still runs.
+    for awaits in [50, 8_000] {
+        let world = World::new(Reuse::Revokes);
+        world.disk.awaits.store(awaits, Ordering::SeqCst);
+        with_an_unsaved_answer(&world).await;
+        tokio::time::resume();
+        let results = results(&world);
+        let [AttemptResult::NotStored(error)] = &results[..] else {
+            panic!("{results:?}");
+        };
+        assert_eq!(error.to_string(), "the disk is full", "{awaits}");
+    }
+}
+
+/// The last try is given the time to succeed.
+#[tokio::test]
+async fn a_store_that_takes_its_time_may_succeed_at_the_last_try() {
+    let world = World::new(Reuse::Revokes);
+    world.disk.awaits.store(500, Ordering::SeqCst);
+    world.disk.fail_writes_after(1, u64::MAX);
+    world.disk.pauses.store(true, Ordering::SeqCst);
+    let grant = world.process();
+    let works_again = async {
+        eventually(|| !world.disk.pauses.load(Ordering::SeqCst)).await;
+        tokio::time::sleep(Duration::from_millis(19_950)).await;
+        world.disk.fail_writes_after(0, 0);
+    };
+    let (token, ()) = tokio::join!(grant.access_token(), works_again);
+    assert_eq!(given(token), "at-2");
+    assert_eq!(results(&world), [REFRESHED]);
+}
+
 #[tokio::test]
 async fn a_write_that_never_returns_is_given_up_and_made_again() {
     let world = World::new(Reuse::Revokes);
@@ -210,7 +295,6 @@ async fn a_newer_answer_is_stored_later_as_well() {
     let refused = Secret::new("at-2");
     let newer = grant.access_token_refused(&refused).await;
     assert!(newer.is_err());
-    world.disk.unhang.notify_one();
     world.disk.fail_writes_after(0, 0);
     tokio::time::sleep(Duration::from_secs(120)).await;
     assert_eq!(world.disk.json()["refresh_token"], "rt-3");

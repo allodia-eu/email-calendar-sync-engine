@@ -69,11 +69,13 @@ connect, commit `sending`, send, store the answer if the record is still the one
 and only then hand the token out. **A host that ends calls `Grant::finish` first**: a refresh begun
 behind a caller's back dies with the runtime.
 
-A store that refuses the answer (`settle.rs`) is asked again for 20 s, at least once a second, with
-the guard still held, so that no other process presents the token this answer replaced. After that
-the guard goes, the caller gets `GrantError::Store`, and a task goes on trying, at last once a minute,
-whether or not anybody calls. Each of its writes has a suspension hold and at most 20 s, and so has
-`Grant::finish`, which says `Suspending` when the system gives no time.
+A store that refuses the answer (`settle.rs`) is asked again for 20 s, with at most a second
+between two tries and 2 s for the last, and with the guard still held, so that no other process
+presents the token this answer replaced. After that the guard goes, the caller gets
+`GrantError::Store` with the store's own last reason, and a task goes on trying, at last once a minute,
+whether or not anybody calls. Each of its writes has a suspension hold and at most 20 s.
+`Grant::finish` has a hold too, tries as long as an attempt does, and says `Suspending` when the
+system gives no time.
 
 An answer with **another refresh token** is stored over whatever else happened to the one it
 replaces, since it exists nowhere else. Any other answer is stored only over the very state its

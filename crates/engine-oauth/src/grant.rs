@@ -90,6 +90,8 @@ pub(crate) struct Memory {
     pub(crate) saver: Option<JoinHandle<()>>,
     /// The issuer's last error.
     pub(crate) said: Option<IssuerError>,
+    /// How often the person signed in or out here.
+    pub(crate) sign_ins: u64,
 }
 
 impl Memory {
@@ -390,6 +392,7 @@ impl Inner {
         let mut memory = self.memory();
         memory.unreachable_at = None;
         memory.said = None;
+        memory.sign_ins += 1;
     }
 }
 
