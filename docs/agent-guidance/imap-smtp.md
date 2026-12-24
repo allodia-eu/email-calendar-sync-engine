@@ -209,10 +209,13 @@ is authoritative for the `provider-caldav` calendar client.
   **backfill watermark** (the lowest UID a still-descending cold backfill has
   committed — see the next bullet) while one is in flight; a foreign/garbage cursor
   decodes to "no cursor" → backfill. **`;g` is the sync's version**
-  (`cursor::CURSOR_VERSION`): a cursor of an older version, or one without `;g`, is read as
-  no cursor, so its folder is synced afresh once. Bump it when a sync fix leaves stored
-  mail that only a fresh sync corrects (mail an older sync never fetched, or state it
-  never read), and say in its doc comment what the bump repairs. It is per folder and IMAP
+  (`cursor::CURSOR_VERSION`, now 2), and an older one is read in one of two ways:
+  - **Version 1 keeps its position and loses its `;r`** ("A cursor of version 1", below).
+  - **One without `;g` is read as no cursor**, so its folder is synced afresh once. To have that of
+    version 1 too, raise `CONTINUED_VERSION`: when a sync fix leaves stored mail that only a fresh
+    sync corrects (mail an older sync never fetched, or state it never read).
+
+  Say in the doc comment of `CURSOR_VERSION` what a bump repairs. It is per folder and IMAP
   only; `NORMALIZER_VERSION` (`store-and-sync.md`) re-syncs every scope of every provider,
   and is for a change in how stored data is decoded.
 - **Streaming cold backfill (resumable).** `stream_email` (`stream.rs`) `SELECT`s the
@@ -295,15 +298,15 @@ is authoritative for the `provider-caldav` calendar client.
   arriving during the band comes through the next delta. Each group checkpoints a **band
   watermark**, `;w<low>`, beside the kept cursor; the last chunk advances to the kept cursor alone,
   so the `UIDNEXT` and `HIGHESTMODSEQ` the band started from replay every change made to band mail
-  afterwards. A band that could not be counted ("What proves a pass whole", below) ends on the kept
-  cursor without its `;r` and with `;x`, since no delta fetches older mail: the next pass lists the
-  folder and fetches it again. **The band continues below a watermark only when the caller says the
-  widening resumes** (`Widening::resumes`); otherwise it starts afresh. The watermark rides through
-  every delta on the same UID space, a reconciling one (no QRESYNC) included: the orchestrator asks
-  that delta under the depth the band widens to, so its reconcile lists, and keeps, every message
-  the band stored, and a band on a server without QRESYNC still continues. A `UIDVALIDITY` that
-  moved, or a cursor of an older sync, voids the cursor: the folder is fetched afresh under the
-  wider window.
+  afterwards. A band that could not be counted, at its start or again at its end ("What proves a
+  pass whole", below), ends on the kept cursor without its `;r` and with `;x`, since no delta
+  fetches older mail: the next pass lists the folder and fetches it again. **The band continues
+  below a watermark only when the caller says the widening resumes** (`Widening::resumes`);
+  otherwise it starts afresh. The watermark rides through every delta on the same UID space, a
+  reconciling one (no QRESYNC) included: the orchestrator asks that delta under the depth the band
+  widens to, so its reconcile lists, and keeps, every message the band stored, and a band on a
+  server without QRESYNC still continues. A `UIDVALIDITY` that moved, or a cursor of an older sync,
+  voids the cursor: the folder is fetched afresh under the wider window.
 - **A window is searched one server day past each end.** `SINCE` and `BEFORE` compare the
   server's day of a message's `INTERNALDATE`, and Dovecot reads that day in the server's zone,
   while the engine judges mail by its UTC day (`MailboxWindows::admits`). UTC offsets run from −12
@@ -396,12 +399,30 @@ is authoritative for the `provider-caldav` calendar client.
   hostile range cannot exhaust memory; a set cut there, one with a part that is no UID, or a
   `VANISHED` with no set is not the whole of what went, so that delta ends with the same listing.
 
-  **A store may hold stale rows under a cursor that carries `;r`.** Versions before this listing
-  wrote `;r` after the first delta that followed a resumed backfill, whether or not mail had gone
-  before the backfill began. Such a cursor reads like any other, so its folder is not listed again,
-  the feed says `Exhausted` over it, and the rows stay. The listing helps cursors still without
-  `;r`. The repair for the others is to clear the folder's cursor (`Engine::clear_mail_cursors` for
-  every folder of an account): the next pass reads the folder afresh and reconciles.
+  **A cursor of version 1** (`;g1`) may carry `;r` over a folder nobody counted: that version wrote
+  it after every delta, and with QRESYNC a delta listed nothing, also where a resumed backfill had
+  left expunged mail in the store. So it is read as the same cursor without `;r`. Its `UIDVALIDITY`,
+  `UIDNEXT`, mod-sequence, backfill and band watermarks and `;x` hold, and a backfill in progress
+  goes on. The first pass of each folder runs its delta from that position, lists the folder and
+  counts it, removes what is gone, and writes a version 2 `;r`. No message the store holds is fetched
+  again. Once per folder of 100,000 messages that costs:
+
+  | Session | Beside the ordinary delta |
+  |---|---|
+  | QRESYNC | one `UID SEARCH ALL`, about 0.7 MB, and an `EXAMINE`; in a window, its search and what is outside it |
+  | Neither, or `XYMHIGHESTMODSEQ` | nothing but the count: the pass is the resync such a folder gets at any change, a line of flags a message (about 4.5 MB). A folder that has not changed is not skipped that once |
+
+  **What it does not repair:** mail that version 1 never delivered. The listing names such a message,
+  and the adapter does not know what the store holds, so it counts as present and is not fetched.
+  `Engine::clear_mail_cursors` has the folder read afresh, which fetches it.
+
+  **Rolling back to a build of version 1.** It takes a version 2 cursor for one of its own (it accepts
+  any version from its own up), so nothing is synced afresh. It goes on from the position as it always
+  did: with QRESYNC a delta that lists nothing, without it a resync. What it writes is `;g1`, with a
+  `;r` that proves nothing and without the `;x` that said a message may be missing. Back on this
+  build, that cursor is a version 1 cursor again, and the folder is listed and counted once more. A
+  message behind the forgotten `;x` stays missing until the folder is read afresh. A build from
+  before `;g` cannot read the cursor and syncs the folder afresh.
 
   `CHANGEDSINCE` is asked only from a baseline the mailbox is at or past. Where `SELECT` states
   `NOMODSEQ` the answer would be that nothing changed, so the folder is read as without QRESYNC,
@@ -411,7 +432,10 @@ is authoritative for the `provider-caldav` calendar client.
   without: the value never goes back otherwise (RFC 7162 §3.1.2). A message expunged since the
   backup is there again under its old UID. A delta would find it listed, patch the flags of a row
   that is gone and never fetch it, so the cursor counts as lost (`;x`) and the folder is backfilled,
-  one in progress from its start. **A server without mod-sequences cannot show a restore** whose
+  one in progress from its start. **The price:** behind one address there may be replicas that do not
+  agree on the value, and each pass that reaches one further back reads the whole folder again. No
+  server observed does that. Nothing tells it from a restore, and missing a restore loses mail. **A
+  server without mod-sequences cannot show a restore** whose
   `UIDNEXT` is not lower: mail that came back so is not fetched until the folder is read afresh.
 
   A stated `UIDNEXT` below the cursor's under one `UIDVALIDITY` may hand out UIDs a second time (a
@@ -444,6 +468,8 @@ is authoritative for the `provider-caldav` calendar client.
   | Any of these where the messages held could not be counted | `Listed` | `Listed` |
   | The connection lost, the folder renumbered, or a `FETCH` cut off by the server, during the pass | fails, resumable from its last checkpoint | the same |
 
+  A cursor of version 1 is one of a folder not reconciled, so its first pass is `Complete`.
+
   A message the server holds and does not give is in `FeedChanges::unreadable`, before the
   checkpoint that covers it, and the pass goes on to its end.
 
@@ -455,8 +481,9 @@ is authoritative for the `provider-caldav` calendar client.
 
   The end rests on the cursor, not on the stream having stopped: only a pass that left nothing
   below its position unread writes `;r`, and a stream that ends without it is an interrupted pass.
-  **Before `Exhausted` and `Complete` the feed opens the folder again (`EXAMINE`)** and fails on
-  another `UIDVALIDITY`, which costs a round trip a pass. A session holding a folder that was
+  **Before `Exhausted` and `Complete` the folder has been opened again (`EXAMINE`)**, and another
+  `UIDVALIDITY` fails the pass. A pass that counted the folder did so for the count; only one that
+  ends without a listing opens it for this. So it is one round trip a pass. A session holding a folder that was
   deleted and made again need not hear of it: observed, Stalwart v1.2.1 answers `UID FETCH` and
   `UID SEARCH` there with nothing and a plain `OK`, and Dovecot 2.4.4 answers the rows it has and
   then `* BYE FETCH failed: Mailbox was deleted under us`. On a server that gives a folder a new
@@ -473,17 +500,29 @@ is authoritative for the `provider-caldav` calendar client.
   folder is opened again (`EXAMINE`), and under the same `UIDVALIDITY`
 
   - the whole folder: the distinct UIDs listed, below that open's `UIDNEXT`, number its `EXISTS`;
-  - a window or a band: the UIDs in it and those outside it do. The outside is
-    `UID SEARCH RETURN (COUNT) NOT (…)` where `ESEARCH` is advertised and `UIDNEXT` stated, else
-    `UID SEARCH NOT (…)`;
+  - a window or a band: the UIDs in it and those outside it do. The outside is asked for by what it
+    is and never as `NOT (…)` of the window: `BEFORE <day>` for a window, and for a band
+    `OR NOT UID 1:<n> OR BEFORE <first day> SINCE <last day>` (`DatedSearch::outside`). With
+    `RETURN (COUNT)` where `ESEARCH` is offered, on its own or as part of IMAP4rev2, and `UIDNEXT`
+    is stated; else as a plain search;
   - an empty folder: `EXISTS` is stated, and is 0.
 
   And nothing was expunged since the open before the listing (`EXISTS` and `UIDNEXT` grew by the same
   number), or a message left out and another expunged would make up each other's number. UIDs a server
   passes over look the same, and cost one more count.
 
+  **A message whose date the server cannot read** is in neither `SINCE d` nor `BEFORE d`, so a window
+  with one is short of `EXISTS` and is read from the dates, where it counts as in the window. As
+  outside of a `NOT (SINCE d)` it would make up the number while missing from the listing, and be
+  removed. The price is a date read of the folder on every pass that lists it. A server that files
+  such a message under a day of its own, 1970 say, puts it before the window by its own word, and
+  nothing tells. Every dated message is on one side of `d`: checked on the days around each bound,
+  to the first and last second, on Stalwart and on Dovecot in both dialects (`band_live_tests.rs`).
+
   A count that fails is taken once more where the folder moved, and from the dates where it did not
-  (above). One that still fails is no proof, and **a pass without a proof ends additively**: nothing
+  (above). **A backfill and a band count at their start, and once more at their end if that came
+  short**: a message only the second listing names is fetched then, if one command holds all of
+  those. One that still fails is no proof, and **a pass without a proof ends additively**: nothing
   is removed, its cursor has no `;r`, and `stream_email` marks its last chunk unproven, which the
   feed says as `Listed`. `Proof` has two constructors, the count and the exception below; what a
   proof allows takes one as its `self` (`Proof::settled`, which writes `;r`, and `Proof::last_chunk`,
@@ -506,7 +545,7 @@ is authoritative for the `provider-caldav` calendar client.
   A `FETCH` row without a UID, or with one that is no number, is a change nobody can place: in a
   `CHANGEDSINCE` answer it has the pass read every flag as a resync does, and among arrivals the UID
   counts as one that gave nothing. A search line that did not come is settled by the count like one
-  that did: a server may say nothing of a search without a match, and `NOT (…)` then numbers the
+  that did: a server may say nothing of a search without a match, and the outside then numbers the
   folder.
 
   **Three cursors carry `;r` without a count of their own.** A folder skipped on `XYMHIGHESTMODSEQ`
@@ -520,8 +559,10 @@ is authoritative for the `provider-caldav` calendar client.
 
   **The cost** of a proof is the `EXAMINE`, and for a window the opposite search. Beside it, nothing
   in a folder whose rows number it, and one `UID SEARCH ALL` a pass where a UID is missing on a
-  backfill, which is any folder mail was ever deleted from; on a delta only when something was
-  expunged as it ran. **In a folder of `n` messages or more, where `n` is the server's limit,** a
+  backfill, which is any folder mail was ever deleted from; on a delta without QRESYNC only when the folder
+  changed as it ran: something was expunged, or a message arrived, which `EXISTS` then counts and
+  the pass did not read. **Without `ESEARCH` the opposite search names every UID outside the window**,
+  on every pass that lists the folder: about 1.4 MB for 200,000 of them. **In a folder of `n` messages or more, where `n` is the server's limit,** a
   window of `n` or more, or with as many outside it, is counted from the dates of the whole folder,
   a command per `n` messages, on every pass that finds a change.
 - **After an unproven pass.** The next pass lists the folder before anything else, or, where nothing
@@ -532,9 +573,9 @@ is authoritative for the `provider-caldav` calendar client.
   may be held that no pass delivered. The first whole listing after one backfills the folder afresh
   from it, in checkpointed groups, since a message that was only listed would count as held and
   never be fetched. A backfill that is interrupted records the lowest UID it was not told of as its
-  `UIDNEXT`, so the delta after it fetches from there. Neither is a new form of cursor: a build from
-  before this reads `;x` without `;b` as a cursor without `;r` and lists the folder, and a lower
-  `UIDNEXT` as any other.
+  `UIDNEXT`, so the delta after it fetches from there. `;x` without `;b` says the first of these. A
+  build of version 1 never wrote that form, and reads it as a cursor without `;r` ("Rolling back",
+  above).
 
   **A folder can stay unproven for ever.** Its new mail and flags keep coming; what was expunged by
   another client stays in the store (with QRESYNC only what went before the cursor), and so do the
@@ -567,13 +608,30 @@ is authoritative for the `provider-caldav` calendar client.
   **A server may refuse a whole group for one message in it**, with a tagged `NO` or by closing the
   session with a `BYE`. The group is then asked for in halves down to that message
   (`Connection::uid_fetch_apart`), on a new session after a `BYE`, and the message is treated as one
-  that gave nothing. It takes about `2 log2(n)` commands a message, and one pass opens at most 64
-  sessions for it, enough for about six such messages; past that it fails, and resumes from its last
-  checkpoint. A server that gives no content at all for now refuses each message too, so after every
-  four refusals in a row, and at the end, another message is asked for as a witness, and where that
-  is refused as well the pass fails for now and passes over nothing. So a folder whose only message
-  is refused fails at each pass until it has another. A change a `CHANGEDSINCE` leaves out cannot be
-  seen by anyone.
+  that gave nothing. **A message is passed over only while the server answers for others.** One that gives
+  no content at all for now refuses each message too, so after every four refusals in a row, and
+  after the last set whichever way that one was answered, another message is asked for as a witness,
+  and where that is refused as well the pass fails for now. So a folder whose only message is refused
+  fails at each pass until it has another. **A `NO` that says it holds for now** (`[INUSE]`,
+  `[UNAVAILABLE]`, or `[LIMIT]` for a single message) fails the pass without asking a witness, as
+  something to try again. `[SERVERBUG]` is left to the witness: Dovecot sends it for a message it
+  cannot read, at every pass.
+
+  It takes about `2 log2(n)` commands a message, and one pass opens at most 64 sessions for it, enough
+  for about six messages that close theirs. **Past that the pass fails and keeps what it settled**, so
+  a folder with any number of them is got through, some six a pass:
+  - A backfill or a band asks for them newest first, and once a session was closed it checkpoints
+    after each piece (`;b`, `;w`).
+  - A delta asks oldest first and ends on a checkpoint whose `UIDNEXT` is the first message not
+    settled, with the mod-sequence it began from and no `;r`: the next pass is told the same changes
+    again and lists the folder.
+  - An attachment flag and a held message's flags are no part of a position. They get half the
+    sessions. The rest are left as they were: the feed names a message whose flags did not come in
+    `unreadable`, and an attachment flag reads as absent until the message's source is read.
+
+  Meanwhile each of those passes fails as one to retry, and a host shows what it shows for that. The
+  mail read so far is there; the rest of the folder comes a step a pass, older mail in a backfill and
+  newer mail in a delta. A change a `CHANGEDSINCE` leaves out cannot be seen by anyone.
 - **A search that decides by absence.** `uid_search` refuses a result that was cut, holds a part that
   is no UID, or did not come and that the opposite search does not explain. `delete_draft` would else
   report a draft gone, `place_if_absent` file a second copy, and `select_message` report a conflict,
@@ -1789,8 +1847,8 @@ it does not re-root.
   it, so `Delete` is refused there instead (above).
 - **`SEARCH` for sync is only the sync-depth window, a widening's band, what is outside either, and
   the listing of a folder whose rows do not number it** (`UID SEARCH SINCE`, `UID SEARCH UID 1:n
-  SINCE … BEFORE …`, `NOT (…)` around them, and `UID SEARCH ALL`; see above). `UID SEARCH SINCE`
-  is parsed for both the classic `* SEARCH` and extended `* ESEARCH … ALL` replies. A search
+  SINCE … BEFORE …`, `BEFORE …` or `OR NOT UID 1:n OR BEFORE … SINCE …` for the outside, and
+  `UID SEARCH ALL`; see above). `UID SEARCH SINCE` is parsed for both the classic `* SEARCH` and extended `* ESEARCH … ALL` replies. A search
   that answers a person's query on the server is a separate path, `MailSearch` ("Searching on
   the server" below); the `search-coverage.md` provider-search fallback is not wired to it yet.
 - **STARTTLS is implemented** for both IMAP (`ImapConfig::with_starttls`, port 143)

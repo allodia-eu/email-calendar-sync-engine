@@ -913,8 +913,8 @@ not. The cursor clear leaves scope rows and objects in place — the re-snapshot
 and tombstones them — so nothing is orphaned, and the durable outbox is untouched.
 
 A fix to one adapter's **sync**, rather than to decoding, does not need this: the adapter
-versions its own cursor and reads an older one as no cursor, so only its scopes re-sync
-(IMAP: `CURSOR_VERSION`, `imap-smtp.md`).
+versions its own cursor and reads an older one as no cursor, or as one whose position holds and
+whose claims do not, so only its scopes re-sync (IMAP: `CURSOR_VERSION`, `imap-smtp.md`).
 
 Version **6** is a bump that is not about decoding bytes: a mailbox now carries the caller's
 rights (`Mailbox::access`, `modeling.md`), read from JMAP `myRights` and the IMAP `MYRIGHTS`
