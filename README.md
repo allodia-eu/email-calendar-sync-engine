@@ -339,6 +339,7 @@ the connection stops right there), see [`docs/outbox-and-sending.md`](docs/outbo
 │   ├── engine-vcard/             # vCard parse, write (4.0 and 3.0), and patch
 │   ├── engine-sieve/             # Sieve scripts split at their top-level commands
 │   ├── engine-tls/               # Shared TLS trust policy
+│   ├── engine-oauth/             # OAuth sign-in and token refresh for hosts
 │   ├── provider-jmap/            # JMAP adapter
 │   ├── provider-imap/            # IMAP + SMTP adapter
 │   ├── provider-caldav/          # CalDAV + CardDAV adapter

@@ -21,6 +21,7 @@ Read the matching doc in `docs/agent-guidance/` before the work it covers:
 - `http-throttling.md`: how an HTTP provider answers a `429` (`engine-http`, a provider's transport send path, a host's throttle reporting).
 - `deadlines.md`: how long a provider waits on a server (`engine_provider::Deadlines`, a transport's connect/read/write, `engine-http`'s send funnel, how a timed-out submission is classified).
 - `tls.md`: TLS trust (`engine-tls`, a provider's transport/`connect` construction, a host's certificate-trust wiring).
+- `oauth.md`: OAuth for hosts (`engine-oauth`: sign-in, discovery, registration, the stored grant and when it is refreshed), or a host's grant store, refresh guard or suspension hold.
 - `store-and-sync.md`: the store trait, sync orchestration, the outbox.
 - `search.md`: the query AST/DSL, the search executor, projection→index rows.
 - `search-coverage.md`: search result completeness, provider-search fallback.

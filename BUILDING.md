@@ -101,6 +101,7 @@ cargo llvm-cov report --fail-under-lines "$threshold" \
 │   ├── engine-html/              # Mail HTML sanitiser and reading document
 │   ├── engine-sieve/             # Sieve scripts split at their top-level commands
 │   ├── engine-tls/               # Shared TLS trust policy
+│   ├── engine-oauth/             # OAuth sign-in and token refresh for hosts
 │   ├── provider-jmap/            # JMAP adapter
 │   ├── provider-imap/            # IMAP + SMTP adapter
 │   ├── provider-caldav/          # CalDAV adapter
