@@ -355,10 +355,9 @@ impl JmapBinding {
         // not kept.
         if matches!(client, Ok(_) | Err(JmapError::NoSuchAccount)) {
             state.keep(served);
-            // In place of what was kept, unless that was replaced or forgotten meanwhile.
-            if !Arc::ptr_eq(&state, &kept) && subjects.invalidate_if_current(subject, &kept) {
-                subjects.insert(subject, state);
-            }
+            // In place of what was kept, unless that was replaced or forgotten meanwhile. Where
+            // `state` is what was kept, this changes nothing.
+            subjects.replace_if_current(subject, &kept, || state);
         }
         client
     }

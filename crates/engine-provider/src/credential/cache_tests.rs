@@ -139,3 +139,43 @@ async fn a_value_someone_holds_outlives_the_ttl_and_the_cap() {
     tokio::time::advance(Duration::from_secs(600)).await;
     assert_eq!(cache.get(&subject("a")), None, "nobody holds it now");
 }
+
+/// A subject forgotten while its value is being replaced stays forgotten: the two are one step or
+/// the other, never one inside the other.
+#[test]
+fn a_replacement_never_brings_back_a_subject_forgotten_meanwhile() {
+    let cache = Arc::new(SubjectCache::new(EndpointLimits::new()));
+    let kept = cache.get_or_insert_with(&subject("a"), || 1);
+    let (done, forgotten) = std::sync::mpsc::channel();
+    let mut signs_out = None;
+    let replaced = cache.replace_if_current(&subject("a"), &kept, || {
+        let cache = Arc::clone(&cache);
+        signs_out = Some(std::thread::spawn(move || {
+            let there = cache.invalidate(&subject("a"));
+            let _ = done.send(());
+            there
+        }));
+        // Long enough for a sign-out nothing holds back to land here.
+        let _ = forgotten.recv_timeout(Duration::from_millis(200));
+        Arc::new(2)
+    });
+    assert!(replaced);
+    assert!(
+        signs_out.unwrap().join().unwrap(),
+        "it forgot the new value"
+    );
+    assert_eq!(cache.get(&subject("a")), None);
+}
+
+#[test]
+fn only_the_value_it_names_is_replaced() {
+    let cache = SubjectCache::new(EndpointLimits::new());
+    let first = cache.get_or_insert_with(&subject("a"), || 1);
+    assert!(cache.replace_if_current(&subject("a"), &first, || Arc::new(2)));
+    assert_eq!(cache.get(&subject("a")), Some(Arc::new(2)));
+    let unused = || panic!("nothing is made for a value that is not current");
+    assert!(!cache.replace_if_current(&subject("a"), &first, unused));
+    cache.invalidate(&subject("a"));
+    assert!(!cache.replace_if_current(&subject("a"), &first, unused));
+    assert_eq!(cache.len(), 0);
+}

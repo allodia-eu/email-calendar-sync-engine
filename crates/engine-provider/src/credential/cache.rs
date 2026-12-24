@@ -96,7 +96,8 @@ struct State<V> {
 /// double the budget they exist to enforce). The cap can therefore be passed while many
 /// subjects are in use: the size cap does not apply to held entries. Only
 /// [`invalidate`](Self::invalidate) removes an entry whatever holds it. `make` in
-/// [`get_or_insert_with`](Self::get_or_insert_with) runs under the lock and must not touch the
+/// [`get_or_insert_with`](Self::get_or_insert_with) and
+/// [`replace_if_current`](Self::replace_if_current) runs under the lock and must not touch the
 /// cache.
 pub struct SubjectCache<V> {
     limits: EndpointLimits,
@@ -294,6 +295,31 @@ impl<V> SubjectCache<V> {
             .get(subject)
             .is_some_and(|entry| Arc::ptr_eq(&entry.value, value));
         current && state.remove(subject)
+    }
+
+    /// Puts what `make` gives in place of `subject`'s entry, only if that entry is still `value`: a
+    /// subject forgotten or renewed meanwhile stays as it is. Returns whether it was replaced.
+    ///
+    /// The check and the replacement are one step under the cache's lock, so an
+    /// [`invalidate`](Self::invalidate) comes before both or after both and is never undone.
+    /// `make` runs under the lock too: it must be quick and must not use the cache.
+    pub fn replace_if_current(
+        &self,
+        subject: &CredentialSubject,
+        value: &Arc<V>,
+        make: impl FnOnce() -> Arc<V>,
+    ) -> bool {
+        let mut state = self.state.lock().expect("subject cache lock");
+        let Some(entry) = state
+            .entries
+            .get_mut(subject)
+            .filter(|entry| Arc::ptr_eq(&entry.value, value))
+        else {
+            return false;
+        };
+        entry.value = make();
+        state.touch(subject, Instant::now());
+        true
     }
 
     /// How many subjects are remembered, idle ones not yet dropped included.
