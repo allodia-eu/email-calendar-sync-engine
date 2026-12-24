@@ -316,9 +316,10 @@ contact ids → `contact-N`, folder ids → `contact-folder-*`, `changeKey`/`@od
     that simply does not exist for this account type.
 16. **A malformed `$deltatoken` is `400 BadRequest` ("Badly formed token"), not `410`.**
     Graph documents `410 Gone`/`resyncRequired` for an *expired* token; a syntactically
-    bad one is a plain `400`. The fixtures pin the `400` shape only — an expiry-driven
-    `410` cannot be forced on demand (a fresh token never ages out mid-test), so that
-    recovery stays proven by the offline fake.
+    bad one is a plain `400`. A listing whose stored link is answered either way starts
+    over. The fixtures pin both answers (`error/*_delta_token_bad.json`,
+    `error/sync_state_invalid.json`); the `410` is Graph's to another listing's token, since
+    an expiry cannot be forced on demand (a fresh token never ages out mid-test).
 17. **Unset string fields are `null` on an API-created contact and `""` on a
     hand-created one.** The two captured contacts differ this way across `title`,
     `middleName`, `generation`, and `jobTitle`, so normalization must treat empty string

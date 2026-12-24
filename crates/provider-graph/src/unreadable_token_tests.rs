@@ -1,6 +1,6 @@
 //! A stored delta link whose token Graph cannot read (`400`, "Badly formed token.") starts its
-//! listing over, once; every other `400` ends the pass, and so does this one to anything but the
-//! stored link.
+//! listing over, once; every other `400` ends the pass, and so does this one to a first listing.
+//! What a refusal of a later page does, `410` included, is in `refused_page_tests`.
 
 use std::sync::{Arc, Mutex};
 
@@ -21,12 +21,14 @@ use crate::{
     test_support::{retry, tls, user_agent},
 };
 
-const MAIL: &str = include_str!("../tests/fixtures/error/mail_delta_token_bad.json");
-const CALENDAR: &str = include_str!("../tests/fixtures/error/calendar_delta_token_bad.json");
-const CONTACTS: &str = include_str!("../tests/fixtures/error/contacts_delta_token_bad.json");
+pub(super) const MAIL: &str = include_str!("../tests/fixtures/error/mail_delta_token_bad.json");
+pub(super) const CALENDAR: &str =
+    include_str!("../tests/fixtures/error/calendar_delta_token_bad.json");
+pub(super) const CONTACTS: &str =
+    include_str!("../tests/fixtures/error/contacts_delta_token_bad.json");
 const NO_WINDOW: &str = include_str!("../tests/fixtures/error/calendar_window_missing.json");
 const BAD_SELECT: &str = include_str!("../tests/fixtures/error/bad_request.json");
-const EMPTY: &str = r#"{"value":[],"@odata.deltaLink":"https://graph.test/fresh"}"#;
+pub(super) const EMPTY: &str = r#"{"value":[],"@odata.deltaLink":"https://graph.test/fresh"}"#;
 
 /// The three listings that keep a delta link, with what Graph answers each to a token it cannot
 /// read.
@@ -37,7 +39,7 @@ const LISTINGS: [(Listing, &str); 3] = [
 ];
 
 #[derive(Debug, Clone, Copy)]
-enum Listing {
+pub(super) enum Listing {
     Mail,
     Calendar,
     Contacts,
@@ -46,7 +48,7 @@ enum Listing {
 impl Listing {
     /// One pass, from the delta link `stored` or from nothing: whether it was a snapshot, and the
     /// link it ended at.
-    async fn pass(
+    pub(super) async fn pass(
         self,
         client: GraphClient,
         stored: Option<&str>,
@@ -95,7 +97,7 @@ impl Listing {
 
 /// A client whose server gives `answers` in turn, a stored link on that server, and the requests
 /// it read.
-fn serving(answers: &[(&str, &str)]) -> (GraphClient, String, Arc<Mutex<Vec<String>>>) {
+pub(super) fn serving(answers: &[(&str, &str)]) -> (GraphClient, String, Arc<Mutex<Vec<String>>>) {
     let answers = answers
         .iter()
         .map(|(status, body)| reply(status, "application/json", body))
@@ -106,7 +108,7 @@ fn serving(answers: &[(&str, &str)]) -> (GraphClient, String, Arc<Mutex<Vec<Stri
 }
 
 /// Which of the requests in `seen` were for the stored link.
-fn for_the_link(seen: &Mutex<Vec<String>>) -> Vec<bool> {
+pub(super) fn for_the_link(seen: &Mutex<Vec<String>>) -> Vec<bool> {
     let seen = seen.lock().unwrap();
     seen.iter()
         .map(|request| request.starts_with("GET /stored?"))
@@ -176,6 +178,39 @@ async fn a_later_page_of_a_restarted_listing_answered_so_fails() {
         failed(listing, ended, "HTTP 400 BadRequest");
         assert_eq!(for_the_link(&seen), [true, false], "{listing:?}");
         assert_eq!(seen_pages.lock().unwrap().len(), 1, "{listing:?}");
+    }
+}
+
+/// The two sources that read a `400` as a permission they lack do so only for one that is not about
+/// the stored token: as a missing permission it would hide a listing that a new one repairs. What
+/// Graph answers these two was not observed; the answer replayed is the personal contacts'.
+#[tokio::test]
+async fn an_optional_contact_source_starts_over_before_it_is_called_unavailable() {
+    let account = AccountId::try_from("acct-1").unwrap();
+    let refusal = ("400 Bad Request", CONTACTS);
+    for source in [
+        GraphContactProvider::organizational,
+        GraphContactProvider::directory,
+    ] {
+        let (client, stored, seen) = serving(&[refusal, ("200 OK", EMPTY)]);
+        let stored = SyncState::new(stored);
+        let ended = source(client).sync_contacts(&account, Some(&stored)).await;
+        let ContactSourceSync::Available {
+            sync,
+            cursor_recovered: true,
+        } = ended.unwrap()
+        else {
+            panic!("the source starts over");
+        };
+        assert!(sync.is_snapshot());
+        assert_eq!(for_the_link(&seen), [true, false]);
+
+        // The new listing refused as well: then the source is what is refused.
+        let (client, stored, seen) = serving(&[refusal, refusal, ("200 OK", EMPTY)]);
+        let stored = SyncState::new(stored);
+        let ended = source(client).sync_contacts(&account, Some(&stored)).await;
+        assert!(matches!(ended, Ok(ContactSourceSync::Unavailable(_))));
+        assert_eq!(for_the_link(&seen), [true, false]);
     }
 }
 

@@ -17,6 +17,9 @@ pub(crate) fn delta_link(stored: &str) -> Option<&str> {
 
 /// Whether `error`, the answer to a stored delta link, refuses the link itself, so that only a new
 /// snapshot can replace it.
+///
+/// The caller says what was asked for. Mail and calendars ask this of the stored link alone, and
+/// contacts also of the later pages of its delta, until one has held a changed card.
 pub(crate) fn is_refused(error: &GraphError) -> bool {
     error.failure_class() == FailureClass::NeedsResync || is_unreadable_token(error)
 }
@@ -24,7 +27,7 @@ pub(crate) fn is_refused(error: &GraphError) -> bool {
 /// Whether Graph says it cannot read the token of the link (one cut short, or with a character
 /// changed). It has no code of its own for that: `BadRequest` is also its answer to a call the
 /// account does not support, so the message is part of the match. Graph says the same of a page
-/// token, so only the caller knows that a stored link was asked for.
+/// token, so the message does not say which of the two was refused.
 fn is_unreadable_token(error: &GraphError) -> bool {
     let GraphError::Status {
         status: 400,
@@ -43,6 +46,10 @@ fn is_unreadable_token(error: &GraphError) -> bool {
 #[cfg(test)]
 #[path = "delta_link_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "refused_page_tests.rs"]
+mod refused_page_tests;
 
 #[cfg(test)]
 #[path = "unreadable_token_tests.rs"]
