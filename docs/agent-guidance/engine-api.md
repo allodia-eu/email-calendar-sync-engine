@@ -30,16 +30,16 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   cut, so the first page is the true top of the order. **A list read page by page is
   `list_mail`**: newest first over any mailboxes, each page asked for by the continuation of the
   one before, which is a place in the list and holds through a sync, a delete and a restart. It is
-  given the accounts the host is connected to, and reads each mailbox from the store down to where
-  its copy ends and from the server below that. `QueryPage::onward` says whether to ask for the next
-  page now, later or not at all, and the coverage which mailbox has older mail that is not on this
-  device. ⚠️ **Only JMAP answers from a server today**, so that is where an IMAP, Graph or Gmail
-  account ends. ⚠️ **An account left out counts as one with no server**: one that cannot be reached is
-  given as `NotConnected`, or its older mail is taken not to exist. `query_mail` is the store's part
-  alone. A mailbox with no finished sync and no server to list it is unavailable there, and
-  `mailbox_window` still shows what is stored of it. Complete a list's conversations with
-  `mail_on_threads` and resolve a named message with `mail_by_keys`; read one mailbox's messages
-  between two instants with
+  given every account whose server answers lists, connected or not, and reads each mailbox from the
+  store down to where its copy ends and from the server below that. `QueryPage::onward` says whether
+  to ask for the next page now, later, once somebody has acted or not at all, and the coverage how
+  far the list can vouch for each mailbox. ⚠️ **Only JMAP answers from a server today**, so that is
+  where an IMAP, Graph or Gmail account ends. ⚠️ **An account left out counts as one with no
+  server**: one that is not connected is given as `NotConnected` on every page, or the list goes on
+  without its older mail. `query_mail` is the store's part alone. A mailbox with no recorded sync
+  and no server to list it is unavailable there, and `mailbox_window` still shows what is stored of
+  it. Complete a list's conversations with `mail_on_threads` and resolve a named message with
+  `mail_by_keys`; read one mailbox's messages between two instants with
   `mail_in_mailbox_between` (newest first, capped, with the oldest date the store holds for that
   mailbox beside them, so a host can tell "nothing older exists here" from "nothing older was
   synced"); read `mailboxes` / `messages` /

@@ -39,11 +39,11 @@ fn at(date: Option<&str>, key: &str) -> MailPosition {
     }
 }
 
-fn page(conn: &Connection, after: Option<&MailPosition>, limit: usize) -> (Vec<String>, bool) {
+fn page(conn: &Connection, start: ListStart, limit: usize) -> (Vec<String>, bool) {
     let place = MailPlace {
         account: account("a"),
         mailbox: inbox(),
-        after: after.cloned(),
+        start,
     };
     match mail_after(conn, &[place], limit).unwrap().remove(0) {
         HeldMail::Held { rows, more, .. } => (keys(&rows), more),
@@ -67,14 +67,17 @@ fn a_page_is_a_range_of_its_index_with_no_sort_and_no_scan() {
         text("2026-03-01T00:00:00.000000000Z"),
         text("k"),
     ];
+    let place = ListStart::After(at(Some("2026-03-01T00:00:00Z"), "k"));
+    let end = ListStart::Before("2026-03-01T00:00:00Z".parse().unwrap());
     let undated = [text("inbox"), text("scope"), Value::Integer(51), text("k")];
     for (sql, params, range) in [
-        (dated_sql(false), &dated[..4], "date_utc>?"),
+        (dated_sql(&ListStart::Top), &dated[..4], "date_utc>?"),
         (
-            dated_sql(true),
+            dated_sql(&place),
             &dated[..],
             "date_utc>? AND (date_utc,provider_key)<(?,?)",
         ),
+        (dated_sql(&end), &dated[..5], "date_utc>? AND date_utc<?"),
         (undated_sql(false), &undated[..3], "date_utc=?"),
         (
             undated_sql(true),
@@ -111,7 +114,7 @@ fn a_page_far_down_costs_what_one_near_the_top_does() {
         );
     }
     let steps = |n: usize| {
-        let sql = dated_sql(true);
+        let sql = dated_sql(&ListStart::After(at(Some("2026-03-01T00:00:00Z"), "k")));
         let mut statement = conn.prepare(&sql).unwrap();
         let params = ("inbox", &scope, "", 20, date(n), format!("k{n:05}"));
         let rows = statement.query_map(params, |_| Ok(())).unwrap().count();
@@ -133,18 +136,23 @@ fn undated_mail_ends_the_list_by_key_and_is_paged_like_the_rest() {
     ] {
         seed(&conn, &scope, "a", key, date, None, 0, &["inbox"]);
     }
-    assert_eq!(page(&conn, None, 10), (words("d2 d1 u3 u2 u1"), false));
-    assert_eq!(page(&conn, None, 3), (words("d2 d1 u3"), true));
-    let place = at(Some("2026-03-01T00:00:00Z"), "d1");
-    assert_eq!(page(&conn, Some(&place), 2), (words("u3 u2"), true));
     assert_eq!(
-        page(&conn, Some(&at(None, "u3")), 9),
-        (words("u2 u1"), false)
+        page(&conn, ListStart::Top, 10),
+        (words("d2 d1 u3 u2 u1"), false)
     );
+    assert_eq!(page(&conn, ListStart::Top, 3), (words("d2 d1 u3"), true));
+    let after = |date, key| ListStart::After(at(date, key));
+    let first = after(Some("2026-03-01T00:00:00Z"), "d1");
+    assert_eq!(page(&conn, first, 2), (words("u3 u2"), true));
+    let rest = (words("u2 u1"), false);
+    assert_eq!(page(&conn, after(None, "u3"), 9), rest);
+    let end = ListStart::Before("2026-03-02T00:00:00Z".parse().unwrap());
+    let below = (words("d1 u3 u2 u1"), false);
+    assert_eq!(page(&conn, end, 9), below);
 
     // The list the other reads give of this mailbox is the same one.
     let newest = newest_filed_in(&conn, &[account("a")], &[(account("a"), inbox())], 10).unwrap();
-    assert_eq!(keys(&newest), page(&conn, None, 10).0);
+    assert_eq!(keys(&newest), page(&conn, ListStart::Top, 10).0);
 }
 
 #[test]
@@ -159,7 +167,7 @@ fn a_copy_that_ends_at_a_date_does_not_reach_its_undated_mail() {
     ] {
         seed(&conn, &scope, "a", key, date, None, 0, &["inbox"]);
     }
-    assert_eq!(page(&conn, None, 10), (words("d2"), false));
+    assert_eq!(page(&conn, ListStart::Top, 10), (words("d2"), false));
 }
 
 /// The row a page ended at is deleted for good, and the next page is where it was.
@@ -170,11 +178,11 @@ fn the_row_a_place_was_taken_from_can_be_deleted() {
         let date = Some("2026-03-01T00:00:00.000000000Z");
         seed(&conn, &scope, "a", key, date, None, 0, &["inbox"]);
     }
-    assert_eq!(page(&conn, None, 2), (words("k4 k3"), true));
+    assert_eq!(page(&conn, ListStart::Top, 2), (words("k4 k3"), true));
     for table in ["message", "membership"] {
         let sql = format!("DELETE FROM {table} WHERE provider_key = 'k3'");
         conn.execute(&sql, []).unwrap();
     }
-    let place = at(Some("2026-03-01T00:00:00Z"), "k3");
-    assert_eq!(page(&conn, Some(&place), 2), (words("k2 k1"), false));
+    let place = ListStart::After(at(Some("2026-03-01T00:00:00Z"), "k3"));
+    assert_eq!(page(&conn, place, 2), (words("k2 k1"), false));
 }

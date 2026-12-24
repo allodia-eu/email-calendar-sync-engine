@@ -1,117 +1,49 @@
 //! What [`QueryPage`] promises of the pages of a list together, over many small lists read from a
-//! store and servers, while all that may happen to them does. The shared suite runs over this read
-//! where there is a server to script (`provider-jmap`).
+//! store and servers, while all that may happen to them does.
+//!
+//! Most of the lists are read by the function behind [`Engine::list_mail`], from a store and
+//! servers that are lists in memory, which is quick enough for many. That leaves out what the
+//! engine's own store makes of its scopes, cursors and indexes, so some of each kind are read by
+//! [`Engine::list_mail`] and [`Engine::query_mail`] themselves, from that store. The servers are
+//! made up in both: what an adapter makes of a real one's answers is not tested here. The shared
+//! suite runs over this read where there is a server to script (`provider-jmap`).
 
-use engine_core::{
-    error::FailureClass,
-    ids::{AccountId, ProviderKey},
-    mail::MailPosition,
-};
+use engine_core::{error::FailureClass, ids::AccountId, mail::ListStart, time::UtcDateTime};
 use engine_provider::{NotConnected, query_page};
-use engine_search::{Onward, SourceCoverage};
+use engine_search::{MailSource, Onward, SourceCoverage};
 
 use super::*;
 use crate::engine::query_reads;
 
 #[path = "list_mail_checks.rs"]
 mod checks;
+#[path = "list_mail_events.rs"]
+mod events;
 #[path = "list_mail_fakes.rs"]
 mod fakes;
 use checks::{Given, Kept, Read};
-use fakes::{Copy, Filed, Server};
+use events::{
+    ACCOUNTS, Dice,
+    Event::{self, Alone, Arrival, Connecting, Crowd, Depth, Lag, Move, Outage, Refused, Unserved},
+    MAILBOXES, Mail, QUIET,
+};
+use fakes::{Copy, Filed, Server, arrival, start_of};
 
-/// Numbers that look random and are the same on every run (an xorshift).
-struct Dice(u64);
-
-impl Dice {
-    /// One of `0..sides`.
-    fn roll(&mut self, sides: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        usize::try_from(self.0 >> 33).unwrap() % sides
-    }
-
-    fn mailbox(&mut self) -> &'static str {
-        MAILBOXES[self.roll(3)]
-    }
-}
-
-const ACCOUNTS: [&str; 2] = ["a", "b"];
-const MAILBOXES: [&str; 3] = ["archive", "inbox", "project"];
-/// Nothing happens to a list from this page on, so it comes to an end.
-const QUIET: usize = 16;
-
-/// What may happen while a list is read.
+/// Who reads a list.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Event {
-    /// A mailbox cannot be read for a page: its server fails, or no sync of it has finished.
-    Outage,
-    /// A message is filed elsewhere between two pages.
-    Move,
-    /// A message arrives between two pages, or is filed from outside the list, at any date.
-    Arrival,
-    /// The store learns of what happened some pages later.
-    Lag,
-    /// No server lists the second account.
-    Unserved,
-    /// The second account's server refuses for good.
-    Refused,
-    /// The servers read no more than a few messages of one second.
-    Crowd,
-    /// Some pages are read from the store or from the servers alone.
-    Alone,
-}
-use Event::{Alone, Arrival, Crowd, Lag, Move, Outage, Refused, Unserved};
-
-/// The mail there is, and what the store has of it.
-struct Mail {
-    server: Vec<Filed>,
-    store: Vec<Filed>,
+enum Reader {
+    /// The function behind the engine's read, from lists in memory.
+    Function,
+    /// The engine, from its own store.
+    Engine,
 }
 
-impl Mail {
-    fn some(dice: &mut Dice) -> Self {
-        let filed = |n: usize| Filed {
-            account: ACCOUNTS[dice.roll(2)],
-            // The same keys in both accounts.
-            key: format!("k{}", n / 2),
-            second: n / 2 % 4,
-            mailboxes: BTreeSet::from([dice.mailbox(), dice.mailbox()]),
-            is_settled: true,
-        };
-        let mut server: Vec<Filed> = (0..14).map(filed).collect();
-        server.truncate(dice.roll(15));
-        let mut keys = BTreeSet::new();
-        server.retain(|m| keys.insert((m.account, m.key.clone())));
-        Self {
-            store: server.clone(),
-            server,
-        }
-    }
-
-    /// What happens between two pages.
-    fn pass_time(&mut self, dice: &mut Dice, turn: usize, events: &[Event]) {
-        if turn < QUIET {
-            if events.contains(&Move) && !self.server.is_empty() {
-                let one = dice.roll(self.server.len());
-                self.server[one].mailboxes = BTreeSet::from([dice.mailbox(), dice.mailbox()]);
-                self.server[one].is_settled = false;
-            }
-            if events.contains(&Arrival) && dice.roll(3) == 0 {
-                self.server.push(Filed {
-                    account: ACCOUNTS[dice.roll(2)],
-                    key: format!("n{turn}"),
-                    second: dice.roll(5),
-                    mailboxes: BTreeSet::from([dice.mailbox()]),
-                    is_settled: false,
-                });
-            }
-        }
-        if !events.contains(&Lag) || turn >= QUIET || dice.roll(4) == 0 {
-            self.store.clone_from(&self.server);
-        }
-    }
+/// What a server is to one page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reached {
+    NotGiven,
+    Refuses(FailureClass),
+    Answers,
 }
 
 /// Who is read for a page.
@@ -129,11 +61,14 @@ struct Reading {
     query: MailListQuery,
     depths: BTreeMap<MailSource, Option<usize>>,
     most: Option<usize>,
+    /// The accounts' servers for the page.
+    reached: BTreeMap<&'static str, Reached>,
+    engine: Option<Engine>,
     kept: Kept,
 }
 
 impl Reading {
-    fn begun(seed: u64, events: &[Event]) -> Self {
+    fn begun(seed: u64, events: &[Event], reader: Reader) -> Self {
         let mut dice = Dice(seed * 0x9E37_79B9 + 1);
         let mail = Mail::some(&mut dice);
         let sources = ACCOUNTS.into_iter().flat_map(|account| {
@@ -143,11 +78,8 @@ impl Reading {
             MAILBOXES.map(source)
         });
         let query = MailListQuery::newest(sources);
-        // Whole, or back to one of the four seconds a list has mail of to begin with.
-        let depths = query.sources.iter().map(|source| {
-            let depth = dice.roll(5).checked_sub(1);
-            (source.clone(), depth)
-        });
+        let depths = query.sources.iter();
+        let depths = depths.map(|source| (source.clone(), some_depth(&mut dice)));
         let depths = depths.collect();
         let most = events.contains(&Crowd).then(|| 1 + dice.roll(2));
         Self {
@@ -156,8 +88,39 @@ impl Reading {
             query,
             depths,
             most,
+            reached: BTreeMap::new(),
+            engine: (reader == Reader::Engine).then(|| Engine::open_in_memory().unwrap()),
             kept: Kept::default(),
         }
+    }
+
+    /// What happens between two pages.
+    fn pass_time(&mut self, turn: usize, events: &[Event]) {
+        self.mail.pass_time(&mut self.dice, turn, events);
+        if events.contains(&Depth) && turn < QUIET && self.dice.roll(3) == 0 {
+            let one = self.dice.roll(self.depths.len());
+            let depth = self.depths.values_mut().nth(one).unwrap();
+            *depth = some_depth(&mut self.dice);
+        }
+    }
+
+    /// What the server of `account` is to this page.
+    fn reach(&mut self, account: &str, turn: usize, events: &[Event]) -> Reached {
+        let class = [FailureClass::Authentication, FailureClass::Permanent];
+        if account == "b" && events.contains(&Unserved) {
+            return Reached::NotGiven;
+        }
+        if account == "b" && events.contains(&Refused) {
+            return Reached::Refuses(FailureClass::Permanent);
+        }
+        if events.contains(&Connecting) && turn < QUIET {
+            return match self.dice.roll(5) {
+                0 | 1 => Reached::NotGiven,
+                2 => Reached::Refuses(class[self.dice.roll(2)]),
+                _ => Reached::Answers,
+            };
+        }
+        Reached::Answers
     }
 
     /// The sources that cannot be read for this page.
@@ -181,41 +144,49 @@ impl Reading {
             unsynced: self.some_away(turn, events),
         };
         let fails = self.some_away(turn, events);
+        for account in ACCOUNTS {
+            let reached = self.reach(account, turn, events);
+            self.reached.insert(account, reached);
+        }
         let server = |account: &str| -> Option<Box<dyn Account>> {
             let id: AccountId = account.try_into().unwrap();
-            if account == "b" && events.contains(&Unserved) {
-                return None;
+            match self.reached[account] {
+                Reached::NotGiven => None,
+                Reached::Refuses(class) => Some(Box::new(NotConnected::new(id, class))),
+                Reached::Answers => Some(Box::new(Server {
+                    account: id,
+                    mail: self.mail.server.clone(),
+                    most: self.most,
+                    fails: fails.clone(),
+                })),
             }
-            if account == "b" && events.contains(&Refused) {
-                return Some(Box::new(NotConnected::new(id, FailureClass::Permanent)));
-            }
-            Some(Box::new(Server {
-                account: id,
-                mail: self.mail.server.clone(),
-                most: self.most,
-                fails: fails.clone(),
-            }))
         };
         let accounts: Vec<Box<dyn Account>> = ACCOUNTS.into_iter().filter_map(server).collect();
         let accounts: Vec<&dyn Account> = accounts.iter().map(|account| &**account).collect();
+        let query = &self.query;
         let page = async {
+            if asked == Asked::Servers {
+                let page = query_page(&accounts, query, request, TIES).await;
+                return page.map_err(ApiError::from);
+            }
+            let Some(engine) = &self.engine else {
+                return match asked {
+                    Asked::Store => query_reads::page(&copy, query, request).await,
+                    _ => list(&copy, &accounts, query, request, TIES).await,
+                };
+            };
+            copy.put_in(engine).await;
             match asked {
-                Asked::Both => list(&copy, &accounts, &self.query, request, TIES).await,
-                Asked::Store => query_reads::page(&copy, &self.query, request).await,
-                Asked::Servers => {
-                    let page = query_page(&accounts, &self.query, request, TIES).await;
-                    page.map_err(ApiError::from)
-                }
+                Asked::Store => engine.query_mail(query, request).await,
+                _ => engine.list_mail(&accounts, query, request).await,
             }
         };
-        futures_util::FutureExt::now_or_never(page)
-            .expect("nothing here waits")
-            .unwrap()
+        block_on(page).unwrap()
     }
 
     /// The mail `source` was read from: the store's down to its end, and the server's from there.
     fn view(&self, source: &MailSource, by: AnsweredBy) -> Vec<Filed> {
-        let is_held = |m: &&Filed| self.depths[source].is_none_or(|depth| m.second >= depth);
+        let is_held = |m: &&Filed| self.depths[source].is_none_or(|depth| m.day >= depth);
         let store = self.mail.store.iter();
         let server = self.mail.server.iter();
         let mail: Vec<&Filed> = match by {
@@ -235,19 +206,18 @@ impl Reading {
         for (source, by) in &page.answered_by {
             let end = match page.coverage[source] {
                 // Read down to there and no further, on the last page as well.
-                SourceCoverage::StopsAt { at, .. } => Some(MailPosition {
-                    date: at.checked_add(core::time::Duration::from_secs(1)),
-                    key: ProviderKey::new("!").unwrap(),
-                }),
+                SourceCoverage::StopsAt { at, .. } => {
+                    let above = at.checked_add(core::time::Duration::from_secs(1));
+                    above.map(ListStart::Before)
+                }
                 _ => None,
             };
-            let place = to.and_then(|walk| walk.after(source)).cloned();
+            let place = to.map(|walk| walk.start(source).clone());
             self.kept.reads.push(Read {
                 turn,
                 source: source.clone(),
-                from: from.after(source).cloned(),
-                is_last: to.is_none() && end.is_none(),
-                to: if to.is_some() { place } else { end },
+                from: from.start(source).clone(),
+                to: place.or(end),
                 view: self.view(source, *by),
             });
         }
@@ -262,26 +232,73 @@ impl Reading {
         }
     }
 
-    /// Whether `source` has `message` for the list from anyone, by the end of it.
-    fn could_give(&self, source: &MailSource, message: &Filed, events: &[Event]) -> bool {
-        let is_held = self.depths[source].is_none_or(|depth| message.second >= depth);
-        let is_served = source.account.as_str() == "a"
-            || !(events.contains(&Unserved) || events.contains(&Refused));
-        let is_crowded = |at: &usize| {
-            let of_it = self.mail.server.iter();
-            let count = of_it.filter(|m| m.is_in(source) && m.second == *at).count();
-            self.most.is_some_and(|most| count > most)
-        };
-        is_held || (is_served && !(message.second..5).any(|at| is_crowded(&at)))
+    /// The end of a list says of each mailbox what there was of it: `page` is the last, read from
+    /// `asked`.
+    fn check_coverage(&self, seed: u64, page: &QueryPage, asked: Asked) {
+        for (source, coverage) in &page.coverage {
+            let what = format!("seed {seed}: {coverage:?} of {source:?}");
+            let depth = self.depths[source];
+            let end = depth.map(start_of);
+            let reached = self.reached[source.account.as_str()];
+            match *coverage {
+                SourceCoverage::Whole => {
+                    let from_a_server = asked != Asked::Store && reached == Reached::Answers;
+                    assert!(depth.is_none() || from_a_server, "{what}");
+                }
+                SourceCoverage::EndsAt {
+                    since,
+                    reached: is_read,
+                    rest,
+                } => {
+                    // Less than the copy only where the list was past that before it was cut back.
+                    assert!(is_read && Some(since) <= end, "{what}");
+                    let expected = match (asked, reached) {
+                        (Asked::Store, _) => Rest::Elsewhere,
+                        (_, Reached::NotGiven) => Rest::Nowhere,
+                        (_, Reached::Refuses(class)) => Rest::Failed {
+                            class,
+                            retry_after: None,
+                        },
+                        (_, Reached::Answers) => panic!("{what}"),
+                    };
+                    assert_eq!(rest, expected, "{what}");
+                }
+                SourceCoverage::StopsAt { at, .. } => {
+                    let of_it = self.mail.server.iter().filter(|m| m.is_in(source));
+                    let count = of_it.filter(|m| arrival(m.day) == at).count();
+                    assert!(
+                        Some(count) > self.most && reached == Reached::Answers,
+                        "{what}"
+                    );
+                }
+                _ => panic!("{what}"),
+            }
+        }
     }
 }
 
+/// Whether `coverage` says that the list has every message of a mailbox that arrived at `at`.
+fn claims(coverage: SourceCoverage, at: UtcDateTime) -> bool {
+    match coverage {
+        SourceCoverage::Whole => true,
+        SourceCoverage::EndsAt { since, .. } => at >= since,
+        SourceCoverage::StopsAt { at: crowded, .. } => at > crowded,
+        _ => false,
+    }
+}
+
+/// Whole, or back to one of the four days a list has mail of to begin with.
+fn some_depth(dice: &mut Dice) -> Option<usize> {
+    dice.roll(5).checked_sub(1)
+}
+
 /// Reads one list to its end.
-fn read_a_list(seed: u64, events: &[Event]) {
+fn read_a_list(seed: u64, events: &[Event], reader: Reader) {
     let happens = |event| events.contains(&event);
-    let mut reading = Reading::begun(seed, events);
+    let mut reading = Reading::begun(seed, events, reader);
     let limit = NonZeroU32::new(u32::try_from(1 + reading.dice.roll(4)).unwrap()).unwrap();
     let mut request = PageRequest::first(limit, "2026-04-01T12:00:00Z".parse().unwrap());
+    let mut last = None;
     for turn in 0.. {
         assert!(turn < 300, "seed {seed}: it comes to an end");
         let asked = match reading.dice.roll(4) {
@@ -298,30 +315,32 @@ fn read_a_list(seed: u64, events: &[Event]) {
             .as_ref()
             .map(|after| Walk::resume(&reading.query, after).unwrap());
         reading.keep(turn, &page, &from, to.as_ref());
-        // Nothing changes any more, and what is away for good is.
-        let is_done = page.onward == Onward::Later && turn > QUIET;
         if asked == Asked::Both {
             assert_ne!(page.onward, Onward::Elsewhere, "seed {seed}");
-            assert!(!is_done || happens(Refused), "seed {seed}");
+            // Nothing passes any more, and what is away for good is.
+            assert!(page.onward != Onward::Later || turn < QUIET, "seed {seed}");
         }
+        let is_done = page.onward == Onward::Blocked && turn > QUIET;
+        last = Some((page, asked));
         let Some(after) = after.filter(|_| !is_done) else {
             break;
         };
         request = after;
-        let Reading { dice, mail, .. } = &mut reading;
-        mail.pass_time(dice, turn, events);
+        reading.pass_time(turn, events);
     }
 
+    let (page, asked) = last.expect("at least one page");
+    reading.check_coverage(seed, &page, asked);
     let kept = &reading.kept;
     kept.check_order(seed);
     kept.check_repeats(seed);
     let left_out = kept.check_omissions(seed);
     // Two accounts' mail of one instant and key may arrive on both sides of a place.
-    let may_be_flagged = [Outage, Crowd, Refused, Arrival, Alone];
+    let may_be_flagged = [Outage, Crowd, Refused, Arrival, Alone, Depth, Connecting];
     if !may_be_flagged.into_iter().any(happens) {
         assert_eq!(kept.flagged, BTreeSet::new(), "seed {seed}");
     }
-    // What was there all along was given, but for what nobody could give.
+    // What was there all along was given, or the list says at its end that it does not reach it.
     for message in reading.mail.server.iter().filter(|m| m.is_settled) {
         let account: AccountId = message.account.try_into().unwrap();
         let position = message.row().position();
@@ -330,8 +349,8 @@ fn read_a_list(seed: u64, events: &[Event]) {
         }
         let sources = reading.query.sources.iter();
         for source in sources.filter(|source| message.is_in(source)) {
-            let could = reading.could_give(source, message, events);
-            assert!(!could, "seed {seed}: {position:?} of {source:?}");
+            let claimed = claims(page.coverage[source], arrival(message.day));
+            assert!(!claimed, "seed {seed}: {position:?} of {source:?}");
         }
     }
 }
@@ -339,8 +358,17 @@ fn read_a_list(seed: u64, events: &[Event]) {
 /// Every one of the lists, with `events` happening to it.
 fn read_lists(events: &[Event]) {
     for seed in 1..120 {
-        read_a_list(seed, events);
+        read_a_list(seed, events, Reader::Function);
     }
+    for seed in 120..126 {
+        read_a_list(seed, events, Reader::Engine);
+    }
+}
+
+/// An in-memory store answers on a thread of its own.
+fn block_on<T>(page: impl Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread().build();
+    runtime.unwrap().block_on(page)
 }
 
 #[test]
@@ -377,4 +405,16 @@ fn a_list_is_read_as_far_as_anyone_can() {
 fn a_list_goes_on_from_pages_of_the_store_or_the_servers_alone() {
     read_lists(&[Alone]);
     read_lists(&[Alone, Unserved, Move, Arrival, Lag, Outage]);
+}
+
+#[test]
+fn a_list_gives_what_it_passed_by_once_somebody_has_it() {
+    read_lists(&[Depth]);
+    read_lists(&[Connecting]);
+    read_lists(&[Depth, Unserved]);
+    read_lists(&[Depth, Connecting, Move, Arrival, Lag]);
+    read_lists(&[Depth, Connecting, Crowd, Outage, Alone]);
+    read_lists(&[
+        Depth, Connecting, Refused, Crowd, Move, Arrival, Lag, Outage, Alone,
+    ]);
 }

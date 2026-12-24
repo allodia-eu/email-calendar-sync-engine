@@ -3,7 +3,7 @@
 
 use engine_core::{
     ids::AccountId,
-    mail::{MailPosition, Message},
+    mail::{ListStart, MailPosition, Message},
     membership::Memberships,
     sync::{JmapDataType, MailboxWindows, StampedCursor, SyncScope, SyncState, SyncWindow},
 };
@@ -38,11 +38,15 @@ fn at(date: &str, key: &str) -> MailPosition {
     }
 }
 
-fn place(account: &AccountId, mailbox: &str, after: Option<&MailPosition>) -> MailPlace {
+fn after(date: &str, key: &str) -> ListStart {
+    ListStart::After(at(date, key))
+}
+
+fn place(account: &AccountId, mailbox: &str, start: ListStart) -> MailPlace {
     MailPlace {
         account: account.clone(),
         mailbox: mailbox.try_into().unwrap(),
-        after: after.cloned(),
+        start,
     }
 }
 
@@ -53,14 +57,14 @@ async fn held<S: MailAfter>(store: &S, place: MailPlace, limit: usize) -> HeldMa
     held.remove(0)
 }
 
-/// The keys held after `after`, and whether there are more.
+/// The keys held from `start` on, and whether there are more.
 async fn read<S: MailAfter>(
     store: &S,
     account: &AccountId,
-    after: Option<&MailPosition>,
+    start: ListStart,
     limit: usize,
 ) -> (Vec<String>, bool) {
-    match held(store, place(account, "inbox", after), limit).await {
+    match held(store, place(account, "inbox", start), limit).await {
         HeldMail::Held { rows, more, .. } => {
             let keys = rows.iter().map(|row| row.mail.key.as_str().to_owned());
             (keys.collect(), more)
@@ -88,34 +92,47 @@ pub(super) async fn mail_is_read_from_a_place<S: Store + MailAfter>(store: &S) {
 
     // Bytes, not letters or numbers: `k2` over `k10` over `K3`.
     let all = ["newer", "k2", "k10", "K3", "older"].map(str::to_owned);
-    assert_eq!(read(store, &a, None, 10).await, (all.to_vec(), false));
-    assert_eq!(read(store, &a, None, 5).await, (all.to_vec(), false));
-    assert_eq!(read(store, &a, None, 2).await, (all[..2].to_vec(), true));
+    assert_eq!(
+        read(store, &a, ListStart::Top, 10).await,
+        (all.to_vec(), false)
+    );
+    assert_eq!(
+        read(store, &a, ListStart::Top, 5).await,
+        (all.to_vec(), false)
+    );
+    assert_eq!(
+        read(store, &a, ListStart::Top, 2).await,
+        (all[..2].to_vec(), true)
+    );
     for (index, key) in all.iter().enumerate() {
         let date = match key.as_str() {
             "newer" => "2026-03-10T12:00:00.5Z",
             "older" => "2026-03-10T11:59:59Z",
             _ => noon,
         };
-        let place = at(date, key);
         assert_eq!(
-            read(store, &a, Some(&place), 10).await,
+            read(store, &a, after(date, key), 10).await,
             (all[index + 1..].to_vec(), false),
             "after {key}"
         );
     }
     // No message is here, and none has to be.
-    let gone = at(noon, "k1z");
     assert_eq!(
-        read(store, &a, Some(&gone), 1).await,
+        read(store, &a, after(noon, "k1z"), 1).await,
         (vec!["k10".to_owned()], true)
     );
+    // An instant leaves out all that arrived at it.
+    for (instant, above) in [(noon, 4), ("2026-03-10T12:00:00.1Z", 1)] {
+        let start = ListStart::Before(instant.parse().unwrap());
+        let below = (all[above..].to_vec(), false);
+        assert_eq!(read(store, &a, start, 10).await, below, "before {instant}");
+    }
 }
 
 /// Nothing is claimed before a pass has finished, and then no more than its depth.
 pub(super) async fn a_store_says_what_it_can_speak_for<S: Store + MailAfter>(store: &S) {
     let a = acct("a");
-    let held = async || held(store, place(&a, "inbox", None), 10).await;
+    let held = async || held(store, place(&a, "inbox", ListStart::Top), 10).await;
     assert_eq!(held().await, HeldMail::NotHeld);
     let mail = [
         ("in", &["inbox"][..], "2026-03-15T00:00:00Z"),
@@ -156,12 +173,11 @@ pub(super) async fn several_places_are_read_at_once<S: Store + MailAfter>(store:
     seed(store, &a, &mail, Some(&cursor)).await;
     let theirs = [("k1", &["inbox"][..], "2026-03-12T12:00:00Z")];
     seed(store, &b, &theirs, Some(&cursor)).await;
-    let k1 = at("2026-03-11T12:00:00Z", "k1");
     let places = [
-        place(&b, "inbox", None),
-        place(&a, "project", None),
-        place(&a, "inbox", Some(&k1)),
-        place(&acct("c"), "inbox", None),
+        place(&b, "inbox", ListStart::Top),
+        place(&a, "project", ListStart::Top),
+        place(&a, "inbox", after("2026-03-11T12:00:00Z", "k1")),
+        place(&acct("c"), "inbox", ListStart::Top),
     ];
     let read = store.mail_after(&places, 1).await.unwrap();
     let read: Vec<Option<(&str, &str)>> = read
@@ -192,7 +208,7 @@ pub(super) async fn a_mailbox_nobody_has_is_told_from_an_empty_one<S: Store + Ma
     store: &S,
 ) {
     let a = acct("a");
-    let read = async |mailbox: &str| held(store, place(&a, mailbox, None), 10).await;
+    let read = async |mailbox: &str| held(store, place(&a, mailbox, ListStart::Top), 10).await;
     let empty = HeldMail::Held {
         rows: vec![],
         more: false,
@@ -211,6 +227,6 @@ pub(super) async fn a_mailbox_nobody_has_is_told_from_an_empty_one<S: Store + Ma
     assert_eq!(read("archive").await, empty);
     assert!(matches!(read("fresh").await, HeldMail::Held { rows, .. } if rows.len() == 1));
     // Another account's list says nothing of this one's.
-    let b = held(store, place(&acct("b"), "gone", None), 10).await;
+    let b = held(store, place(&acct("b"), "gone", ListStart::Top), 10).await;
     assert_eq!(b, HeldMail::NotHeld);
 }

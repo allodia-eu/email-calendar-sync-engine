@@ -2,7 +2,7 @@
 
 use engine_core::{
     ids::{AccountId, MailboxId},
-    mail::Message,
+    mail::{ListStart, Message},
     membership::Memberships,
     sync::{
         JmapDataType, MailboxWindows, StampedCursor, SyncScope, SyncState, SyncWindow, Widening,
@@ -58,7 +58,7 @@ async fn held(store: &SqliteStore<ManualClock>, id: &str) -> (Vec<String>, Optio
     let place = MailPlace {
         account: account(),
         mailbox: mailbox(id),
-        after: None,
+        start: ListStart::Top,
     };
     match store.mail_after(&[place], 10).await.unwrap().remove(0) {
         HeldMail::Held { rows, since, .. } => (

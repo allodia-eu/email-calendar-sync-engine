@@ -25,10 +25,12 @@ use crate::{
 /// the next one may be asked of another process.
 ///
 /// An account that fails does not fail the page: its mailboxes are
-/// [`Unavailable`](engine_search::SourceCoverage::Unavailable) in it and keep their places, and the
-/// others are listed without them. A list of one account that failed is therefore an empty page
-/// that says why. So is a mailbox of an account not in `accounts`, or of one that answers no lists:
-/// **only a JMAP account does today**, and a mailbox of any other is [`Unavailable::NotServed`].
+/// [`Unavailable`](engine_search::SourceCoverage::Unavailable) in it and keep their places. One the
+/// list has read before is waited for there, where the failure passes by itself: the page ends for
+/// every mailbox at that place. Otherwise the others are listed without it. A list of one account
+/// that failed is therefore an empty page that says why. So is a mailbox of an account not in
+/// `accounts`, or of one that answers no lists: **only a JMAP account does today**, and a mailbox
+/// of any other is [`Unavailable::NotServed`].
 ///
 /// A second in which more messages arrived than `ties` allows for ends the page for every mailbox,
 /// and a larger bound goes on from there
@@ -50,7 +52,7 @@ pub async fn query_page(
 ) -> Result<QueryPage, ContinuationError> {
     let walk = Walk::resume(query, request)?;
     let sources = query.sources.iter();
-    let places = sources.map(|source| (source.clone(), ListStart::from(walk.after(source))));
+    let places = sources.map(|source| (source.clone(), walk.start(source).clone()));
     let answers = ask_servers(accounts, places.collect(), request, ties).await;
     Ok(merge(query, request, walk, answers))
 }
@@ -115,7 +117,8 @@ fn failed(error: &ProviderError) -> SourceAnswer {
 /// connection to put in its place: at a start with no network, say.
 ///
 /// A list treats an account it is not given as one no server lists, and goes on without the mail
-/// the device does not hold. Given this, it waits for that mail
+/// the store cannot vouch for. Given this, it waits for that mail, where `class` passes by itself
+/// ([`FailureClass::is_retryable`]), and otherwise names it as what somebody has to see to
 /// ([`Rest::Failed`](engine_search::Rest::Failed)). It is for a JMAP account, since a server that
 /// answers no lists is not waited for.
 #[derive(Debug, Clone, PartialEq, Eq)]

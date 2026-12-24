@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{
     ids::{AccountId, MailboxId},
-    mail::MailPosition,
+    mail::{ListStart, MailPosition},
 };
 
 use super::fakes::Filed;
@@ -24,11 +24,10 @@ pub(super) struct Given {
 pub(super) struct Read {
     pub(super) turn: usize,
     pub(super) source: MailSource,
-    pub(super) from: Option<MailPosition>,
-    /// Its place after the page.
-    pub(super) to: Option<MailPosition>,
-    /// Whether the page ended the list, and so read every mailbox to its end.
-    pub(super) is_last: bool,
+    pub(super) from: ListStart,
+    /// Where the page after this one starts in it, or `None` where the page ended the list, and so
+    /// read the mailbox to its end.
+    pub(super) to: Option<ListStart>,
     /// The account's mail as the answerer had it.
     pub(super) view: Vec<Filed>,
 }
@@ -36,9 +35,7 @@ pub(super) struct Read {
 impl Read {
     /// Whether the mailbox was read past `position` by this page.
     fn passed(&self, position: &MailPosition) -> bool {
-        let below = self.from.as_ref().is_none_or(|from| position < from);
-        let above = self.is_last || self.to.as_ref().is_some_and(|to| position >= to);
-        below && above
+        self.from.admits(position) && self.to.as_ref().is_none_or(|to| !to.admits(position))
     }
 
     /// Whether the answerer had a message of `position` in `mailbox`.

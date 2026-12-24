@@ -1,15 +1,16 @@
 //! What asks for the next page: where the list left off in each of its sources.
 //!
-//! It records a place in each source that the list has read down to, by date and key: never how far
-//! a source was fetched, or an anchor or offset of a server's. So it means the same in another
-//! process, to another answerer, and after the row at that place has gone.
+//! It records a place in each source that the list has read down to, by date and key: never an
+//! anchor or offset of a server's. So it means the same in another process, to another answerer,
+//! and after the row at that place has gone. A source the list went on without keeps the place it
+//! ended at, so its older mail is not taken for given when somebody has it after all.
 
 use core::fmt;
 use std::collections::BTreeMap;
 
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
-    mail::MailPosition,
+    mail::{ListStart, MailPosition},
     time::UtcDateTime,
 };
 use serde::{Deserialize, Serialize};
@@ -87,7 +88,7 @@ pub enum ContinuationError {
 /// Where a list stands before a page: the place each source has been read down to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Walk {
-    pub(crate) after: BTreeMap<MailSource, Option<MailPosition>>,
+    pub(crate) starts: BTreeMap<MailSource, ListStart>,
     /// The lowest row any page gave, which says whether a later one reaches above it.
     pub(crate) lowest: Option<(MailPosition, MailSource)>,
 }
@@ -103,18 +104,20 @@ impl Walk {
     pub fn resume(query: &MailListQuery, request: &PageRequest) -> Result<Self, ContinuationError> {
         match &request.continuation {
             None => Ok(Self {
-                after: query.sources.iter().map(|s| (s.clone(), None)).collect(),
+                starts: (query.sources.iter())
+                    .map(|source| (source.clone(), ListStart::Top))
+                    .collect(),
                 lowest: None,
             }),
             Some(continuation) => read(continuation, query, request),
         }
     }
 
-    /// The place `source` has been read down to, which its next rows come after: where the last row
-    /// of a page stood, from this source or another. `None` when it has not been read.
+    /// Where the next rows of `source` start: after the last row of a page, from this source or
+    /// another, or below the end it had when the list went on without the rest of it.
     #[must_use]
-    pub fn after(&self, source: &MailSource) -> Option<&MailPosition> {
-        self.after.get(source)?.as_ref()
+    pub fn start(&self, source: &MailSource) -> &ListStart {
+        self.starts.get(source).unwrap_or(&ListStart::Top)
     }
 
     /// The continuation that resumes here.
@@ -129,16 +132,16 @@ impl Walk {
                 .checked_add(request.valid_for)
                 .unwrap_or_else(|| END_OF_TIME.parse().expect("an instant")),
             sources: self
-                .after
+                .starts
                 .iter()
-                .map(|(source, after)| WireSource {
+                .map(|(source, start)| WireSource {
                     account: source.account.clone(),
                     mailbox: source.mailbox.clone(),
-                    after: after.as_ref().map(WirePosition::from),
+                    start: start.into(),
                 })
                 .collect(),
             lowest: self.lowest.as_ref().map(|(position, source)| WireLowest {
-                source: self.after.keys().take_while(|s| *s != source).count(),
+                source: self.starts.keys().take_while(|s| *s != source).count(),
                 at: position.into(),
             }),
         };
@@ -172,33 +175,33 @@ fn read(
         return Err(ContinuationError::Expired);
     }
     let listed = wire.sources.len();
-    let after: BTreeMap<MailSource, Option<MailPosition>> = wire
+    let starts: BTreeMap<MailSource, ListStart> = wire
         .sources
         .into_iter()
         .map(|source| {
             (
                 MailSource::new(source.account, source.mailbox),
-                source.after.map(MailPosition::from),
+                source.start.into(),
             )
         })
         .collect();
-    if after.len() != listed {
+    if starts.len() != listed {
         return Err(ContinuationError::Malformed);
     }
-    if wire.order != query.order || !after.keys().eq(&query.sources) {
+    if wire.order != query.order || !starts.keys().eq(&query.sources) {
         return Err(ContinuationError::OtherQuery);
     }
     let lowest = match wire.lowest {
         None => None,
         Some(lowest) => {
-            let source = after
+            let source = starts
                 .keys()
                 .nth(lowest.source)
                 .ok_or(ContinuationError::Malformed)?;
             Some((lowest.at.into(), source.clone()))
         }
     };
-    Ok(Walk { after, lowest })
+    Ok(Walk { starts, lowest })
 }
 
 /// What every version of the form has, read before anything else is.
@@ -223,7 +226,15 @@ struct Wire {
 struct WireSource {
     account: AccountId,
     mailbox: MailboxId,
-    after: Option<WirePosition>,
+    start: WireStart,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WireStart {
+    Top,
+    After(WirePosition),
+    Before(UtcDateTime),
 }
 
 /// A row, with its source by its place in [`Wire::sources`].
@@ -239,6 +250,26 @@ struct WireLowest {
 struct WirePosition {
     date: Option<UtcDateTime>,
     key: ProviderKey,
+}
+
+impl From<&ListStart> for WireStart {
+    fn from(start: &ListStart) -> Self {
+        match start {
+            ListStart::Top => Self::Top,
+            ListStart::After(position) => Self::After(position.into()),
+            ListStart::Before(instant) => Self::Before(*instant),
+        }
+    }
+}
+
+impl From<WireStart> for ListStart {
+    fn from(start: WireStart) -> Self {
+        match start {
+            WireStart::Top => Self::Top,
+            WireStart::After(position) => Self::After(position.into()),
+            WireStart::Before(instant) => Self::Before(instant),
+        }
+    }
 }
 
 impl From<&MailPosition> for WirePosition {

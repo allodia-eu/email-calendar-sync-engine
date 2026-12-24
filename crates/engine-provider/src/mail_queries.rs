@@ -8,10 +8,10 @@
 use core::num::NonZeroU32;
 
 use async_trait::async_trait;
+pub use engine_core::mail::ListStart;
 use engine_core::{
     ids::{MailboxId, ProviderKey, ThreadId},
-    mail::{MailPosition, MailboxRole, Message},
-    time::UtcDateTime,
+    mail::{MailboxRole, Message},
 };
 use engine_search::SourceAnswer;
 
@@ -125,24 +125,6 @@ pub struct ListPlace {
     pub start: ListStart,
 }
 
-/// Where the rows of a list start. No message has to be there.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ListStart {
-    /// At the newest.
-    Top,
-    /// After this position: where a page left off.
-    After(MailPosition),
-    /// With the newest that arrived before this instant: below a copy that holds everything from
-    /// it on.
-    Before(UtcDateTime),
-}
-
-impl From<Option<&MailPosition>> for ListStart {
-    fn from(place: Option<&MailPosition>) -> Self {
-        place.cloned().map_or(Self::Top, Self::After)
-    }
-}
-
 /// How many messages that arrived in one second a server is asked for at most, to put them in
 /// order.
 ///
@@ -174,7 +156,8 @@ pub trait MailQueries: Send + Sync {
     async fn page(&self, list: &MailList, position: u32, limit: u32) -> ProviderResult<ListPage>;
 
     /// The messages of each of `places` from there on, in the places' order: as many of each as
-    /// fill a page of `limit` rows, in the order of [`MailPosition`] reversed, none left out down
+    /// fill a page of `limit` rows, in the order of
+    /// [`MailPosition`](engine_core::mail::MailPosition) reversed, none left out down
     /// to the last one given.
     ///
     /// All of an account's mailboxes a page needs are asked for together, so that they cost one

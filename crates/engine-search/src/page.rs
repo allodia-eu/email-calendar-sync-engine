@@ -13,8 +13,8 @@
 //! The engine's `query_mail` reads the store alone. A page of it is what the device can give
 //! without a server, and the list ends there for every mailbox where the first of them does.
 //!
-//! **Only JMAP answers lists from a server today.** What the store holds of a mailbox of any other
-//! account is all there is to list, and its coverage says so ([`Rest::Nowhere`]).
+//! **Only JMAP answers lists from a server today.** What the store can vouch for of a mailbox of
+//! any other account is all there is to list, and its coverage says so ([`Rest::Nowhere`]).
 
 use core::{fmt, num::NonZeroU32, time::Duration};
 use std::collections::{BTreeMap, BTreeSet};
@@ -188,14 +188,26 @@ impl PageRequest {
 pub enum Onward {
     /// Whoever gave this one, now. This page may hold fewer rows than asked for, or none.
     Here,
-    /// Whoever gave this one, later: what it has now is given, and a source
-    /// [failed](Rest::Failed) or has not been synced yet ([`Unavailable::NotHeld`]). The next page
-    /// is asked for the same way when that may have changed. Until then it says the same.
+    /// Whoever gave this one, later: what it has now is given, and what a source lacks comes
+    /// without anybody seeing to it. The next page is asked for the same way, and says the same
+    /// until then:
+    ///
+    /// - where a server failed ([`Rest::Failed`], [`Unavailable::Failed`]), once the longest
+    ///   `retry_after` among the failures in [`coverage`](QueryPage::coverage) is over, and where
+    ///   none names a time, when the connection is back or by the host's own backoff;
+    /// - where a mailbox has not been synced yet ([`Unavailable::NotHeld`]), after its sync.
     Later,
     /// Somebody else. The store alone cannot go on past the date it holds a mailbox to, nor the
     /// servers alone with an account they do not serve, or with a second fuller than the bound they
     /// were asked with. Never said where a list is read from both.
     Elsewhere,
+    /// Whoever gave this one, but only once the person or the host has acted: a server refused, and
+    /// asking again changes nothing. The [`class`](Rest::Failed::class) in
+    /// [`coverage`](QueryPage::coverage) says what it takes:
+    /// [`Authentication`](FailureClass::Authentication) is a sign-in, and
+    /// [`Permanent`](FailureClass::Permanent) an account or a mailbox that is no longer to be had.
+    /// The rows the others have are all given. The continuation is kept for a page after that.
+    Blocked,
     /// Nobody: every source has been read as far as anyone goes.
     /// [`coverage`](QueryPage::coverage) says which of them has more mail all the same
     /// ([`Rest::Nowhere`]).
@@ -208,9 +220,10 @@ pub enum Onward {
 pub enum Rest {
     /// Whoever gave this page, with a later one.
     Here,
-    /// A server that could not be read. The list waits at this source's end until it can be, so
-    /// that every row comes in its place, unless the failure is
-    /// [`Permanent`](FailureClass::Permanent): then the other sources go on without it.
+    /// A server that could not be read. Where the failure passes by itself
+    /// ([`FailureClass::is_retryable`]) the list waits at this source's end until it has, so that
+    /// every row comes in its place. After any other the other sources go on without it, or their
+    /// older mail would be hidden until somebody has seen to this one.
     Failed {
         /// What kind of failure, which says whether asking again may help.
         class: FailureClass,
@@ -261,11 +274,13 @@ pub struct QueryPage {
     ///   goes on after all, or mail that arrived since just above the last place, where two
     ///   accounts have a message of one instant and key and a page ended between the two;
     /// - went past the end of a mailbox whose server has more and does not give it: a second too
-    ///   full to be read ([`SourceCoverage::StopsAt`]), or a refusal for good. The rest belongs
-    ///   above this page, should it ever come, and the mailbox stays at its end.
+    ///   full to be read ([`SourceCoverage::StopsAt`]), or a refusal that does not pass by itself
+    ///   ([`Onward::Blocked`]).
     ///
-    /// A mailbox that ends at the date the device holds it to, of an account no server lists, sets
-    /// nothing: nobody has the rest, and the mailbox goes along with the list.
+    /// Going past the date the device holds a mailbox to sets nothing where nobody has the rest.
+    /// Either way the mailbox stays at its end. Should somebody have the rest on a later page (a
+    /// sync has gone deeper, the host gives the account), it is read from there, and that page is
+    /// flagged.
     ///
     /// A continuation holds places and no messages. So a page that reads such a mailbox goes by
     /// where the answerer has a message filed **now**: one that is also in a mailbox of the
@@ -305,13 +320,20 @@ impl QueryPage {
     }
 }
 
+impl Unavailable {
+    /// Whether the list waits at the place it left the source at, if it has read it.
+    pub(crate) fn is_awaited(self) -> bool {
+        matches!(self, Self::Failed { class, .. } if class.is_retryable())
+    }
+}
+
 impl Rest {
     /// Whether the list waits at the source's end for what is beyond it, rather than going on with
     /// the others.
     pub(crate) fn is_awaited(self) -> bool {
         match self {
             Self::Here | Self::Elsewhere => true,
-            Self::Failed { class, .. } => class != FailureClass::Permanent,
+            Self::Failed { class, .. } => class.is_retryable(),
             Self::Nowhere => false,
         }
     }
@@ -330,8 +352,10 @@ pub enum SourceCoverage {
         since: UtcDateTime,
         /// Whether the copy has been read to that end.
         reached: bool,
-        /// Who gives the older mail. [`Rest::Nowhere`] once that end is reached is what a list
-        /// says as "older mail is not on this device".
+        /// Who gives the older mail. [`Rest::Nowhere`] says that nobody can vouch for a list of
+        /// it, which is not that the device has none: some may be stored without anything saying
+        /// what is missing between it (a sync that is fetching older mail, a message also filed in
+        /// a mailbox held further back). "Older mail may be missing here" is what a list can say.
         rest: Rest,
     },
     /// To just above a second in which more messages arrived than are read to put them in order.
@@ -358,12 +382,13 @@ impl SourceCoverage {
             Self::Whole | Self::EndsAt { reached: false, .. } => Onward::Ended,
             Self::EndsAt { rest, .. } | Self::StopsAt { rest, .. } => match rest {
                 Rest::Here => Onward::Here,
-                Rest::Failed { .. } => Onward::Later,
+                Rest::Failed { class, .. } => after_failure(class),
                 Rest::Elsewhere => Onward::Elsewhere,
                 Rest::Nowhere => Onward::Ended,
             },
             Self::Unavailable(why) => match why {
-                Unavailable::Failed { .. } | Unavailable::NotHeld => Onward::Later,
+                Unavailable::Failed { class, .. } => after_failure(class),
+                Unavailable::NotHeld => Onward::Later,
                 Unavailable::NotServed => Onward::Elsewhere,
                 Unavailable::NoSuchMailbox => Onward::Ended,
             },
@@ -371,11 +396,21 @@ impl SourceCoverage {
     }
 }
 
+fn after_failure(class: FailureClass) -> Onward {
+    if class.is_retryable() {
+        Onward::Later
+    } else {
+        Onward::Blocked
+    }
+}
+
 /// Why a source gave nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Unavailable {
-    /// The provider was asked and failed.
+    /// The provider was asked and failed. A list that has read this source before waits at its
+    /// place where the failure passes by itself, as it does at the end of a copy
+    /// ([`Rest::Failed`]). One it has not read yet is not waited for.
     Failed {
         /// What kind of failure, which says whether asking again may help.
         class: FailureClass,

@@ -66,6 +66,7 @@ fn server_of(world: &World, account: &AccountId, max_objects_in_get: usize) -> L
     });
     server.refuses = world.failure(account).map(|class| match class {
         FailureClass::Permanent => 404,
+        FailureClass::Authentication => 401,
         _ => 503,
     });
     server

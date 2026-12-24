@@ -8,7 +8,7 @@ use std::{
 
 use engine_core::{
     ids::ProviderKey,
-    mail::{MailListRow, MailPosition},
+    mail::{ListStart, MailListRow, MailPosition},
     time::UtcDateTime,
 };
 
@@ -105,14 +105,16 @@ pub enum Reach {
 /// Pure, and the only place a page is made, so every answerer orders, cuts and continues a list
 /// alike. The page stops short of the limit
 ///
-/// - where a source ran out of entries but has more, and
-/// - at the end of a source ([`Reach`]) whose [`Rest`] the list waits for,
+/// - where a source ran out of entries but has more,
+/// - at the end of a source ([`Reach`]) whose [`Rest`] the list waits for, and
+/// - at the place of a source that has been read and now gives nothing, because of a failure that
+///   passes by itself,
 ///
 /// since what that source has next may belong before the rows the others still have. After the page
 /// every source that answered stands at the last row of it, whichever source gave that: the merge
-/// has seen that none of them has anything unread above it. Of one that has more, and whose end the
-/// page went past for want of anybody to give it, it has not, and that one stays at its end. A copy
-/// whose rest is nowhere to be had has no more: it goes along.
+/// has seen that none of them has anything unread above it. One whose end the page went past, for
+/// want of anybody to give the rest, stays at that end: should somebody have the rest on a later
+/// page, it is read from there.
 ///
 /// A source with no answer counts as [`Unavailable::NotServed`].
 #[must_use]
@@ -125,7 +127,7 @@ pub fn merge(
     let limit = usize::try_from(request.limit.get()).unwrap_or(usize::MAX);
     let mut unreadable = Vec::new();
     let mut coverage = BTreeMap::new();
-    let mut open = opened(query, answers, &mut coverage, &mut unreadable);
+    let (mut open, awaited) = opened(query, &walk, answers, &mut coverage, &mut unreadable);
     let total = total(&open, query);
 
     let mut rows = Vec::new();
@@ -134,7 +136,7 @@ pub fn merge(
     let mut passed: Vec<MailPosition> = Vec::new();
     let mut past_an_end = false;
     while rows.len() < limit && !open.iter().any(Open::ran_out) {
-        let Some(Next { at, is_past_an_end }) = next(&open) else {
+        let Some(Next { at, is_past_an_end }) = next(&open, &awaited) else {
             break;
         };
         past_an_end |= is_past_an_end;
@@ -164,14 +166,14 @@ pub fn merge(
         past_an_end || walk.is_behind(&open) || walk.lowest.as_ref().is_some_and(above);
     walk.lowest = walk.lowest.into_iter().chain(given).min();
     walk.pass(&open, &passed);
-    let more = open.iter().any(Open::ran_out) || next(&open).is_some();
+    let more = open.iter().any(Open::ran_out) || next(&open, &awaited).is_some();
     let mut answered_by = BTreeMap::new();
     for source in open {
         coverage.insert(source.source.clone(), source.coverage());
         answered_by.insert(source.source, source.by);
     }
     let of_a_source: Vec<Onward> = coverage.values().map(|c| c.onward()).collect();
-    let onward = [Onward::Later, Onward::Elsewhere]
+    let onward = [Onward::Later, Onward::Elsewhere, Onward::Blocked]
         .into_iter()
         .find(|onward| of_a_source.contains(onward));
     let onward = if more || of_a_source.contains(&Onward::Here) {
@@ -191,14 +193,16 @@ pub fn merge(
     }
 }
 
-/// The sources that answered, each at its first entry. Why another did not goes to `coverage`.
+/// The sources that answered, each at its first entry, and the places of those that did not and
+/// are waited for. Why one did not goes to `coverage`.
 fn opened(
     query: &MailListQuery,
+    walk: &Walk,
     mut answers: BTreeMap<MailSource, SourceAnswer>,
     coverage: &mut BTreeMap<MailSource, SourceCoverage>,
     unreadable: &mut Vec<(MailSource, ProviderKey)>,
-) -> Vec<Open> {
-    let mut open = Vec::new();
+) -> (Vec<Open>, Vec<ListStart>) {
+    let (mut open, mut awaited) = (Vec::new(), Vec::new());
     for source in &query.sources {
         let answer = answers.remove(source);
         match answer.unwrap_or(SourceAnswer::Unavailable(Unavailable::NotServed)) {
@@ -207,6 +211,8 @@ fn opened(
                 unreadable.extend(unplaced.map(|key| (source.clone(), key)));
                 let mut source = Open {
                     source: source.clone(),
+                    start: walk.start(source).clone(),
+                    is_empty: rows.entries.is_empty(),
                     head: None,
                     rest: rows.entries.into_iter(),
                     more: rows.more,
@@ -218,11 +224,15 @@ fn opened(
                 open.push(source);
             }
             SourceAnswer::Unavailable(why) => {
+                let start = walk.start(source);
+                if why.is_awaited() && *start != ListStart::Top {
+                    awaited.push(start.clone());
+                }
                 coverage.insert(source.clone(), SourceCoverage::Unavailable(why));
             }
         }
     }
-    open
+    (open, awaited)
 }
 
 /// The list's next entry.
@@ -233,20 +243,24 @@ struct Next {
     is_past_an_end: bool,
 }
 
-/// `None` when no source has an entry, or when the next is past an end the list waits at.
-fn next(open: &[Open]) -> Option<Next> {
+/// `None` when no source has an entry, or when the next is past an end the list waits at or one of
+/// the `awaited` places.
+fn next(open: &[Open], awaited: &[ListStart]) -> Option<Next> {
     let at = (0..open.len())
         .filter(|&at| open[at].head.is_some())
         .max_by(|&a, &b| open[a].standing().cmp(&open[b].standing()))?;
     let (position, _) = open[at].standing()?;
+    if awaited.iter().any(|place| place.admits(position)) {
+        return None;
+    }
     let mut is_past_an_end = false;
-    // Undated mail is older than any end.
-    let passed = open.iter().filter_map(Open::end);
-    for end in passed.filter(|end| position.date < Some(end.at)) {
-        if end.is_awaited {
-            return None;
+    let ends = open.iter().filter_map(Open::end);
+    for end in ends.filter(|end| end.below.admits(position)) {
+        match end.beyond {
+            Beyond::Awaited => return None,
+            Beyond::Withheld => is_past_an_end = true,
+            Beyond::Nothing => {}
         }
-        is_past_an_end = true;
     }
     Some(Next { at, is_past_an_end })
 }
@@ -254,18 +268,16 @@ fn next(open: &[Open]) -> Option<Next> {
 impl Walk {
     /// Whether one of `open` is to be read from above where the list has read another mailbox of
     /// its account to. A message may have been moved between the two since, and then the page can
-    /// give it again or not at all, whatever rows it has.
+    /// give it again or not at all, whatever rows it has. One that has nothing more than when the
+    /// list went on without it is not read at all.
     fn is_behind(&self, open: &[Open]) -> bool {
-        open.iter().any(|Open { source, .. }| {
-            let place = self.after(source);
-            let account = self
-                .after
-                .iter()
-                .filter(|(other, _)| other.account == source.account);
-            account
-                .filter_map(|(_, other)| other.as_ref())
-                .any(|other| place.is_none_or(|place| place > other))
-        })
+        open.iter().filter(|open| !open.is_still_at_its_end()).any(
+            |Open { source, start, .. }| {
+                let mut others = self.starts.iter();
+                others
+                    .any(|(other, place)| other.account == source.account && start.is_above(place))
+            },
+        )
     }
 
     /// Whether an earlier page gave `row`, now read from `source`, through another mailbox of the
@@ -278,11 +290,11 @@ impl Walk {
         let elsewhere = row.mailboxes.iter().filter(|id| **id != source.mailbox);
         elsewhere
             .map(|mailbox| MailSource::new(source.account.clone(), mailbox.clone()))
-            .any(|other| self.after(&other).is_some_and(|place| position >= *place))
+            .any(|other| !self.start(&other).admits(&position))
     }
 
-    /// Moves each source of `open` on to the last place in `passed`, never back and never past its
-    /// own [`end`](Open::end).
+    /// Moves each source of `open` on to the last place in `passed`, never back, and to its own
+    /// [`end`](Open::end) where that is above the place.
     ///
     /// Another account may have an entry at that very place, still to be given: an account with
     /// one moves to the place before it. All mailboxes of an account move together, so a message
@@ -295,14 +307,16 @@ impl Walk {
             let unread = of_account
                 .filter_map(|other| Some(&other.head.as_ref()?.0))
                 .max();
-            let end = source.end().map(|end| end.at);
             let mut passed = passed.iter().rev();
-            let place = passed.find(|place| Some(*place) > unread && place.date >= end);
-            let held = self.after.entry(source.source.clone()).or_default();
-            if let Some(place) = place
-                && held.as_ref().is_none_or(|held| place < held)
-            {
-                *held = Some(place.clone());
+            let Some(place) = passed.find(|place| Some(*place) > unread) else {
+                continue;
+            };
+            let start = match source.end() {
+                Some(end) if end.below.admits(place) => end.below,
+                _ => ListStart::After(place.clone()),
+            };
+            if self.start(&source.source).is_above(&start) {
+                self.starts.insert(source.source.clone(), start);
             }
         }
     }
@@ -321,6 +335,10 @@ fn total(open: &[Open], query: &MailListQuery) -> Option<u64> {
 /// A source that answered, being read into the page.
 struct Open {
     source: MailSource,
+    /// Where the list left it.
+    start: ListStart,
+    /// Whether it has nothing from there on.
+    is_empty: bool,
     head: Option<(MailPosition, SourceEntry)>,
     rest: IntoIter<SourceEntry>,
     more: bool,
@@ -329,12 +347,22 @@ struct Open {
     total: Option<u64>,
 }
 
-/// Where a source ends that has more than can be given of it now.
+/// Where a source ends that may have more than can be given of it now.
 struct End {
-    /// The oldest instant the source is known down to.
-    at: UtcDateTime,
-    /// Whether the list waits there.
-    is_awaited: bool,
+    /// Where that begins.
+    below: ListStart,
+    beyond: Beyond,
+}
+
+/// What a list does at the end of a source.
+#[derive(Clone, Copy)]
+enum Beyond {
+    /// It waits for whoever has the rest.
+    Awaited,
+    /// It goes on, flagged: a server has the rest and does not give it.
+    Withheld,
+    /// It goes on: nobody has the rest.
+    Nothing,
 }
 
 impl Open {
@@ -361,23 +389,31 @@ impl Open {
         self.head.is_none() && self.more
     }
 
-    /// Its end, once everything there is to give of it has been read. A copy has none where nobody
-    /// has the older mail: it is all there is.
+    /// Its end, once everything there is to give of it has been read.
     fn end(&self) -> Option<End> {
-        let (at, rest) = match self.reach {
+        let (below, rest) = match self.reach {
             _ if self.has_more() => return None,
-            Reach::Whole
-            | Reach::Since {
-                rest: Rest::Nowhere,
-                ..
-            } => return None,
+            Reach::Whole => return None,
             Reach::Since { since, rest } => (since, rest),
             Reach::Above { at, rest, .. } => (at.checked_add(SECOND).unwrap_or(at), rest),
         };
+        let is_a_copy = matches!(self.reach, Reach::Since { .. });
+        let beyond = match rest {
+            rest if rest.is_awaited() => Beyond::Awaited,
+            Rest::Nowhere if is_a_copy => Beyond::Nothing,
+            _ => Beyond::Withheld,
+        };
         Some(End {
-            at,
-            is_awaited: rest.is_awaited(),
+            below: ListStart::Before(below),
+            beyond,
         })
+    }
+
+    /// Whether the list went on without the rest of this source, and nobody has any of that yet.
+    fn is_still_at_its_end(&self) -> bool {
+        let nobody =
+            |end: End| matches!(end.beyond, Beyond::Nothing) && !self.start.is_above(&end.below);
+        self.is_empty && self.end().is_some_and(nobody)
     }
 
     fn has_more(&self) -> bool {
@@ -388,7 +424,11 @@ impl Open {
         match self.reach {
             Reach::Whole => SourceCoverage::Whole,
             Reach::Since { since, rest } => SourceCoverage::EndsAt {
-                since,
+                // The list keeps what it has read of a copy that has been cut back since.
+                since: match self.start {
+                    ListStart::Before(end) => since.min(end),
+                    _ => since,
+                },
                 reached: !self.has_more(),
                 rest,
             },

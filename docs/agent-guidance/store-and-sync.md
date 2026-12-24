@@ -113,18 +113,21 @@ so the window a `LIMIT` cuts is the same on every read of an unchanged store —
 reconciling by row id must not see movement a data change did not cause.
 
 `MailAfter::mail_after` reads mailboxes **from a place on**, for a list that is paged: the rows
-after a `(date, key)`, a range of the same `membership_mailbox_date`, so each costs its own rows
-however far down it is. All the mailboxes of a page are read in **one view of the store**: in two, a
-message a sync moves between them could be in neither. The undated rows at the end are a range of
-their own, because a row value with a `NULL` in it is no range in SQL. It gives only what a finished
-pass vouches for (`HeldDepth`): from the start of the UTC day recorded with the scope's cursor on,
-or nothing for a scope with no cursor. A mailbox that a finished pass over the account's mailboxes
-does not name, and no message is filed in, is `NoSuchMailbox`, as of that pass.
+after a `(date, key)` or before an instant (`ListStart`), a range of the same
+`membership_mailbox_date`, so each costs its own rows however far down it is. All the mailboxes of
+a page are read in **one view of the store**: in two, a message a sync moves between them could be
+in neither. The undated rows at the end are a range of their own, because a row value with a `NULL`
+in it is no range in SQL. It gives only what the recorded depth vouches for (`HeldDepth`): from the
+start of the UTC day recorded with the scope's cursor on, or nothing for a scope with no cursor. A
+mailbox that a finished pass over the account's mailboxes does not name, and no message is filed
+in, is `NoSuchMailbox`, as of that pass.
 
 ⚠️ **The claim is as good as the sync beneath it.** Two gaps are known:
 
 - An IMAP first pass records its cursor, stamped with the whole depth asked for, from its first
-  page, so while that pass runs the answer claims a depth the store has not reached.
+  page, so while that pass runs the answer claims a depth the store has not reached. The store
+  cannot tell: how far the backfill is stands in the provider's own cursor, and the commit that
+  ends a pass says so (`ApplyBatch::ends_pass`) without a store recording it.
 - With a mailbox held further back than its account on JMAP (`MailboxWindows::deepen`), a message
   older than the account's window that is moved into that mailbox reaches the delta as an update of
   a message the store does not hold. Its state is fetched and not the message, so nothing is

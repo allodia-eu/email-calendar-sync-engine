@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, MailboxId},
-    mail::{MailListRow, MailPosition},
+    mail::{ListStart, MailListRow},
     search_index::MailRow,
     sync::{StampedCursor, SyncScope, SyncState},
     time::UtcDateTime,
@@ -22,11 +22,11 @@ pub trait MailAfter: Send + Sync {
     /// **All of it is one view of the store.** A message a sync moves from one of the mailboxes to
     /// another is in the answer for the one or the other, and never in neither.
     ///
-    /// The order is [`MailPosition`]'s reversed: newest arrival first, equal dates by provider key
-    /// descending, undated mail last. A place costs the rows given for it, however far down the
-    /// list it is.
+    /// The order is [`MailPosition`](engine_core::mail::MailPosition)'s reversed: newest arrival
+    /// first, equal dates by provider key descending, undated mail last. A place costs the rows
+    /// given for it, however far down the list it is.
     ///
-    /// Only what a finished pass vouches for is given ([`HeldMail`]): in a copy that holds the
+    /// Only what the recorded depth vouches for is given ([`HeldMail`]): in a copy that holds the
     /// mailbox back to a date, a row older than that is left out, although the store may have one.
     ///
     /// # Errors
@@ -43,9 +43,8 @@ pub struct MailPlace {
     pub account: AccountId,
     /// Its mailbox.
     pub mailbox: MailboxId,
-    /// The place the rows come after, or `None` for the top of the list. It is a place and not a
-    /// message: no row has to be at it.
-    pub after: Option<MailPosition>,
+    /// Where the rows start.
+    pub start: ListStart,
 }
 
 /// What a store holds of a mailbox.

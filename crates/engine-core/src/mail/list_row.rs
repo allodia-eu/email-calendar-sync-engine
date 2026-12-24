@@ -88,6 +88,50 @@ pub struct MailPosition {
     pub key: ProviderKey,
 }
 
+/// Where the rows of a list read newest first start. No message has to be there.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ListStart {
+    /// At the newest.
+    Top,
+    /// After this position: where a page left off.
+    After(MailPosition),
+    /// With the newest that arrived before this instant: below a copy that holds everything from
+    /// it on.
+    Before(UtcDateTime),
+}
+
+impl ListStart {
+    /// Whether a message at `position` is among the rows that start here.
+    #[must_use]
+    pub fn admits(&self, position: &MailPosition) -> bool {
+        match self {
+            Self::Top => true,
+            Self::After(after) => position < after,
+            // Undated mail is older than any instant.
+            Self::Before(instant) => position.date < Some(*instant),
+        }
+    }
+
+    /// Whether this is nearer the top of the list than `other`: there can be a message that is
+    /// among the rows that start here and not among those that start there.
+    #[must_use]
+    pub fn is_above(&self, other: &Self) -> bool {
+        // An instant without a key stands below every message that arrived at it.
+        fn standing(start: &ListStart) -> Option<(Option<UtcDateTime>, Option<&ProviderKey>)> {
+            match start {
+                ListStart::Top => None,
+                ListStart::After(after) => Some((after.date, Some(&after.key))),
+                ListStart::Before(instant) => Some((Some(*instant), None)),
+            }
+        }
+        match (standing(self), standing(other)) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(this), Some(other)) => this > other,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +167,44 @@ mod tests {
                 at(None, "a"),
             ]
         );
+    }
+
+    #[test]
+    fn a_start_admits_what_is_below_it_and_starts_are_told_apart_by_that() {
+        let list = [
+            at(Some("2026-03-02T00:00:00.5Z"), "a"),
+            at(Some("2026-03-02T00:00:00Z"), "b"),
+            at(Some("2026-03-02T00:00:00Z"), "a"),
+            at(Some("2026-03-01T00:00:00Z"), "z"),
+            at(None, "b"),
+            at(None, "a"),
+        ];
+        let after = |n: usize| ListStart::After(list[n].clone());
+        // From the top of the list down, with how many of its messages are above each.
+        let starts = [
+            (ListStart::Top, 0),
+            (after(0), 1),
+            (after(1), 2),
+            (after(2), 3),
+            (
+                ListStart::Before("2026-03-02T00:00:00Z".parse().unwrap()),
+                3,
+            ),
+            (after(3), 4),
+            (
+                ListStart::Before("2026-03-01T00:00:00Z".parse().unwrap()),
+                4,
+            ),
+            (after(4), 5),
+            (after(5), 6),
+        ];
+        for (n, (start, above)) in starts.iter().enumerate() {
+            let admitted = list.iter().filter(|position| start.admits(position));
+            assert_eq!(admitted.count(), list.len() - above, "{start:?}");
+            for (m, (other, _)) in starts.iter().enumerate() {
+                assert_eq!(start.is_above(other), n < m, "{start:?} {other:?}");
+            }
+        }
     }
 
     #[test]

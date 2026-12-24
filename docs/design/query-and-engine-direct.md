@@ -18,9 +18,10 @@ ships each part updates `search.md`,
   servers", is its contract. It
   implements this note's `Continue`, and settles it differently in these points:
   - **The continuation is the same for every source**: per mailbox, the arrival and provider key
-    it has been read down to. It is no source's own resume point, so a list begun in the store goes
-    on at the server. For JMAP it replaces the last id with `anchorOffset` 1: an anchor is gone
-    with its message, and means nothing to a store.
+    it has been read down to, or the date its copy ended at where the list went on without the
+    rest. It is no source's own resume point, so a list begun in the store goes on at the
+    server. For JMAP it replaces the last id with `anchorOffset` 1: an anchor is gone with its
+    message, and means nothing to a store.
   - It carries the sources and order themselves and not a fingerprint, with a version, an expiry
     and an authority the host chooses. It stays unsealed (decision 4).
   - The query is a type of its own, `MailListQuery`, holding the mailboxes and the order.

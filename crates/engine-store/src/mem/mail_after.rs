@@ -28,7 +28,7 @@ fn held(inner: &Inner, place: &MailPlace, limit: usize) -> HeldMail {
     let MailPlace {
         account,
         mailbox,
-        after,
+        start,
     } = place;
     let mut depth: Option<HeldDepth> = None;
     let mut rows: Vec<MailListRow> = Vec::new();
@@ -69,9 +69,7 @@ fn held(inner: &Inner, place: &MailPlace, limit: usize) -> HeldMail {
     let Some(depth) = depth else {
         return HeldMail::NotHeld;
     };
-    rows.retain(|row| {
-        depth.reaches(&row.mail) && after.as_ref().is_none_or(|after| row.position() < *after)
-    });
+    rows.retain(|row| depth.reaches(&row.mail) && start.admits(&row.position()));
     rows.sort_by_key(|row| core::cmp::Reverse(row.position()));
     rows.dedup_by_key(|row| row.position());
     let more = rows.len() > limit;

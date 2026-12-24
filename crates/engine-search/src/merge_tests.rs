@@ -5,6 +5,7 @@ use core::num::NonZeroU32;
 use engine_core::{error::FailureClass, mail::Message, membership::Memberships};
 
 use super::*;
+use crate::Continuation;
 
 fn source(account: &str, mailbox: &str) -> MailSource {
     MailSource::new(account.try_into().unwrap(), mailbox.try_into().unwrap())
@@ -193,7 +194,11 @@ fn past_day_five(rest: Rest) -> (Vec<String>, Onward, bool, Option<UtcDateTime>)
     let page = merge(&query, &two, walk, answers.into());
     let place = page.next.clone().and_then(|next| {
         let walk = Walk::resume(&query, &two.after(next)).unwrap();
-        walk.after(&a)?.date
+        match walk.start(&a) {
+            ListStart::Top => None,
+            ListStart::After(place) => place.date,
+            ListStart::Before(end) => Some(*end),
+        }
     });
     let keys = keys(&page).into_iter().map(str::to_owned).collect();
     (keys, page.onward, page.reaches_above, place)
@@ -207,7 +212,6 @@ fn a_list_waits_at_an_end_for_whoever_goes_on_from_there() {
         (Rest::Elsewhere, Onward::Elsewhere),
         (failed(FailureClass::Retryable), Onward::Later),
         (failed(FailureClass::RateLimited), Onward::Later),
-        (failed(FailureClass::Authentication), Onward::Later),
     ] {
         let expected = (vec!["a8".to_owned(), "b6".to_owned()], onward, false, place);
         assert_eq!(past_day_five(rest), expected, "{rest:?}");
@@ -217,14 +221,19 @@ fn a_list_waits_at_an_end_for_whoever_goes_on_from_there() {
 #[test]
 fn a_list_goes_on_without_what_nobody_gives() {
     let all: Vec<String> = ["a8", "b6", "b2"].map(str::to_owned).into();
-    // A copy no server extends has nothing more: it goes along, and nothing is out of order.
-    let along = Some("2026-03-02T09:00:00Z".parse().unwrap());
-    let expected = (all.clone(), Onward::Here, false, along);
+    // The copy stays at its end, in case somebody has the rest after all. Nothing is out of order
+    // where nobody does, and a server that does not give what it has is another matter.
+    let end = Some("2026-03-05T00:00:00Z".parse().unwrap());
+    let expected = (all.clone(), Onward::Here, false, end);
     assert_eq!(past_day_five(Rest::Nowhere), expected);
-    // A server that refuses for good has more, and the copy stays at its end.
-    let end = Some("2026-03-06T09:00:00Z".parse().unwrap());
-    let expected = (all, Onward::Here, true, end);
-    assert_eq!(past_day_five(failed(FailureClass::Permanent)), expected);
+    for class in [
+        FailureClass::Authentication,
+        FailureClass::Permanent,
+        FailureClass::InvalidState,
+    ] {
+        let expected = (all.clone(), Onward::Here, true, end);
+        assert_eq!(past_day_five(failed(class)), expected, "{class:?}");
+    }
 }
 
 /// Read as far as anyone goes, a list ends, whatever is missing; what may still come keeps it open.
@@ -236,7 +245,12 @@ fn a_list_ends_where_nobody_has_more() {
         page(5, [(source("a", "inbox"), SourceAnswer::Rows(copy))]).onward
     };
     assert_eq!(onward(Rest::Nowhere), Onward::Ended);
-    assert_eq!(onward(failed(FailureClass::Permanent)), Onward::Later);
+    assert_eq!(onward(failed(FailureClass::Retryable)), Onward::Later);
+    assert_eq!(onward(failed(FailureClass::Permanent)), Onward::Blocked);
+    assert_eq!(
+        onward(failed(FailureClass::Authentication)),
+        Onward::Blocked
+    );
     let onward = |why: Unavailable| {
         let nothing = (source("a", "inbox"), SourceAnswer::Unavailable(why));
         page(5, [nothing]).onward
@@ -244,6 +258,84 @@ fn a_list_ends_where_nobody_has_more() {
     assert_eq!(onward(Unavailable::NoSuchMailbox), Onward::Ended);
     assert_eq!(onward(Unavailable::NotHeld), Onward::Later);
     assert_eq!(onward(Unavailable::NotServed), Onward::Elsewhere);
+    let failed = |class| Unavailable::Failed {
+        class,
+        retry_after: None,
+    };
+    assert_eq!(onward(failed(FailureClass::RateLimited)), Onward::Later);
+    assert_eq!(
+        onward(failed(FailureClass::Authentication)),
+        Onward::Blocked
+    );
+}
+
+/// The least that has to be done comes first: what can be read now, then what comes by itself, then
+/// what another has, and only then what somebody has to see to.
+#[test]
+fn a_list_is_blocked_only_where_nothing_else_brings_more() {
+    let end = |account: &str, rest: Rest| {
+        let mut copy = rows(vec![], false);
+        copy.reach = since(5, rest);
+        (source(account, "inbox"), SourceAnswer::Rows(copy))
+    };
+    let order = [
+        (Rest::Here, Onward::Here),
+        (failed(FailureClass::Retryable), Onward::Later),
+        (Rest::Elsewhere, Onward::Elsewhere),
+        (failed(FailureClass::Authentication), Onward::Blocked),
+        (Rest::Nowhere, Onward::Ended),
+    ];
+    for (n, (first, onward)) in order.into_iter().enumerate() {
+        for (second, _) in &order[n..] {
+            let page = page(5, [end("a", first), end("b", *second)]);
+            assert_eq!(page.onward, onward, "{first:?} {second:?}");
+            assert_eq!(page.next.is_none(), onward == Onward::Ended);
+        }
+    }
+}
+
+/// One mailbox was read from its server and now fails, and the other goes on past its place.
+#[test]
+fn a_list_waits_at_the_place_of_a_source_it_has_read() {
+    let (a, b) = (source("a", "inbox"), source("b", "inbox"));
+    let query = MailListQuery::newest([a.clone(), b.clone()]);
+    let all = |account: &str, days: &[u8]| {
+        let row = |day: &u8| row(account, *day, &format!("{account}{day}"));
+        SourceAnswer::Rows(rows(days.iter().map(row).collect(), false))
+    };
+    let ask = |answer: SourceAnswer, days: &[u8], next: Option<&Continuation>| {
+        let mut request = request(2);
+        request.continuation = next.cloned();
+        let walk = Walk::resume(&query, &request).unwrap();
+        let answers = [(a.clone(), answer), (b.clone(), all("b", days))];
+        merge(&query, &request, walk, answers.into())
+    };
+    let failed = |class| {
+        SourceAnswer::Unavailable(Unavailable::Failed {
+            class,
+            retry_after: None,
+        })
+    };
+    let first = ask(all("a", &[9, 6, 4]), &[8, 7, 5], None);
+    assert_eq!(keys(&first), ["a9", "b8"]);
+    let next = first.next.as_ref();
+    for class in [FailureClass::Retryable, FailureClass::RateLimited] {
+        let page = ask(failed(class), &[7, 5], next);
+        assert_eq!((keys(&page).len(), page.onward), (0, Onward::Later));
+        let back = ask(all("a", &[6, 4]), &[7, 5], page.next.as_ref());
+        assert_eq!((keys(&back), back.reaches_above), (vec!["b7", "a6"], false));
+    }
+    // One that somebody has to see to is not waited for, and what it has comes above the rest.
+    let page = ask(failed(FailureClass::Authentication), &[7, 5], next);
+    assert_eq!(
+        (keys(&page), page.onward),
+        (vec!["b7", "b5"], Onward::Blocked)
+    );
+    let back = ask(all("a", &[6, 4]), &[], page.next.as_ref());
+    assert_eq!((keys(&back), back.reaches_above), (vec!["a6", "a4"], true));
+    // Nor is one the list has never read.
+    let page = ask(failed(FailureClass::Retryable), &[8, 7, 5], None);
+    assert_eq!((keys(&page), page.onward), (vec!["b8", "b7"], Onward::Here));
 }
 
 /// A copy with rows left behind another source's end says nothing of who goes on.
@@ -295,10 +387,7 @@ fn pages(limit: u32, answers: &[(MailSource, Vec<SourceEntry>)]) -> Vec<QueryPag
         let walk = Walk::resume(&query, &request).unwrap();
         let after = answers.iter().map(|(source, entries)| {
             let mut entries = entries.clone();
-            entries.retain(|entry| {
-                walk.after(source)
-                    .is_none_or(|place| entry.position() < *place)
-            });
+            entries.retain(|entry| walk.start(source).admits(&entry.position()));
             (source.clone(), SourceAnswer::Rows(rows(entries, false)))
         });
         let page = merge(&query, &request, walk.clone(), after.collect());
@@ -348,9 +437,9 @@ fn a_message_at_the_very_place_a_page_ended_can_still_be_moved() {
     assert_eq!(page.rows[0].account.as_str(), "b");
 
     let walk = Walk::resume(&query, &request(1).after(page.next.unwrap())).unwrap();
-    assert_eq!(walk.after(&archive), None);
-    assert_eq!(walk.after(&inbox), None);
-    assert!(walk.after(&other).is_some());
+    assert_eq!(walk.start(&archive), &ListStart::Top);
+    assert_eq!(walk.start(&inbox), &ListStart::Top);
+    assert_ne!(walk.start(&other), &ListStart::Top);
 }
 
 /// Undated mail is at the end of the list, below the end of any copy, and goes on by key.

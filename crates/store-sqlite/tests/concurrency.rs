@@ -19,7 +19,7 @@ use core::time::Duration;
 
 use engine_core::{
     ids::{AccountId, ProviderKey},
-    mail::Message,
+    mail::{ListStart, Message},
     membership::Memberships,
     sync::{JmapDataType, Keyed, NoPatch, SyncObject, SyncScope, SyncState, SyncUpdate},
 };
@@ -221,7 +221,7 @@ async fn a_message_moved_between_two_mailboxes_is_in_one_of_them_in_every_read()
     let place = |mailbox: &str| MailPlace {
         account: account.clone(),
         mailbox: mailbox.try_into().expect("a mailbox id"),
-        after: None,
+        start: ListStart::Top,
     };
     let places = [place("x"), place("y")];
 

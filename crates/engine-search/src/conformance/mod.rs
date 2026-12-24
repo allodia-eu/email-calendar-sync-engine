@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod cases;
+mod changes;
 mod handover;
 mod mailboxes;
 mod store_and_servers;

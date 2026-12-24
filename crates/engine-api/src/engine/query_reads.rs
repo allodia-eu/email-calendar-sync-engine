@@ -20,24 +20,22 @@ impl Engine {
     /// may be an exception and says what they can do. A page is one view of the store, and reads up
     /// to `limit` rows of **each** mailbox, however far down.
     ///
-    /// The store speaks for what its syncs have finished ([`QueryPage::coverage`]):
+    /// The store speaks for what its syncs have recorded ([`QueryPage::coverage`]):
     ///
     /// - A mailbox held back to a date is listed to that date
     ///   ([`EndsAt`](crate::SourceCoverage::EndsAt)). It may have older mail elsewhere, which
     ///   belongs between the older mail of the others, so those wait for it
     ///   ([`Onward::Elsewhere`](crate::Onward::Elsewhere)).
-    /// - A mailbox no sync has finished is [`Unavailable`](crate::SourceCoverage::Unavailable), and
-    ///   so are its rows if some are stored: nothing says what is missing between them.
-    ///   [`Engine::mailbox_window`] shows such rows meanwhile. This is also so after an update that
-    ///   has the store read every account anew, until that sync ends.
+    /// - A mailbox no sync has recorded a depth for is
+    ///   [`Unavailable`](crate::SourceCoverage::Unavailable), and so are its rows if some are
+    ///   stored: nothing says what is missing between them. [`Engine::mailbox_window`] shows such
+    ///   rows meanwhile. This is also so after an update that has the store read every account
+    ///   anew, until that sync ends.
     /// - A mailbox the account did not have at its last sync is
     ///   [`NoSuchMailbox`](crate::Unavailable::NoSuchMailbox).
     ///
-    /// What it says is as good as the sync beneath it. Two cases are known in which a mailbox lacks
-    /// mail the page claims to cover: an IMAP first sync that is still running, which records its
-    /// whole depth from its first page; and a message older than an account's window, moved on a
-    /// JMAP server into a mailbox held further back, which the sync that hears of it does not
-    /// fetch.
+    /// What it says is as good as the sync beneath it, with the same known limits as
+    /// [`list_mail`](Self::list_mail).
     ///
     /// # Errors
     ///
@@ -76,7 +74,7 @@ pub(super) async fn held<S: MailAfter>(
     let places = query.sources.iter().map(|source| MailPlace {
         account: source.account.clone(),
         mailbox: source.mailbox.clone(),
-        after: walk.after(source).cloned(),
+        start: walk.start(source).clone(),
     });
     // One read: a sync that moves a message between two of the mailboxes cannot fall between them.
     Ok(store.mail_after(&places.collect::<Vec<_>>(), limit).await?)

@@ -6,7 +6,7 @@
 
 use engine_core::{
     ids::AccountId,
-    mail::MailPosition,
+    mail::{ListStart, MailPosition},
     sync::{ObjectKind, SyncScope, SyncState},
     time::UtcDateTime,
 };
@@ -21,12 +21,13 @@ use crate::{
 
 /// The dated mail of a mailbox in one scope: the mailbox and the scope, the oldest date held
 /// (`''` for no floor: every date sorts after it, and `NULL` compares as neither), the limit, and
-/// where the read starts `after` a place, its date and key.
-pub(super) fn dated_sql(after: bool) -> String {
-    let place = if after {
-        "AND (d.date_utc, d.provider_key) < (?5, ?6) "
-    } else {
-        ""
+/// where the read starts below the top, the date and the key it starts after, or the date it starts
+/// before.
+pub(super) fn dated_sql(start: &ListStart) -> String {
+    let place = match start {
+        ListStart::Top => "",
+        ListStart::After(_) => "AND (d.date_utc, d.provider_key) < (?5, ?6) ",
+        ListStart::Before(_) => "AND d.date_utc < ?5 ",
     };
     format!(
         "SELECT d.date_utc, d.provider_key FROM membership d \
@@ -84,9 +85,8 @@ fn one_mailbox(view: &Connection, place: &MailPlace, limit: usize) -> Result<Hel
     let MailPlace {
         account,
         mailbox,
-        after,
+        start,
     } = place;
-    let after = after.as_ref();
     let mut depth: Option<HeldDepth> = None;
     let mut scopes = Vec::new();
     let mut lists = Vec::new();
@@ -113,7 +113,7 @@ fn one_mailbox(view: &Connection, place: &MailPlace, limit: usize) -> Result<Hel
             view,
             (mailbox.as_str(), &scope),
             depth.since,
-            after,
+            start,
             limit.saturating_add(1),
             &mut found,
         )?;
@@ -168,13 +168,13 @@ fn is_known(
     Ok(!sql::query_all(conn, filed, (account.as_str(), mailbox), |_| Ok(()))?.is_empty())
 }
 
-/// The first `limit` messages of a mailbox in one scope after `after`: dated ones back to `since`,
-/// then, where the whole mailbox is held, undated ones.
+/// The first `limit` messages of a mailbox in one scope from `start` on: dated ones back to
+/// `since`, then, where the whole mailbox is held, undated ones.
 fn walk(
     conn: &Connection,
     (mailbox, scope): (&str, &str),
     since: Option<UtcDateTime>,
-    after: Option<&MailPosition>,
+    start: &ListStart,
     limit: usize,
     found: &mut Vec<Found>,
 ) -> Result<()> {
@@ -192,20 +192,32 @@ fn walk(
         Ok(count)
     };
 
-    let among_undated = after.is_some_and(|place| place.date.is_none());
+    let among_undated = match start {
+        ListStart::After(MailPosition { date: None, key }) => Some(key),
+        _ => None,
+    };
     let mut dated = 0;
-    if !among_undated {
-        let place = after.and_then(|place| Some((place.date?, place.key.as_str())));
+    if among_undated.is_none() {
         let mut params = vec![
             text(mailbox),
             text(scope),
             Value::Text(since.map(convert::instant_to_text).unwrap_or_default()),
             Value::Integer(sql_limit(limit)),
         ];
-        if let Some((date, key)) = place {
-            params.extend([Value::Text(convert::instant_to_text(date)), text(key)]);
+        match start {
+            ListStart::After(MailPosition {
+                date: Some(date),
+                key,
+            }) => params.extend([
+                Value::Text(convert::instant_to_text(*date)),
+                text(key.as_str()),
+            ]),
+            ListStart::Before(instant) => {
+                params.push(Value::Text(convert::instant_to_text(*instant)));
+            }
+            _ => {}
         }
-        dated = read(&dated_sql(place.is_some()), params)?;
+        dated = read(&dated_sql(start), params)?;
     }
     if since.is_none() && dated < limit {
         let mut params = vec![
@@ -213,9 +225,8 @@ fn walk(
             text(scope),
             Value::Integer(sql_limit(limit - dated)),
         ];
-        let place = after.filter(|place| place.date.is_none());
-        params.extend(place.map(|place| text(place.key.as_str())));
-        read(&undated_sql(place.is_some()), params)?;
+        params.extend(among_undated.map(|key| text(key.as_str())));
+        read(&undated_sql(among_undated.is_some()), params)?;
     }
     Ok(())
 }

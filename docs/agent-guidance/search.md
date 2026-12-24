@@ -48,7 +48,10 @@ binds every answerer:
   again. That is what lets another process, or the other answerer, go on from it.
 - **Every source that answered moves to the last place of the page**, whichever source gave that row
   (`Walk::pass`). Left at its own last row, a source would take in a message moved to it from
-  another mailbox and give it twice. Only a source that could not be read stays behind.
+  another mailbox and give it twice. Two stay behind: a source that could not be read, and one the
+  page went on without at its end, whose place is then that end (`ListStart::Before`). Moved along,
+  the second would lose its older mail for good, unsaid, if a sync fetched it or its account was
+  given on a later page.
 - **A host with a store reads a list with `Engine::list_mail`** and decides nothing between two
   pages. It reads each source from the store down to where the copy ends and from the account's
   server below that, in one merge, so a row has its place whoever gives it. `Engine::query_mail`
@@ -57,18 +60,20 @@ binds every answerer:
   do not make one list: whichever is asked holds back mail the other has.
 - **What a source has beyond its end is said with a `Rest`**, and that alone decides whether the
   list waits there (a copy's date, a crowded second). It waits for whoever gives the rest, or the
-  others' older mail would stand above it: `Here`, `Elsewhere`, and a server that `Failed` in
-  passing. It does not wait for what nobody gives, or one account would hide the others' mail for
-  good: `Nowhere`, and a server that refuses for good. **Only JMAP answers from a server today**, so
-  for an IMAP, Graph or Gmail account `Nowhere` is where the copy ends.
-- **A copy whose rest is `Nowhere` is at its end and goes along with the page.** A crowded second
-  and a refusal are not ends: the server has more, so the source stays, and every page past it is
-  flagged.
+  others' older mail would stand above it: `Here`, `Elsewhere`, and a server that `Failed` in a way
+  that passes by itself (`FailureClass::is_retryable`). It does not wait for what nobody gives, or
+  one account would hide the others' mail: `Nowhere`, and a server that needs somebody to act, such
+  as one that wants a new sign-in. A source with no copy, read from its server before, is waited
+  for alike, at its place. **Only JMAP answers from a server today**, so for an IMAP, Graph or Gmail
+  account `Nowhere` is where the copy ends.
+- **Going past a copy whose rest is `Nowhere` flags nothing**, since nobody has more. Past a crowded
+  second or a refusal every page is flagged: the server has more.
 - **A page the store has whole asks no server**, and any other asks each account once for all of its
   mailboxes (`MailQueries::page_after` takes them together).
-- **`QueryPage::onward`** is what a host acts on: the next page now, later (a server failed, a sync
-  has not finished), from somebody else (the plain reads only), or none. A list that has ended may
-  still lack mail nobody gives, which is in its coverage.
+- **`QueryPage::onward`** is what a host acts on: the next page now, later (it passes by itself: a
+  server that failed, a mailbox not synced yet), from somebody else (the plain reads only), once
+  somebody has acted (`Blocked`: the failure's class in the coverage says what), or none. A list
+  that has ended may still lack mail nobody gives, which is in its coverage.
 - **`reaches_above` flags every exception to "each message once, in order".** A page that reads a
   source from above where another of its account has been read to goes by where a message is filed
   now, and that can give one twice or leave one out. `QueryPage` documents each kind, and

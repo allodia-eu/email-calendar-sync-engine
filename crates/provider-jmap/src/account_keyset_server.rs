@@ -35,6 +35,8 @@ pub(super) struct ListServer {
     pub(super) fails: Vec<&'static str>,
     /// The HTTP status it answers everything with, if it answers nothing.
     pub(super) refuses: Option<u16>,
+    /// How many requests it answers before it is overloaded, if it gets to be.
+    pub(super) answers: Option<usize>,
     pub(super) requests: Mutex<Vec<Value>>,
 }
 
@@ -65,6 +67,7 @@ impl ListServer {
             max_objects_in_get,
             fails: Vec::new(),
             refuses: None,
+            answers: None,
             requests: Mutex::new(Vec::new()),
         }
     }
@@ -168,7 +171,14 @@ fn arrival(mail: &Value) -> Option<UtcDateTime> {
 impl Executor for Arc<ListServer> {
     async fn execute(&self, request: &Request) -> Result<Response, JmapError> {
         let request = request.to_json();
-        self.requests.lock().unwrap().push(request.clone());
+        let asked = {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request.clone());
+            requests.len()
+        };
+        if self.answers.is_some_and(|answers| asked > answers) {
+            return Err(JmapError::status(503, "overloaded"));
+        }
         if let Some(status) = self.refuses {
             return Err(JmapError::status(status, "away"));
         }

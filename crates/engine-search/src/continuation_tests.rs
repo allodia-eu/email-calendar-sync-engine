@@ -31,9 +31,9 @@ fn request() -> PageRequest {
 fn walk() -> Walk {
     let read = at(Some("2026-03-18T09:00:00.25Z"), "m04");
     Walk {
-        after: BTreeMap::from([
-            (source("a", "inbox"), Some(read.clone())),
-            (source("b", "inbox"), None),
+        starts: BTreeMap::from([
+            (source("a", "inbox"), ListStart::After(read.clone())),
+            (source("b", "inbox"), ListStart::Top),
         ]),
         lowest: Some((read, source("a", "inbox"))),
     }
@@ -52,8 +52,8 @@ fn written(json: &str) -> PageRequest {
 #[test]
 fn a_first_page_starts_every_source_at_its_top() {
     let walk = Walk::resume(&query(), &request()).unwrap();
-    assert_eq!(walk.after(&source("a", "inbox")), None);
-    assert_eq!(walk.after(&source("b", "inbox")), None);
+    assert_eq!(walk.start(&source("a", "inbox")), &ListStart::Top);
+    assert_eq!(walk.start(&source("b", "inbox")), &ListStart::Top);
     assert_eq!(walk.lowest, None);
 }
 
@@ -87,12 +87,14 @@ fn the_following_page_is_asked_for_as_the_one_before_was() {
 }
 
 #[test]
-fn a_place_among_undated_mail_survives() {
-    let mut walk = walk();
-    walk.after
-        .insert(source("b", "inbox"), Some(at(None, "\u{e9}")));
-    let request = request().after(walk.continuation(ListOrder::NewestFirst, &request()));
-    assert_eq!(Walk::resume(&query(), &request), Ok(walk));
+fn a_place_among_undated_mail_and_the_end_of_a_copy_survive() {
+    let end = "2026-03-15T00:00:00.5Z".parse().unwrap();
+    for start in [ListStart::After(at(None, "\u{e9}")), ListStart::Before(end)] {
+        let mut walk = walk();
+        walk.starts.insert(source("b", "inbox"), start);
+        let request = request().after(walk.continuation(ListOrder::NewestFirst, &request()));
+        assert_eq!(Walk::resume(&query(), &request), Ok(walk));
+    }
 }
 
 #[test]
@@ -149,7 +151,7 @@ fn a_continuation_valid_for_longer_than_there_is_time_does_not_expire() {
 #[test]
 fn a_continuation_longer_than_one_can_be_is_refused_unread() {
     let padded = |spaces: usize| {
-        let good = r#"{"v":1,"order":"newest_first","authority":"g1","expires":"2026-04-02T12:00:00Z","sources":[{"account":"a","mailbox":"inbox","after":null},{"account":"b","mailbox":"inbox","after":null}],"lowest":null}"#;
+        let good = r#"{"v":1,"order":"newest_first","authority":"g1","expires":"2026-04-02T12:00:00Z","sources":[{"account":"a","mailbox":"inbox","start":"top"},{"account":"b","mailbox":"inbox","start":"top"}],"lowest":null}"#;
         written(&format!("{good}{}", " ".repeat(spaces)))
     };
     assert!(Walk::resume(&query(), &padded(10_000)).is_ok());
@@ -179,7 +181,7 @@ fn a_continuation_longer_than_one_can_be_is_refused_unread() {
     let request = request().under(Authority::new(long("\u{1}")));
     let place = at(Some(NOW), &long("k"));
     let walk = Walk {
-        after: BTreeMap::from([(source.clone(), Some(place.clone()))]),
+        starts: BTreeMap::from([(source.clone(), ListStart::After(place.clone()))]),
         lowest: Some((place, source)),
     };
     let next = walk.continuation(ListOrder::NewestFirst, &request);
@@ -200,7 +202,7 @@ fn another_version_or_order_is_told_apart_from_a_broken_continuation() {
         Walk::resume(&query(), &written(r#"{"v":2,"place":"elsewhere"}"#)),
         Err(ContinuationError::OtherVersion)
     );
-    let good = r#"{"v":1,"order":"newest_first","authority":"g1","expires":"2026-04-02T12:00:00Z","sources":[{"account":"a","mailbox":"inbox","after":null},{"account":"b","mailbox":"inbox","after":null}],"lowest":null}"#;
+    let good = r#"{"v":1,"order":"newest_first","authority":"g1","expires":"2026-04-02T12:00:00Z","sources":[{"account":"a","mailbox":"inbox","start":"top"},{"account":"b","mailbox":"inbox","start":"top"}],"lowest":null}"#;
     assert!(Walk::resume(&query(), &written(good)).is_ok());
 
     let sent = continued().continuation.unwrap().as_str().to_owned();
@@ -216,7 +218,11 @@ fn another_version_or_order_is_told_apart_from_a_broken_continuation() {
         written("[]"),
         written(r#"{"v":1}"#),
         written(&good.replace("newest_first", "by_size")),
-        written(&good.replace(r#""after":null"#, r#""after":{"date":null,"key":""}"#)),
+        written(&good.replace(
+            r#""start":"top""#,
+            r#""start":{"after":{"date":null,"key":""}}"#,
+        )),
+        written(&good.replace(r#""start":"top""#, r#""start":{"before":null}"#)),
         written(&twice),
         written(&nowhere),
     ] {

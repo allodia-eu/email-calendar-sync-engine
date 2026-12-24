@@ -56,7 +56,7 @@ async fn a_list_goes_on_where_the_store_ends_as_far_as_the_servers_do() {
     let capped = async |world: &World, query: &MailListQuery, request: &PageRequest| {
         from_both(world, query, request, (Holds::AsTheCaseSays, 4)).await
     };
-    assert_eq!(run_store_and_servers(capped).await, 8);
+    assert_eq!(run_store_and_servers(capped).await, 12);
 }
 
 /// Two mailboxes of one account and one of another, a message a day in each, of which the store
@@ -251,4 +251,83 @@ async fn an_account_that_is_not_connected_is_waited_for() {
         matches!(coverage, SourceCoverage::EndsAt { reached: true, rest, .. } if *rest == nowhere)
     };
     assert!(page.coverage.values().all(has_more), "{:?}", page.coverage);
+}
+
+/// A mailbox read from its server alone is waited for where the list had read it to, by a host
+/// with a store that has nothing yet and by one with none.
+#[tokio::test]
+async fn a_mailbox_only_its_server_has_is_waited_for_once_it_has_been_read() {
+    let mailbox =
+        |account: &str| MailSource::new(account.try_into().unwrap(), "inbox".try_into().unwrap());
+    let query = MailListQuery::newest([mailbox("a"), mailbox("b")]);
+    let of = |account: &str, days: [u8; 3]| {
+        let mail = days.map(|day| {
+            let at = format!("2026-03-{day:02}T09:00:00Z");
+            email(&format!("{account}{day}"), at, &["inbox"])
+        });
+        ListServer::new(mail.to_vec(), 500)
+    };
+    let engine = Engine::open_in_memory().unwrap();
+    for has_a_store in [true, false] {
+        let page = async |refuses: Option<u16>, request: &PageRequest| {
+            let mut a = of("a", [9, 6, 4]);
+            a.refuses = refuses;
+            let b = of("b", [8, 7, 5]);
+            let accounts = [
+                jmap(&Arc::new(a), &id()),
+                jmap(&Arc::new(b), &"b".try_into().unwrap()),
+            ];
+            let accounts = as_given(&accounts);
+            if has_a_store {
+                engine.list_mail(&accounts, &query, request).await.unwrap()
+            } else {
+                let ties = TieBound::default();
+                query_page(&accounts, &query, request, ties).await.unwrap()
+            }
+        };
+        let begun = page(None, &first(2)).await;
+        assert_eq!(listed(&begun), ["a9", "b8"]);
+        let second = first(2).after(begun.next.unwrap());
+        let away = page(Some(503), &second).await;
+        assert_eq!((listed(&away).len(), away.onward), (0, Onward::Later));
+        let failed = SourceCoverage::Unavailable(Unavailable::Failed {
+            class: FailureClass::Retryable,
+            retry_after: None,
+        });
+        assert_eq!(away.coverage[&mailbox("a")], failed);
+        let back = page(None, &first(2).after(away.next.unwrap())).await;
+        assert_eq!(listed(&back), ["b7", "a6"]);
+        assert!(!back.reaches_above);
+        // A changed password does not pass by itself, and hides nothing of the other account.
+        let refused = page(Some(401), &second).await;
+        assert_eq!(listed(&refused), ["b7", "b5"]);
+        assert_eq!(refused.onward, Onward::Blocked);
+        let signed_in = page(None, &first(2).after(refused.next.unwrap())).await;
+        assert_eq!(listed(&signed_in), ["a6", "a4"]);
+        assert!(signed_in.reaches_above);
+    }
+}
+
+/// The server gives the page and not the second it ends inside. Nothing read of that mailbox is
+/// used, what the store has is given, and the list waits there.
+#[tokio::test]
+async fn a_second_that_cannot_be_read_ends_the_page_where_the_copy_does() {
+    let list = Counted::new().await;
+    let mut mail = a_message_a_day();
+    mail.push(email("e02", "2026-03-02T09:00:00Z", &["inbox"]));
+    let mut server = ListServer::new(mail, 500);
+    server.answers = Some(1);
+    let a = jmap(&Arc::new(server), &id());
+    let b = jmap(&list.servers[1], &"b".try_into().unwrap());
+    let accounts: [&dyn Account; 2] = [&a, &b];
+    let all = first(6);
+    let page = list.engine.list_mail(&accounts, &list.query, &all).await;
+    let page = page.unwrap();
+    assert_eq!(listed(&page), ["x09", "p09", "i09", "x08", "p08", "i08"]);
+    // The inbox has four messages above the second that is cut, one short of a page.
+    let next = first(5).after(page.next.unwrap());
+    let page = list.engine.list_mail(&accounts, &list.query, &next).await;
+    let page = page.unwrap();
+    assert_eq!(listed(&page), ["x07", "p07", "i07"]);
+    assert_eq!((page.onward, page.reaches_above), (Onward::Later, false));
 }

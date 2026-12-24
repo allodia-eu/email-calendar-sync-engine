@@ -1,4 +1,5 @@
-//! A store and servers for lists of a few seconds' mail, as simple as what they stand for allows.
+//! A store and servers for lists of a few days' mail, as simple as what they stand for allows, and
+//! the engine's own store holding the same.
 
 use std::collections::BTreeSet;
 
@@ -7,12 +8,14 @@ use engine_core::{
     ids::AccountId,
     mail::{MailListRow, MailPosition, Message},
     membership::Memberships,
+    sync::{JmapDataType, MailboxWindows, StampedCursor, SyncScope, SyncState, SyncWindow},
+    time::{CalendarDate, UtcDateTime},
 };
 use engine_provider::{
     AccountInfo, ListPage, ListPlace, MailList, MailQueries, ProviderError, ProviderResult,
 };
-use engine_search::SourceEntry;
-use engine_store::MailPlace;
+use engine_search::{MailSource, SourceEntry};
+use engine_store::{LeaseRequest, MailPlace, Store as _, WorkerId, contract::commit_mail};
 
 use super::super::*;
 
@@ -20,24 +23,39 @@ use super::super::*;
 pub(super) struct Filed {
     pub(super) account: &'static str,
     pub(super) key: String,
-    /// Few enough that many messages share one.
-    pub(super) second: usize,
+    /// Few enough that many messages share one. All of a day's arrive at one instant.
+    pub(super) day: usize,
     pub(super) mailboxes: BTreeSet<&'static str>,
     /// Whether it has been where it is since before the list was begun.
     pub(super) is_settled: bool,
 }
 
-pub(super) fn second(second: usize) -> UtcDateTime {
-    format!("2026-03-10T09:00:0{second}Z").parse().unwrap()
+/// When the messages of `day` arrive.
+pub(super) fn arrival(day: usize) -> UtcDateTime {
+    format!("2026-03-1{day}T09:00:00Z").parse().unwrap()
+}
+
+/// The date a copy that holds everything from `day` on is held to.
+fn floor(day: usize) -> CalendarDate {
+    format!("2026-03-1{day}").parse().unwrap()
+}
+
+/// The instant that date begins at.
+pub(super) fn start_of(day: usize) -> UtcDateTime {
+    format!("2026-03-1{day}T00:00:00Z").parse().unwrap()
 }
 
 impl Filed {
-    pub(super) fn row(&self) -> MailListRow {
+    fn message(&self) -> Message {
         let mailboxes = self.mailboxes.iter().map(|id| (*id).try_into().unwrap());
         let filed = Memberships::new(mailboxes).unwrap();
         let mut message = Message::new(self.key.as_str().try_into().unwrap(), filed);
-        message.received_at = Some(second(self.second));
-        MailListRow::project(&self.account.try_into().unwrap(), &message)
+        message.received_at = Some(arrival(self.day));
+        message
+    }
+
+    pub(super) fn row(&self) -> MailListRow {
+        MailListRow::project(&self.account.try_into().unwrap(), &self.message())
     }
 
     pub(super) fn is_in(&self, source: &MailSource) -> bool {
@@ -62,7 +80,7 @@ fn cut(
     (rows, more)
 }
 
-/// A store that holds each mailbox from a second on, or whole.
+/// A store that holds each mailbox from a day on, or whole.
 pub(super) struct Copy {
     pub(super) mail: Vec<Filed>,
     pub(super) depths: BTreeMap<MailSource, Option<usize>>,
@@ -81,13 +99,55 @@ impl MailAfter for Copy {
             if self.unsynced.contains(&source) {
                 return HeldMail::NotHeld;
             }
-            let since = self.depths[&source].map(second);
+            let since = self.depths[&source].map(start_of);
             let (rows, more) = cut(&self.mail, &source, limit, |at| {
-                at.date >= since && place.after.as_ref().is_none_or(|place| at < place)
+                at.date >= since && place.start.admits(at)
             });
             HeldMail::Held { rows, more, since }
         };
         Ok(places.iter().map(held).collect())
+    }
+}
+
+impl Copy {
+    /// Puts the same in the store of `engine`, as finished passes over each account's mail. It
+    /// keeps the mail of an account in one scope, so one that is unsynced is so for all of its
+    /// mailboxes: where the inbox is.
+    pub(super) async fn put_in(&self, engine: &Engine) {
+        for account in super::events::ACCOUNTS {
+            let of_it = |source: &&MailSource| source.account.as_str() == account;
+            let sources: Vec<&MailSource> = self.depths.keys().filter(of_it).collect();
+            let scope = SyncScope::JmapType {
+                account: account.try_into().unwrap(),
+                data_type: JmapDataType::Email,
+            };
+            let is_inbox = |source: &&MailSource| source.mailbox.as_str() == "inbox";
+            if self.unsynced.iter().filter(of_it).any(|s| is_inbox(&s)) {
+                let worker =
+                    LeaseRequest::new(WorkerId::new("w"), core::time::Duration::from_secs(60));
+                let claim = engine
+                    .store
+                    .claim_sync_scope(scope.account().clone(), &scope, worker);
+                let lease = claim.await.unwrap().lease;
+                engine.store.forget_scope(lease).await.unwrap();
+                continue;
+            }
+            let windows = sources.iter().map(|source| {
+                let window = self.depths[source]
+                    .map_or_else(SyncWindow::full, |day| SyncWindow::since(floor(day)));
+                (source.mailbox.clone(), window)
+            });
+            // The account's own window is no mailbox's of the list.
+            let account = MailboxWindows::new(SyncWindow::since(floor(9)));
+            let windows = windows.fold(account, |all, (mailbox, own)| all.deepen(mailbox, own));
+            let cursor = StampedCursor::new(SyncState::new("s"), windows).to_state();
+            let of_it = self
+                .mail
+                .iter()
+                .filter(|m| m.account == scope.account().as_str());
+            let mail = of_it.map(Filed::message).collect();
+            commit_mail(&engine.store, &scope, mail, Some(&cursor)).await;
+        }
     }
 }
 
@@ -116,16 +176,12 @@ impl Account for Server {
 impl Server {
     fn is_crowded(&self, source: &MailSource, at: UtcDateTime) -> bool {
         let of_it = self.mail.iter().filter(|m| m.is_in(source));
-        let count = of_it.filter(|m| second(m.second) == at).count();
+        let count = of_it.filter(|m| arrival(m.day) == at).count();
         self.most.is_some_and(|most| count > most)
     }
 
     fn rows(&self, source: &MailSource, start: &ListStart, limit: usize) -> SourceRows {
-        let (mut rows, mut more) = cut(&self.mail, source, limit, |at| match start {
-            ListStart::Top => true,
-            ListStart::After(place) => at < place,
-            ListStart::Before(instant) => at.date < Some(*instant),
-        });
+        let (mut rows, mut more) = cut(&self.mail, source, limit, |at| start.admits(at));
         let mut reach = Reach::Whole;
         // The second of the place is read again, to order what is left of it.
         let here = match start {

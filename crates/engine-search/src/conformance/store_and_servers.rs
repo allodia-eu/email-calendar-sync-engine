@@ -4,7 +4,7 @@
 use engine_core::error::FailureClass;
 
 use super::{
-    Answer, World, check, rows, walk,
+    Answer, World, changes, check, rows, walk,
     world::{first, inboxes, mailboxes_of_a, source},
 };
 use crate::{AnsweredBy, MailListQuery, Onward, PageRequest, Rest, SourceCoverage, Unavailable};
@@ -25,14 +25,18 @@ where
     mail_on_the_device_comes_between_a_servers(&answer).await;
     a_list_that_is_complete_says_so(&answer).await;
     a_server_that_is_away_is_waited_for(&answer).await;
-    a_server_that_refuses_for_good_is_not(&answer).await;
+    a_server_that_will_not_answer_by_itself_is_not(&answer).await;
     a_mailbox_nobody_has_yet(&answer).await;
     one_message_in_two_mailboxes_held_to_different_depths(&answer).await;
     a_full_second_at_the_very_end_of_the_copy(&answer).await;
-    8
+    changes::a_copy_goes_deeper_after_it_was_passed(&answer).await;
+    changes::an_account_is_served_only_after_it_was_passed(&answer).await;
+    changes::a_mailbox_goes_deeper_beside_another_of_its_account(&answer).await;
+    changes::a_copy_is_pruned_below_where_the_list_is(&answer).await;
+    12
 }
 
-fn ends_at(day: &str, reached: bool, rest: Rest) -> SourceCoverage {
+pub(super) fn ends_at(day: &str, reached: bool, rest: Rest) -> SourceCoverage {
     SourceCoverage::EndsAt {
         since: format!("{day}T00:00:00Z").parse().expect("an instant"),
         reached,
@@ -221,28 +225,31 @@ where
     .await;
 }
 
-/// Waiting for it would hide the other account's mail for good. What it has after all belongs
-/// above that.
-async fn a_server_that_refuses_for_good_is_not<F>(answer: &F)
+/// Waiting for it would hide the other account's mail until somebody signs in, or for good. What it
+/// has after all belongs above that.
+async fn a_server_that_will_not_answer_by_itself_is_not<F>(answer: &F)
 where
     F: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
 {
     let query = inboxes(&["a", "b"]);
     let world = two_accounts();
-    let refused = world.clone().with_failing("a", FailureClass::Permanent);
-    let newest = rows(&["b19", "a18", "b16"]);
-    let (_, next) = check(answer, &refused, &query, &first(3), newest).await;
-    let second = first(3).after(next.expect("more"));
-    let older = rows(&["b13", "b11", "b05"]).above();
-    let (page, next) = check(answer, &refused, &query, &second, older).await;
-    assert_eq!(page.onward, Onward::Later);
-    assert_eq!(
-        page.coverage[&source("a", "inbox")],
-        ends_at("2026-03-15", true, failed(FailureClass::Permanent))
-    );
-    let third = first(3).after(next.expect("not the end"));
-    let rest = rows(&["a14", "a08"]).above().last();
-    check(answer, &world, &query, &third, rest).await;
+    for class in [FailureClass::Authentication, FailureClass::Permanent] {
+        let refused = world.clone().with_failing("a", class);
+        let newest = rows(&["b19", "a18", "b16"]);
+        let (_, next) = check(answer, &refused, &query, &first(3), newest).await;
+        let second = first(3).after(next.expect("more"));
+        let older = rows(&["b13", "b11", "b05"]).above();
+        let (page, next) = check(answer, &refused, &query, &second, older).await;
+        // Nothing more comes until somebody has seen to it.
+        assert_eq!(page.onward, Onward::Blocked);
+        assert_eq!(
+            page.coverage[&source("a", "inbox")],
+            ends_at("2026-03-15", true, failed(class))
+        );
+        let third = first(3).after(next.expect("not the end"));
+        let rest = rows(&["a14", "a08"]).above().last();
+        check(answer, &world, &query, &third, rest).await;
+    }
 }
 
 /// No sync has finished with it and no server lists it. The list goes on without it, and is not at
