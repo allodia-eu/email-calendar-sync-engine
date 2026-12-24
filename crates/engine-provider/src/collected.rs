@@ -13,8 +13,8 @@ use engine_core::{
 };
 
 use crate::{
-    Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope, FeedTuning,
-    MailFeed, NetChanges, PassFailure, PassOutcome, ProviderError,
+    Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope, FeedTuning, MailFeed,
+    NetChanges, PassFailure, PassOutcome, ProviderError,
 };
 
 #[path = "collected_unfinished.rs"]

@@ -186,6 +186,12 @@ so a host changes between the two without a new sync.
   the page's failure.
 - **`JmapProvider::from_client`** wraps a client the host connected, so a process that serves many
   users builds a provider per request over a `JmapEndpoint` binding, whose session is cached.
+- **"No such account" is an answer of its own**, `JmapError::NoSuchAccount` (`Permanent`), apart from
+  a session that cannot be read (`JmapError::Session`). It is given only from a session read for
+  that connect: a cached one that does not list the bound account is read once more first, because
+  the account may have been shared after it was cached. So an id that is not the credential's costs
+  one request each time, and a host that takes ids from its own callers bounds those. The session
+  read again is the one kept; it still serves the credential's other accounts.
 - **The evidence** comes from `JmapError::Unconfirmed` alone, which `executor::write` sets. The same
   failure of a delete's read is `NeverSent`: no write followed it.
 

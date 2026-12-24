@@ -97,8 +97,8 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// Returns [`JmapError::Session`] if `apiUrl` is absent or unparseable, or if `bound`
-    /// names an account the session does not list.
+    /// Returns [`JmapError::Session`] if `apiUrl` is absent or unparseable, and
+    /// [`JmapError::NoSuchAccount`] if the session does not list the `bound` account.
     pub(crate) fn parse(
         value: &Value,
         base: &Url,

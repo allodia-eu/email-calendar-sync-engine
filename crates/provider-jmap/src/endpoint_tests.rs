@@ -19,7 +19,7 @@ use serde_json::json;
 use crate::{JmapClient, JmapEndpoint, JmapEndpointConfig, JmapError, Request, capability};
 
 /// An HTTP/1.1 reply that closes the connection, so each request is served on its own.
-fn http(status_line: &str, headers: &[(&str, &str)], body: &str) -> String {
+pub(super) fn http(status_line: &str, headers: &[(&str, &str)], body: &str) -> String {
     let mut extra = String::new();
     for (name, value) in headers {
         let _ = write!(extra, "{name}: {value}\r\n");
@@ -136,7 +136,7 @@ impl Fake {
 }
 
 /// A subject `user` whose credential is `token-<user>`.
-fn source(user: &str) -> Arc<dyn CredentialSource> {
+pub(super) fn source(user: &str) -> Arc<dyn CredentialSource> {
     Arc::new(engine_provider::FixedCredential::new(
         CredentialSubject::new(user),
         Credential::bearer(format!("token-{user}")),

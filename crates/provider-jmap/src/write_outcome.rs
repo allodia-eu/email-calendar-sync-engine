@@ -70,6 +70,7 @@ impl JmapError {
             Self::Method { error_type, .. } => error_type == "serverPartialFail",
             Self::Set { .. }
             | Self::Session(_)
+            | Self::NoSuchAccount
             | Self::Credential(_)
             | Self::Refused(_)
             | Self::UidHeld(_)

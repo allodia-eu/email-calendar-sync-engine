@@ -102,6 +102,14 @@ pub enum JmapError {
     #[error("invalid JMAP session: {0}")]
     Session(String),
 
+    /// The session the server just served does not list the account the client was to be bound to
+    /// ([`JmapBinding::with_shared_account`](crate::JmapBinding::with_shared_account)): an id
+    /// that never was one of this credential's, or a share withdrawn since.
+    #[error(
+        "the session lists no such account; the credential may have lost access to the shared mailbox"
+    )]
+    NoSuchAccount,
+
     /// The credential could not be presented, or not replaced: the account's
     /// [`CredentialSource`](engine_provider::CredentialSource) did not permit the origin, had no
     /// credential to give, or did not answer within the request's deadline; the engine refused
@@ -265,6 +273,7 @@ impl JmapError {
             Self::Json(_)
             | Self::Protocol(_)
             | Self::Session(_)
+            | Self::NoSuchAccount
             | Self::MissingResponse(_)
             | Self::Refused(_) => FailureClass::Permanent,
             Self::Method { error_type, .. } => method_class(error_type),
