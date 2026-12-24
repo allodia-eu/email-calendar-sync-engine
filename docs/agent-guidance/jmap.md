@@ -192,6 +192,16 @@ so a host changes between the two without a new sync.
   the account may have been shared after it was cached. So an id that is not the credential's costs
   one request each time, and a host that takes ids from its own callers bounds those. The session
   read again is the one kept; it still serves the credential's other accounts.
+- **A host with JMAP calls of its own shares two things with the engine.**
+  - Its session: `JmapBinding::with_session` takes the document and the URL that served it
+    (`SessionDocument`), and connects without a request where the endpoint has none cached. It is
+    checked as a session read here is: it must parse, its URL must be one a redirect of the
+    discovery could have led to (never off TLS), and every request over it meets the credential's
+    origin rules. A cached session wins over it, since the endpoint drops one the server has
+    moved on from. The host keeps its own current by the same sign, `Response::session_state`.
+  - Its concurrency: `JmapBinding::with_gate` sends the engine's requests through a gate the host
+    also takes its permits from, so both stay within one `maxConcurrentRequests`. The host holds
+    no permit while it awaits the engine.
 - **The evidence** comes from `JmapError::Unconfirmed` alone, which `executor::write` sets. The same
   failure of a delete's read is `NeverSent`: no write followed it.
 

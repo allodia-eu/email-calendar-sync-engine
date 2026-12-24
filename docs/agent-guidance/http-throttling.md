@@ -137,7 +137,8 @@ holds one lane of it per call, the backoff sleeps included, because a request wa
 The **adapter** states the number, via `RequestGate::narrow_to`, as it connects. A host that had
 to know it would be branching on which provider it is talking to, which is the engine leaking
 (`providers.md`). Narrowing only ever narrows, so an account whose adapters disagree takes the
-strictest.
+strictest. A host that sends JMAP requests of its own beside the engine's takes a permit for each
+from the same gate (`JmapBinding::with_gate`).
 
 ### Why not just clamp `MAX_CONCURRENT_FOLDERS`
 

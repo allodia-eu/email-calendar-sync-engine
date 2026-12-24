@@ -42,8 +42,9 @@ pub(crate) struct Transport {
     /// own, RFC 8620 §8.2; the server declares one in its `401` challenge, so a credential
     /// starts at its natural scheme and moves if a server says otherwise, see [`crate::auth`]),
     /// and the HTTP and TLS versions most recently observed, the post-connect facts
-    /// `ConnectionInfo` reports. Every request funnels through [`Transport::send`], and a first
-    /// connect fetches the session, so they are populated by the time a client exists. The
+    /// `ConnectionInfo` reports. Every request funnels through [`Transport::send`], so they are
+    /// populated by the time a client exists, unless the host handed its session over
+    /// ([`JmapBinding::with_session`](crate::JmapBinding::with_session)). The
     /// well-known redirect this transport follows *itself* may be a different origin from the
     /// `apiUrl` that serves method calls, so the latest observation, not the first, describes
     /// the working connection.

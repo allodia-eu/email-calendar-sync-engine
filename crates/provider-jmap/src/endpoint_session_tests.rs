@@ -1,17 +1,18 @@
-//! What a connect does with a session it did not just read, when that session does not list the
-//! account asked for.
+//! What a connect does with a session it did not just read (cached, or handed over by the host),
+//! and a gate the host's own calls share.
 
-use std::{io::Write, net::TcpListener, sync::Mutex};
+use std::{io::Write, net::TcpListener, sync::Mutex, time::Duration};
 
 use engine_core::error::FailureClass;
 use engine_http::test_server::read_request_blocking;
-use serde_json::json;
+use engine_provider::CredentialFailureKind;
+use serde_json::{Value, json};
 
 use super::{
     tests::{http, source},
     *,
 };
-use crate::JmapEndpointConfig;
+use crate::{JmapEndpointConfig, Request, capability};
 
 /// A server that serves its session documents in turn, the last one from then on.
 struct Server {
@@ -117,4 +118,88 @@ async fn a_malformed_session_is_another_failure_and_is_not_kept() {
     assert!(matches!(error, JmapError::Session(_)), "{error:?}");
     assert_eq!(server.asked(), 1);
     shared(&endpoint, "a").connect().await.unwrap();
+}
+
+/// `document` as the host read it from `served_by`.
+fn handed(document: Value, served_by: &str) -> Arc<SessionDocument> {
+    Arc::new(SessionDocument::new(document, served_by).unwrap())
+}
+
+#[tokio::test]
+async fn a_session_the_host_hands_over_is_not_read_again() {
+    let server = Server::serving(vec![listing(&["read"])]);
+    let endpoint = server.endpoint();
+    let held = handed(listing(&["held"]), &format!("{}/session", server.base));
+    let bind = || endpoint.bind(source("a"));
+    let client = bind().with_session(held).connect().await.unwrap();
+    assert_eq!(client.session().api_url(), format!("{}/api", server.base));
+    // It is the subject's cached session now, and another subject's not at all.
+    let again = bind().connect().await.unwrap();
+    assert_eq!(again.session().mail_account_id().unwrap().as_str(), "held");
+    assert_eq!(server.asked(), 0);
+    let other = endpoint.bind(source("b")).connect().await.unwrap();
+    assert_eq!(other.session().mail_account_id().unwrap().as_str(), "read");
+    // What the endpoint has came from the server, so the host's is not asked for.
+    let late = handed(listing(&["late"]), &server.base);
+    let other = endpoint.bind(source("b")).with_session(late);
+    let other = other.connect().await.unwrap();
+    assert_eq!(other.session().mail_account_id().unwrap().as_str(), "read");
+}
+
+#[tokio::test]
+async fn a_session_handed_over_without_the_account_is_read_from_the_server() {
+    let server = Server::serving(vec![listing(&["a", "shared"])]);
+    let endpoint = server.endpoint();
+    let held = handed(listing(&["a"]), &server.base);
+    let client = shared(&endpoint, "shared").with_session(held);
+    client.connect().await.unwrap();
+    assert_eq!(server.asked(), 1);
+}
+
+/// By the rules a session read here meets, and nothing of it is kept.
+#[tokio::test]
+async fn a_session_handed_over_is_checked_like_one_that_was_read() {
+    let agent = engine_http::test_server::user_agent();
+    let config = JmapEndpointConfig::new("https://jmap.test.local", agent);
+    let endpoint = JmapEndpoint::new(config).unwrap();
+    let connect = async |held| {
+        let binding = endpoint.bind(source("a")).with_session(held);
+        binding.connect().await
+    };
+    let unread = connect(handed(json!({}), "https://jmap.test.local/session")).await;
+    assert!(matches!(unread, Err(JmapError::Session(_))), "{unread:?}");
+    // Another server over plaintext: no redirect of a discovery would be followed there.
+    let plain = connect(handed(listing(&["a"]), "http://other.test.local/session")).await;
+    let refused = engine_provider::ProviderError::from(plain.unwrap_err());
+    assert_eq!(
+        refused.credential_failure(),
+        Some(CredentialFailureKind::LedToInsecure)
+    );
+    // The same server over plaintext is taken over TLS, as such a redirect is.
+    let kept = connect(handed(listing(&["a"]), "http://jmap.test.local/session")).await;
+    let kept = kept.unwrap();
+    assert_eq!(kept.session().api_url(), "https://jmap.test.local/api");
+}
+
+/// At a ceiling of one, the engine's call waits for the host's own to end.
+#[tokio::test]
+async fn a_gate_the_host_shares_holds_the_engines_calls_and_its_own_together() {
+    let mut document = listing(&["a"]);
+    document["capabilities"]["urn:ietf:params:jmap:core"] = json!({ "maxConcurrentRequests": 1 });
+    let server = Server::serving(vec![document]);
+    let gate = RequestGate::new();
+    let binding = server.endpoint().bind(source("a")).with_gate(gate.clone());
+    let client = binding.connect().await.unwrap();
+    assert_eq!((gate.limit(), server.asked()), (Some(1), 1));
+
+    let of_the_host = gate.acquire().await;
+    let request = Request::new([capability::CORE]);
+    let mut call = Box::pin(client.execute(&request));
+    let early = tokio::time::timeout(Duration::from_millis(100), &mut call).await;
+    assert!(early.is_err());
+    assert_eq!(server.asked(), 1, "nothing was sent");
+    drop(of_the_host);
+    // The fake answers with no method response, which is after the wait all the same.
+    let _ = call.await;
+    assert_eq!(server.asked(), 2);
 }
