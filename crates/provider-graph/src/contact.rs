@@ -8,7 +8,6 @@ use engine_core::{
         AddressBook, ContactCard, ContactDraft, ContactField, ContactFieldSet, ContactPatch,
         ContactResource, ContactSourceClass,
     },
-    error::FailureClass,
     ids::{AccountId, AddressBookId, ContactId, ProviderKey},
     sync::{SyncScope, SyncState, SyncUpdate},
 };
@@ -20,7 +19,7 @@ use engine_provider::{
 use serde_json::Value;
 
 use crate::{
-    contact_normalize, contact_photo, contact_write, delta_link::delta_link, error::GraphError,
+    contact_normalize, contact_photo, contact_write, delta_link, error::GraphError,
     transport::GraphClient, write_outcome::unread_answer,
 };
 
@@ -167,7 +166,7 @@ impl GraphContactProvider {
         &self,
         cursor: Option<&SyncState>,
     ) -> Result<ContactSourceSync<ContactCard>, GraphError> {
-        let link = cursor.and_then(|cursor| delta_link(cursor.as_str()));
+        let link = cursor.and_then(|cursor| delta_link::delta_link(cursor.as_str()));
         let mut recovered = cursor.is_some() && link.is_none();
         let mut delta = link.is_some();
         let mut url = link.map_or_else(|| self.initial_delta_url(), str::to_owned);
@@ -176,11 +175,7 @@ impl GraphContactProvider {
         loop {
             let page = match self.client.get(&url).await {
                 Ok(page) => page,
-                Err(error)
-                    if delta
-                        && changed.is_empty()
-                        && error.failure_class() == FailureClass::NeedsResync =>
-                {
+                Err(error) if delta && changed.is_empty() && delta_link::is_refused(&error) => {
                     recovered = true;
                     delta = false;
                     url = self.initial_delta_url();

@@ -1,5 +1,6 @@
 //! When a listing starts over: a stored cursor that holds no link, for mail and calendars (contacts
-//! are in `contact_tests`), and an expired one, whose restart happens once.
+//! are in `contact_tests`), and an expired one, whose restart happens once. A link whose token
+//! Graph cannot read is in `unreadable_token_tests`.
 
 use core::time::Duration;
 use std::{

@@ -301,7 +301,9 @@ contact ids → `contact-N`, folder ids → `contact-folder-*`, `changeKey`/`@od
 | `contacts/child_folders.json` | `GET /me/contactFolders/{id}/childFolders` | the recursive-discovery leg (child's parent is the folder above) |
 | `error/contacts_msa_unsupported.json` | `GET /contacts/delta` (org contacts) | the tenant-source refusal on a personal account (see Finding 15) |
 | `error/contacts_directory_unauthorized.json` | `GET /users/delta` (directory) | the directory refusal on a personal account (see Finding 15) |
-| `error/contacts_delta_token_bad.json` | `GET /me/contacts/delta?$deltatoken=bogus` | a malformed delta token → `400`, **not** the `410` resync signal; the inbox and a calendar answer the same to a token cut short or with one character changed |
+| `error/contacts_delta_token_bad.json` | `GET /me/contacts/delta?$deltatoken=bogus`; the same on the contacts' own link with its token cut short or one character changed, December 2026 | a delta token Graph cannot read → `400`, **not** the `410` resync signal: `BadRequest` with the message `Badly formed token.`, on which the listing starts over (`unreadable_token_tests.rs`) |
+| `error/mail_delta_token_bad.json`, `error/calendar_delta_token_bad.json` | the inbox's and a calendar's own delta link, its token cut to half its length, December 2026 | the same refusal from the other two listings: equal but for the ids and the date |
+| `error/calendar_window_missing.json` | `GET /me/calendarView/delta` with no window, December 2026 | a `400` to a delta request that says nothing of a token, `ErrorInvalidParameter`: the pass fails |
 | `error/sync_state_invalid.json` | the inbox's delta link requested on the archive's path, December 2026 | the `410` Graph refuses a readable token with, its code `SyncStateInvalid`: `NeedsResync`, so the listing starts over (`delta_link_tests.rs`). A calendar given another calendar's token, and contacts given a calendar's, answer the same status and code. The token is a placeholder |
 
 15. **The tenant contact sources do not answer `403` on a personal account.** They are

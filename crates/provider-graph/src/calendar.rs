@@ -12,7 +12,6 @@ use std::collections::BTreeSet;
 use async_trait::async_trait;
 use engine_core::{
     calendar::Event,
-    error::FailureClass,
     ids::{AccountId, CalendarId},
     sync::{SyncScope, SyncState, SyncUpdate},
     time::{Horizon, TimeZoneId},
@@ -27,7 +26,7 @@ use engine_provider::{
 use crate::{
     cal_cursor,
     cal_fetch::{self, CalendarWindow, EventsPage},
-    cal_override, cal_write,
+    cal_override, cal_write, delta_link,
     principal::MailboxPrincipal,
     transport::GraphClient,
 };
@@ -198,7 +197,7 @@ fn opens(window: CalendarWindow) -> ProviderResult<()> {
 
 impl GraphCalendarProvider {
     /// One events pass over `calendar`: a delta from `cursor`, or a snapshot opened over
-    /// `window` where there is no cursor or Graph expired it.
+    /// `window` where there is no cursor or Graph refused it.
     async fn events(
         &self,
         calendar: &CalendarId,
@@ -234,13 +233,11 @@ impl GraphCalendarProvider {
             .await
             {
                 Ok(page) => page,
-                // Graph expired the stored deltaLink (`410`): drop it and restart as a
+                // Graph expired the stored deltaLink, or cannot read it: drop it and restart as a
                 // full snapshot. Only before the first page is committed (`page_token`
                 // still `None`) — after that the mode is fixed, exactly like mail.
                 Err(err)
-                    if cursor.is_some()
-                        && page_token.is_none()
-                        && err.failure_class() == FailureClass::NeedsResync =>
+                    if cursor.is_some() && page_token.is_none() && delta_link::is_refused(&err) =>
                 {
                     // A new cursor opens a window, which is bounded.
                     opens(window)?;

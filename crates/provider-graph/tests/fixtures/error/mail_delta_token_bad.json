@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "BadRequest",
+    "innerError": {
+      "client-request-id": "00000000-0000-0000-0000-000000000000",
+      "date": "2026-12-24T08:48:28",
+      "request-id": "00000000-0000-0000-0000-000000000000"
+    },
+    "message": "Badly formed token."
+  }
+}

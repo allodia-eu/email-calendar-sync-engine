@@ -1,15 +1,12 @@
 //! The message pass of a [`GraphProvider`]: a folder's `messages/delta`, page by page.
 
-use engine_core::{
-    error::FailureClass,
-    sync::{MailboxWindows, SyncState},
-};
+use engine_core::sync::{MailboxWindows, SyncState};
 use engine_provider::{
     EmailChunk, EmailStream, ListedAfter, PageToken, PassMode, SyncKind, split_page,
 };
 
 use super::GraphProvider;
-use crate::{fetch, mail_cursor};
+use crate::{delta_link, fetch, mail_cursor};
 
 /// The pass `cursor` calls for over the bound folder.
 pub(super) fn email<'a>(
@@ -59,7 +56,7 @@ pub(super) fn email<'a>(
             .await
             {
                 Ok(page) => page,
-                // Graph has expired the stored deltaLink (`410 SyncStateNotFound`): it cannot
+                // Graph has expired the stored deltaLink, or cannot read it: it cannot
                 // produce a delta from that cursor again, ever. Drop it and restart the pass
                 // as a full snapshot. Without this the folder is wedged for good: every pass
                 // replays the same dead cursor, upserts nothing, and no new mail is delivered
@@ -76,7 +73,7 @@ pub(super) fn email<'a>(
                 Err(err)
                     if cursor.is_some()
                         && page_token.is_none()
-                        && err.failure_class() == FailureClass::NeedsResync =>
+                        && delta_link::is_refused(&err) =>
                 {
                     cursor = None;
                     continue;
