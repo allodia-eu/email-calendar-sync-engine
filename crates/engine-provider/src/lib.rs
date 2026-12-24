@@ -167,7 +167,8 @@ pub use message_detail::MessageDetail;
 pub use net_changes::NetChanges;
 pub use page::{PageToken, SyncKind, SyncPage};
 pub use pass::{
-    Checkpoint, FeedChanges, FeedItem, FeedPass, FeedScope, FeedStream, PassFailure, PassOutcome,
+    Checkpoint, FeedChanges, FeedItem, FeedPass, FeedScope, FeedStream, ListedAfter, PassFailure,
+    PassOutcome,
 };
 pub use provider::Provider;
 pub use rebuild::{LeftOut, MessageRebuilder, RebuiltSource};

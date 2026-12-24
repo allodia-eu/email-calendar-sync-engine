@@ -98,6 +98,7 @@ where
         backfill_low: None,
         version: crate::cursor::CURSOR_VERSION,
         band_low: None,
+        lost: false,
         // Every page-path pass ends in a reconcile, or in a QRESYNC delta that misses nothing,
         // or skips a folder whose prior cursor already was.
         reconciled: true,

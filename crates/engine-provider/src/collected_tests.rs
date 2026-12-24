@@ -141,8 +141,11 @@ async fn an_unfinished_pass_hands_on_all_it_saw_and_where_to_resume() {
             "s3",
         ),
         (
-            Some(PassOutcome::Listed { at: at("s3") }),
-            Stopped::Listed,
+            Some(PassOutcome::Listed {
+                at: at("s3"),
+                after: ListedAfter::LostCheckpoint,
+            }),
+            Stopped::Listed(ListedAfter::LostCheckpoint),
             "s3",
         ),
     ] {

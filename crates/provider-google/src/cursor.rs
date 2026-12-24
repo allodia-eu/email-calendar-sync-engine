@@ -14,6 +14,7 @@ use engine_provider::PageToken;
 
 const BACKFILL: &str = "backfill;h=";
 const RECONCILE: &str = "reconcile;h=";
+const LOST: &str = ";lost";
 const LABEL: &str = ";l=";
 const PAGE: &str = ";p=";
 
@@ -25,15 +26,17 @@ pub(crate) enum GmailCursor {
     Delta { history: SyncState },
     /// Fetching the window a page at a time: deltas from `history` keep what is already stored
     /// current, and the listing of `label` (`None` is the account's, `crate::window_listing`)
-    /// continues from `page` (`None` is its first page).
+    /// continues from `page` (`None` is its first page). `lost` says that it replaced a cursor
+    /// that could not be continued, so what was deleted since that one is in no pass.
     Backfill {
         history: SyncState,
+        lost: bool,
         label: Option<String>,
         page: Option<PageToken>,
     },
     /// Every page fetched; the next pass lists the window's ids to tombstone what the server no
-    /// longer has, and ends on `history`.
-    Reconcile { history: SyncState },
+    /// longer has, and ends on `history`. `lost` is the backfill's.
+    Reconcile { history: SyncState, lost: bool },
 }
 
 impl GmailCursor {
@@ -48,15 +51,19 @@ impl GmailCursor {
                 Some(_) => return None,
                 None => (head, None),
             };
+            let (history, lost) = lost(history);
             return Some(Self::Backfill {
                 history: history_id(history)?,
+                lost,
                 label,
                 page: (!page.is_empty()).then(|| PageToken::new(page)),
             });
         }
         if let Some(history) = raw.strip_prefix(RECONCILE) {
+            let (history, lost) = lost(history);
             return Some(Self::Reconcile {
                 history: history_id(history)?,
+                lost,
             });
         }
         Some(Self::Delta {
@@ -70,21 +77,31 @@ impl GmailCursor {
             Self::Delta { history } => history.clone(),
             Self::Backfill {
                 history,
+                lost,
                 label,
                 page,
             } => SyncState::new(format!(
-                "{BACKFILL}{}{}{PAGE}{}",
+                "{BACKFILL}{}{}{}{PAGE}{}",
                 history.as_str(),
+                if *lost { LOST } else { "" },
                 label
                     .as_ref()
                     .map_or_else(String::new, |label| format!("{LABEL}{label}")),
                 page.as_ref().map_or("", PageToken::as_str),
             )),
-            Self::Reconcile { history } => {
-                SyncState::new(format!("{RECONCILE}{}", history.as_str()))
-            }
+            Self::Reconcile { history, lost } => SyncState::new(format!(
+                "{RECONCILE}{}{}",
+                history.as_str(),
+                if *lost { LOST } else { "" },
+            )),
         }
     }
+}
+
+/// `raw` without the mark of a backfill that replaced a cursor, and whether it had one.
+fn lost(raw: &str) -> (&str, bool) {
+    raw.strip_suffix(LOST)
+        .map_or((raw, false), |history| (history, true))
 }
 
 /// A historyId as Gmail writes one: a run of digits.

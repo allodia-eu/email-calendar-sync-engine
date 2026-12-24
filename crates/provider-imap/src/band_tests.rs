@@ -73,6 +73,7 @@ fn kept(band_low: Option<u32>) -> MailboxCursor {
         reconciled: true,
         version: CURSOR_VERSION,
         band_low,
+        lost: false,
     }
 }
 

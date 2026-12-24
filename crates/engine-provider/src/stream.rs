@@ -28,7 +28,8 @@ use engine_core::{
 use futures_core::stream::Stream;
 
 use crate::{
-    DEFAULT_DRAIN_PAGE, Provider, ProviderError, ProviderResult, ScopeSync, error::unsupported,
+    DEFAULT_DRAIN_PAGE, ListedAfter, Provider, ProviderError, ProviderResult, ScopeSync,
+    error::unsupported,
 };
 
 /// How the orchestrator must apply a pass's chunks — set by the adapter, constant
@@ -109,7 +110,7 @@ pub struct EmailChunk {
     /// See [`is_cut_short`](EmailChunk::is_cut_short).
     cut_short: bool,
     /// See [`is_unproven`](EmailChunk::is_unproven).
-    unproven: bool,
+    unproven: Option<ListedAfter>,
 }
 
 impl EmailChunk {
@@ -131,7 +132,7 @@ impl EmailChunk {
             total,
             advance_to: Some(checkpoint),
             cut_short: false,
-            unproven: false,
+            unproven: None,
         }
     }
 
@@ -154,7 +155,7 @@ impl EmailChunk {
             total,
             advance_to: None,
             cut_short: false,
-            unproven: false,
+            unproven: None,
         }
     }
 
@@ -175,7 +176,7 @@ impl EmailChunk {
             total,
             advance_to: None,
             cut_short: false,
-            unproven: false,
+            unproven: None,
         }
     }
 
@@ -198,7 +199,7 @@ impl EmailChunk {
             total,
             advance_to: Some(cursor),
             cut_short: false,
-            unproven: false,
+            unproven: None,
         }
     }
 
@@ -226,25 +227,22 @@ impl EmailChunk {
         self.cut_short
     }
 
-    /// Marks this as the last chunk of a reconcile that may lack changes from before it began.
+    /// Marks this as the last chunk of a listing that cannot prove itself whole, and says what the
+    /// listing followed.
     #[must_use]
-    pub fn with_unproven(mut self) -> Self {
-        self.unproven = true;
+    pub fn with_unproven(mut self, after: ListedAfter) -> Self {
+        self.unproven = Some(after);
         self
     }
 
-    /// Whether the server may have accepted changes before this reconcile began that none of its
-    /// chunks carry: it listed keys without reading what changed, or its server documents an
-    /// answer that can be behind or capped.
+    /// Set where the server may have accepted changes before this listing began that none of its
+    /// chunks carry: it listed keys without reading what changed, its server documents an answer
+    /// that can be behind or capped, or it resumed a listing and saw only the rest of the keys.
     ///
-    /// `Provider`'s sync applies such a pass like any other reconcile. The delta after it brings
-    /// what a listing that was merely behind lacked, but never what the server destroyed before
-    /// it: only the keys tell of that, by what they leave out, and an unproven listing's
-    /// keys can leave out a message that still exists. So a host that decides from a pass deletes
-    /// nothing by this one, and knows its copy can hold messages the server no longer has
-    /// ([`Stopped::Listed`](crate::Stopped::Listed)).
+    /// `Provider`'s sync does not read it. A host that decides from a pass deletes nothing by this
+    /// one ([`Stopped::Listed`](crate::Stopped::Listed)).
     #[must_use]
-    pub fn is_unproven(&self) -> bool {
+    pub fn unproven(&self) -> Option<ListedAfter> {
         self.unproven
     }
 
@@ -290,7 +288,7 @@ pub fn split_page(
                 total,
                 advance_to: None,
                 cut_short: false,
-                unproven: false,
+                unproven: None,
             },
         };
     if changed.is_empty() {

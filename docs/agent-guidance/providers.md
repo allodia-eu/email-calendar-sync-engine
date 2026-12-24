@@ -283,14 +283,24 @@ one request or guarantee with a typed answer.
   every change in `Seen`, a destroy it names included, and the resumed pass does not repeat them.
   `NetChanges` nets a pass's items, so a message created and then destroyed within one is only
   destroyed.
-- **After `Stopped::Listed`, destroys are lost.** The server no longer knew the checkpoint (or
-  there was none) and the feed listed the scope, without proof that the listing is whole. A host
-  records what it saw and resumes, and deletes nothing for being absent. What the server destroyed
-  between the last pass and this one is in no pass, so a host that already held messages of the
-  scope notes that its copy can hold some the server no longer has, and lets nothing rest on their
-  presence. That lasts until a `Finished` covers everything, which a feed that ends this way
-  (Graph and the Gmail API, bridged) never yields: it takes an adapter with an `Account` of its
-  own.
+- **`Stopped::Listed` says whether destroys were lost.** The feed listed the scope instead of its
+  changes, without proof that the listing is whole. A host records what it saw and resumes, and
+  deletes nothing for being absent. The outcome carries what the listing followed
+  (`ListedAfter`):
+  - `NoCheckpoint`, a first sync. A host whose copy of the scope was empty when the listing began
+    lost nothing. A host that dropped its checkpoint and kept its messages (to widen a window) is
+    in the next case, and only the host knows so.
+  - `LostCheckpoint`: the feed was given a checkpoint and could not continue from it. What the
+    server destroyed between that checkpoint and the start of the listing is in no pass, so the
+    copy can hold messages the server no longer has, and nothing may rest on their presence. What
+    is destroyed after the listing began comes by the next deltas.
+
+  The listing begins where its adapter took the new position: for the Gmail API the `historyId`
+  read when the backfill restarted, some passes before the one that says `Listed`; for Graph the
+  start of the pass itself; for IMAP the `UIDNEXT` and `HIGHESTMODSEQ` read when the interrupted
+  backfill began. The doubt lasts until a `Finished` covers everything. A bridged Graph or Gmail
+  API feed never yields one: it takes an adapter with an `Account` of its own. An IMAP feed yields
+  one on its next pass without QRESYNC, and with QRESYNC only when a folder is synced anew.
 - **A checkpoint is bound to its scope and feed version.** `FeedScope` holds the stored `SyncScope`
   and, beside it and never inside it, the version of the feed that wrote the cursor; a checkpoint
   of another scope or version is refused before any I/O (`refuse_mismatch`). The stored key stays
@@ -323,12 +333,13 @@ the old stream proves. A delta that ends after its first page looks the same whe
 was never delivered or never existed, so a bridged delta is `Progress` at best, and never yields a
 `Finished`. A chunk marked cut short is `CutShort`, and a reconcile's final chunk is `Complete`
 unless the adapter marked it `with_unproven`: a reconcile that may lack a message or change the
-server had accepted before it began is `Listed`, and its keys are no present set to delete by.
+server had accepted before it began is `Listed`, and its keys are no present set to delete by. The
+mark on an additive chunk ends the rest of a listing an earlier pass began the same way.
 
 | Adapter | `Account` | A delta's end | A snapshot's end | A guarded edit |
 |---|---|---|---|---|
 | JMAP | `JmapAccount` | `Exhausted`, or `CutShort` past the first page | `Complete` | `ifInState` |
-| IMAP | bridged | `Progress` | `Complete`: everything below the `UIDNEXT` read in the pass, with its flags. A backfill that was resumed is `Progress` | refused as unsupported |
+| IMAP | bridged | `Progress` | `Complete`: everything below the `UIDNEXT` read in the pass, with its flags. A backfill that was interrupted and resumed is `Listed`: it saw only the rest of the keys | refused as unsupported |
 | Google over IMAP | bridged | `Progress` | `Complete`: every message in the window, or, where a count fell, the arrivals and changed states up to the pass's start and then the keys | refused as unsupported |
 | Google API | bridged | `Progress` | `Listed`: the reconcile lists keys and reads no history (`google.md`) | refused as unsupported |
 | Graph | bridged | `Progress` | `Listed`: the answer can be behind or capped (`graph.md`) | refused as unsupported |

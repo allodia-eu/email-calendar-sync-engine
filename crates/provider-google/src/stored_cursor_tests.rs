@@ -35,6 +35,7 @@ fn the_recorded_mail_cursors_are_continued_each_by_its_own_mode() {
     let history = SyncState::new("987654");
     let backfill = GmailCursor::Backfill {
         history: history.clone(),
+        lost: false,
         label: Some("INBOX".to_owned()),
         page: Some(PageToken::new("09876543210987654321")),
     };

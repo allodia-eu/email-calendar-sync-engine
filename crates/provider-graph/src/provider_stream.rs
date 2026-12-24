@@ -4,7 +4,9 @@ use engine_core::{
     error::FailureClass,
     sync::{MailboxWindows, SyncState},
 };
-use engine_provider::{EmailChunk, EmailStream, PageToken, PassMode, SyncKind, split_page};
+use engine_provider::{
+    EmailChunk, EmailStream, ListedAfter, PageToken, PassMode, SyncKind, split_page,
+};
 
 use super::GraphProvider;
 use crate::{fetch, mail_cursor};
@@ -31,6 +33,11 @@ pub(super) fn email<'a>(
         let mut page_token: Option<PageToken> = None;
         let mut mode: Option<PassMode> = None;
         let mut total: Option<usize> = None;
+        // Taken before the cursor is dropped below: a listing in its place lost what was deleted.
+        let after = match cursor {
+            Some(_) => ListedAfter::LostCheckpoint,
+            None => ListedAfter::NoCheckpoint,
+        };
         // Shadowed, so an aged-out deltaLink can be dropped and the pass restarted below. A
         // cursor taken at another detail is dropped here: its link would go on reading the
         // fields it was opened with (`mail_cursor`).
@@ -109,7 +116,7 @@ pub(super) fn email<'a>(
             }
             PassMode::Reconcile => {
                 EmailChunk::reconcile_last(Vec::new(), Vec::new(), total, final_cursor)
-                    .with_unproven()
+                    .with_unproven(after)
             }
         };
     })

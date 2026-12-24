@@ -136,6 +136,7 @@ where
         reconciled: false,
         version: CURSOR_VERSION,
         band_low: None,
+        lost: false,
     }
     .encode())
 }

@@ -13,8 +13,8 @@ use engine_core::{
 };
 
 use crate::{
-    Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope, FeedTuning, MailFeed,
-    NetChanges, PassFailure, PassOutcome, ProviderError,
+    Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope, FeedTuning, ListedAfter,
+    MailFeed, NetChanges, PassFailure, PassOutcome, ProviderError,
 };
 
 /// What a finished pass covered.
@@ -227,7 +227,8 @@ impl Finished {
 
 /// What an unfinished pass delivered. The checkpoint to resume from lies behind all of it, so it
 /// is recorded before resuming. Each entry was true of the server when it was read; nothing
-/// follows from an entry's absence, and after [`Stopped::Listed`] no later pass makes up for it.
+/// follows from an entry's absence, and after [`Stopped::Listed`] a later pass may not make up for
+/// it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Seen(FeedChanges);
 
@@ -259,17 +260,17 @@ pub enum Stopped {
     /// The feed cannot prove where its deltas end.
     Unproven,
     /// The feed listed the scope instead of its changes, and cannot prove the listing whole
-    /// ([`PassOutcome::Listed`]): on a first pass, or because the server no longer knew a
-    /// checkpoint, the one asked from or that of the unfinished pass this one resumes.
+    /// ([`PassOutcome::Listed`]). The listing may have begun in an unfinished pass this one
+    /// resumes.
     ///
     /// A host records what it saw and resumes, like after any unfinished pass, and deletes nothing
-    /// for being absent from it. What the server destroyed between the host's last pass and this
-    /// one is in neither [`Seen::destroyed`] nor any later pass. So a host that already held
-    /// messages of the scope notes that its copy may hold some the server no longer has, and lets
-    /// nothing rest on their presence. That lasts until a [`Finished`] covers
-    /// [everything](Coverage::Everything), which a bridged adapter that ends a pass this way never
-    /// yields.
-    Listed,
+    /// for being absent from it. After [`ListedAfter::NoCheckpoint`], a host whose copy was empty
+    /// when the listing began lost nothing. After [`ListedAfter::LostCheckpoint`], or over a copy
+    /// that held messages, what the server destroyed between the host's last checkpoint and the
+    /// start of the listing is in neither [`Seen::destroyed`] nor any later pass: the host notes
+    /// that its copy may hold messages the server no longer has, and lets nothing rest on their
+    /// presence. That lasts until a [`Finished`] covers [everything](Coverage::Everything).
+    Listed(ListedAfter),
     /// The stream ended or failed without an outcome, after a checkpoint.
     Interrupted,
 }
@@ -417,7 +418,7 @@ impl Collected {
                     fell_back,
                 } => (Coverage::Everything { window, fell_back }, to),
                 PassOutcome::CutShort { at } => break (at, Stopped::CutShort),
-                PassOutcome::Listed { at } => break (at, Stopped::Listed),
+                PassOutcome::Listed { at, after } => break (at, Stopped::Listed(after)),
                 PassOutcome::Exhausted { to: at, .. } | PassOutcome::Progress { at } => {
                     break (at, Stopped::Unproven);
                 }

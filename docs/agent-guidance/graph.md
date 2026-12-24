@@ -248,8 +248,8 @@ each over its own `GraphClient` on the same token. The mail layers:
   and that a message delta under a `$filter` "returns only up to 5,000 messages"
   ([messages](https://learn.microsoft.com/en-us/graph/delta-query-messages)). Neither shows in the
   answer, so the snapshot's last chunk is marked `with_unproven` and the bridge
-  ends it as `Listed` (`providers.md`): after an expired deltaLink, what was deleted before the new
-  one is in no pass.
+  ends it as `Listed` (`providers.md`), after `LostCheckpoint` when the pass was given a cursor:
+  what was deleted between an expired deltaLink and the start of the snapshot is in no pass.
 - **Keyword/revision mapping.** `isRead`→`$seen`, `isDraft`→`$draft`,
   `flag.flagStatus == "flagged"`→`$flagged`; `internetMessageId` is preserved
   bracket-stripped as a threading hint (never identity); `conversationId`→thread

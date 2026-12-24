@@ -5,7 +5,8 @@
 //! [`PassOutcome::Progress`], never [`PassOutcome::Exhausted`]. What the stream does prove is
 //! kept: a chunk marked cut short ends the pass as [`PassOutcome::CutShort`], and the final chunk
 //! of a reconcile as [`PassOutcome::Complete`], or as [`PassOutcome::Listed`] where the adapter
-//! marked it [unproven](crate::EmailChunk::is_unproven).
+//! marked it [unproven](crate::EmailChunk::unproven), as
+//! it may the last chunk of a listing it resumed.
 //!
 //! It is temporary: an adapter with an `Account` of its own is served by that.
 
@@ -142,7 +143,7 @@ fn bridge_stream(
                 PassMode::Additive => SyncKind::Delta,
                 PassMode::Reconcile => SyncKind::Snapshot,
             };
-            let (listed_all, unproven) = (chunk.is_reconcile_final(), chunk.is_unproven());
+            let (listed_all, unproven) = (chunk.is_reconcile_final(), chunk.unproven());
             cut_short = chunk.is_cut_short();
             let changes = FeedChanges {
                 changed: chunk.changed,
@@ -155,15 +156,15 @@ fn bridge_stream(
             }
             if let Some(state) = chunk.advance_to {
                 let at = Checkpoint::new(scope.clone(), state);
+                if let Some(after) = unproven {
+                    yield Ok(FeedItem::End(PassOutcome::Listed { at, after }));
+                    return;
+                }
                 if listed_all {
-                    yield Ok(FeedItem::End(if unproven {
-                        PassOutcome::Listed { at }
-                    } else {
-                        PassOutcome::Complete {
-                            to: at,
-                            window: window.clone(),
-                            fell_back: from_cursor,
-                        }
+                    yield Ok(FeedItem::End(PassOutcome::Complete {
+                        to: at,
+                        window: window.clone(),
+                        fell_back: from_cursor,
                     }));
                     return;
                 }

@@ -61,13 +61,18 @@ pub(crate) struct MailboxCursor {
     /// band has ended, or when none ran. Whose band it is, is the caller's to know
     /// (`Widening::resumes`), so the watermark names no band of its own.
     pub band_low: Option<u32>,
+    /// Whether the backfill in progress replaced a cursor that could not be continued
+    /// ([`CURSOR_VERSION`]), so what was expunged since that one may be in no pass. Set only
+    /// beside [`backfill_low`](Self::backfill_low).
+    pub lost: bool,
 }
 
 impl MailboxCursor {
     /// Encodes the cursor as an opaque [`SyncState`]: `v<validity>;n<next>;g<version>`, then
     /// an optional `;m<modseq>` (`HIGHESTMODSEQ` baseline), `;r` when
-    /// [`reconciled`](Self::reconciled), an optional `;b<low>` (in-progress backfill
-    /// watermark), and an optional `;w<low>` (in-progress band watermark), in that order.
+    /// [`reconciled`](Self::reconciled), `;x` when [`lost`](Self::lost), an optional `;b<low>`
+    /// (in-progress backfill watermark), and an optional `;w<low>` (in-progress band watermark), in
+    /// that order.
     pub(crate) fn encode(self) -> SyncState {
         use core::fmt::Write as _;
 
@@ -81,6 +86,9 @@ impl MailboxCursor {
         if self.reconciled {
             s.push_str(";r");
         }
+        if self.lost {
+            s.push_str(";x");
+        }
         if let Some(low) = self.backfill_low {
             let _ = write!(s, ";b{low}");
         }
@@ -91,8 +99,8 @@ impl MailboxCursor {
     }
 
     /// Decodes a [`SyncState`] this adapter wrote; `None` for any other shape
-    /// (treated as "no prior cursor" → snapshot). Suffixes `;g`, `;m`, `;r` and `;b` are
-    /// each optional and independent, so an older cursor still decodes.
+    /// (treated as "no prior cursor" → snapshot). Suffixes `;g`, `;m`, `;r`, `;x` and `;b`
+    /// are each optional and independent, so an older cursor still decodes.
     pub(crate) fn decode(state: &SyncState) -> Option<Self> {
         let rest = state.as_str().strip_prefix('v')?;
         // `;w<low>` is always the last suffix when present.
@@ -105,6 +113,10 @@ impl MailboxCursor {
         let (rest, backfill_low) = match rest.split_once(";b") {
             Some((head, low)) => (head, Some(low.parse().ok()?)),
             None => (rest, None),
+        };
+        let (rest, lost) = match rest.strip_suffix(";x") {
+            Some(head) => (head, true),
+            None => (rest, false),
         };
         let (rest, reconciled) = match rest.strip_suffix(";r") {
             Some(head) => (head, true),
@@ -126,6 +138,7 @@ impl MailboxCursor {
             reconciled,
             version,
             band_low,
+            lost,
         })
     }
 
@@ -161,6 +174,7 @@ mod tests {
             reconciled: false,
             version: CURSOR_VERSION,
             band_low: None,
+            lost: false,
         };
         let state = cursor.encode();
         assert_eq!(state.as_str(), "v1234567890;n42;g1");
@@ -177,6 +191,7 @@ mod tests {
             reconciled: false,
             version: CURSOR_VERSION,
             band_low: None,
+            lost: false,
         };
         let state = cursor.encode();
         assert_eq!(state.as_str(), "v1000;n42;g1;m9223372036854775807");
@@ -195,6 +210,7 @@ mod tests {
             reconciled: false,
             version: CURSOR_VERSION,
             band_low: None,
+            lost: false,
         };
         let state = cursor.encode();
         assert_eq!(state.as_str(), "v1000;n500;g1;m77;b120");
@@ -208,10 +224,20 @@ mod tests {
             reconciled: false,
             version: CURSOR_VERSION,
             band_low: None,
+            lost: false,
         };
         let state = no_modseq.encode();
         assert_eq!(state.as_str(), "v1000;n500;g1;b120");
         assert_eq!(MailboxCursor::decode(&state), Some(no_modseq));
+    }
+
+    #[test]
+    fn a_backfill_that_replaced_a_cursor_roundtrips() {
+        for text in ["v7;n9;g1;m41;x;b6", "v7;n9;g1;x;b6"] {
+            let cursor = MailboxCursor::decode(&SyncState::new(text)).unwrap();
+            assert!(cursor.lost && cursor.backfill_low == Some(6));
+            assert_eq!(cursor.encode().as_str(), text);
+        }
     }
 
     #[test]
@@ -224,6 +250,7 @@ mod tests {
             reconciled: true,
             version: CURSOR_VERSION,
             band_low: None,
+            lost: false,
         };
         let state = cursor.encode();
         assert_eq!(state.as_str(), "v1000;n42;g1;m7;r;b9");
@@ -255,6 +282,7 @@ mod tests {
             reconciled: true,
             version: CURSOR_VERSION,
             band_low: Some(120),
+            lost: false,
         };
         let state = cursor.encode();
         assert_eq!(state.as_str(), "v1000;n500;g1;m77;r;w120");

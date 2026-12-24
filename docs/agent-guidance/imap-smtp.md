@@ -215,7 +215,11 @@ is authoritative for the `provider-caldav` calendar client.
   resumes below the watermark instead of restarting; the last group clears the
   watermark to the steady-state `frontier` cursor (the `UIDNEXT`/`HIGHESTMODSEQ`
   captured when the backfill first started, so mail arriving during it is caught by the
-  first delta afterwards). Previews are **not** hydrated on this path (reading bodies
+  first delta afterwards). A resumed backfill saw only the rest of the keys, so its last chunk
+  is additive and marked `with_unproven`: the store tombstones nothing by it, and a feed ends as
+  `Listed` (`providers.md`). A backfill that replaced a cursor of an older sync carries `;x` beside
+  `;b`, so that end says what was lost: with QRESYNC the deltas after it name what vanished since
+  the backfill began, and nothing before. Previews are **not** hydrated on this path (reading bodies
   would defeat fast metadata streaming); a host fetches bodies on demand. The
   connection **self-heals** a dropped mid-command streamed fetch: an abandoned tag is
   recorded in `pending_tag` and drained by the next command (`drain_pending`). A

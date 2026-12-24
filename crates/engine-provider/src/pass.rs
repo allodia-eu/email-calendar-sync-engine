@@ -124,14 +124,14 @@ pub enum PassOutcome {
         /// Where to resume.
         at: Checkpoint,
     },
-    /// A listing instead of a delta, that may lack a message or change from before the pass
-    /// began. Its keys are no present set, so nothing is deleted by them, and no pass reports what
-    /// was destroyed before it: a reader that already held messages of the scope may from here on
-    /// hold some the server no longer has. The outcome alone carries the checkpoint, so none is
-    /// stored without that fact.
+    /// A listing instead of a delta, or the end of one, that may lack a message or change from
+    /// before it began. Its keys are no present set, so nothing is deleted by them. The outcome
+    /// alone carries the checkpoint, so none is stored without that fact.
     Listed {
         /// Where to resume.
         at: Checkpoint,
+        /// What it followed, and so whether destroys were lost.
+        after: ListedAfter,
     },
     /// A delta that stopped before the server's changes did. Continue from `at`; what was not
     /// seen is unknown.
@@ -157,12 +157,25 @@ pub enum PassOutcome {
     },
 }
 
+/// What a listing that cannot prove itself whole followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListedAfter {
+    /// No checkpoint: the scope was listed for the first time. A reader that held none of its
+    /// messages then lost nothing. One that did (it dropped its checkpoint, to widen a window for
+    /// example) knows so itself, and is in the case below.
+    NoCheckpoint,
+    /// A checkpoint the feed could not continue from. No pass reports what the server destroyed
+    /// between that checkpoint and the start of the listing, so the reader may from here on hold
+    /// messages the server no longer has.
+    LostCheckpoint,
+}
+
 impl PassOutcome {
     /// The checkpoint to persist.
     #[must_use]
     pub fn checkpoint(&self) -> &Checkpoint {
         match self {
-            Self::Progress { at } | Self::Listed { at } | Self::CutShort { at } => at,
+            Self::Progress { at } | Self::Listed { at, .. } | Self::CutShort { at } => at,
             Self::Exhausted { to, .. } | Self::Complete { to, .. } => to,
         }
     }

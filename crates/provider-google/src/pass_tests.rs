@@ -8,7 +8,8 @@ use engine_core::{
     time::CalendarDate,
 };
 use engine_provider::{
-    Account, Bridged, Checkpoint, Collected, EmailChunk, FeedTuning, PassMode, Provider, Stopped,
+    Account, Bridged, Checkpoint, Collected, EmailChunk, FeedTuning, ListedAfter, PassMode,
+    Provider, Stopped,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -211,7 +212,7 @@ async fn an_expired_history_starts_the_backfill_over_from_the_top() {
     let chunks = pass(&provider, Some("backfill;h=1;p=page-2")).await;
 
     assert_eq!(fetched(&chunks), ["message-2", "message-1", "message-0"]);
-    assert_eq!(checkpoints(&chunks).last(), Some(&"reconcile;h=1988"));
+    assert_eq!(checkpoints(&chunks).last(), Some(&"reconcile;h=1988;lost"));
 }
 
 #[tokio::test]
@@ -250,7 +251,8 @@ async fn the_reconcile_lists_the_window_without_fetching_a_message() {
     assert_eq!(present, ["message-2", "message-1", "message-0"]);
     assert_eq!(checkpoints(&chunks), ["1681"]);
     // Nothing was read of what changed since that history id.
-    assert!(chunks.last().unwrap().is_unproven());
+    let last = chunks.last().unwrap();
+    assert_eq!(last.unproven(), Some(ListedAfter::NoCheckpoint));
     let requests = log.lock().unwrap();
     assert!(
         requests.iter().all(|r| r.url.contains("maxResults=500")),
@@ -260,9 +262,28 @@ async fn the_reconcile_lists_the_window_without_fetching_a_message() {
 
 /// An expired historyId fetches the window again and lists it in the pass that resumes. What was
 /// deleted in between is in neither, and that second pass's end says so to a host that reads the
-/// account's feed.
+/// account's feed. A first sync takes the same two passes and lost nothing, which its end says too.
 #[tokio::test]
-async fn an_expired_history_ends_in_a_listing_a_host_can_tell_from_a_delta() {
+async fn a_listing_says_whether_it_replaced_an_expired_history() {
+    let expired = Some("1532");
+    let first = None;
+    // Expired before a first sync's backfill was done: what it had fetched can be gone by now.
+    let midway = Some("backfill;h=1532;p=page-2");
+    for (from, after) in [
+        (expired, ListedAfter::LostCheckpoint),
+        (first, ListedAfter::NoCheckpoint),
+        (midway, ListedAfter::LostCheckpoint),
+        (
+            Some("no cursor of this adapter"),
+            ListedAfter::LostCheckpoint,
+        ),
+    ] {
+        assert_eq!(two_passes(from).await, after, "{from:?}");
+    }
+}
+
+/// What the listing followed that ends the second of two passes, the first being from `stored`.
+async fn two_passes(stored: Option<&str>) -> ListedAfter {
     let provider = routed(&[
         vec![
             (
@@ -277,21 +298,25 @@ async fn an_expired_history_ends_in_a_listing_a_host_can_tell_from_a_delta() {
     let bridged = Bridged::new(provider, AccountId::try_from("acct-1").unwrap());
     let feed = bridged.mail_feed().unwrap();
     let scope = feed.scopes().remove(0);
-    let mut from = Checkpoint::new(scope.clone(), SyncState::new("1532"));
+    let at = |state| Checkpoint::new(scope.clone(), SyncState::new(state));
+    let mut from = stored.map(at);
     let mut ends = Vec::new();
     for _ in 0..2 {
         let (window, tuning) = (SyncWindow::full().into(), FeedTuning::default());
-        match Collected::read(feed, &scope, Some(&from), window, tuning).await {
+        match Collected::read(feed, &scope, from.as_ref(), window, tuning).await {
             Ok(Collected::Unfinished(part)) => {
                 assert_eq!(part.seen().destroyed(), []);
                 ends.push(part.why());
-                from = part.resume().clone();
+                from = Some(part.resume().clone());
             }
             other => panic!("a bridged pass that proves nothing: {other:?}"),
         }
     }
-    assert_eq!(ends, [Stopped::Unproven, Stopped::Listed]);
-    assert_eq!(from.state().as_str(), PROFILE_HISTORY);
+    assert_eq!(from.unwrap().state().as_str(), PROFILE_HISTORY);
+    let [Stopped::Unproven, Stopped::Listed(after)] = ends[..] else {
+        panic!("a backfill and then a listing: {ends:?}");
+    };
+    after
 }
 
 #[tokio::test]
