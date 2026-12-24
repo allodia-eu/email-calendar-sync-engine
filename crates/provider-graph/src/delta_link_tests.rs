@@ -121,7 +121,7 @@ async fn a_calendar_cursor_that_holds_no_link_starts_the_calendar_over() {
 /// A client whose server answers its first two requests `410` and drops any later one, with the
 /// requests it read.
 fn expired_twice() -> (GraphClient, String, Arc<Mutex<Vec<String>>>) {
-    let gone = r#"{"error":{"code":"SyncStateNotFound","message":"gone"}}"#;
+    let gone = include_str!("../tests/fixtures/error/sync_state_invalid.json");
     let gone = reply("410 Gone", "application/json", gone);
     let (base, seen) = scripted(vec![gone.clone(), gone]);
     let client = GraphClient::with_base("token", &base, tls(), &retry(), &user_agent()).unwrap();
@@ -135,6 +135,8 @@ fn ended_after_one_restart(error: &ProviderError, seen: &Mutex<Vec<String>>) {
     assert!(seen[0].starts_with("GET /stored?"), "{seen:?}");
     assert!(!seen[1].starts_with("GET /stored?"), "{seen:?}");
     assert_eq!(error.class(), FailureClass::NeedsResync);
+    let cause = error.cause().expect("what Graph answered");
+    assert_eq!(cause.to_string(), "HTTP 410 SyncStateInvalid");
 }
 
 #[tokio::test]
