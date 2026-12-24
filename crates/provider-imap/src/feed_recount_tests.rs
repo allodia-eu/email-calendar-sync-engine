@@ -101,6 +101,38 @@ async fn a_second_listing_that_names_many_more_leaves_them_to_the_next_pass() {
     assert_eq!((next.changed, next.present), (all.clone(), Some(all)));
 }
 
+/// The second listing names 3 and 4, and 4 is refused for now: 3 is kept, and the pass does not
+/// answer for 4.
+#[tokio::test]
+async fn a_message_the_second_listing_names_and_the_server_refuses_for_now_is_not_let_go() {
+    let mut short = true;
+    let quirk: Quirk = Box::new(move |command, folder| {
+        short &= !command.contains("ENVELOPE");
+        if command.starts_with("UID SEARCH ") || command.contains("INTERNALDATE)") {
+            return short.then(|| {
+                let mut without = folder.clone();
+                without.messages.retain(|uid, _| ![3, 4].contains(uid));
+                without.answer(command)
+            });
+        }
+        let (set, items) = command.strip_prefix("UID FETCH ")?.split_once(' ')?;
+        let named = folder.in_set(set);
+        let refused = items.contains("ENVELOPE") && named.contains(&4);
+        let code = if named.len() == 1 {
+            "[UNAVAILABLE] "
+        } else {
+            ""
+        };
+        refused.then(|| format!("%tag NO {code}cannot read it\r\n"))
+    });
+    let read = stream(WITHOUT[1], None, this_year(), Folder::of(8), quirk).await;
+    assert_eq!(read.changed, [1, 2, 3, 5, 6, 7, 8], "{}", read.sent);
+    assert_eq!(
+        (read.present, read.cursor.as_str()),
+        (None, "v1000;n9;g2;m7;x")
+    );
+}
+
 /// A band ends on the cursor it keeps, `;r` and all, once its second listing is whole.
 #[tokio::test]
 async fn a_band_whose_listing_came_short_early_is_counted_again() {

@@ -1,6 +1,8 @@
 //! More messages the server closes the session on than one pass opens sessions for. Each pass keeps
 //! what it settled, so the passes get past them all.
 
+use engine_provider::PassMode;
+
 use super::*;
 use crate::error::ImapError;
 
@@ -24,11 +26,12 @@ async fn passes(
         let (account, from) = (account(), cursor.clone());
         let window = SyncWindow::full().into();
         let mut stream = provider.stream_email(&account, from.as_ref(), window, batch, 0);
-        let mut error = None;
+        let (mut error, mut reconciles) = (None, false);
         while let Some(item) = stream.next().await {
             match item {
                 Ok(chunk) => {
                     changed.extend(chunk.changed.iter().map(|m| uid(m.id.as_str())));
+                    reconciles |= chunk.mode == PassMode::Reconcile;
                     cursor = chunk.advance_to.or(cursor);
                 }
                 Err(failure) => error = Some(failure),
@@ -48,6 +51,7 @@ async fn passes(
             return (now.unwrap(), failed, changed);
         };
         assert_eq!(error.class(), FailureClass::Retryable, "{error}");
+        assert!(!reconciles, "a pass that failed names all there is");
         let before = from.as_ref().map(|state| state.as_str().to_owned());
         assert_ne!(now, before, "pass {failed} settled nothing");
     }
