@@ -65,8 +65,8 @@ binds every answerer:
   one account would hide the others' mail: `Nowhere`, and a server that needs somebody to act, such
   as one that wants a new sign-in. A source with no copy, read from its server before, is waited
   for alike, at its place. A list that is past the end or place already does not wait for a failure
-  there: the rest comes out of its place all the same. **Only JMAP answers from a server today**, so for an IMAP, Graph or Gmail
-  account `Nowhere` is where the copy ends.
+  there: the rest comes out of its place all the same. **Only JMAP answers from a server today**, so
+  for an IMAP, Graph or Gmail account `Nowhere` is where the copy ends.
 - **Going past a copy whose rest is `Nowhere` flags nothing**, since nobody has more. Past a crowded
   second or a refusal every page is flagged: the server has more.
 - **A page the store has whole asks no server**, and any other asks each account once for all of its

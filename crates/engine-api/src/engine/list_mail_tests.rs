@@ -6,8 +6,9 @@
 //! engine's own store makes of its scopes, cursors and indexes, so some of each kind are read by
 //! [`Engine::list_mail`] and [`Engine::query_mail`] themselves, from that store. The servers are
 //! made up in both: what an adapter makes of a real one's answers is not tested here. Nor is
-//! undated mail, and every message of a day arrives at one instant. The shared suite runs over this
-//! read where there is a server to script (`provider-jmap`).
+//! undated mail, or that a list does not wait where it need not, and every message of a day arrives
+//! at one instant. The shared suite has cases for the waiting, and runs over this read where there
+//! is a server to script (`provider-jmap`).
 
 use engine_core::{error::FailureClass, ids::AccountId, mail::ListStart, time::UtcDateTime};
 use engine_provider::{NotConnected, query_page};

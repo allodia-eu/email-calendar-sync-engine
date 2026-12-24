@@ -192,8 +192,9 @@ so a host changes between the two without a new sync.
   `Email/query` for one row more than the page and `Email/get`. A later page is one request too,
   with two queries for each: the rest of the second the last page ended in, and the mail `before`
   it. A place that is an instant (`ListStart::Before`, the end of a copy) takes only the second of
-  them: all that arrived at that instant has been read. A list of more mailboxes than `maxCallsInRequest` has room for (four calls each, one for all)
-  is read by several. **A second request is made where what is read of a mailbox ends between
+  them: all that arrived at that instant has been read. A list of more mailboxes than
+  `maxCallsInRequest` has room for (four calls each, one for all) is read by several. **A second
+  request is made where what is read of a mailbox ends between
   messages of one second**: that second is then read whole and ordered by id (and where a message
   was destroyed between the query and the get, which leaves the page as short), since the order of
   equal dates is the server's own. Stalwart's is by when the message was filed, which is not the
