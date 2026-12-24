@@ -64,7 +64,7 @@ fn a_page_stops_where_a_source_with_more_has_nothing_left_to_compare() {
     );
     // `a` may have a row of day 8 too, so nothing after its last one is certain.
     assert_eq!(keys(&page), ["a9"]);
-    assert!(page.more);
+    assert!(page.more());
     assert!(page.next.is_some());
 }
 
@@ -91,7 +91,7 @@ fn an_unreadable_message_is_passed_by_and_named_where_it_stands() {
         .collect();
     // `a6` stands after the page's last row, so it is the next page's to name.
     assert_eq!(named, ["nowhere", "a8"]);
-    assert!(page.more);
+    assert!(page.more());
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn a_source_that_did_not_answer_keeps_the_list_open_and_says_why() {
         page.coverage[&c],
         SourceCoverage::Unavailable(Unavailable::NotServed)
     );
-    assert!(!page.more, "this answerer has nothing more now");
+    assert!(!page.more(), "this answerer has nothing more now");
     assert!(page.next.is_some(), "and the list is not at its end");
     assert_eq!(page.total, None);
 }
@@ -168,10 +168,10 @@ fn a_stop_above_a_crowded_second_is_said_on_the_page_that_gets_there() {
     answer.reach = Reach::Above { at, bound: 3 };
     let first = page(1, [(a.clone(), SourceAnswer::Rows(answer.clone()))]);
     assert_eq!(first.coverage[&a], SourceCoverage::Whole);
-    assert!(first.more);
+    assert!(first.more());
     let both = page(2, [(a.clone(), SourceAnswer::Rows(answer))]);
     assert_eq!(both.coverage[&a], SourceCoverage::StopsAt { at, bound: 3 });
-    assert!(!both.more);
+    assert!(!both.more());
     assert!(both.next.is_some());
 }
 
@@ -276,11 +276,11 @@ fn undated_mail_of_several_mailboxes_comes_last_and_waits_for_a_copy_that_ends()
         ],
     );
     assert_eq!(keys(&page), ["a9", "b8"]);
-    assert!(!page.more && page.next.is_some());
+    assert!(!page.more() && page.next.is_some());
 }
 
 #[test]
 fn a_list_of_no_mailboxes_is_empty_and_ended() {
     let page = page(5, []);
-    assert!(page.rows.is_empty() && page.next.is_none() && !page.more);
+    assert!(page.rows.is_empty() && page.next.is_none() && !page.more());
 }

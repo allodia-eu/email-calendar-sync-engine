@@ -21,6 +21,7 @@ pub struct World {
     mail: Vec<Mail>,
     away: BTreeSet<MailSource>,
     held: BTreeMap<AccountId, MailboxWindows>,
+    unserved: BTreeSet<AccountId>,
 }
 
 /// The mailboxes every account has. A list may name another, which no account has.
@@ -83,12 +84,24 @@ impl World {
         self.held.get(account).cloned().unwrap_or_default()
     }
 
-    /// The same mail with every copy of it whole.
+    /// Whether a server answers lists for `account`. A copy of its mail says nothing of that, and
+    /// answers all the same.
+    #[must_use]
+    pub fn serves(&self, account: &AccountId) -> bool {
+        !self.unserved.contains(account)
+    }
+
+    /// The same mail with every copy of it whole, for a store that stands in for the servers: of an
+    /// account none [serves](Self::serves) it has nothing.
     #[must_use]
     pub fn whole(&self) -> Self {
+        let unserved = self.unserved.iter();
+        let away = unserved
+            .flat_map(|account| MAILBOXES.map(|id| MailSource::new(account.clone(), mailbox(id))));
         Self {
-            held: BTreeMap::new(),
-            ..self.clone()
+            mail: self.mail.clone(),
+            away: self.away.iter().cloned().chain(away).collect(),
+            ..Self::default()
         }
     }
 
@@ -125,6 +138,11 @@ impl World {
 
     pub(super) fn with_away(mut self, account: &str, mailbox: &str) -> Self {
         self.away.insert(source(account, mailbox));
+        self
+    }
+
+    pub(super) fn with_unserved(mut self, account: &str) -> Self {
+        self.unserved.insert(self::account(account));
         self
     }
 

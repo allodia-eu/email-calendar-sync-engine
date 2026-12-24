@@ -18,7 +18,7 @@ use engine_api::Engine;
 use engine_core::{ids::ProviderKey, sync::SyncWindow};
 use engine_provider::{Account, TieBound, query_page};
 use engine_search::{
-    Continuation, MailListQuery, MailSource, PageRequest, QueryPage, SourceCoverage,
+    Continuation, MailListQuery, MailSource, Onward, PageRequest, QueryPage, SourceCoverage,
 };
 use engine_sync::{IgnoreCommits, StreamTuning};
 use provider_jmap::{Credentials, JmapAccount, JmapConfig, JmapProvider};
@@ -151,7 +151,7 @@ async fn one_page_in_a_process_of_its_own() {
     let answer = json!({
         "ids": ids,
         "next": page.next.as_ref().map(Continuation::as_str),
-        "more": page.more,
+        "more": page.more(),
         "total": page.total,
         "coverage": coverage,
     });
@@ -373,7 +373,12 @@ async fn a_crowded_second_stops_the_list_until_it_is_read_whole() {
         bound: 4,
     };
     assert_eq!(page.coverage[&source], stopped);
+    assert_eq!(page.onward, Onward::Elsewhere);
     let next = first(50).after(page.next.expect("the list goes on"));
+    // Asked the same again it gets nowhere, and says that this is not the end.
+    let again = query_page(&[&account], &query, &next, four).await.unwrap();
+    assert_eq!((again.rows.len(), again.onward), (0, Onward::Stuck));
+    assert!(again.next.is_some());
     let five = TieBound(NonZeroU32::new(5).unwrap());
     let page = query_page(&[&account], &query, &next, five).await.unwrap();
     let ids: Vec<&str> = page.rows.iter().map(|row| row.mail.key.as_str()).collect();

@@ -72,7 +72,8 @@ pub enum ContinuationError {
     /// Another version of the engine wrote it, in a form this one does not read.
     #[error("the continuation has another version")]
     OtherVersion,
-    /// It continues a list of other mailboxes, or in another order.
+    /// It continues a list of other mailboxes, or in another order. Also one longer than any of
+    /// this query is, whatever it holds: it is not read.
     #[error("the continuation belongs to another query")]
     OtherQuery,
     /// It was made under another [`Authority`](crate::Authority).
@@ -156,7 +157,7 @@ fn read(
     // as four, and JSON a control character as six.
     let room = MAX + query.sources.len() * MAX_PER_SOURCE + request.authority.as_str().len() * 8;
     if continuation.as_str().len() > room {
-        return Err(ContinuationError::Malformed);
+        return Err(ContinuationError::OtherQuery);
     }
     let json = base64url::decode(continuation.as_str()).ok_or(ContinuationError::Malformed)?;
     let Version { v } = serde_json::from_slice(&json).map_err(malformed)?;

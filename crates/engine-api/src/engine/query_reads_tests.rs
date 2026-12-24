@@ -7,7 +7,7 @@ use engine_core::{
 };
 use engine_search::{
     ContinuationError, MailListQuery, MailSource, PageRequest, QueryPage,
-    conformance::{MAILBOXES, Mail, World, run_all, run_copy},
+    conformance::{MAILBOXES, Mail, World, run_all, run_copy, run_past_ends},
 };
 use engine_store::{
     ManualClock, Store,
@@ -117,4 +117,6 @@ async fn a_copy_that_ends_is_continued_by_another_store() {
     };
     assert_eq!(run_copy(from_sqlite, memory).await, 4);
     assert_eq!(run_copy(from_memory, sqlite).await, 4);
+    assert_eq!(run_past_ends(from_sqlite, memory).await, 2);
+    assert_eq!(run_past_ends(from_memory, sqlite).await, 2);
 }

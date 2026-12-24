@@ -38,9 +38,10 @@
 //!
 //! The types that appear in the facade's own signatures are re-exported, so a sync host
 //! can depend on `engine-api` and its adapters alone and still name everything it needs to
-//! call it. [`query_page`] is here with them, and the [`Account`] it asks: it goes on at the server
-//! with a list [`Engine::query_mail`] ended at the edge of what the store holds. The rest of the
-//! store-less contract is not: a host that keeps no store depends on `engine-provider`.
+//! call it. [`query_page`] is here with them, and the [`Account`] it asks: for a JMAP account it
+//! goes on at the server with a list [`Engine::query_mail`] ended at the edge of what the store
+//! holds. The rest of the store-less contract is not: a host that keeps no store depends on
+//! `engine-provider`.
 
 mod body;
 mod clock;
@@ -226,8 +227,8 @@ pub use engine_recurrence::{
 };
 pub use engine_search::{
     Authority, Continuation, ContinuationError, ListOrder, MailListQuery, MailQuery, MailSource,
-    PageRequest, ParseError, QueryPage, ScopedTerm, SearchHit, SearchResults, SourceCoverage,
-    TextField, TextQuery, Unavailable,
+    Onward, PageRequest, ParseError, QueryPage, ScopedTerm, SearchHit, SearchResults,
+    SourceCoverage, TextField, TextQuery, Unavailable,
 };
 use engine_store::StoreError;
 pub use engine_store::{

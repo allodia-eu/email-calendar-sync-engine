@@ -50,12 +50,19 @@ binds every answerer:
   (`Walk::pass`). Left at its own last row, a source would take in a message moved to it from
   another mailbox and give it twice. Only a source that could not be read stays behind.
 - **A page ends where a source ends that is not whole** (a copy's date, a crowded second). Going on
-  with the other sources would put their older mail above the rest of that one, whoever gives it.
-  So `more` is false there and `next` is not `None`, and the host hands the list over.
-- **`reaches_above` flags the one exception to "each message once, in order"**: a source that was
-  behind has answered. A row also filed in a mailbox already read past it is left out (its
-  `mailboxes` say so), but places cannot tell a message moved or filed since. `QueryPage` documents
-  what a reader may then see.
+  with the other sources would put their older mail above the rest of that one, whoever gives it. So
+  the host hands the list over there. `PageRequest::past_ends` goes on all the same, for an end
+  nobody can extend: the source stays at its end, and the page is flagged.
+- **`QueryPage::onward` says who has the next page**, and tells an answerer that got nowhere
+  (`Stuck`) from the end of the list (`Ended`). The rule a host follows with it is in the `page`
+  module's docs. Every answerer needs its case of a list the other cannot go on with
+  (`run_past_ends`): **only JMAP answers from a server today**, so that is every IMAP, Graph and
+  Gmail account.
+- **`reaches_above` flags every exception to "each message once, in order".** A page that reads a
+  source from above where another of its account has been read to goes by where a message is filed
+  now, and that can give one twice or leave one out. `QueryPage` documents each kind, and
+  `merge_promise_tests.rs` holds every repeat and omission of its lists to one of them: a new kind
+  is a change of the promise.
 - **It is checked before any I/O** (`Walk::resume`): length, version, authority, expiry, then the
   sources and order. It is not sealed. A changed form takes a new `VERSION`.
 - **A new answerer passes `engine_search::conformance`.** A new case states its pages by hand, from

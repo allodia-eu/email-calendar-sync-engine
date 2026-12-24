@@ -12,7 +12,9 @@ use engine_core::{
 use engine_provider::query_page;
 use engine_search::{
     ContinuationError, MailListQuery, MailSource, PageRequest, QueryPage, SourceCoverage,
-    conformance::{MAILBOXES, Mail, World, run_all, run_bounded, run_copy},
+    conformance::{
+        MAILBOXES, Mail, World, run_all, run_bounded, run_copy, run_past_a_crowd, run_past_ends,
+    },
 };
 use engine_store::{
     ManualClock,
@@ -51,12 +53,12 @@ fn email(id: &str, received_at: impl Into<Value>, mailboxes: &[&str]) -> Value {
 }
 
 /// The server that has `account`'s mail in `world`.
-fn server_of(world: &World, account: &AccountId) -> ListServer {
+fn server_of(world: &World, account: &AccountId, max_objects_in_get: usize) -> ListServer {
     let mail = world.mail(account);
     let mail = mail
         .iter()
         .map(|m| email(&m.key, m.received_at.clone(), &m.mailboxes));
-    let mut server = ListServer::new(mail.collect(), 500);
+    let mut server = ListServer::new(mail.collect(), max_objects_in_get);
     server.fails = MAILBOXES.to_vec();
     server.fails.retain(|id| {
         let mailbox = (*id).try_into().unwrap();
@@ -75,19 +77,20 @@ async fn from_servers(
     query: &MailListQuery,
     request: &PageRequest,
     ties: TieBound,
+    max_objects_in_get: usize,
 ) -> Answer {
     let mut ids: Vec<&AccountId> = query.sources.iter().map(|s| &s.account).collect();
     ids.dedup();
-    let accounts: Vec<JmapAccount> = ids
-        .into_iter()
-        .map(|id| jmap(&Arc::new(server_of(world, id)), id))
-        .collect();
+    ids.retain(|id| world.serves(id));
+    let server = |id| server_of(world, id, max_objects_in_get);
+    let accounts = ids.into_iter().map(|id| jmap(&Arc::new(server(id)), id));
+    let accounts: Vec<JmapAccount> = accounts.collect();
     let accounts: Vec<&dyn Account> = accounts.iter().map(|a| a as &dyn Account).collect();
     query_page(&accounts, query, request, ties).await
 }
 
 async fn from_jmap(world: &World, query: &MailListQuery, request: &PageRequest) -> Answer {
-    from_servers(world, query, request, TieBound::default()).await
+    from_servers(world, query, request, TieBound::default(), 500).await
 }
 
 /// The store's answer, by an engine that opens its file anew for each page.
@@ -146,10 +149,21 @@ async fn from_store_without_an_end(
 #[tokio::test]
 async fn more_mail_in_one_second_than_is_read_stops_the_list_above_it() {
     let bounded = async |world: &World, query: &MailListQuery, request: &PageRequest| {
-        from_servers(world, query, request, three()).await
+        from_servers(world, query, request, three(), 500).await
     };
     assert_eq!(run_bounded(bounded, from_jmap).await, 4);
     assert_eq!(run_bounded(bounded, from_store).await, 4);
+}
+
+/// The store has older mail than its list can show in order, and no server helps: none lists the
+/// account, or the second is too full for the most messages one answer gives, whatever the bound.
+#[tokio::test]
+async fn a_list_no_server_goes_on_with_is_read_past_its_ends() {
+    assert_eq!(run_past_ends(from_store, from_jmap).await, 2);
+    let capped = async |world: &World, query: &MailListQuery, request: &PageRequest| {
+        from_servers(world, query, request, TieBound::default(), 4).await
+    };
+    assert_eq!(run_past_a_crowd(from_store, capped).await, 1);
 }
 
 fn id() -> AccountId {
@@ -274,8 +288,9 @@ async fn a_server_that_gives_less_than_asked_makes_short_pages_and_loses_nothing
         for _ in 0..20 {
             let page = ask(&server, &inbox(), &request).await;
             read.extend(listed(&page).into_iter().map(str::to_owned));
+            let more = page.more();
             request.continuation = page.next;
-            if !page.more {
+            if !more {
                 break;
             }
         }
@@ -326,7 +341,7 @@ async fn a_message_that_cannot_be_read_is_named_and_does_not_hold_the_list_up() 
     let server = Arc::new(ListServer::new(mail, 500));
     let page = ask(&server, &inbox(), &first(2)).await;
     assert_eq!((listed(&page), named(&page)), (vec!["d09"], vec!["d08"]));
-    assert!(page.more, "a short page is not the last");
+    assert!(page.more(), "a short page is not the last");
     let page = ask(&server, &inbox(), &first(9).after(page.next.unwrap())).await;
     assert_eq!(listed(&page), ["d07", "d06", "d05", "d04", "d03", "d02"]);
     assert_eq!((named(&page), &page.next), (vec!["d01"], &None));
@@ -350,7 +365,7 @@ async fn a_server_that_dates_nothing_fails_rather_than_standing_still() {
         "{:?}",
         page.coverage
     );
-    assert!(!page.more);
+    assert!(!page.more());
 }
 
 #[tokio::test]
@@ -361,7 +376,7 @@ async fn a_mailbox_the_account_does_not_have_is_an_answer_of_its_own() {
         coverage(&page),
         SourceCoverage::Unavailable(Unavailable::NoSuchMailbox)
     );
-    assert!(!page.more);
+    assert!(!page.more());
 }
 
 #[tokio::test]

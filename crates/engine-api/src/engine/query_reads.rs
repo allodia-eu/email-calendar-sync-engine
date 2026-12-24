@@ -14,22 +14,26 @@ impl Engine {
     /// The list is one order over every mailbox it spans, and a page is asked for by the
     /// [`QueryPage::next`] of the one before. That names a place in the list and not a row count
     /// or a message, so a sync, a delete, a move between the mailboxes or a restart between two
-    /// pages neither repeats a row nor skips one. The exception is a mailbox that could not be read
-    /// for a page and can again, which [`QueryPage::reaches_above`] flags. A page is one view of
-    /// the store, and reads up to `limit` rows of **each** mailbox, however far down.
+    /// pages neither repeats a row nor skips one. [`QueryPage::reaches_above`] flags the pages that
+    /// may be an exception and says what they can do. A page is one view of the store, and reads up
+    /// to `limit` rows of **each** mailbox, however far down.
     ///
     /// The store speaks for what its syncs have finished ([`QueryPage::coverage`]):
     ///
     /// - A mailbox held back to a date is listed to that date, and there the page ends for every
-    ///   mailbox of the list: [`EndsAt`](crate::SourceCoverage::EndsAt) says which one ended, and
-    ///   [`QueryPage::more`] is false. The same continuation, asked of the accounts' servers
-    ///   ([`query_page`](crate::query_page)), goes on from there.
+    ///   mailbox of the list: [`EndsAt`](crate::SourceCoverage::EndsAt) says which one ended. The
+    ///   same continuation, asked of the accounts' servers ([`query_page`](crate::query_page)),
+    ///   goes on from there. **Only JMAP answers from a server today**: for any other account the
+    ///   store is all there is, and the older mail it holds of the other mailboxes is given to a
+    ///   request that goes [past ends](PageRequest::past_ends).
     /// - A mailbox no sync has finished is [`Unavailable`](crate::SourceCoverage::Unavailable), and
     ///   so are its rows if some are stored: nothing says what is missing between them.
     ///   [`Engine::mailbox_window`] shows such rows meanwhile. This is also so after an update that
     ///   has the store read every account anew, until that sync ends.
-    /// - A mailbox a finished list of the account's does not name is
+    /// - A mailbox the account did not have at its last sync is
     ///   [`NoSuchMailbox`](crate::Unavailable::NoSuchMailbox).
+    ///
+    /// [`QueryPage::onward`] says whether the store, a server or nobody has the next page.
     ///
     /// What it says is as good as the sync beneath it. Two cases are known in which a mailbox lacks
     /// mail the page claims to cover: an IMAP first sync that is still running, which records its

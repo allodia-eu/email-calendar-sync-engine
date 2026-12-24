@@ -69,7 +69,7 @@ where
     )
     .await;
     assert_eq!(page.coverage[&inbox], ends_at(true));
-    assert!(!page.more, "the copy has no more");
+    assert!(!page.more(), "the copy has no more");
 
     let next = first(2).after(page.next.expect("the list goes on"));
     // Asked again, the copy says the same and keeps the place.
@@ -126,7 +126,7 @@ where
         rows(&["b19", "a18", "b15"]),
     )
     .await;
-    assert!(!page.more, "asked again it can give no more");
+    assert!(!page.more(), "asked again it can give no more");
     assert_eq!(
         page.coverage[&source("a", "inbox")],
         SourceCoverage::EndsAt {
@@ -137,7 +137,7 @@ where
     assert_eq!(page.coverage[&source("b", "inbox")], SourceCoverage::Whole);
     let next = first(50).after(next.expect("the list goes on"));
     let (page, _) = check(copy, &world, &query, &next, rows(&[])).await;
-    assert!(!page.more);
+    assert!(!page.more());
     walk(
         whole,
         &world,
@@ -169,7 +169,7 @@ where
         .filed("sent", &["sent"])
         .held_since("a", "2026-03-15", &["sent"]);
     let (page, next) = check(copy, &world, &query, &first(50), rows(&["new"])).await;
-    assert!(!page.more);
+    assert!(!page.more());
     walk(
         whole,
         &world,
@@ -248,7 +248,7 @@ where
     let (world, query) = (crowd(5), inboxes(&["a"]));
     let (page, next) = check(bounded, &world, &query, &first(2), rows(&["new"])).await;
     assert_eq!(page.coverage[&source("a", "inbox")], stopped());
-    assert!(!page.more, "this answerer goes no further");
+    assert!(!page.more(), "this answerer goes no further");
     let next = first(2).after(next.expect("the list goes on"));
     let (page, _) = check(bounded, &world, &query, &next, rows(&[])).await;
     assert_eq!(page.coverage[&source("a", "inbox")], stopped());
@@ -304,7 +304,7 @@ where
     )
     .await;
     assert_eq!(page.coverage[&source("a", "inbox")], stopped());
-    assert!(!page.more);
+    assert!(!page.more());
     walk(
         roomy,
         &world,

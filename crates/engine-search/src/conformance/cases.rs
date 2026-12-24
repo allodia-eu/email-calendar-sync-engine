@@ -33,7 +33,7 @@ where
         ],
     )
     .await;
-    assert!(!last.more);
+    assert!(!last.more());
     assert_eq!(last.coverage[&source("a", "inbox")], SourceCoverage::Whole);
     walk(
         answer,
@@ -245,7 +245,7 @@ where
     // Nobody answers: no rows, nothing more from here now, and the list not at its end.
     let nobody = world.with_away("a", "inbox").with_away("b", "inbox");
     let (page, next) = check(answer, &nobody, &query, &first(2), rows(&[])).await;
-    assert!(!page.more && next.is_some());
+    assert!(!page.more() && next.is_some());
 }
 
 /// Every page of what came back is flagged for as long as it is above **any** row given, and not

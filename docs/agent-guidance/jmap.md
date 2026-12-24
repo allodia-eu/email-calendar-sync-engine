@@ -184,19 +184,19 @@ so a host changes between the two without a new sync.
   newest first in line. A mailbox count over one `/get` is refused alone (`requestTooLarge`), and the
   mailboxes are then read by the pages of a sync. A row or member that cannot be read is named, not
   the page's failure.
-- **A list paged forward is keyed by date and id** (`account_keyset.rs`), and takes no `anchor`:
-  RFC 8620 §5.5 answers `anchorNotFound` once the message is destroyed or filed elsewhere.
-  `before` excludes its instant and `after` includes it (RFC 8621 §4.4.1). The first page is one
-  request: `Mailbox/get` for the one mailbox (whose `totalEmails` is the total, so nothing is
-  counted, and which tells a missing mailbox from an empty one), `Email/query` for one row more
-  than the page, `Email/get`. A later page is one request too, with two queries: the rest of the
-  second the last page ended in, and the mail `before` it. **A second request is made where a page ends
-  between messages of one second**: that second is then read whole and ordered by id (and
-  where a message was destroyed between the query and the get, which leaves the page as short),
-  since the order of equal dates is the server's own. Stalwart's is by when the message was filed,
-  which is not the order of the ids' bytes once one id is longer than another (observed,
-  `tests/live_account_keyset.rs`). `TieBound` (256) messages of one second is the most it reads,
-  or fewer where `maxObjectsInGet` or the server's own `limit` is lower.
+- **A list paged forward is keyed by date and id** (`account_keyset.rs`), and takes no `anchor`: RFC
+  8620 §5.5 answers `anchorNotFound` once the message is destroyed or filed elsewhere. `before`
+  excludes its instant and `after` includes it (RFC 8621 §4.4.1). The first page is one request:
+  `Mailbox/get` for the one mailbox (whose `totalEmails` is the total, so nothing is counted, and
+  which tells a missing mailbox from an empty one), `Email/query` for one row more than the page,
+  `Email/get`. A later page is one request too, with two queries: the rest of the second the last
+  page ended in, and the mail `before` it. **A second request is made where a page ends between
+  messages of one second**: that second is then read whole and ordered by id (and where a message
+  was destroyed between the query and the get, which leaves the page as short), since the order of
+  equal dates is the server's own. Stalwart's is by when the message was filed, which is not the
+  order of the ids' bytes once one id is longer than another (observed,
+  `tests/live_account_keyset.rs`). `TieBound` (256) messages of one second is the most it reads, or
+  fewer where `maxObjectsInGet` or the server's own `limit` is lower.
 - **`JmapProvider::from_client`** wraps a client the host connected, so a process that serves many
   users builds a provider per request over a `JmapEndpoint` binding, whose session is cached.
 - **"No such account" is an answer of its own**, `JmapError::NoSuchAccount` (`Permanent`), apart from

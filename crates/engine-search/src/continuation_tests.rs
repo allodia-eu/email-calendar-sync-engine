@@ -138,7 +138,19 @@ fn a_continuation_longer_than_one_can_be_is_refused_unread() {
     assert!(Walk::resume(&query(), &padded(10_000)).is_ok());
     assert_eq!(
         Walk::resume(&query(), &padded(20_000)),
-        Err(ContinuationError::Malformed)
+        Err(ContinuationError::OtherQuery)
+    );
+    // A real one of many mailboxes, which belongs to that list and not to this.
+    let many = (0..400).map(|n| {
+        let mailbox = format!("mailbox-{n}").as_str().try_into().unwrap();
+        MailSource::new("a".try_into().unwrap(), mailbox)
+    });
+    let many = MailListQuery::newest(many);
+    let begun = Walk::resume(&many, &request()).unwrap();
+    let next = begun.continuation(many.order, &request());
+    assert_eq!(
+        Walk::resume(&query(), &request().after(next)),
+        Err(ContinuationError::OtherQuery)
     );
     // The longest ids a server gives, and a long authority, are within it.
     let long = |byte: &str| byte.repeat(1_000);

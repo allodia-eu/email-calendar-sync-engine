@@ -50,8 +50,8 @@ pub use continuation::{Continuation, ContinuationError, Walk};
 pub use coverage::assemble;
 pub use merge::{Reach, SourceAnswer, SourceEntry, SourceRows, merge};
 pub use page::{
-    Authority, ListOrder, MailListQuery, MailSource, PageRequest, QueryPage, SourceCoverage,
-    Unavailable,
+    Authority, ListOrder, MailListQuery, MailSource, Onward, PageRequest, QueryPage,
+    SourceCoverage, Unavailable,
 };
 pub use parse::ParseError;
 pub use query::{CalendarQuery, MailQuery, Query, ScopedTerm, TextField, TextQuery};

@@ -109,7 +109,7 @@ where
     // A page that only passed it by is flagged too, and is not the last.
     let one = first(1).after(next.expect("more"));
     let (page, next) = check(answer, &world, &query, &one, rows(&[]).above()).await;
-    assert!(page.more);
+    assert!(page.more());
     let one = first(1).after(next.expect("more"));
     check(answer, &world, &query, &one, rows(&["m05"]).above()).await;
 }

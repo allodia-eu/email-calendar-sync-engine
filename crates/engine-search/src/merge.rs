@@ -14,7 +14,9 @@ use engine_core::{
 
 use crate::{
     continuation::Walk,
-    page::{MailListQuery, MailSource, PageRequest, QueryPage, SourceCoverage, Unavailable},
+    page::{
+        MailListQuery, MailSource, Onward, PageRequest, QueryPage, SourceCoverage, Unavailable,
+    },
 };
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -92,11 +94,13 @@ pub enum Reach {
 /// alike. The page stops short of the limit
 ///
 /// - where a source ran out of entries but has more, and
-/// - at the end of a source the answerer can go no further in ([`Reach`]),
+/// - at the end of a source the answerer can go no further in ([`Reach`]), unless the request goes
+///   on [past ends](PageRequest::past_ends),
 ///
 /// since what that source has next may belong before the rows the others still have. After the page
 /// every source that answered stands at the last row of it, whichever source gave that: the merge
-/// has seen that none of them has anything unread above it.
+/// has seen that none of them has anything unread above it. Of one whose end the page went past it
+/// has not, and that one stays at its end.
 ///
 /// A source with no answer counts as [`Unavailable::NotServed`].
 #[must_use]
@@ -116,10 +120,12 @@ pub fn merge(
     let mut given: Vec<(MailPosition, MailSource)> = Vec::new();
     // Every place the page went through, newest first.
     let mut passed: Vec<MailPosition> = Vec::new();
+    let mut past_an_end = false;
     while rows.len() < limit && !open.iter().any(Open::ran_out) {
-        let Some(at) = next(&open) else {
+        let Some(Next { at, is_past_an_end }) = next(&open, request) else {
             break;
         };
+        past_an_end |= is_past_an_end;
         let source = open[at].source.clone();
         let (position, entry) = open[at].take();
         // The same message in another mailbox of the account stands right here too: it is the row
@@ -142,21 +148,28 @@ pub fn merge(
     }
 
     let above = |lowest| given.iter().any(|row| row > lowest);
-    let reaches_above = walk.is_behind(&open) || walk.lowest.as_ref().is_some_and(above);
+    let reaches_above =
+        past_an_end || walk.is_behind(&open) || walk.lowest.as_ref().is_some_and(above);
     walk.lowest = walk.lowest.into_iter().chain(given).min();
-    walk.pass(&open, &passed);
-    let more = open.iter().any(Open::ran_out) || next(&open).is_some();
+    let moved = walk.pass(&open, &passed);
+    let more = open.iter().any(Open::ran_out) || next(&open, request).is_some();
     for source in open {
         coverage.insert(source.source.clone(), source.coverage());
     }
-    let ended = !more
-        && coverage
-            .values()
-            .all(|coverage| matches!(coverage, SourceCoverage::Whole));
+    let whole = |coverage: &SourceCoverage| matches!(coverage, SourceCoverage::Whole);
+    let onward = if more {
+        Onward::Here
+    } else if coverage.values().all(whole) {
+        Onward::Ended
+    } else if moved {
+        Onward::Elsewhere
+    } else {
+        Onward::Stuck
+    };
     QueryPage {
         rows,
-        next: (!ended).then(|| walk.continuation(query.order, request)),
-        more,
+        next: (onward != Onward::Ended).then(|| walk.continuation(query.order, request)),
+        onward,
         reaches_above,
         coverage,
         total,
@@ -197,16 +210,26 @@ fn opened(
     open
 }
 
-/// Which source has the list's next entry. `None` when none has one, or when it is older than the
-/// end of a source the answerer can go no further in.
-fn next(open: &[Open]) -> Option<usize> {
+/// The list's next entry.
+struct Next {
+    /// Which source has it.
+    at: usize,
+    /// Whether it is older than the end of a source the answerer can go no further in.
+    is_past_an_end: bool,
+}
+
+/// `None` when no source has an entry, or when the next is past an end and `request` does not go
+/// there.
+fn next(open: &[Open], request: &PageRequest) -> Option<Next> {
     let at = (0..open.len())
         .filter(|&at| open[at].head.is_some())
         .max_by(|&a, &b| open[a].standing().cmp(&open[b].standing()))?;
     let (position, _) = open[at].standing()?;
     let end = open.iter().filter_map(Open::end).max();
     // Undated mail is older than any end.
-    (position.date >= end).then_some(at)
+    let is_past_an_end = position.date < end;
+    let is_given = !is_past_an_end || request.past_ends;
+    is_given.then_some(Next { at, is_past_an_end })
 }
 
 impl Walk {
@@ -228,7 +251,9 @@ impl Walk {
 
     /// Whether an earlier page gave `row`, now read from `source`, through another mailbox of the
     /// account it is filed in: one the list has read past where the row stands. That happens only
-    /// where `source` is behind, because it could not be read for a page.
+    /// where `source` is behind ([`is_behind`](Self::is_behind)). It is taken from where the row is
+    /// filed now, so it is wrong where that mailbox did not have it when it was read
+    /// ([`QueryPage::reaches_above`]).
     fn has_given(&self, source: &MailSource, row: &MailListRow) -> bool {
         let position = row.position();
         let elsewhere = row.mailboxes.iter().filter(|id| **id != source.mailbox);
@@ -237,12 +262,14 @@ impl Walk {
             .any(|other| self.after(&other).is_some_and(|place| position >= *place))
     }
 
-    /// Moves each source of `open` on to the last place in `passed`, never back.
+    /// Moves each source of `open` on to the last place in `passed`, never back and never past its
+    /// own end. Whether any moved.
     ///
     /// Another account may have an entry at that very place, still to be given: an account with
     /// one moves to the place before it. All mailboxes of an account move together, so a message
     /// moved between them is above the place of each or below that of each.
-    fn pass(&mut self, open: &[Open], passed: &[MailPosition]) {
+    fn pass(&mut self, open: &[Open], passed: &[MailPosition]) -> bool {
+        let mut moved = false;
         for source in open {
             let of_account = open
                 .iter()
@@ -250,14 +277,18 @@ impl Walk {
             let unread = of_account
                 .filter_map(|other| Some(&other.head.as_ref()?.0))
                 .max();
-            let place = passed.iter().rev().find(|place| Some(*place) > unread);
+            let end = source.end();
+            let mut passed = passed.iter().rev();
+            let place = passed.find(|place| Some(*place) > unread && place.date >= end);
             let held = self.after.entry(source.source.clone()).or_default();
             if let Some(place) = place
                 && held.as_ref().is_none_or(|held| place < held)
             {
                 *held = Some(place.clone());
+                moved = true;
             }
         }
+        moved
     }
 }
 

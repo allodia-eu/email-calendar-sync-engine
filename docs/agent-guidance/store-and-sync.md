@@ -115,11 +115,11 @@ reconciling by row id must not see movement a data change did not cause.
 `MailAfter::mail_after` reads mailboxes **from a place on**, for a list that is paged: the rows
 after a `(date, key)`, a range of the same `membership_mailbox_date`, so each costs its own rows
 however far down it is. All the mailboxes of a page are read in **one view of the store**: in two, a
-message a sync moves between them could be in neither. The undated rows at the end are a range of their own, because a row
-value with a `NULL` in it is no range in SQL. It gives only what a finished pass vouches for
-(`HeldDepth`): from the start of the UTC day recorded with the scope's cursor on, or nothing for a
-scope with no cursor. A mailbox that a finished pass over the account's mailboxes does not name, and
-no message is filed in, is `NoSuchMailbox`.
+message a sync moves between them could be in neither. The undated rows at the end are a range of
+their own, because a row value with a `NULL` in it is no range in SQL. It gives only what a finished
+pass vouches for (`HeldDepth`): from the start of the UTC day recorded with the scope's cursor on,
+or nothing for a scope with no cursor. A mailbox that a finished pass over the account's mailboxes
+does not name, and no message is filed in, is `NoSuchMailbox`, as of that pass.
 
 ⚠️ **The claim is as good as the sync beneath it.** Two gaps are known:
 
@@ -980,18 +980,15 @@ than a delta off a cursor over rows that are gone.
 ## Local depth narrowing without a provider
 
 The per-sync `window` (`SyncWindow { since }`, above) lets a host **widen or narrow** sync
-depth on the next sync without reconnecting. Widening needs nothing more: the next pass widens
-each scope by band (above). Narrowing is enforced for a reachable account by clearing the mail
-cursors and re-syncing: the snapshot under the narrower window carries only
-in-window ids, so its reconciliation **tombstones the out-of-window rows**. That path needs the
-provider. When the account cannot reach it, the app can store the new depth but cannot force
-that re-snapshot, so the engine owns a local cleanup that reaches that state offline:
+depth without reconnecting. Widening needs nothing more: the next pass widens each scope by band
+(above). A pass under a **narrower** window drops nothing by itself, so a host narrows with a local
+prune, whether or not the account can be reached, and clears no cursor for it:
 `SqliteStore::prune_account_mail_outside_window` (`Engine::prune_account_mail_outside_window`),
 returning a `PruneReport { messages_removed }` (`engine-store`).
 
-- It filters the arrival the server gave, which is what a provider's window compares (IMAP
-  `SINCE`, JMAP `after` on `receivedAt`, Graph `receivedDateTime ge`), so the prune removes what a
-  narrower-window snapshot would. On IMAP that snapshot leaves held mail of the day before the
+- It filters the arrival the server gave, which is what a provider's window compares (IMAP `SINCE`,
+  JMAP `after` on `receivedAt`, Graph `receivedDateTime ge`), so the prune removes what a snapshot
+  under the narrower window would. On IMAP that snapshot leaves held mail of the day before the
   floor in place too, because it searches a day further (`imap-smtp.md`). Comparison is on the UTC
   **date** prefix against the window's **inclusive** floor date, so mail *on* the floor is kept and
   only strictly-earlier mail drops.
@@ -1009,16 +1006,25 @@ returning a `PruneReport { messages_removed }` (`engine-store`).
   cleanup a snapshot reconciliation performs. It runs only over the account's **mail** scopes
   (`SyncScope::search_domain() == Mail`); calendar/contact objects, account metadata, and other
   accounts are untouched.
-- **The depth the store claims goes down with the mail**, in the same transaction: each mail
-  scope's stamp is narrowed to the window pruned to (`StampedCursor::narrowed_to`; a folder's own
-  scope to that folder's window) and any running widening is dropped from it. Without that,
-  `HeldDepth` would vouch for the mail just removed and the next widening would start below it. So
-  widening back after a prune is a band, with no cursor to clear.
+- **The depth the store claims goes down with the mail**, in the same transaction: each mail scope's
+  stamp is narrowed to the window pruned to (`StampedCursor::narrowed_to`; a folder's own scope to
+  that folder's window). Without that, `HeldDepth` would vouch for the mail just removed and the
+  next widening would start below it. So widening back after a prune is a band.
+- **A widening under way is shortened, not dropped**: its target is narrowed alike and it keeps its
+  position, since everything it fetched above the new floor is still held. A host may prune to its
+  own window at every launch, with a floor that moves on a day each day, and a band longer than one
+  session still ends.
 - Like `forget_account` it is **not lease-gated**: the store's single connection serializes it
-  atomically against any in-flight sync. It takes each mail scope from a pass that holds it, as
-  `clear_scope_cursor` does, or that pass would write its own depth back with its next commit. The
-  **provider's cursor is kept**, so a later delta sync resumes unaffected: no delta re-adds the pruned tail (a QRESYNC delta's state changes match
-  no row there, and the IMAP reconcile without QRESYNC reads only the window).
+  atomically against any in-flight sync. Each mail scope it dropped mail from or lowered it takes
+  from a pass that holds it, as `clear_scope_cursor` does, or that pass would write its own depth
+  back with its next commit. A refused pass ends when it finds another cursor than it left and
+  otherwise begins again under its own window (`engine_sync::stream`), so where the depth reads the
+  same the record is **restamped** (`StampedCursor::restamped`): the same record in another text.
+  Two passes do not end: one in a scope with nothing to drop or lower, which nobody stops, and a
+  first pass, which has no cursor to be changed and begins again at the depth it was asked for.
+- The **provider's cursor is kept**, so a later delta sync resumes unaffected: no delta re-adds the
+  pruned tail (a QRESYNC delta's state changes match no row there, and the IMAP reconcile without
+  QRESYNC reads only the window).
 - The **caches follow the mail**: the scope tombstone drops the message's `message_body` and
   `message_source` rows with it, so depth bounds the caches too. Afterwards run
   `sweep_unreferenced_blobs` (the files) and `vacuum` (the database pages) — the two halves of

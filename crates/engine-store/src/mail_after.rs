@@ -51,8 +51,8 @@ pub struct MailPlace {
 /// What a store holds of a mailbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeldMail {
-    /// The account has no such mailbox: a finished pass over its mailboxes does not name it, and
-    /// no stored message is filed in it.
+    /// The account had no such mailbox as of its last sync: a finished pass over its mailboxes does
+    /// not name it, and no stored message is filed in it.
     NoSuchMailbox,
     /// No pass over the mail the mailbox is in has finished here. Some of it may be stored, and
     /// nothing says what is missing.

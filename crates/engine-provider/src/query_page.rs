@@ -17,7 +17,10 @@ use crate::{Account, ProviderError, TieBound};
 /// An account that fails does not fail the page: its mailboxes are
 /// [`Unavailable`](engine_search::SourceCoverage::Unavailable) in it and keep their places, and so
 /// is a mailbox of an account not in `accounts`, or of one that answers no lists. A list of one
-/// account that failed is therefore an empty page that says why.
+/// account that failed is therefore an empty page that says why. **Only a JMAP account answers
+/// lists today**: a mailbox of any other is [`Unavailable::NotServed`], and what a store holds of
+/// it is read there, past the end of what the others have if need be
+/// ([`PageRequest::past_ends`]).
 ///
 /// The page is not one view of the servers: a message moved between two of the mailboxes while they
 /// are being read may be found in neither, and is then in no later page.

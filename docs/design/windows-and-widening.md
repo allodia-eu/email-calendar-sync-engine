@@ -2,8 +2,8 @@
 
 Status: slice 1 implemented (§10, item 1): the vocabulary, `Widening` and `Band`, the stamp and
 its decision table, `Provider::widen_email` (this change); the IMAP and JMAP bands (the two
-stacked on it). Slice 3's narrowing is implemented in the store (§5): a prune lowers the recorded
-depth itself. Slices 2, 4 and 5 are not.
+stacked on it). So is narrowing in the store (§5): a prune lowers the recorded depth itself. The
+rest is not.
 Direction approved by the owner: **windows are neutral and widen without a re-read**
 (`north-star.md`, principle 8). The owner settled the open questions on 2026-11-23 (§11); what is
 still undecided waits on a live test, not on a choice. Where slice 1's live runs proved the body
@@ -362,8 +362,10 @@ the recorded depth say so. It needs no provider and no cursor cleared.
 1. `prune_account_mail_outside_window(account, windows)` removes what `windows` does not admit, as
    today.
 2. **In the same store transaction, every mail scope's covered depth is lowered to `windows`**
-   (the narrower of the two), any widening target is dropped, and a running pass is fenced as
-   `clear_scope_cursor` fences one, so it cannot write a deeper stamp back after the prune.
+   (the narrower of the two), a widening's target is lowered alike and keeps its position, and a
+   running pass is fenced as `clear_scope_cursor` fences one, so it cannot write a deeper stamp back
+   after the prune. The record is always left in another text than the pass left it, which is how
+   the pass knows to end. A scope with nothing to remove or lower is left alone.
 
 Without step 2, a cursor would still record the deeper depth after its mail is pruned, so the next
 deepening would resume as if it held that mail and fetch nothing, and a read that vouches for the
@@ -392,7 +394,7 @@ narrowing stamps it with `windows`.
 
 In slice 1 the type exists as `StampedCursor` (`crates/engine-core/src/sync/stamp.rs`) with the
 covered and target depths, whether the target's band has begun, `parse`, `to_state`, `covered`,
-`target`, `is_band_begun` and `into_cursor`; `narrowed_to` came with the prune (slice 3).
+`target`, `is_band_begun`, `into_cursor`, `narrowed_to` and `restamped`.
 
 The other option, the prune taking each scope's new stamp from its caller, was rejected: the
 caller would have to read every cursor first, and a pass can commit between that read and the
@@ -577,7 +579,7 @@ Live, against real servers:
    `engine-api.md`) change in the same pull request.
 2. **Gmail**, API and IMAP: listings from `bands()`, with the exclusive `before:` bound; the
    `Backfill` cursor without the closing reconcile for a band. Live on the Google test account.
-3. **Narrowing:** the restamp, target drop and fence of §5, inside the prune's transaction. The
+3. **Narrowing:** the restamp and fence of §5, inside the prune's transaction. The
    sync host then drops its clears after a prune.
 4. **Graph mail:** the live test of §9, then the band or a recorded "stays a reopen".
 5. **Calendars**, only if a host needs it: Google's band, only on the live test of §9.
@@ -641,15 +643,15 @@ Each item changed the body above in the same change; this is the list a reviewer
    a widening resumes (`Widening::resuming`) only when it has and the stored target covers the
    asked depth, so a daily-moving floor keeps its band. The covered depth becomes the target in a
    commit of its own once the band stream ends.
-5. **The stamp type is `StampedCursor`**; `narrowed_to` came with slice 3 (§5).
+5. **The stamp type is `StampedCursor`** (§5).
 6. **Progress and completion surface as `SyncCommit::widening` and `FolderSync::reached_window`**
    (§7.1), and recipient coverage moves to a wider account floor only when every folder reached it
    (§4.4); a narrower or first record is written as before.
 7. **A band position no longer outlives anything that could invalidate it.** A position is
    continued only when the stamp says so, and every pass that does not run the widening (a delta
-   under a narrower window) drops the target and the band-begun mark with it. Slice 3's prune
-   restamp does the same as it lowers the covered depth, so the widening after a prune starts afresh
-   with no extra state.
+   under a narrower window) drops the target and the band-begun mark with it. A prune invalidates
+   none: it keeps the mail its window admits and narrows the target to that window, so what the
+   position says was fetched is still held (§5).
 8. **The stamp's widening lines are safe to roll back past** (§5, `stamp.rs`). They are written as
    `deeper=` lines for ids that start with a line break, which an engine before them reads as
    mailboxes no pass asks for: it resumes from the same covered depth with the same provider
