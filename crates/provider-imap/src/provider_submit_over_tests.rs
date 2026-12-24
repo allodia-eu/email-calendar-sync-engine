@@ -429,9 +429,11 @@ async fn a_reply_to_the_end_that_neither_accepts_nor_refuses_leaves_the_send_ope
         "queued\r\n",
         "\r\n",
         "",
-        // Lines that disagree: which of them is the answer?
+        // Lines of two classes: which of them is the answer?
         "250-queued\r\n550 no\r\n",
         "550-no\r\n250 queued\r\n",
+        "451-later\r\n550 no\r\n",
+        "250-queued\r\n550-no\r\n250 queued\r\n",
     ] {
         assert_eq!(to_the_end(reply).await, (false, true), "{reply:?}");
     }
@@ -440,7 +442,8 @@ async fn a_reply_to_the_end_that_neither_accepts_nor_refuses_leaves_the_send_ope
         "499 later\r\n",
         "550 no\r\n",
         "599 no\r\n",
-        "550-no\r\n550 not at all\r\n",
+        "550-no\r\n554 not at all\r\n",
+        "451-later\r\n450 later\r\n",
     ] {
         assert_eq!(to_the_end(reply).await, (true, false), "{reply:?}");
     }

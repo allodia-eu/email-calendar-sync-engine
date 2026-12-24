@@ -793,9 +793,10 @@ credential.
   `4xx` → transient (retryable: the message was not queued). Anything else once the message bytes
   are on the wire is **ambiguous**, never a plain transport error, so an already-sent message is
   never reported as a clean failure: a dropped connection, a reply that did not come within the
-  `submission` bound, a malformed final reply, one whose lines disagree in their code (RFC 5321
-  §4.2.1 requires the same on each), or one that neither accepts nor refuses the message (`1xx`, a
-  stray second `354`, a code outside `2xx`–`5xx`). The
+  `submission` bound, a malformed final reply, one whose lines are of different classes (`250-…`
+  then `550 …`; RFC 5321 §4.2.1 requires one code on every line), or one that neither accepts nor
+  refuses the message (`1xx`, a stray second `354`, a code outside `2xx`–`5xx`). In the reply to
+  any other command the last line's code is the answer, whatever the lines before it say. The
   ambiguous case becomes `ProviderError::needs_confirmation`, which
   `engine_sync::submit_mail` routes to `PendingOutcome::NeedsConfirmation` rather
   than `Failed` — so the outbox never blind-retries and risks a double-send
