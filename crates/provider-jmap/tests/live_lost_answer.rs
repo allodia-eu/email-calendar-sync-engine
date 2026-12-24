@@ -39,12 +39,18 @@ use futures_util::FutureExt;
 use provider_jmap::JmapProvider;
 use stalwart_harness::Harness;
 use store_sqlite::SqliteStore;
+use tokio::sync::Mutex;
 
 mod lost_answer;
 use lost_answer::{Hold, Instead, TTL, account, connect, harness, nanos, proxy, proxy_holding};
 
 const FAILED: Instead = Instead::Error("500 Internal Server Error");
 const UNAVAILABLE: Instead = Instead::Error("503 Service Unavailable");
+
+/// Whose turn it is on each scratch account. The server answers four requests of one account at
+/// once and refuses the fifth, five tests send from `bob@`, and the request whose answer is lost
+/// has to be carried out the first time.
+static TURNS: [Mutex<()>; 2] = [const { Mutex::const_new(()) }; 2];
 
 /// Every message of the account whose `Message-ID` is `id`.
 async fn copies(direct: &JmapProvider, id: &str) -> Vec<Message> {
@@ -78,6 +84,7 @@ async fn sent_mailbox(direct: &JmapProvider) -> MailboxId {
 /// A send whose answer is lost goes once, waits for confirmation, and its copy settles it.
 async fn a_send_goes_once(instead: Instead) {
     let Some(harness) = harness() else { return };
+    let _turn = TURNS[0].lock().await;
     let bob = &harness.scratch[0];
     let direct = connect(&format!("http://{}", harness.http_addr), bob.auth()).await;
     let sent = sent_mailbox(&direct).await;
@@ -155,6 +162,7 @@ async fn a_send_goes_once(instead: Instead) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_a_copy_synced_before_the_answer_was_lost_settles_the_send() {
     let Some(harness) = harness() else { return };
+    let _turn = TURNS[0].lock().await;
     let bob = &harness.scratch[0];
     let direct = connect(&format!("http://{}", harness.http_addr), bob.auth()).await;
     let id = format!("copy-first-{}@test.local", nanos());
@@ -222,6 +230,7 @@ async fn state(store: &SqliteStore<ManualClock>) -> Option<PendingOpState> {
 /// An import whose answer is lost stores its message once, and is not called failed.
 async fn an_import_stores_once(instead: Instead) {
     let Some(harness) = harness() else { return };
+    let _turn = TURNS[1].lock().await;
     let carol = &harness.scratch[1];
     let direct = connect(&format!("http://{}", harness.http_addr), carol.auth()).await;
     let folder = direct
