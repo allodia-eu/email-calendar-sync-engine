@@ -100,6 +100,22 @@ async fn delta_stream_is_additive_and_advances_to_the_delta_link() {
     );
 }
 
+/// A page fails whole and its cursor stays where it was, so a message that failed one would stop
+/// its folder's sync at the same place every time.
+#[tokio::test]
+async fn a_message_with_an_unreadable_date_does_not_stop_its_folder() {
+    let mut page = json(CHANGED_FULL);
+    page["value"][0]["receivedDateTime"] = jval!("not-a-date");
+    let cursor = SyncState::new("https://graph.test/me/mailFolders/folder-inbox/delta-token-1");
+    let provider = GraphProvider::new(
+        fake_client(vec![("delta-token-1", page)]),
+        MailboxId::try_from("folder-inbox").unwrap(),
+    );
+    let chunks = drain(&provider, Some(&cursor), 0).await;
+    assert_eq!(upserted(&chunks), 1);
+    assert!(chunks.last().unwrap().advance_to.is_some());
+}
+
 /// The body Graph actually returns once a stored deltaLink has aged out.
 fn sync_state_not_found() -> serde_json::Value {
     jval!({

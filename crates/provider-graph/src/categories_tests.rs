@@ -276,7 +276,7 @@ fn a_named_category_reads_back_as_its_keyword_and_any_other_as_a_category() {
         "Blue is the person's own category"
     );
 
-    let state = state_from_json(&message, &names()).unwrap();
+    let state = state_from_json(&message, &names());
     assert!(state.keywords.contains(&keyword()));
     assert_eq!(
         state.categories,
@@ -295,7 +295,7 @@ fn a_named_category_reads_back_as_its_keyword_and_any_other_as_a_category() {
 #[test]
 fn a_state_without_the_categories_property_says_nothing_about_them() {
     let entry = json!({ "id": "m1", "isRead": true });
-    assert_eq!(state_from_json(&entry, &names()).unwrap().categories, None);
+    assert_eq!(state_from_json(&entry, &names()).categories, None);
     assert!(
         message_from_json(&json!({ "id": "m1", "parentFolderId": "f1" }), &[])
             .unwrap()
@@ -305,7 +305,7 @@ fn a_state_without_the_categories_property_says_nothing_about_them() {
 
     let cleared = json!({ "id": "m1", "categories": [] });
     assert_eq!(
-        state_from_json(&cleared, &names()).unwrap().categories,
+        state_from_json(&cleared, &names()).categories,
         Some(std::collections::BTreeSet::new()),
         "an empty list is every category taken off"
     );

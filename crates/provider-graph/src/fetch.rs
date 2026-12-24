@@ -208,7 +208,7 @@ async fn message_state(
     let doc = client
         .get(&client.url(&format!("/messages/{}?$select={select}", key.as_str())))
         .await?;
-    state_from_json(&doc, names)
+    Ok(state_from_json(&doc, names))
 }
 
 /// Fetches one page of the bound folder's messages (see the module docs). `floor`

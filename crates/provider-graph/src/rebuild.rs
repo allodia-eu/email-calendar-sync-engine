@@ -106,7 +106,7 @@ pub(crate) async fn rebuild(
 fn draft_of(doc: &Value) -> ProviderResult<Draft> {
     let unusable =
         |what: &str| ProviderError::item_unavailable(format!("no {what} to rebuild from"));
-    let message_id = message_id_header(doc)?.ok_or_else(|| unusable("Message-ID"))?;
+    let message_id = message_id_header(doc).ok_or_else(|| unusable("Message-ID"))?;
     let from = single_address(doc, "from")
         .into_iter()
         .next()

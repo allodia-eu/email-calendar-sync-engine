@@ -227,8 +227,8 @@ pub(crate) fn all_mail_mailbox() -> Mailbox {
 ///
 /// # Errors
 ///
-/// Returns [`GoogleError::Protocol`] if `id`/`threadId` is missing or a value is
-/// malformed.
+/// Returns [`GoogleError::Protocol`] if `id`/`threadId` is missing or an id is unusable. A date
+/// or a `Message-Id` nobody can read is left out.
 pub(crate) fn message_from_json(value: &Value) -> Result<Message, GoogleError> {
     let id = wrap_id(MessageId::try_from(req_str(value, "id")?), "message id")?;
     let labels = label_ids(value);
@@ -243,7 +243,7 @@ pub(crate) fn message_from_json(value: &Value) -> Result<Message, GoogleError> {
 
     message.keywords = keywords_from_labels(&labels);
 
-    message.received_at = internal_date(value)?;
+    message.received_at = internal_date(value);
     message.preview = opt_str(value, "snippet").map(snippet);
     message.has_attachment = has_attachment(value);
     // Gmail's own estimate of the raw message in octets, present on every `format`. It is
@@ -264,7 +264,7 @@ pub(crate) fn message_from_json(value: &Value) -> Result<Message, GoogleError> {
     envelope.to = parse_addresses(header(headers, "To"));
     envelope.cc = parse_addresses(header(headers, "Cc"));
     envelope.bcc = parse_addresses(header(headers, "Bcc"));
-    envelope.message_id = message_id_header(header(headers, "Message-Id"))?
+    envelope.message_id = message_id_header(header(headers, "Message-Id"))
         .into_iter()
         .collect();
     envelope.importance = Importance::from_headers(ImportanceHeaders::from_lookup(|name| {
@@ -358,23 +358,18 @@ fn headers_named<'a>(
         .filter_map(|h| h.get("value").and_then(Value::as_str))
 }
 
-/// Parses the epoch-millis `internalDate` into a UTC instant (Gmail's message-received
-/// time), or `None` when absent.
-fn internal_date(value: &Value) -> Result<Option<UtcDateTime>, GoogleError> {
-    let Some(raw) = opt_str(value, "internalDate") else {
-        return Ok(None);
-    };
-    let millis: i64 = raw
-        .parse()
-        .map_err(|e| GoogleError::protocol(format!("bad internalDate: {e}")))?;
-    let odt = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000)
-        .map_err(|e| GoogleError::protocol(format!("internalDate out of range: {e}")))?;
-    utc_from_offset(odt).map(Some)
+/// The epoch-millis `internalDate` (Gmail's message-received time) as a UTC instant, or `None`
+/// where it is absent or cannot be read: one date must not fail the page it came on, whose
+/// account would then stop syncing at that message.
+fn internal_date(value: &Value) -> Option<UtcDateTime> {
+    let millis: i64 = opt_str(value, "internalDate")?.parse().ok()?;
+    let at = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000);
+    utc_from_offset(at.ok()?)
 }
 
 /// Converts a `time::OffsetDateTime` to the engine's [`UtcDateTime`] (normalizing to
 /// UTC).
-fn utc_from_offset(odt: time::OffsetDateTime) -> Result<UtcDateTime, GoogleError> {
+fn utc_from_offset(odt: time::OffsetDateTime) -> Option<UtcDateTime> {
     let utc = odt.to_offset(time::UtcOffset::UTC);
     UtcDateTime::new(
         utc.year(),
@@ -384,7 +379,7 @@ fn utc_from_offset(odt: time::OffsetDateTime) -> Result<UtcDateTime, GoogleError
         utc.minute(),
         utc.second(),
     )
-    .map_err(|e| GoogleError::protocol(format!("bad instant: {e}")))
+    .ok()
 }
 
 /// Truncates a snippet to the model's 256-character bound.
@@ -411,18 +406,9 @@ fn has_attachment(value: &Value) -> bool {
     value.get("payload").is_some_and(walk)
 }
 
-/// The bracket-stripped `Message-Id`, or `None` when absent/empty.
-fn message_id_header(raw: Option<&str>) -> Result<Option<MessageIdHeader>, GoogleError> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    let trimmed = raw.trim().trim_start_matches('<').trim_end_matches('>');
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    MessageIdHeader::new(trimmed)
-        .map(Some)
-        .map_err(|e| GoogleError::protocol(format!("bad Message-Id: {e}")))
+/// The bracket-stripped `Message-Id`, or `None` when it is absent, empty or too long to be one.
+fn message_id_header(raw: Option<&str>) -> Option<MessageIdHeader> {
+    MessageIdHeader::new(raw?.trim().trim_start_matches('<').trim_end_matches('>')).ok()
 }
 
 /// Pragmatically parses an RFC 5322 address-list header (`Name <a@x>, b@y`) into
