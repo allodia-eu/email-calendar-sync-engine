@@ -41,11 +41,13 @@ pub(crate) struct Connection<S> {
     /// its own, so the connection self-heals rather than desyncing.
     pub(crate) pending_tag: Option<String>,
     /// Whether the server's bytes are, or may be, out of step with this client: a command went
-    /// out, whole or in part, and its tagged completion has not been read, or a read was dropped
-    /// inside a line. Only a future dropped part way leaves it set, and then nothing can say
-    /// where the next reply starts, so the pool closes the connection
+    /// out, whole or in part, and its tagged completion has not been read
+    /// ([`completion`](Self::completion)), or a read was dropped inside a line. A future dropped
+    /// part way leaves it set, and so does a line that belongs to no command: then nothing can say
+    /// where the next reply starts, and the pool closes the connection
     /// ([`ImapPool`](crate::pool::ImapPool)). A streamed fetch dropped between two rows leaves
-    /// [`pending_tag`](Self::pending_tag) and not this.
+    /// [`pending_tag`](Self::pending_tag) and not this, unless what is left of it is bodies
+    /// ([`bodies_remain`](Self::bodies_remain)).
     pub(crate) mid_exchange: bool,
     /// The mailbox this session has open, if any ([`crate::transport_select`]).
     pub(crate) selected: Option<crate::transport_select::Selection>,
@@ -170,7 +172,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         stall: Duration,
     ) -> ImapResult<Response> {
         let mut untagged = Vec::new();
-        let prefix = format!("{tag} ");
         loop {
             let line = self.read_line_within(Some(stall)).await?;
             if let Some(body) = strip_ascii_prefix(&line, b"* ") {
@@ -183,13 +184,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 return Err(ImapError::protocol("unexpected continuation request"));
             }
             let text = String::from_utf8_lossy(&line);
-            let Some(rest) = text.strip_prefix(&prefix) else {
+            let Some(rest) = self.completion(&text, tag) else {
                 return Err(ImapError::protocol(format!(
                     "unexpected line: {}",
                     crate::error_cause::echoed(text.trim())
                 )));
             };
-            self.mid_exchange = false;
             let mut parts = rest.trim_end().splitn(2, ' ');
             let status = parts.next().unwrap_or_default();
             let detail = parts.next().unwrap_or_default().to_owned();

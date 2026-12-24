@@ -57,33 +57,19 @@ async fn a_refused_command_is_its_own_answer_and_the_rest_are_read() {
     assert!(matches!(answers[0], Err(ImapError::No(_))));
     assert!(matches!(answers[1], Err(ImapError::Bad(_))));
     assert!(answers[2].is_ok());
-    // Everything was read, so nothing is left to drain.
-    assert!(conn.pending_tag.is_none());
+    // Everything was read, so the connection is good for the next command.
+    assert!(!conn.mid_exchange);
 }
 
+/// Whether the stream died or a completion nobody knows came before the last one.
 #[tokio::test]
-async fn a_dead_stream_fails_the_read_and_leaves_the_last_tag_to_drain() {
-    let (stream, _) = MockStream::new(script(&["* OK ready\r\n", "a1 OK one\r\n"]));
-    let mut conn = Connection::open(stream).await.unwrap();
-    let Err(err) = conn.pipeline(&commands(&["A", "B"])).await else {
-        panic!("a dead stream is a failure");
-    };
-    assert!(matches!(err, ImapError::Io(_)), "{err:?}");
-    assert_eq!(conn.pending_tag.as_deref(), Some("a2"));
-}
-
-#[tokio::test]
-async fn an_abandoned_read_is_finished_off_before_the_next_command() {
-    // The first call's reads stopped after `a1`; the next command skips `a2`'s completion.
-    let (stream, recorded) = MockStream::new(script(&[
-        "* OK ready\r\n",
-        "* 1 EXISTS\r\na2 OK two\r\na3 OK next\r\n",
-    ]));
-    let mut conn = Connection::open(stream).await.unwrap();
-    conn.tag = 2;
-    conn.pending_tag = Some("a2".to_owned());
-    conn.command("NOOP").await.unwrap();
-    assert_eq!(written(&recorded), "a3 NOOP\r\n");
+async fn a_failed_read_leaves_the_connection_out_of_step() {
+    for served in ["a1 OK one\r\n", "a1 WHAT\r\na2 OK two\r\n"] {
+        let (stream, _) = MockStream::new(script(&["* OK ready\r\n", served]));
+        let mut conn = Connection::open(stream).await.unwrap();
+        assert!(conn.pipeline(&commands(&["A", "B"])).await.is_err());
+        assert!(conn.mid_exchange, "{served}");
+    }
 }
 
 #[tokio::test]

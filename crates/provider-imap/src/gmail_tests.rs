@@ -196,6 +196,31 @@ async fn bodies_stream_under_their_gmail_ids_from_wherever_each_is_filed() {
     );
 }
 
+/// As a batch of sources does (`crate::fetch_batch`): bodies left unread close the connection, a
+/// completion alone does not.
+#[tokio::test]
+async fn sources_dropped_between_bodies_close_their_connection() {
+    let replies = [
+        LIST,
+        "* 3 EXISTS\r\n* OK [UIDVALIDITY 11] v\r\na4 OK [READ-ONLY] done\r\n",
+        "* SEARCH 5 6\r\na5 OK done\r\n",
+        "* 1 FETCH (UID 5 X-GM-MSGID 100)\r\n* 2 FETCH (UID 6 X-GM-MSGID 200)\r\na6 OK done\r\n",
+        "* 1 FETCH (UID 5 BODY[] {2}\r\nhi)\r\n* 2 FETCH (UID 6 BODY[] {2}\r\nho)\r\na7 OK done\r\n",
+    ];
+    let ids = [100, 200];
+    for (taken, kept) in [(1, false), (2, true)] {
+        let (account, _) = gmail_over(GMAIL_CAPABILITY, &replies).await;
+        let gmail = account.gmail().unwrap();
+        let mut sources = gmail.sources(&ids);
+        for _ in 0..taken {
+            assert!(sources.next().await.unwrap().is_ok());
+        }
+        drop(sources);
+        // An offline account dials no second connection.
+        assert_eq!(gmail.pool.acquire().await.is_ok(), kept, "{taken}");
+    }
+}
+
 #[tokio::test]
 async fn a_refused_body_read_ends_the_stream_with_its_failure() {
     let replies = [LIST, "a4 NO [NONEXISTENT] Unknown Mailbox\r\n"];

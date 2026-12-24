@@ -3,10 +3,20 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
-use futures_util::FutureExt;
+use engine_core::{
+    ids::{AccountId, MailboxId},
+    sync::{MailboxWindows, SyncState, SyncWindow, Widening},
+    time::CalendarDate,
+};
+use engine_provider::Provider;
+use futures_util::{FutureExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 
 use super::*;
+use crate::{
+    ImapProvider,
+    mock::{MockStream, script},
+};
 
 const NEVER_CHECK: Duration = Duration::from_hours(1);
 const OPENED: &str = "* 1 EXISTS\r\na1 OK [READ-ONLY] EXAMINE done\r\n";
@@ -146,3 +156,58 @@ async fn a_refused_command_leaves_its_connection_to_the_next() {
     server.next_borrower().await.expect("the same connection");
     assert_eq!(server.dials(), 1);
 }
+
+/// A line that is neither a row nor this command's completion leaves nobody knowing where the
+/// next reply starts, also for a caller that stops at the error.
+#[tokio::test]
+async fn a_streamed_fetch_that_met_a_line_of_no_command_closes_its_connection() {
+    for bodies in [false, true] {
+        let server = dialled();
+        let mut borrowed = server.pool.acquire().await.unwrap();
+        borrowed
+            .uid_fetch_stream_start("1:2", "UID FLAGS")
+            .await
+            .unwrap();
+        server.says(0, "stray\r\na1 OK done\r\n").await;
+        let met = if bodies {
+            borrowed.next_fetch_body().await.map(drop)
+        } else {
+            borrowed.next_fetch_row().await.map(drop)
+        };
+        assert!(matches!(met, Err(ImapError::Protocol(_))), "{met:?}");
+        drop(borrowed);
+        server.next_borrower().await.expect("a clean connection");
+        assert_eq!(server.dials(), 2);
+    }
+}
+
+/// A pass gives up its connection before it yields its error: whoever reads the stream may drop
+/// it there.
+#[tokio::test]
+async fn a_pass_dropped_at_its_error_has_given_up_its_connection() {
+    let account = AccountId::try_from("acct-1").unwrap();
+    let cursor = SyncState::new("v7;n3;g1");
+    let widening = Widening::new(since(2026).into(), since(2025).into()).expect("wider");
+    for widens in [false, true] {
+        let (stream, _) = MockStream::new(script(&["* OK ready\r\n", "a1 NO gone\r\n"]));
+        let connection = Connection::open(stream).await.unwrap();
+        let inbox = MailboxId::try_from("INBOX").unwrap();
+        let provider = ImapProvider::with_connection(connection, inbox);
+        let mut pass = if widens {
+            provider.widen_email(&account, &cursor, &widening, 2, 0)
+        } else {
+            let window = MailboxWindows::default();
+            provider.stream_email(&account, None, window, 2, 0)
+        };
+        assert!(pass.next().await.expect("the refusal").is_err());
+        drop(pass);
+        assert_eq!(provider.pool.parked.lock().unwrap().len(), 0, "{widens}");
+    }
+}
+
+fn since(year: i32) -> SyncWindow {
+    SyncWindow::since(CalendarDate::new(year, 1, 1).unwrap())
+}
+
+#[path = "pool_reuse_tests.rs"]
+mod reuse;

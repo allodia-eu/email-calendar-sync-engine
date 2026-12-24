@@ -335,6 +335,9 @@ where
                                     continue;
                                 };
                                 wanted.retain(|want| *want != id);
+                                connection.bodies_remain(
+                                    located.iter().any(|(_, id)| wanted.contains(id)),
+                                );
                                 yield Ok((id, RawMime::new(bytes)));
                             }
                             Ok(None) => break,

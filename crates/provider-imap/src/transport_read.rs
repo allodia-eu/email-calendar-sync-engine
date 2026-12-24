@@ -54,6 +54,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.mid_exchange = within_exchange;
         Ok(line)
     }
+
+    /// What follows `tag` on `line`, where `line` is that command's tagged completion.
+    ///
+    /// Every command that waits for one completion recognises it here, because this is also what
+    /// ends the exchange ([`Connection::mid_exchange`]): one read to its end any other way would
+    /// cost its connection. On a line that is not the completion the connection stays, or falls,
+    /// out of step.
+    pub(crate) fn completion<'l>(&mut self, line: &'l str, tag: &str) -> Option<&'l str> {
+        let rest = line
+            .strip_prefix(tag)
+            .and_then(|rest| rest.strip_prefix(' '));
+        self.mid_exchange = rest.is_none();
+        rest
+    }
 }
 
 /// How much one logical line may hold: the largest literal it may announce, and, where there is

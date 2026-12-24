@@ -102,6 +102,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                     )));
                 }
             }
+            // Not told by `completion`, which waits for one tag: these come in any order.
             self.mid_exchange = false;
         }
         Ok(mailboxes

@@ -6,6 +6,9 @@
 //! streams the bodies back to back, so a batch costs one round trip plus its bytes. Each body
 //! is handed on as it parses off the wire, never collected, so a batch holds one message in
 //! memory at a time.
+//!
+//! A batch dropped with bodies still to come closes its connection: they would be read for the
+//! next borrower's command, which costs more than a dial.
 
 use std::sync::Arc;
 
@@ -150,6 +153,7 @@ where
                             let (arrived, rest): (Vec<Wanted>, Vec<Wanted>) =
                                 wanted.into_iter().partition(|each| each.uid == uid);
                             wanted = rest;
+                            connection.bodies_remain(!wanted.is_empty());
                             for each in arrived {
                                 yield (each.index, Ok(RawMime::new(bytes.clone())));
                             }

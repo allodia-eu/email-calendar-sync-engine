@@ -183,8 +183,9 @@ where
                     return;
                 }
             };
-            // Handed back healthy only if every item was, as `stream_email`'s.
-            let mut failed = false;
+            // Handed back only if every item was good, and given up before the error, as
+            // `folder_stream`'s.
+            let mut failed = None;
             {
                 let band = widen_email(
                     &mut connection,
@@ -198,12 +199,18 @@ where
                 );
                 futures_util::pin_mut!(band);
                 while let Some(item) = band.next().await {
-                    failed = item.is_err();
-                    yield item;
+                    match item {
+                        Ok(chunk) => yield Ok(chunk),
+                        Err(err) => {
+                            failed = Some(err);
+                            break;
+                        }
+                    }
                 }
             }
-            if failed {
+            if let Some(err) = failed {
                 connection.discard();
+                yield Err(err);
             }
         })
     }
