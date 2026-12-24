@@ -197,8 +197,11 @@ each over its own `GraphClient` on the same token. The mail layers:
   and calendars. A mail or calendar snapshot that Graph ends without an `@odata.deltaLink` stores a
   placeholder. A request for a string that is no URL fails before it is sent, as retryable, so
   Graph can never answer `410` and the listing would fail on every pass
-  (`tests/live_cursor_without_link.rs`). A contact pass that ends without a link is an error, and
-  a snapshot that is itself answered `410` ends as `NeedsResync` in all three.
+  (`tests/live_cursor_without_link.rs`). The cost: a folder or calendar that never gets a link is
+  listed whole on every pass, and nothing reports that to the host. A contact pass that ends
+  without a link is an error.
+- **An expired cursor restarts a pass once.** A snapshot that is itself answered `410` ends the
+  pass as `NeedsResync`, for mail, contacts and calendars (`delta_link_tests.rs`, one test each).
 - **Incremental delta: full objects, except lightweight changes.** Microsoft's
   [delta-query-messages](https://learn.microsoft.com/graph/delta-query-messages)
   guidance says a changed entry is a *full* object — and it is for substantive

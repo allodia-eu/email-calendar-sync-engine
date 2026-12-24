@@ -1,28 +1,45 @@
-//! A stored cursor that holds no link starts a mail folder and a calendar over. Contacts are in
-//! `contact_tests`.
+//! When a listing starts over: a stored cursor that holds no link, for mail and calendars (contacts
+//! are in `contact_tests`), and an expired one, whose restart happens once.
+
+use core::time::Duration;
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
 use engine_core::{
+    error::FailureClass,
     ids::{AccountId, CalendarId, MailboxId},
+    sync::SyncState,
     time::{Horizon, TimeZoneId},
 };
-use engine_provider::{CalendarSync, Provider};
-use serde_json::json;
+use engine_http::test_server::{reply, scripted};
+use engine_provider::{CalendarSync, ContactsProvider, Provider, ProviderError};
+use engine_store::{ManualClock, Store, StoreRead, WorkerId};
+use engine_sync::{IgnoreCommits, StreamTuning, sync_mail};
+use serde_json::{Value, json};
+use store_sqlite::SqliteStore;
 
 use super::*;
-use crate::{GraphCalendarProvider, GraphProvider, cal_cursor, test_support::fake_client};
+use crate::{
+    GraphCalendarProvider, GraphClient, GraphContactProvider, GraphProvider, cal_cursor,
+    test_support::{
+        fake_client, fake_client_fallible, folder_routes, json as parsed, retry, tls, user_agent,
+    },
+};
 
 fn account() -> AccountId {
     AccountId::try_from("acct-1").unwrap()
 }
 
-fn mail(page: serde_json::Value) -> GraphProvider {
+fn mail(page: Value) -> GraphProvider {
     GraphProvider::new(
         fake_client(vec![("/messages/delta?", page)]),
         MailboxId::try_from("folder-inbox").unwrap(),
     )
 }
 
-fn calendars(page: serde_json::Value) -> GraphCalendarProvider {
+fn calendars(page: Value) -> GraphCalendarProvider {
     GraphCalendarProvider::new(
         fake_client(vec![("/calendarView/delta?", page)]),
         TimeZoneId::iana("Europe/Amsterdam").unwrap(),
@@ -99,4 +116,135 @@ async fn a_calendar_cursor_that_holds_no_link_starts_the_calendar_over() {
             cal_cursor::taken("https://graph.test/fresh")
         );
     }
+}
+
+/// A client whose server answers its first two requests `410` and drops any later one, with the
+/// requests it read.
+fn expired_twice() -> (GraphClient, String, Arc<Mutex<Vec<String>>>) {
+    let gone = r#"{"error":{"code":"SyncStateNotFound","message":"gone"}}"#;
+    let gone = reply("410 Gone", "application/json", gone);
+    let (base, seen) = scripted(vec![gone.clone(), gone]);
+    let client = GraphClient::with_base("token", &base, tls(), &retry(), &user_agent()).unwrap();
+    (client, format!("{base}/stored?$deltatoken=old"), seen)
+}
+
+/// The stored link was asked for, then one snapshot, and the pass ended there.
+fn ended_after_one_restart(error: &ProviderError, seen: &Mutex<Vec<String>>) {
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(seen[0].starts_with("GET /stored?"), "{seen:?}");
+    assert!(!seen[1].starts_with("GET /stored?"), "{seen:?}");
+    assert_eq!(error.class(), FailureClass::NeedsResync);
+}
+
+#[tokio::test]
+async fn a_mail_snapshot_answered_as_expired_ends_the_pass() {
+    let (client, stored, seen) = expired_twice();
+    let error = GraphProvider::new(client, MailboxId::try_from("folder-inbox").unwrap())
+        .sync_email(&account(), Some(&SyncState::new(stored)))
+        .await
+        .unwrap_err();
+    ended_after_one_restart(&error, &seen);
+}
+
+#[tokio::test]
+async fn a_calendar_snapshot_answered_as_expired_ends_the_pass() {
+    let (client, stored, seen) = expired_twice();
+    let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
+    let calendar = CalendarId::try_from("cal-1").unwrap();
+    let error = GraphCalendarProvider::new(client, zone)
+        .sync_events(
+            &account(),
+            &calendar,
+            Some(&cal_cursor::taken(&stored)),
+            window(),
+        )
+        .await
+        .unwrap_err();
+    ended_after_one_restart(&error, &seen);
+}
+
+#[tokio::test]
+async fn a_contact_snapshot_answered_as_expired_ends_the_pass() {
+    let (client, stored, seen) = expired_twice();
+    let error = GraphContactProvider::personal(client)
+        .sync_contacts(&account(), Some(&SyncState::new(stored)))
+        .await
+        .unwrap_err();
+    ended_after_one_restart(&error, &seen);
+}
+
+/// `folder`, whose listing ends in one page of `ids`, with a delta link or without.
+fn listing(folder: &MailboxId, ids: &[&str], link: Option<&str>) -> GraphProvider {
+    let value: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({ "id": id, "parentFolderId": folder.as_str(), "@odata.etag": "e" }))
+        .collect();
+    let mut page = json!({ "value": value });
+    if let Some(link) = link {
+        page["@odata.deltaLink"] = json!(link);
+    }
+    let mut routes = vec![
+        ("/messages/delta?", Ok(page)),
+        ("/outlook/masterCategories", Ok(json!({ "value": [] }))),
+    ];
+    routes.extend(folder_routes());
+    GraphProvider::new(fake_client_fallible(routes), folder.clone())
+}
+
+/// The provider keys stored for the folder `of` lists.
+async fn stored(store: &SqliteStore<ManualClock>, of: &GraphProvider) -> BTreeSet<String> {
+    let rows = store.scope_objects(&of.email_scope(&account())).await;
+    rows.unwrap()
+        .into_iter()
+        .map(|(key, _)| key.as_str().to_owned())
+        .collect()
+}
+
+/// Through the store: the snapshot after a placeholder removes what the folder no longer lists,
+/// and nothing of the folder beside it.
+#[tokio::test]
+async fn the_snapshot_after_a_placeholder_removes_only_what_its_folder_no_longer_lists() {
+    let keys = |ids: &[&str]| ids.iter().map(|&id| id.to_owned()).collect::<BTreeSet<_>>();
+    let id_of =
+        |fixture: &str| MailboxId::try_from(parsed(fixture)["id"].as_str().unwrap()).unwrap();
+    let inbox = id_of(include_str!("../tests/fixtures/wellknown/inbox.json"));
+    let archive = id_of(include_str!("../tests/fixtures/wellknown/archive.json"));
+    let clock = ManualClock::new("2026-08-01T09:00:00Z".parse().unwrap());
+    let store = SqliteStore::open_in_memory(clock).unwrap();
+    let pass = async |folders: &[GraphProvider]| {
+        let report = sync_mail(
+            folders,
+            &store,
+            &account(),
+            WorkerId::new("w"),
+            Duration::from_mins(5),
+            StreamTuning::responsive(),
+            &IgnoreCommits,
+        )
+        .await;
+        assert!(report.is_ok(), "{:?}", report.first_error());
+        report
+    };
+
+    let link = "https://graph.test/messages/delta?$deltatoken=t";
+    let folders = [
+        listing(&inbox, &["m1", "m2"], None),
+        listing(&archive, &["a1"], Some(link)),
+    ];
+    pass(&folders).await;
+    let scope = folders[0].email_scope(&account());
+    let cursor = async || store.load_sync_state(account(), &scope).await.unwrap();
+    assert_eq!(cursor().await, Some(SyncState::new("graph-pending")));
+    assert_eq!(stored(&store, &folders[0]).await, keys(&["m1", "m2"]));
+
+    let folders = [
+        listing(&inbox, &["m1", "m3"], Some(link)),
+        listing(&archive, &[], Some(link)),
+    ];
+    let report = pass(&folders).await;
+    assert_eq!(report.tombstoned(), 1);
+    assert_eq!(stored(&store, &folders[0]).await, keys(&["m1", "m3"]));
+    assert_eq!(stored(&store, &folders[1]).await, keys(&["a1"]));
+    assert_eq!(cursor().await, Some(SyncState::new(link)));
 }
