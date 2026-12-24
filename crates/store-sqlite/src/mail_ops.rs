@@ -409,6 +409,7 @@ fn sql_limit(limit: usize) -> i64 {
     i64::try_from(limit).unwrap_or(-1)
 }
 
+pub(crate) mod keyset;
 pub(crate) mod mailbox;
 pub(crate) mod ordered;
 #[cfg(test)]

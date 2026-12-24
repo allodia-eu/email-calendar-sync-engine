@@ -33,6 +33,12 @@ async fn sqlite_store_satisfies_contract_in_memory() {
         (store, clock)
     })
     .await;
+    contract::run_mail_after(|| {
+        let clock = clock();
+        let store = SqliteStore::open_in_memory(clock.clone()).expect("open in-memory store");
+        (store, clock)
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -52,6 +58,7 @@ async fn sqlite_store_satisfies_contract_on_disk() {
     };
     contract::run_all(&make).await;
     contract::run_contacts(&make).await;
+    contract::run_mail_after(&make).await;
     every_stored_instant_is_fixed_width(dir.path());
 }
 
