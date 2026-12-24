@@ -44,6 +44,8 @@ futures-util = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+# The suite every answerer of a paged mail query passes.
+engine-search = { workspace = true, features = ["conformance"] }
 # `sync` adds tokio::sync::oneshot, used to deterministically interleave two syncs
 # in the concurrent-scope (ApiError::Busy) test.
 tokio = { workspace = true, features = ["sync", "time", "test-util"] }

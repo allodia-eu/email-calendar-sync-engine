@@ -224,7 +224,9 @@ pub use engine_recurrence::{
     resolve_instant, resolve_instant_in, series_end, to_local,
 };
 pub use engine_search::{
-    MailQuery, ParseError, ScopedTerm, SearchHit, SearchResults, TextField, TextQuery,
+    Authority, Continuation, ContinuationError, ListOrder, MailListQuery, MailQuery, MailSource,
+    PageRequest, ParseError, QueryPage, ScopedTerm, SearchHit, SearchResults, SourceCoverage,
+    TextField, TextQuery, Unavailable,
 };
 use engine_store::StoreError;
 pub use engine_store::{
@@ -266,6 +268,10 @@ pub enum ApiError {
     /// operator value, or a bad `before:`/`after:` date or boolean.
     #[error("query error: {0}")]
     Query(#[from] ParseError),
+    /// The continuation of a paged list was refused before anything was read: it belongs to
+    /// another list, or its time has passed. Begin the list again.
+    #[error("continuation refused: {0}")]
+    Continuation(#[from] ContinuationError),
     /// Another sync already holds this account's scope; the call did nothing and
     /// can be retried once the in-flight sync finishes. Raised when a concurrent
     /// sync of the same `(account, scope)` makes the store return the retryable

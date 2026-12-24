@@ -35,6 +35,7 @@ mod mailbox_reads;
 mod mailbox_writes;
 mod owed_rereads;
 mod previews;
+mod query_reads;
 mod reads;
 mod shared_accounts;
 mod sync;
