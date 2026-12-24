@@ -30,8 +30,11 @@ pub(crate) struct Selection {
     mailbox: String,
     uid_validity: u32,
     /// `UIDNEXT` as the open reported it, the extent of a search that has to stay under a
-    /// message limit ([`crate::transport_search`]).
+    /// message limit ([`crate::transport_search`]), or as
+    /// [`open_uid_next`](Connection::open_uid_next) read it from the highest UID.
     pub(crate) uid_next: Option<u32>,
+    /// `EXISTS` as the open reported it.
+    pub(crate) exists: u32,
 }
 
 impl<S> Connection<S> {
@@ -109,6 +112,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             mailbox: mailbox.to_owned(),
             uid_validity: data.uid_validity,
             uid_next: data.uid_next,
+            exists: data.exists,
         });
     }
 
@@ -123,7 +127,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             mailbox: mailbox.to_owned(),
             uid_validity: data.uid_validity,
             uid_next: data.uid_next,
+            exists: data.exists,
         });
         Ok(data)
+    }
+
+    /// The open mailbox's `UIDNEXT`: as advertised, or where the server omits it one past the
+    /// highest existing UID (`1` for an empty mailbox), which is asked for once.
+    pub(crate) async fn open_uid_next(&mut self) -> ImapResult<u32> {
+        let stated = self.selected.as_ref().and_then(|open| open.uid_next);
+        if let Some(uid_next) = stated {
+            return Ok(uid_next);
+        }
+        let uid_next = if self.selected.as_ref().is_none_or(|open| open.exists == 0) {
+            1
+        } else {
+            let rows = self.uid_fetch("*", "UID").await?;
+            let highest = rows.iter().map(|row| row.uid).max();
+            highest.map_or(1, |highest| highest.saturating_add(1))
+        };
+        if let Some(open) = &mut self.selected {
+            open.uid_next = Some(uid_next);
+        }
+        Ok(uid_next)
     }
 }

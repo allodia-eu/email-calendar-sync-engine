@@ -66,7 +66,7 @@ pub(crate) fn parse_enabled(lines: &[Vec<u8>]) -> Vec<String> {
 /// optional `(EARLIER)` marker is ignored. The sequence set is expanded
 /// (`1:3,5` → 1,2,3,5); expansion is bounded by [`MAX_VANISHED`] so an adversarial
 /// range cannot drive an unbounded allocation (`north-star.md` security). A set cut at that
-/// bound, or with a part that is no UID, answers `whole: false`.
+/// bound, one with a part that is no UID, and a `VANISHED` with no set answer `whole: false`.
 pub(crate) fn parse_vanished(lines: &[Vec<u8>]) -> Vanished {
     let mut out = Vanished::default();
     for line in lines {
@@ -79,11 +79,19 @@ pub(crate) fn parse_vanished(lines: &[Vec<u8>]) -> Vanished {
             continue;
         }
         // The set is the first token that is not a `(…)` modifier list (`(EARLIER)`).
-        if let Some(set) = tokens.find(|token| !token.starts_with('(')) {
-            out.whole &= expand_uid_set(set, &mut out.uids);
-        }
+        out.whole &= tokens
+            .find(|token| !token.starts_with('('))
+            .is_some_and(|set| expand_uid_set(set, &mut out.uids));
     }
     out
+}
+
+/// The answer to a `CHANGEDSINCE … VANISHED` (RFC 7162 §3.2.6).
+pub(crate) struct Changed {
+    pub rows: Vec<crate::parse::FetchRow>,
+    pub vanished: Vanished,
+    /// Whether the server says it read only part of the set ([`crate::message_limit`]).
+    pub cut: bool,
 }
 
 /// What `VANISHED` responses named.

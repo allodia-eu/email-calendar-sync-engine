@@ -39,7 +39,7 @@ use crate::{
     mail::{message_from_fetch, message_key},
     parse::FetchRow,
     qresync::state_change,
-    sync::uid_set_spec,
+    sync::{take_flag_rows, uid_set_spec, with_named},
     transport::Connection,
 };
 
@@ -120,14 +120,15 @@ where
     for set in &arriving {
         arrivals.extend(conn.uid_fetch_metadata(set, detail).await?);
     }
-    // Anything but a solicited metadata row is an unsolicited flag-only row, not a message.
-    arrivals.retain(|row| row.is_message() && row.uid >= synced_below);
+    arrivals.retain(|row| row.uid >= synced_below);
+    let named = take_flag_rows(&mut arrivals);
     arrivals.sort_unstable_by_key(|row| Reverse(row.uid));
     let changed: Vec<Message> = arrivals
         .iter()
         .map(|row| message_from_fetch(row, mailbox, uid_validity))
         .collect();
     present.extend(changed.iter().map(|message| message.id.key().clone()));
+    let present = with_named(present, named, mailbox, uid_validity);
 
     Ok(SyncPage {
         kind: SyncKind::Snapshot,

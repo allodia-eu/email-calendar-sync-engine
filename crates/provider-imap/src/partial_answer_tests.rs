@@ -109,46 +109,76 @@ const QRESYNC: &[&str] = &["QRESYNC"];
 
 #[tokio::test]
 async fn a_vanished_set_that_cannot_be_read_whole_is_replaced_by_a_listing() {
-    let state = answer("a2", &["* VANISHED (EARLIER) 2,x:9\r\n"]);
-    let listing = answer("a3", &["* SEARCH 1 4\r\n"]);
-    let (page, sent) = delta(
-        QRESYNC,
-        "v1000;n5;g1;m7;r",
-        &[&select(5, "HIGHESTMODSEQ 9"), &state, &listing],
-    )
-    .await;
-    assert_eq!(page.kind, SyncKind::Snapshot);
-    assert_eq!(
-        present(&page),
-        ["imap:v1000:u1@INBOX", "imap:v1000:u4@INBOX"]
-    );
-    assert!(sent.contains("a3 UID SEARCH ALL\r\n"), "{sent}");
+    for vanished in ["2,x:9", ""] {
+        let state = answer("a2", &[&format!("* VANISHED (EARLIER) {vanished}\r\n")]);
+        let listing = answer("a3", &["* SEARCH 1 4\r\n"]);
+        let (page, sent) = delta(
+            QRESYNC,
+            "v1000;n5;g1;m7;r",
+            &[&select(5, "HIGHESTMODSEQ 9"), &state, &listing],
+        )
+        .await;
+        assert_eq!(page.kind, SyncKind::Snapshot);
+        assert_eq!(
+            present(&page),
+            ["imap:v1000:u1@INBOX", "imap:v1000:u4@INBOX"]
+        );
+        assert!(sent.contains("a3 UID SEARCH ALL\r\n"), "{sent}");
+    }
 }
 
 #[tokio::test]
-async fn a_delta_names_no_more_messages_a_command_than_the_server_allows() {
-    let (page, sent) = delta(
-        &["QRESYNC", "MESSAGELIMIT=3"],
-        "v1000;n5;g1;m7;r",
-        &[
-            &select(9, "HIGHESTMODSEQ 9"),
-            &answer("a2", &["* VANISHED (EARLIER) 2\r\n"]),
-            &answer("a3", &["* VANISHED (EARLIER) 4\r\n"]),
-            &answer("a4", &[&whole(5), &whole(7)]),
-            &answer("a5", &[&whole(8)]),
-        ],
-    )
-    .await;
+async fn a_delta_under_a_message_limit_is_asked_in_parts_only_when_it_was_cut() {
+    let flags = |uids: &[u32]| {
+        uids.iter().fold(String::new(), |mut rows, uid| {
+            write!(rows, "* {uid} FETCH (UID {uid} FLAGS (\\Seen))\r\n").unwrap();
+            rows
+        })
+    };
+    let arrivals = |first: u32| {
+        [
+            answer(&format!("a{first}"), &[&whole(5), &whole(7)]),
+            answer(&format!("a{}", first + 1), &[&whole(8)]),
+        ]
+    };
+    let limited = &["QRESYNC", "MESSAGELIMIT=3"];
+    let all = "a2 UID FETCH 1:4 (UID FLAGS) (CHANGEDSINCE 7 VANISHED)\r\n";
+
+    let [first, second] = arrivals(3);
+    let small = answer("a2", &[&flags(&[1]), "* VANISHED (EARLIER) 2,4\r\n"]);
+    let select = select(9, "HIGHESTMODSEQ 9");
+    let replies = [select.as_str(), &small, &first, &second];
+    let (page, sent) = delta(limited, "v1000;n5;g1;m7;r", &replies).await;
     assert_eq!(page.kind, SyncKind::Delta);
-    assert_eq!(page.removed.len(), 2);
+    assert_eq!((page.patched.len(), page.removed.len()), (1, 2));
     assert_eq!(page.changed.len(), 3);
-    for expected in [
-        "a2 UID FETCH 1:3 (UID FLAGS) (CHANGEDSINCE 7 VANISHED)\r\n",
-        "a3 UID FETCH 4:4 (UID FLAGS) (CHANGEDSINCE 7 VANISHED)\r\n",
-        "a4 UID FETCH 5:7 (",
-        "a5 UID FETCH 8:8 (",
+    assert!(sent.contains(all), "{sent}");
+    assert_eq!(sent.matches("CHANGEDSINCE").count(), 1, "{sent}");
+    for arriving in ["a3 UID FETCH 5:7 (", "a4 UID FETCH 8:8 ("] {
+        assert!(sent.contains(arriving), "{arriving} in {sent}");
+    }
+
+    // Cut by its own word, by its size, and refused for it.
+    let [first, second] = arrivals(5);
+    for cut in [
+        "* VANISHED (EARLIER) 4\r\na2 OK [MESSAGELIMIT 3 2] partial\r\n",
+        &answer("a2", &[&flags(&[1, 2, 3])]),
+        "a2 NO [MESSAGELIMIT 3] too many\r\n",
+        "a2 NO [LIMIT] too many\r\n",
     ] {
-        assert!(sent.contains(expected), "{expected} in {sent}");
+        let below = answer("a3", &[&flags(&[1, 3]), "* VANISHED (EARLIER) 2\r\n"]);
+        let above = answer("a4", &["* VANISHED (EARLIER) 4\r\n"]);
+        let replies = [select.as_str(), cut, &below, &above, &first, &second];
+        let (page, sent) = delta(limited, "v1000;n5;g1;m7;r", &replies).await;
+        assert_eq!(page.kind, SyncKind::Delta, "{cut}");
+        assert_eq!((page.patched.len(), page.removed.len()), (2, 2), "{cut}");
+        for expected in [
+            all,
+            "a3 UID FETCH 1:3 (UID FLAGS) (CHANGEDSINCE 7 VANISHED)\r\n",
+            "a4 UID FETCH 4:4 (UID FLAGS) (CHANGEDSINCE 7 VANISHED)\r\n",
+        ] {
+            assert!(sent.contains(expected), "{expected} in {sent}");
+        }
     }
 }
 
@@ -176,23 +206,6 @@ async fn a_mailbox_that_never_states_a_modseq_is_not_fetched_again_on_every_pass
     let (page, _) = delta(QRESYNC, "v1000;n5;g1;r", &[&select(5, "NOMODSEQ"), &flags]).await;
     assert_eq!(page.changed, []);
     assert_eq!(page.next_cursor.as_str(), "v1000;n5;g1;r");
-}
-
-/// A UID handed out twice names two messages, so the held copy may be another message's.
-#[tokio::test]
-async fn a_uidnext_that_went_back_is_a_snapshot() {
-    for capabilities in [QRESYNC, &["IMAP4rev1"]] {
-        let all = answer("a2", &[&whole(1), &whole(2)]);
-        let (page, _) = delta(
-            capabilities,
-            "v1000;n5;g1;m7;r",
-            &[&select(3, "HIGHESTMODSEQ 9"), &all],
-        )
-        .await;
-        assert_eq!(page.kind, SyncKind::Snapshot, "{capabilities:?}");
-        assert_eq!(page.changed.len(), 2, "{capabilities:?}: fetched whole");
-        assert_eq!(present(&page).len(), 2, "{capabilities:?}");
-    }
 }
 
 /// Another client flags a message while its group is on its way.

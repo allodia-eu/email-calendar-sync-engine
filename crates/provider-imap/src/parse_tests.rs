@@ -113,56 +113,6 @@ fn a_completion_line_is_not_a_list_row() {
 }
 
 #[test]
-fn search_collects_matched_uids() {
-    assert_eq!(parse_search(&lines(&["SEARCH 3 7 9"])), vec![3, 7, 9]);
-}
-
-#[test]
-fn search_with_no_matches_is_empty() {
-    assert_eq!(parse_search(&lines(&["SEARCH"])), Vec::<u32>::new());
-}
-
-#[test]
-fn search_reads_the_extended_esearch_all_set() {
-    // An IMAP4rev2 server always answers the extended ESEARCH form, and compacts the `ALL`
-    // set into ranges. Every UID in a range matched: a backfill fetches this list, so a
-    // parser that kept only the endpoints synced two messages of a window that matched a
-    // whole folder.
-    assert_eq!(
-        parse_search(&lines(&[r#"ESEARCH (TAG "a3") UID ALL 5:8"#])),
-        vec![5, 6, 7, 8]
-    );
-    assert_eq!(
-        parse_search(&lines(&[r#"ESEARCH (TAG "a3") UID ALL 1:3,7"#])),
-        vec![1, 2, 3, 7]
-    );
-    // A range may name its ends in either order (RFC 9051 `seq-range`).
-    assert_eq!(
-        parse_search(&lines(&[r#"ESEARCH (TAG "a3") UID ALL 9:7"#])),
-        vec![7, 8, 9]
-    );
-}
-
-#[test]
-fn a_hostile_esearch_range_is_bounded() {
-    // A server announcing every UID there could be must not make the client allocate
-    // for them.
-    let uids = parse_search(&lines(&[r#"ESEARCH (TAG "a3") UID ALL 1:4294967295"#]));
-    assert_eq!(uids.len(), super::MAX_SEARCH_UIDS);
-}
-
-#[test]
-fn search_skips_unrelated_lines_and_zero_match_esearch() {
-    // A non-search untagged line is ignored, and an ESEARCH carrying no `ALL` (zero
-    // matches) yields nothing.
-    assert_eq!(parse_search(&lines(&["OK noted"])), Vec::<u32>::new());
-    assert_eq!(
-        parse_search(&lines(&[r#"ESEARCH (TAG "a3") UID"#])),
-        Vec::<u32>::new()
-    );
-}
-
-#[test]
 fn a_quoted_string_carrying_raw_utf8_decodes_as_utf8_not_latin1() {
     // A server may send a display name / mailbox name as a raw-UTF-8 quoted string
     // (RFC 6855 UTF8=ACCEPT), not an RFC 2047 encoded-word. The bytes for "Café"

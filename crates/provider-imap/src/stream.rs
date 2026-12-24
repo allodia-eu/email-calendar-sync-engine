@@ -49,7 +49,7 @@ use crate::{
     parse::FetchRow,
     pool::ImapPool,
     stream_completion::Completion,
-    sync::{effective_uid_next, sync_page_selected, uid_set_spec},
+    sync::{sync_page_selected, uid_set_spec, with_named},
     transport::Connection,
     transport_command::format_imap_date,
 };
@@ -78,8 +78,17 @@ where
             conn.select(mailbox.as_str()).await?
         };
         let uid_validity = select.uid_validity;
-        let uid_next = effective_uid_next(conn, &select).await?;
-        let prior = cursor.and_then(MailboxCursor::current);
+        let uid_next = conn.open_uid_next().await?;
+        // A UIDNEXT below the cursor's under one UIDVALIDITY may hand out a UID a second time (a
+        // mailbox restored from a backup), and then a held key names another message. A server
+        // that computes UIDNEXT from its highest UID does the same whenever the newest message
+        // goes, reusing nothing, and no answer tells the two apart. So the cursor is lost and
+        // the folder backfilled, checkpoint by checkpoint, and not failed. A UIDNEXT this client
+        // derived says nothing (`SelectData::uid_next` is the server's own).
+        let prior = cursor.and_then(MailboxCursor::current).filter(|p| {
+            p.uid_validity != uid_validity
+                || select.uid_next.is_none_or(|next| next >= p.uid_next)
+        });
         let since = imap_since(window)?;
 
         // A cold backfill: a first sync (no cursor), or one resuming below a prior
@@ -238,6 +247,8 @@ where
         // The full in-window key set, accumulated across groups for the fresh-pass
         // reconcile (left empty on a resume, which does not tombstone).
         let mut present: Vec<ProviderKey> = Vec::new();
+        // The UIDs a row named without its message.
+        let mut named: Vec<u32> = Vec::new();
         for (index, (spec, group_low)) in groups.into_iter().enumerate() {
             conn.uid_fetch_stream_start(&spec, fetch_items(detail)).await?;
             let mut buf: Vec<Message> = Vec::new();
@@ -253,9 +264,13 @@ where
             let mut settled = false;
             loop {
                 let (row, first_seen) = match conn.next_fetch_row().await? {
-                    // A flag change the server interleaved, not a message: the delta from this
-                    // backfill's start reports it.
-                    Some(row) if !row.is_message() => continue,
+                    // A flag change the server interleaved, which the delta from this backfill's
+                    // start reports, or a message whose content did not come. Neither is stored
+                    // as a message, and both say the server holds it.
+                    Some(row) if !row.is_message() => {
+                        named.push(row.uid);
+                        continue;
+                    }
                     Some(row) => {
                         if needs_structure(&row, detail) {
                             open.push(row.clone());
@@ -299,7 +314,12 @@ where
             if index == last_index {
                 // The completing chunk advances to the steady-state cursor and, for a fresh
                 // pass, reconciles against the accumulated present set.
-                yield completion.end(changed, core::mem::take(&mut present), total);
+                let mut present = core::mem::take(&mut present);
+                if is_fresh {
+                    let named = core::mem::take(&mut named);
+                    present = with_named(present, named, mailbox, uid_validity);
+                }
+                yield completion.end(changed, present, total);
             } else {
                 // An intermediate group checkpoints its lowest UID (the resume point).
                 let checkpoint = completion.checkpoint(group_low);

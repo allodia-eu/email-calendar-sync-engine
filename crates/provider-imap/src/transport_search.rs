@@ -1,4 +1,4 @@
-//! Finding a sync-depth window's messages when a server will not say how many there are.
+//! Finding a sync-depth window's messages when a server's search may not name them all.
 //!
 //! A server advertising RFC 9738 `MESSAGELIMIT` may answer a search matching more messages
 //! than its limit with only some of them. Yahoo answers `UID SEARCH SINCE` with the newest
@@ -9,8 +9,13 @@
 //! `MESSAGELIMIT` code RFC 9738 §3.1 asks for (it counts the messages searched, so such an answer
 //! can hold any number of matches), and the window is decided from
 //! each message's own `INTERNALDATE`, fetched no more than the limit at a time. A window under the
-//! limit, or a server stating none, keeps the single search (`docs/spec-deviations.md`,
-//! YAHOO-12 and YAHOO-13).
+//! limit, or a server stating none, keeps the single search when it was answered whole
+//! (`docs/spec-deviations.md`, YAHOO-12 and YAHOO-13).
+//!
+//! **So is a search whose answer has a part that is no UID, more UIDs than the client expands, or
+//! no result line at all** ([`crate::parse_search`]), whatever the server's limit: what a window's
+//! pass leaves out is removed. A server may send no line when nothing matches, so a missing one is
+//! no failure, and in a mailbox that was empty when it was opened it is the answer.
 //!
 //! The dates are paged with `PARTIAL` (RFC 9394) where the server offers it: each
 //! `UID FETCH <low>:* … (PARTIAL 1:<limit>)` returns the next `limit` messages, so the pages
@@ -22,8 +27,10 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::{
     capability::Extension,
     error::{ImapError, ImapResult},
+    message_limit::{cut_off, refused_for_size, says_cut_off},
     parse::{self, FetchRow},
-    transport::{Connection, Response},
+    parse_search::parse_search,
+    transport::Connection,
     transport_command::imap_day,
 };
 
@@ -96,54 +103,56 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     }
 
     /// `UID SEARCH [UID 1:<highest>] [SINCE <since>] [BEFORE <before>]` in the open mailbox,
-    /// decided from each message's own `INTERNALDATE` where the server cut the search off at its
-    /// message limit (module docs). Both bounds go through the fallback, so a band is the same
-    /// band whichever way it was found.
+    /// ascending, decided from each message's own `INTERNALDATE` where the answer may leave a
+    /// match out (module docs). Both bounds go through the fallback, so a band is the same band
+    /// whichever way it was found.
     pub(crate) async fn uid_search_dated(
         &mut self,
         search: DatedSearch<'_>,
     ) -> ImapResult<Vec<u32>> {
         let limit = self.negotiated.message_limit();
-        let uid_next = self.selected.as_ref().and_then(|open| open.uid_next);
-        let fallback = limit.zip(uid_next);
-        // `None` when the server refused the search for its size, as Yahoo documents UID mode
-        // doing, or says it searched only part of the mailbox.
         let command = format!("UID SEARCH {}", search.criteria());
+        // `None` when what came back may leave a match out (module docs).
         let found = match self.command(&command).await {
-            Ok(response) if says_cut_off(&response) => None,
-            Ok(response) => {
-                self.check_numbering(response.untagged())?;
-                Some(parse::parse_search(response.untagged()))
-            }
-            Err(ImapError::No(reply))
-                if fallback.is_some()
-                    && (reply.opens_with("LIMIT") || reply.opens_with("MESSAGELIMIT")) =>
-            {
+            Ok(response) if says_cut_off(&response) => {
+                if limit.is_none() {
+                    return Err(cut_off());
+                }
                 None
             }
+            Ok(response) => {
+                self.check_numbering(response.untagged())?;
+                let found = parse_search(response.untagged());
+                let empty = self.selected.as_ref().is_some_and(|open| open.exists == 0);
+                let whole = found.whole
+                    && (found.answered || empty)
+                    && limit.is_none_or(|limit| found.uids.len() < limit);
+                whole.then_some(found.uids)
+            }
+            Err(ImapError::No(reply)) if limit.is_some() && refused_for_size(&reply) => None,
             Err(err) => return Err(err),
         };
-        let Some((limit, uid_next)) = fallback else {
-            // Part of a listing taken for the whole would remove the mail it leaves out.
-            return found.ok_or_else(|| {
-                ImapError::protocol("a search cut off at a message limit the server never stated")
-            });
-        };
-        if let Some(found) = found.filter(|found| found.len() < limit) {
-            return Ok(found);
+        if let Some(mut uids) = found {
+            uids.sort_unstable();
+            uids.dedup();
+            return Ok(uids);
         }
-        // Only what the search could name is read: nothing at or above `UID 1:<highest>`'s end.
-        let span_end = search
-            .highest
-            .map_or(uid_next, |highest| uid_next.min(highest.saturating_add(1)));
-        let rows = if self.negotiated.has(Extension::Partial) {
-            self.dates_by_page(limit).await?
-        } else {
-            let mut rows = Vec::new();
-            for span in uid_spans(span_end, limit) {
-                rows.extend(self.uid_fetch(&span, DATE_ITEMS).await?);
+        let rows = match limit {
+            Some(limit) if self.negotiated.has(Extension::Partial) => {
+                self.dates_by_page(limit).await?
             }
-            rows
+            _ => {
+                // Only what the search could name is read: nothing above `UID 1:<highest>`'s end.
+                let end = self.open_uid_next().await?;
+                let end = search
+                    .highest
+                    .map_or(end, |highest| end.min(highest.saturating_add(1)));
+                let mut rows = Vec::new();
+                for span in uid_spans(end, limit.unwrap_or(usize::MAX)) {
+                    rows.extend(self.uid_fetch(&span, DATE_ITEMS).await?);
+                }
+                rows
+            }
         };
         let mut uids: Vec<u32> = rows
             .into_iter()
@@ -166,6 +175,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                     "UID FETCH {low}:* ({DATE_ITEMS}) (PARTIAL 1:{limit})"
                 ))
                 .await?;
+            self.check_numbering(response.untagged())?;
             // `n:*` past the highest UID names the highest message instead (RFC 9051 §6.4.8),
             // which an earlier page already returned; a server may also interleave a row for a
             // message another client changed.
@@ -174,6 +184,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 .filter(|row| row.uid >= low)
                 .collect();
             let full = page.len() >= limit;
+            // The set names more than the limit and the page does not, so only a short page was
+            // cut.
+            if !full && says_cut_off(&response) {
+                return Err(cut_off());
+            }
             let Some(highest) = page.iter().map(|row| row.uid).max() else {
                 return Ok(rows);
             };
@@ -184,21 +199,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             low = highest.saturating_add(1);
         }
     }
-}
-
-/// Whether an answered command carries `[MESSAGELIMIT …]`: on its completion, or on an untagged
-/// `NO` where the completion has another code to carry (RFC 9738 §3.1).
-fn says_cut_off(response: &Response) -> bool {
-    const CODE: &[u8] = b"[MESSAGELIMIT";
-    let opens = |text: &[u8]| {
-        text.get(..CODE.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(CODE))
-    };
-    opens(response.detail.as_bytes())
-        || response.untagged().iter().any(|line| {
-            line.get(3..)
-                .is_some_and(|rest| line[..3].eq_ignore_ascii_case(b"NO ") && opens(rest))
-        })
 }
 
 /// `1..uid_next` as UID spans of at most `limit` UIDs each, so a `FETCH` over one names at

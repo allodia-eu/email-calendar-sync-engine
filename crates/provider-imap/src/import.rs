@@ -36,7 +36,6 @@ use crate::{
     error::ImapError,
     mail::message_key,
     store_message::{FolderKeywords, store_message},
-    sync::effective_uid_next,
     transport::Connection,
     transport_append::AppendFailure,
 };
@@ -127,7 +126,7 @@ where
     } else {
         session.select(mailbox.as_str()).await?
     };
-    let uid_next = effective_uid_next(session, &select).await?;
+    let uid_next = session.open_uid_next().await?;
     Ok(MailboxCursor {
         uid_validity: select.uid_validity,
         uid_next,

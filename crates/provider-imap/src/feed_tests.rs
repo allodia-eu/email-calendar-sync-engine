@@ -416,3 +416,6 @@ async fn a_provider_built_with_a_depth_reads_the_window_its_feed_is_asked_for() 
 
 #[path = "feed_interrupted_tests.rs"]
 mod interrupted;
+
+#[path = "feed_short_answer_tests.rs"]
+mod short_answers;

@@ -78,7 +78,8 @@ is authoritative for the `provider-caldav` calendar client.
   which is `transport_append`'s), `transport_starttls` (the plaintext `STARTTLS`
   preamble + the raw-socket unwrap and greeting-less `resume` for the upgrade — see
   **STARTTLS** below), `parse` (pure response parsers,
-  panic-resistant on hostile input), `mail` (normalize rows → `Message`/`Mailbox`),
+  panic-resistant on hostile input), `parse_search` (a search result, and whether it was all
+  read), `message_limit` (how a server says it cut an answer), `mail` (normalize rows → `Message`/`Mailbox`),
   `cursor` (the per-mailbox `SyncState` — `UIDVALIDITY`/`UIDNEXT` plus an optional
   QRESYNC `HIGHESTMODSEQ` — + opaque `PageToken` encodings), `sync` (snapshot/delta
   UID-window paging), `qresync` (the QRESYNC incremental delta — flag changes +
@@ -325,12 +326,20 @@ is authoritative for the `provider-caldav` calendar client.
 - **Message limits and UID mode** (RFC 9738, RFC 9586, RFC 9394). A server advertising
   `MESSAGELIMIT=<n>` may refuse or cut short a command over `n` messages. Every sync `FETCH`
   is capped at `n` (`Negotiated::within_message_limit`), including a page whose caller set no
-  limit and both halves of a QRESYNC delta. A window search (`transport_search`) that returns `n`
+  limit and the arrivals of a QRESYNC delta. That delta's `CHANGEDSINCE` half goes out as one command,
+  since it answers what moved, and is asked again in parts of `n` UIDs only when it was cut: it said
+  so, returned `n` rows or was refused for its size. Any other `FETCH` the server says it cut fails
+  the pass (`message_limit`), since what it leaves out would read as gone.
+  A window search (`transport_search`) that returns `n`
   matches, is refused with `NO [LIMIT]`, or says it stopped at the limit is read as cut off. RFC
   9738 §3.1 has it say so with a `MESSAGELIMIT` code on the completion, or on an untagged `NO`
   where the completion carries another code; the limit counts the messages searched, so such an
   answer can hold any number of matches. Then the window (or a band, with its `BEFORE` and its UID bound
-  too) is decided from each message's own `INTERNALDATE`, compared by day as `SINCE` and
+  too) is decided from each message's own `INTERNALDATE`, as it is on any server when the answer has a
+  part that is no UID, more UIDs than `MAX_SEARCH_UIDS`, or no `SEARCH` or `ESEARCH` line at all. A
+  server may send no line when nothing matches, so a missing one is no failure, and it is the answer
+  in a mailbox that was empty when it was opened (`EXISTS` 0). Results split over several lines are
+  read together. Dates are compared by day as `SINCE` and
   `BEFORE` compare (a message whose date cannot be read is in the window and in no band, as the
   engine admits one whose arrival is unknown), fetched `PARTIAL 1:<n>` at a time
   where `PARTIAL` is advertised and in UID spans of width `n` otherwise. Yahoo is why: it
@@ -369,7 +378,9 @@ is authoritative for the `provider-caldav` calendar client.
   newest already-synced message as an arrival and rewrites a payload the pass had no reason to
   touch. A row that is not a message (no `ENVELOPE`, no `INTERNALDATE`) is an unsolicited flag-only `FETCH` the server may interleave
   once CONDSTORE is on (RFC 7162 §3.2) and becomes a state change rather than an empty-envelope
-  object.
+  object. In a listing such a row says only that the server holds the message (another client flagged
+  it, or its content did not come): it stores nothing, and its key is in the `present` set, so the
+  held copy stays.
 
   `* VANISHED (EARLIER) <set>` rides the first command and lists the UIDs expunged since the baseline, which become
   the page's `removed` keys (the store tombstones them inline — `store-and-sync.md`
@@ -381,14 +392,25 @@ is authoritative for the `provider-caldav` calendar client.
   writes carries `;r`, so the pass after it is the delta alone. An import cursor carries `;r` from
   the start: it stands for what is stored after it, and a delta from it lists exactly that. The set
   is expanded per UID and bounded by a cap (`MAX_VANISHED`, 2²⁰) so a
-  hostile range cannot exhaust memory; a set cut there, or with a part that is no UID, is not the
-  whole of what went, so that delta ends with the same listing.
+  hostile range cannot exhaust memory; a set cut there, one with a part that is no UID, or a
+  `VANISHED` with no set is not the whole of what went, so that delta ends with the same listing.
+
+  **A store may hold stale rows under a cursor that carries `;r`.** Versions before this listing
+  wrote `;r` after the first delta that followed a resumed backfill, whether or not mail had gone
+  before the backfill began. Such a cursor reads like any other, so its folder is not listed again,
+  the feed says `Exhausted` over it, and the rows stay. The listing helps cursors still without
+  `;r`. The repair for the others is to clear the folder's cursor (`Engine::clear_mail_cursors` for
+  every folder of an account): the next pass reads the folder afresh and reconciles.
 
   `CHANGEDSINCE` is asked only from a baseline the mailbox is at or past. One whose `SELECT` states
   `NOMODSEQ`, or a lower `HIGHESTMODSEQ` than the cursor's, would answer that nothing changed: it is
-  read as without QRESYNC, flags and keys. A stated `UIDNEXT` below the cursor's (a mailbox restored
-  from a backup) means UIDs are handed out twice, so a held key may name another message: that is a
-  snapshot, on any session. The pass is a single page (the changed set is
+  read as without QRESYNC, flags and keys. A stated `UIDNEXT` below the cursor's under
+  one `UIDVALIDITY` may hand out UIDs a second time (a mailbox restored from a backup), and then a
+  held key names another message. A server that computes `UIDNEXT` as its highest UID plus one takes
+  the same step whenever the newest message is expunged. That is no fault of the folder's and
+  nothing to fail or retry over, but no answer tells it from the first case. So on any session the
+  cursor counts as lost (`;x`) and the folder is backfilled in checkpointed groups, which a
+  connection too short for the whole folder can resume. The pass is a single page (the changed set is
   bounded to what moved since the last sync); the new baseline is the SELECT-time
   `HIGHESTMODSEQ`. So a host "refresh" that must reflect server-side flag/move/delete
   changes no longer needs `Engine::clear_mail_cursors` against a QRESYNC server — a plain
@@ -405,7 +427,14 @@ is authoritative for the `provider-caldav` calendar client.
   | From a backfill's checkpoint | `Listed` | `Listed` |
   | The pass after that | `Complete`, fell back | `Complete`, fell back |
   | From another `UIDVALIDITY` or an older sync's cursor; with QRESYNC, also one without a mod-sequence or above the mailbox's; a `VANISHED` not read whole | `Complete`, fell back | `Complete`, fell back |
-  | The connection lost, or the folder renumbered, during the pass | fails, resumable from its last checkpoint | the same |
+  | A stated `UIDNEXT` below the cursor's | `Complete`, fell back; `Listed` when resumed | the same |
+  | The connection lost, the folder renumbered, or a `FETCH` cut off by the server, during the pass | fails, resumable from its last checkpoint | the same |
+
+  **It reads under the window it is asked for**, and names that window in `Complete`: a reader
+  refuses a listing of any other. The depth a provider was built with (`ImapConfig::with_since`) is
+  the default of `sync_email` and `stream_email` alone, so asked for everything the feed reads
+  everything. A cursor stored under a narrower window covers no more than that window, here as with
+  any feed (`providers.md`).
 
   The end rests on the cursor, not on the stream having stopped: only a pass that left nothing
   below its position unread writes `;r`, and a stream that ends without it is an interrupted pass.
@@ -413,10 +442,13 @@ is authoritative for the `provider-caldav` calendar client.
   another `UIDVALIDITY`, which costs a round trip a pass. A session holding a folder that was
   deleted and made again need not hear of it: observed, Stalwart v1.2.1 answers `UID FETCH` and
   `UID SEARCH` there with nothing and a plain `OK`, and Dovecot 2.4.4 answers the rows it has and
-  then `* BYE FETCH failed: Mailbox was deleted under us`.
+  then `* BYE FETCH failed: Mailbox was deleted under us`. On a server that gives a folder a new
+  `UIDVALIDITY` at every open, no feed pass ends, where `stream_email` reads the folder afresh each
+  time: the check cannot tell it from a folder being replaced over and over.
   **Sync does not read this feed.** `Provider::mail_feed` answers `None` for IMAP. Moving IMAP sync
   onto it is that one override, `Some(Box::new(self.folder_feed(account)))`, with the sync suites
-  run over it.
+  run over it. A host that bounds its sync by `with_since` alone must then pass that depth as the
+  window.
 - **Listing detail.** `ImapProvider::with_message_detail` (or `ImapAccount::with_message_detail`,
   which its providers inherit) takes `MessageDetail`; a Gmail store is asked per read
   (`GmailMail::messages_at`, which `GmailProvider` calls at its own detail). `Full` is the item list
@@ -1835,7 +1867,7 @@ behaviour broke; if the answer is none, the test is not proving what it claims.
   prove a message sent as the group is filed in the group's Sent; a store that refuses a
   qualified `CREATE`; and bob's credential, which nothing is shared with.
 
-  A third gated file,A third gated file,
+  A third gated file,
   `tests/live_imap_tls.rs`, covers the **TLS transports beyond that baseline** —
   every important IMAP/SMTP port is thus exercised live: an **IMAP STARTTLS** dial
   (`STALWART_IMAP_STARTTLS_ADDR` / 143) that reports a negotiated `tls_version` (proof

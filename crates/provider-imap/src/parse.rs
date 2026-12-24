@@ -225,59 +225,6 @@ pub(crate) fn parse_list(lines: &[Vec<u8>]) -> ImapResult<Vec<ListRow>> {
     Ok(rows)
 }
 
-/// Reads a `UID SEARCH` result into its matched UIDs. Handles both the classic
-/// untagged `SEARCH <n> <n> …` response (RFC 9051 §7.3.4) and the extended
-/// `ESEARCH … ALL <sequence-set>` form a server may return instead: in both, the
-/// numeric tokens are collected (an `ESEARCH` range like `1:3` contributes its
-/// endpoints, which is enough for the lowest/highest UID the caller needs). Lines
-/// that are not a search result are skipped; an absent or zero-match result yields an
-/// empty vec.
-pub(crate) fn parse_search(lines: &[Vec<u8>]) -> Vec<u32> {
-    for line in lines {
-        let text = String::from_utf8_lossy(line);
-        let mut tokens = text.split_whitespace();
-        let Some(head) = tokens.next() else { continue };
-        if head.eq_ignore_ascii_case("SEARCH") {
-            // `SEARCH 3 7 9` — every remaining token is a matched UID.
-            return tokens.filter_map(|token| token.parse().ok()).collect();
-        }
-        if head.eq_ignore_ascii_case("ESEARCH") {
-            // `ESEARCH (TAG "a3") UID ALL 1:3,7` — the set follows the `ALL` label.
-            return esearch_all_uids(tokens);
-        }
-    }
-    Vec::new()
-}
-
-/// The most UIDs one search result is expanded to. A bound on what a hostile server's
-/// `ALL 1:4294967295` can make the client allocate, far above any mailbox a window covers.
-pub(crate) const MAX_SEARCH_UIDS: usize = 4_000_000;
-
-/// Collects every UID an `ESEARCH` response's `ALL <sequence-set>` names: the set after
-/// `ALL`, split on `,`, each `a:b` range expanded in full. Every UID in a range matched,
-/// and the caller fetches the list, so a range must not be read as its two ends.
-fn esearch_all_uids<'a>(mut tokens: impl Iterator<Item = &'a str>) -> Vec<u32> {
-    let found_all = tokens
-        .by_ref()
-        .any(|token| token.eq_ignore_ascii_case("ALL"));
-    if !found_all {
-        return Vec::new();
-    }
-    let Some(set) = tokens.next() else {
-        return Vec::new();
-    };
-    let mut uids = Vec::new();
-    for range in set.split(',') {
-        let (first, last) = range.split_once(':').unwrap_or((range, range));
-        let (Ok(first), Ok(last)) = (first.parse::<u32>(), last.parse::<u32>()) else {
-            continue;
-        };
-        let room = MAX_SEARCH_UIDS.saturating_sub(uids.len());
-        uids.extend((first.min(last)..=first.max(last)).take(room));
-    }
-    uids
-}
-
 /// Reads `UID FETCH` untagged responses into [`FetchRow`]s. Rows without a `UID`
 /// (e.g. an unsolicited flag-only `FETCH`) are skipped, never errored.
 ///

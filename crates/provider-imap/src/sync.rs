@@ -15,16 +15,20 @@
 //!   (`CHANGEDSINCE`/`VANISHED`, RFC 7162). Without QRESYNC the delta reads the flags of every held
 //!   message and the set still present, and reconciles against it ([`crate::resync`]).
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BTreeSet};
 
-use engine_core::{ids::MailboxId, mail::Message, sync::SyncState};
+use engine_core::{
+    ids::{MailboxId, ProviderKey},
+    mail::Message,
+    sync::SyncState,
+};
 use engine_provider::{MessageDetail, PageToken, SyncKind, SyncPage};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     cursor::{self, MailboxCursor},
     error::ImapResult,
-    mail::message_from_fetch,
+    mail::{message_from_fetch, message_key},
     metadata_fetch::fetch_items,
     parse::{FetchRow, SelectData},
     qresync::Baseline,
@@ -64,7 +68,7 @@ where
     } else {
         conn.select(mailbox.as_str()).await?
     };
-    let uid_next = effective_uid_next(conn, &select).await?;
+    let uid_next = conn.open_uid_next().await?;
     sync_page_selected(
         conn, mailbox, &select, uid_next, cursor, page, limit, since, detail,
     )
@@ -115,18 +119,12 @@ where
     // would never reconcile them. Re-snapshotting once both reconciles them and
     // establishes the baseline; thereafter deltas are incremental. Without QRESYNC the
     // matching cursor stays a delta, which `crate::resync` reconciles.
-    //
-    // A UIDNEXT that went back under one UIDVALIDITY (a mailbox restored from a backup) hands
-    // out UIDs this cursor's pass already used, so a held key may name another message now: that
-    // is a snapshot too. Only a stated UIDNEXT counts, since one derived from the highest UID
-    // goes back whenever the newest message is expunged.
     let prior = cursor.and_then(MailboxCursor::current);
     let needs_baseline = qresync
         && select.highest_modseq.is_some()
         && prior.is_some_and(|p| p.highest_modseq.is_none());
-    let went_back = prior.is_some_and(|p| select.uid_next.is_some_and(|next| next < p.uid_next));
     let (kind, low_bound) = match prior {
-        Some(p) if p.uid_validity == uid_validity && !needs_baseline && !went_back => {
+        Some(p) if p.uid_validity == uid_validity && !needs_baseline => {
             (SyncKind::Delta, p.uid_next)
         }
         _ => (SyncKind::Snapshot, 1),
@@ -223,15 +221,14 @@ where
     };
 
     let mut rows: Vec<FetchRow> = Vec::new();
+    let mut named: Vec<u32> = Vec::new();
     let mut window_high = high;
     let reached_floor = loop {
         let window_low = low_bound.max(window_high.saturating_sub(chunk.saturating_sub(1)));
         let mut fetched = conn
             .uid_fetch(&format!("{window_low}:{window_high}"), fetch_items(detail))
             .await?;
-        // A row the server interleaved for a flag change is no message (`FetchRow::is_message`).
-        // The next delta reports the change, since the cursor is from before it.
-        fetched.retain(FetchRow::is_message);
+        named.extend(take_flag_rows(&mut fetched));
         rows.append(&mut fetched);
         if window_low == low_bound {
             break true;
@@ -258,7 +255,10 @@ where
         .map(|row| message_from_fetch(row, mailbox, uid_validity))
         .collect();
     let present = match kind {
-        SyncKind::Snapshot => messages.iter().map(|m| m.id.key().clone()).collect(),
+        SyncKind::Snapshot => {
+            let present = messages.iter().map(|m| m.id.key().clone()).collect();
+            with_named(present, named, mailbox, uid_validity)
+        }
         SyncKind::Delta => Vec::new(),
     };
 
@@ -369,13 +369,14 @@ where
     let mut set = chunk.to_vec();
     set.sort_unstable();
     let mut rows = conn.uid_fetch_metadata(&uid_set_spec(&set), detail).await?;
-    rows.retain(FetchRow::is_message);
+    let named = take_flag_rows(&mut rows);
     rows.sort_unstable_by_key(|row| Reverse(row.uid)); // newest first for display
     let messages: Vec<Message> = rows
         .iter()
         .map(|row| message_from_fetch(row, mailbox, uid_validity))
         .collect();
     let present = messages.iter().map(|m| m.id.key().clone()).collect();
+    let present = with_named(present, named, mailbox, uid_validity);
     // More remains iff any in-window UID falls below the lowest we just took.
     let lowest = *chunk.iter().min().expect("chunk is non-empty");
     let next_page = in_window
@@ -392,6 +393,39 @@ where
         next_cursor,
         total,
     })
+}
+
+/// Takes out of `rows` those that are no message ([`FetchRow::is_message`]), and answers their
+/// UIDs: a flag change the server interleaved, which the next delta reports since the cursor is
+/// from before it, or a message whose content did not come.
+pub(crate) fn take_flag_rows(rows: &mut Vec<FetchRow>) -> Vec<u32> {
+    rows.extract_if(.., |row| !row.is_message())
+        .map(|row| row.uid)
+        .collect()
+}
+
+/// `present` with the keys of `named` it lacks. A row that names a message proves the server
+/// holds it, so a pass that stores nothing for the row must still not remove the copy held.
+pub(crate) fn with_named(
+    mut present: Vec<ProviderKey>,
+    named: Vec<u32>,
+    mailbox: &MailboxId,
+    uid_validity: u32,
+) -> Vec<ProviderKey> {
+    if named.is_empty() {
+        return present;
+    }
+    let named: BTreeSet<ProviderKey> = named
+        .into_iter()
+        .map(|uid| message_key(mailbox.as_str(), uid_validity, uid))
+        .collect();
+    let listed: BTreeSet<&ProviderKey> = present.iter().collect();
+    let missing: Vec<ProviderKey> = named
+        .into_iter()
+        .filter(|key| !listed.contains(key))
+        .collect();
+    present.extend(missing);
+    present
 }
 
 /// Compacts a **sorted-ascending** UID list into an IMAP sequence-set (`5,7,10:12`),
@@ -431,29 +465,6 @@ fn empty_page(kind: SyncKind, next_cursor: SyncState, total: Option<usize>) -> S
         next_cursor,
         total,
     }
-}
-
-/// The mailbox's `UIDNEXT`: the advertised value, or — when the server omits it —
-/// one past the highest existing UID (`1` for an empty mailbox).
-pub(crate) async fn effective_uid_next<S>(
-    conn: &mut Connection<S>,
-    select: &SelectData,
-) -> ImapResult<u32>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
-{
-    if let Some(uid_next) = select.uid_next {
-        return Ok(uid_next);
-    }
-    if select.exists == 0 {
-        return Ok(1);
-    }
-    let rows = conn.uid_fetch("*", "UID").await?;
-    Ok(rows
-        .iter()
-        .map(|row| row.uid)
-        .max()
-        .map_or(1, |highest| highest.saturating_add(1)))
 }
 
 #[cfg(test)]

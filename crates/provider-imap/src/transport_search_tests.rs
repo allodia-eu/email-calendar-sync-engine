@@ -5,6 +5,7 @@
 use super::uid_spans;
 use crate::{
     capability::Negotiated,
+    error::ImapError,
     mock::{MockStream, script, written},
     transport::Connection,
     transport_command::imap_day,
@@ -253,4 +254,29 @@ fn a_dated_search_names_only_the_bounds_it_has() {
     }
     assert!(band.names(39, Some("1-Apr-2026 23:00:00 +0000")));
     assert!(!band.names(40, Some("1-Apr-2026 23:00:00 +0000")));
+}
+
+/// A page of dates the server cut, or read under another numbering, decides nothing.
+#[tokio::test]
+async fn a_page_of_dates_that_is_not_the_folders_whole_page_is_refused() {
+    let select = "* 5 EXISTS\r\n* OK [UIDVALIDITY 7] v\r\n* OK [UIDNEXT 6] n\r\na1 OK done\r\n";
+    let row = "* 1 FETCH (UID 1 INTERNALDATE \"2-Jul-2026 09:00:00 +0000\")\r\n";
+    for (page, renumbered) in [
+        ("* OK [UIDVALIDITY 8] moved\r\na3 OK done\r\n", true),
+        ("a3 OK [MESSAGELIMIT 3 1] partial\r\n", false),
+    ] {
+        let page = [row, page].concat();
+        let refused = "a2 NO [LIMIT] partial\r\n";
+        let (stream, _) = MockStream::new(script(&["* OK ready\r\n", select, refused, &page]));
+        let mut conn = Connection::open(stream).await.unwrap();
+        conn.negotiated =
+            Negotiated::from_capabilities(&["MESSAGELIMIT=3".to_owned(), "PARTIAL".to_owned()]);
+        conn.select("INBOX").await.unwrap();
+        let failed = conn.uid_search_since("1-Jul-2026").await.unwrap_err();
+        assert_eq!(
+            matches!(failed, ImapError::Renumbered),
+            renumbered,
+            "{failed}"
+        );
+    }
 }

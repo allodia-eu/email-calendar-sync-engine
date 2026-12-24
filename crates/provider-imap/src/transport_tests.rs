@@ -122,13 +122,18 @@ async fn uid_fetch_changedsince_returns_rows_and_vanished() {
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
-    let (rows, vanished) = conn
+    let Changed {
+        rows,
+        vanished,
+        cut,
+    } = conn
         .uid_fetch_changedsince("1:*", "UID FLAGS", 16)
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].uid, 2);
     assert_eq!(vanished.uids, [7]);
+    assert!(!cut);
     assert!(
         written(&recorded).contains("a2 UID FETCH 1:* (UID FLAGS) (CHANGEDSINCE 16 VANISHED)"),
         "the fetch carries CHANGEDSINCE and VANISHED"

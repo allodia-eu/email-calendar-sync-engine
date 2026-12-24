@@ -16,8 +16,10 @@ use crate::{
     capability::Negotiated,
     deadline::{self, BOUNDS},
     error::{ImapError, ImapResult},
+    message_limit::{cut_off, says_cut_off},
     parse::{self, FetchRow, ListRow},
-    parse_qresync::{Vanished, parse_enabled, parse_vanished},
+    parse_qresync::{Changed, parse_enabled, parse_vanished},
+    parse_search::parse_search,
     secret_line::{Part, secret_line},
     transport_command::{ListReturn, list_command},
 };
@@ -289,9 +291,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     }
 
     /// `UID FETCH <set> (<items>)`, returning the parsed rows.
+    ///
+    /// # Errors
+    ///
+    /// Those of the command, [`ImapError::Renumbered`], and [`ImapError::Protocol`] when the
+    /// server says it read only part of `set` ([`crate::message_limit`]): `set` names no more than
+    /// the limit it states.
     pub(crate) async fn uid_fetch(&mut self, set: &str, items: &str) -> ImapResult<Vec<FetchRow>> {
         let response = self.command(&format!("UID FETCH {set} ({items})")).await?;
         self.check_numbering(&response.untagged)?;
+        if says_cut_off(&response) {
+            return Err(cut_off());
+        }
         parse::parse_fetch(&response.untagged)
     }
 
@@ -299,23 +310,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// incremental delta (RFC 7162 §3.1.4.1, §3.2.5). The server returns a `FETCH` for
     /// every message whose mod-sequence is greater than `modseq` (new arrivals *and*
     /// flag changes, with full metadata) and a `* VANISHED (EARLIER) <set>` listing the
-    /// UIDs expunged since `modseq`. Returns the changed rows paired with the expanded
-    /// vanished UIDs, both read from the one command's untagged responses.
+    /// UIDs expunged since `modseq`. Returns both, read from the one command's untagged
+    /// responses, and whether the server says it cut them off.
     pub(crate) async fn uid_fetch_changedsince(
         &mut self,
         set: &str,
         items: &str,
         modseq: u64,
-    ) -> ImapResult<(Vec<FetchRow>, Vanished)> {
+    ) -> ImapResult<Changed> {
         let response = self
             .command(&format!(
                 "UID FETCH {set} ({items}) (CHANGEDSINCE {modseq} VANISHED)"
             ))
             .await?;
         self.check_numbering(&response.untagged)?;
-        let rows = parse::parse_fetch(&response.untagged)?;
-        let vanished = parse_vanished(&response.untagged);
-        Ok((rows, vanished))
+        Ok(Changed {
+            rows: parse::parse_fetch(&response.untagged)?,
+            vanished: parse_vanished(&response.untagged),
+            cut: says_cut_off(&response),
+        })
     }
 
     /// `UID FETCH <set> (<items>) (CHANGEDSINCE <modseq>)` — the CONDSTORE form (RFC 7162
@@ -342,7 +355,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// quotes it ([`quote`](crate::transport_command::quote)) first.
     pub(crate) async fn uid_search(&mut self, criteria: &str) -> ImapResult<Vec<u32>> {
         let response = self.command(&format!("UID SEARCH {criteria}")).await?;
-        Ok(parse::parse_search(&response.untagged))
+        Ok(parse_search(&response.untagged).uids)
     }
 
     /// `UID FETCH <uid> (BODY.PEEK[])`, returning the raw RFC 5322 bytes of the

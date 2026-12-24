@@ -33,7 +33,7 @@
 //! The pass is a **single page** — for periodic sync the changed set is what moved
 //! since the last sync, but a bulk server-side change returns every changed message in
 //! one response, so this does **not** honor the `limit`/paging the snapshot path uses. Only a
-//! server's own `MESSAGELIMIT` (RFC 9738) splits its commands, by UID range. It also fetches
+//! server that stops at its `MESSAGELIMIT` (RFC 9738) is asked again by UID range. It also fetches
 //! from UID 1 regardless of any sync-depth window, and that is safe from both halves: a
 //! state change for an out-of-window message applies as an `UPDATE` matching no row, and
 //! an arrival above `UIDNEXT` — which is what filing an old message into the folder mints,
@@ -52,8 +52,9 @@ use engine_provider::{MessageDetail, SyncKind, SyncPage};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    error::ImapResult,
+    error::{ImapError, ImapResult},
     mail::{flags_to_keywords, message_from_fetch, message_key},
+    message_limit::{cut_off, refused_for_size},
     parse::FetchRow,
     parse_qresync::Vanished,
     resync::range_sets,
@@ -108,16 +109,7 @@ where
     // Nothing was synced below UID 1, so there is no state half and nothing an expunge
     // could remove — the whole mailbox is new arrivals.
     let limit = conn.negotiated.within_message_limit(0);
-    let mut state_rows: Vec<FetchRow> = Vec::new();
-    let mut vanished = Vanished::default();
-    for set in range_sets(1, synced_below, limit) {
-        let (rows, gone) = conn
-            .uid_fetch_changedsince(&set, STATE_ITEMS, modseq)
-            .await?;
-        state_rows.extend(rows);
-        vanished.uids.extend(gone.uids);
-        vanished.whole &= gone.whole;
-    }
+    let (state_rows, vanished) = changes_below(conn, synced_below, modseq, limit).await?;
 
     // Every UID at or above the prior UIDNEXT was assigned after the baseline, so all of
     // them are changed and `CHANGEDSINCE` would only restate that. Guarded on the current
@@ -200,6 +192,49 @@ where
         next_cursor,
         total: None,
     })
+}
+
+/// What changed and what vanished below `synced_below` since `modseq`.
+///
+/// One command for the whole range, since what it answers is what moved. It names more messages
+/// than a `MESSAGELIMIT` allows, so where the server says it stopped at `limit`, answers that many
+/// rows or will not begin, the range is asked again in parts of `limit` UIDs.
+async fn changes_below<S>(
+    conn: &mut Connection<S>,
+    synced_below: u32,
+    modseq: u64,
+    limit: usize,
+) -> ImapResult<(Vec<FetchRow>, Vanished)>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let Some(all) = range_sets(1, synced_below, 0).pop() else {
+        return Ok((Vec::new(), Vanished::default()));
+    };
+    let parts = range_sets(1, synced_below, limit);
+    match conn.uid_fetch_changedsince(&all, STATE_ITEMS, modseq).await {
+        Ok(changed) if !changed.cut && (parts.len() == 1 || changed.rows.len() < limit) => {
+            return Ok((changed.rows, changed.vanished));
+        }
+        Ok(_) if parts.len() == 1 => return Err(cut_off()),
+        Ok(_) => {}
+        Err(ImapError::No(reply)) if parts.len() > 1 && refused_for_size(&reply) => {}
+        Err(err) => return Err(err),
+    }
+    let mut rows = Vec::new();
+    let mut vanished = Vanished::default();
+    for set in parts {
+        let changed = conn
+            .uid_fetch_changedsince(&set, STATE_ITEMS, modseq)
+            .await?;
+        if changed.cut {
+            return Err(cut_off());
+        }
+        rows.extend(changed.rows);
+        vanished.uids.extend(changed.vanished.uids);
+        vanished.whole &= changed.vanished.whole;
+    }
+    Ok((rows, vanished))
 }
 
 /// The state change one `FLAGS` row reports.
