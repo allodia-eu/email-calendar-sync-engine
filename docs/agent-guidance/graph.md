@@ -202,6 +202,10 @@ each over its own `GraphClient` on the same token. The mail layers:
   without a link is an error.
 - **An expired cursor restarts a pass once.** A snapshot that is itself answered `410` ends the
   pass as `NeedsResync`, for mail, contacts and calendars (`delta_link_tests.rs`, one test each).
+- **What Graph answers to a link it refuses depends on the token.** One it can read but not follow
+  (another listing's, for example) is `410 SyncStateInvalid`, and the listing starts over
+  (`tests/live_refused_cursor.rs`). One it cannot read (cut short, or a character changed) is
+  `400 BadRequest`, "Badly formed token.", which is `Permanent`: the listing does not start over.
 - **Incremental delta: full objects, except lightweight changes.** Microsoft's
   [delta-query-messages](https://learn.microsoft.com/graph/delta-query-messages)
   guidance says a changed entry is a *full* object — and it is for substantive
