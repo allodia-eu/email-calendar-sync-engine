@@ -541,9 +541,11 @@ out-of-window here and be dropped *while its key stays in `present`* — absent 
 and never tombstoned either. Depth on the snapshot path is the adapter's job, and
 `prune_account_mail_outside_window` is the backstop when a host wants it enforced locally.
 
-`admits` compares **dates**, inclusively, against `received_at` falling back to `sent_at` —
-the same value `MailRow::date_utc` carries — and admits **undated** mail, which is not provably
-outside the window.
+`admits` compares **dates**, inclusively, against `received_at`, which is what a provider's own
+date filter compares, and admits a message without one: it is not provably outside the window.
+`sent_at` does not stand in for it, although `MailRow::date_utc` falls back to it for the order of a
+list: a `Date` header may be years older than the arrival, and the cursor passes what is dropped
+here for good.
 
 **No host does date arithmetic of its own.** `SyncWindow::months_back(n, today)` is the one rule
 for "N months back" (whole calendar months, the day clamped to the month it lands in: 31 March
@@ -926,6 +928,8 @@ returning a `PruneReport { messages_removed }` (`engine-store`).
   `receivedAt`, Graph `receivedDateTime ge`) — so it tombstones precisely the mail a
   narrower-window snapshot would. Comparison is on the UTC **date** prefix against the window's
   **inclusive** floor date, so mail *on* the floor is kept and only strictly-earlier mail drops.
+- A message whose arrival is unknown is judged by its `sent_at` here, unlike in a delta: the row
+  holds one date, and what a host prunes is what its list shows as older.
 - **Undated mail is kept.** A message with no `date_utc` is not provably out of window, and a
   prune must never over-delete; a `NULL` date is left in place (an unbounded window is likewise
   a no-op — nothing is outside it).

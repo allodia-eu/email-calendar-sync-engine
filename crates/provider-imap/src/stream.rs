@@ -475,7 +475,7 @@ fn within(mut chunk: EmailChunk, window: SyncWindow) -> EmailChunk {
     if chunk.mode == PassMode::Reconcile && window.is_bounded() {
         chunk
             .changed
-            .retain(|message| window.admits(message.received_at.or(message.sent_at)));
+            .retain(|message| window.admits(message.received_at));
     }
     chunk
 }

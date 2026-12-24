@@ -77,6 +77,23 @@ fn an_additive_chunk_drops_arrivals_outside_the_window_and_keeps_the_rest() {
     assert_eq!(present, BTreeSet::new());
 }
 
+/// `Date` is the sender's word: an old one says nothing about when the server took the message in,
+/// and dropping it here would lose it, since the cursor passes it.
+#[test]
+fn a_message_whose_arrival_is_unknown_is_admitted_whatever_its_date_header_says() {
+    let mut unknown = message("unknown", "inbox", None);
+    unknown.sent_at = Some("2019-01-10T09:00:00Z".parse().unwrap());
+    let chunk = EmailChunk::additive(vec![unknown], vec![], None, SyncState::new("n2"));
+    let windows = MailboxWindows::new(since(2026, 4, 1));
+
+    let (update, _) = chunk.into_update(&windows, &mut BTreeSet::new());
+
+    let SyncUpdate::Delta { changed, .. } = update else {
+        panic!("an additive chunk applies as a delta");
+    };
+    assert_eq!(ids(&changed), ["unknown"]);
+}
+
 #[test]
 fn an_additive_chunk_keeps_a_patch_for_a_key_that_did_not_arrive_whole() {
     let chunk = EmailChunk::additive(vec![], vec![], None, SyncState::new("n3"))

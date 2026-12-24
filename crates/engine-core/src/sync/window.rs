@@ -99,8 +99,8 @@ impl SyncWindow {
     ///   any hour of the floor day is inside. A provider's date filter has date granularity (IMAP
     ///   `SINCE` takes `dd-Mon-yyyy`), so an instant comparison here would reject mail the fetch
     ///   deliberately asked for.
-    /// - **Undated mail is admitted.** A message with neither timestamp is not provably outside the
-    ///   window, and dropping it would lose mail on the strength of a missing header.
+    /// - **Undated mail is admitted.** A message whose arrival is unknown is not provably outside
+    ///   the window, and dropping it would lose mail on the strength of a date nobody could read.
     ///
     /// An unbounded window admits everything.
     #[must_use]
