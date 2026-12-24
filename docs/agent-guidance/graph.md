@@ -271,7 +271,7 @@ each over its own `GraphClient` on the same token. The mail layers:
   not cheaply resumable mid-pass, so intermediate chunks **hold** the cursor and a crash
   re-runs the pass. A `SyncWindow { since }` passed **per sync** bounds the initial
   snapshot via a `receivedDateTime ge` `$filter`, so a large folder syncs only recent
-  mail. A delta cannot carry a filter (the `deltaLink` is opaque), so a message moved into
+  mail (its documented cap is below). A delta cannot carry a filter (the `deltaLink` is opaque), so a message moved into
   the folder is reported however old it is; the engine drops it on apply
   (`SyncWindow::admits`, `store-and-sync.md`), which is where the bound holds for every
   adapter. `GraphProvider::with_since` survives only as the `default_sync_window` the
@@ -280,12 +280,35 @@ each over its own `GraphClient` on the same token. The mail layers:
   size**, above).
 - **What a snapshot does not prove.** Microsoft documents that a delta answer can lack a change
   already accepted ("due to replication delays, the changes to the object do not show up
-  immediately", [delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview))
-  and that a message delta under a `$filter` "returns only up to 5,000 messages"
-  ([messages](https://learn.microsoft.com/en-us/graph/delta-query-messages)). Neither shows in the
-  answer, so the snapshot's last chunk is marked `with_unproven` and the bridge
-  ends it as `Listed` (`providers.md`), after `LostCheckpoint` when the pass was given a cursor:
-  what was deleted between an expired deltaLink and the start of the snapshot is in no pass.
+  immediately", [delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview)).
+  That does not show in the answer, so the snapshot's last chunk is marked `with_unproven` and the
+  bridge ends it as `Listed` (`providers.md`), after `LostCheckpoint` when the pass was given a
+  cursor: what was deleted between an expired deltaLink and the start of the snapshot is in no pass.
+- **A filtered snapshot may be cut at 5,000 messages, so one near that length is checked before it
+  removes anything** (`fetch::window`). Microsoft documents that a message delta under a `$filter`
+  "returns only up to 5,000 messages", and that its order is not guaranteed without
+  `$orderby=receivedDateTime desc`, the one order it takes
+  ([messages](https://learn.microsoft.com/en-us/graph/delta-query-messages)). The answer does not say
+  that it was cut, and a store that took it for the whole window would remove mail the server holds.
+  - The snapshot sends that `$orderby` with its `$filter`. If it ends within one page
+    (`MAX_DELTA_PAGE`) of 5,000 either way, the adapter lists the window again from
+    `/mailFolders/{id}/messages`, stores what the delta left out, and reconciles against both. The
+    cost is one request per page of the window, asked for at the pass's batch size. A shorter answer
+    was not cut, and a longer one shows that the cap was not applied.
+  - **The listing pages by date, never by `@odata.nextLink`.** That link is a `$skip` count (observed
+    December 2026): a message deleted while the window is read moves another past the reader.
+    Each page asks for what was received before the second after the last one's oldest message.
+    Exchange compares fractions of a second and leaves them out of `receivedDateTime`, so
+    `le` the date a message reports does not match that message (observed).
+  - **A window that cannot be listed whole removes nothing.** That is an answer out of order, or more
+    than 1,000 messages in one second, the most a page holds. The pass then ends with an additive
+    chunk, `with_unproven` and `with_cut_short`, and its cursor advances. A failed request fails the
+    pass and leaves the cursor.
+  - **The cap was not observed.** On one Exchange Online mailbox in December 2026 the filtered delta
+    returned every message of windows holding 4,902 to 23,124, newest first with and without the
+    `$orderby`, and the date-paged listing agreed with it and with `$count`
+    (`fetch_window_live_tests.rs`, which reads only and prints counts only). Whether the deltaLink of an answer that was cut reports changes to
+    the messages left out is therefore not known.
 - **Keyword/revision mapping.** `isRead`→`$seen`, `isDraft`→`$draft`,
   `flag.flagStatus == "flagged"`→`$flagged`; `internetMessageId` is preserved
   bracket-stripped as a threading hint (never identity); `conversationId`→thread

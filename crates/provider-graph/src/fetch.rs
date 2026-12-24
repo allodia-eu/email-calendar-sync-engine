@@ -328,11 +328,15 @@ pub(crate) const MAX_DELTA_PAGE: usize = 512;
 /// paginate on it (`graph.md`). The value is sent on **every** page, continuations and
 /// deltaLinks included, because a header is not carried in the link the server hands back.
 fn page_size_prefer(fetch_batch: usize) -> String {
-    let size = match fetch_batch {
+    format!("odata.maxpagesize={}", page_size(fetch_batch))
+}
+
+/// The messages a page is asked for at `fetch_batch`.
+pub(crate) fn page_size(fetch_batch: usize) -> usize {
+    match fetch_batch {
         0 => MAX_DELTA_PAGE,
         n => n.min(MAX_DELTA_PAGE),
-    };
-    format!("odata.maxpagesize={size}")
+    }
 }
 
 /// The URL for the next page: a continuation `@odata.nextLink`, else the cursor's
@@ -360,7 +364,10 @@ fn page_url(
             // Message delta accepts a `$filter` on `receivedDateTime` on the **initial**
             // request; the returned deltaLink carries the window, so later pages must not
             // re-specify it. The space around `ge` is percent-encoded for a valid query.
+            // Without `$orderby` the order is not guaranteed; with it, an answer cut at the cap
+            // (`window`) holds the newest messages.
             path.push_str(&since_filter(date));
+            path.push_str(NEWEST_FIRST);
         }
         client.url(&path)
     }
@@ -372,6 +379,9 @@ fn page_url(
 fn since_filter(date: CalendarDate) -> String {
     format!("&$filter=receivedDateTime%20ge%20{date}T00:00:00Z")
 }
+
+/// The one `$orderby` a message delta takes.
+const NEWEST_FIRST: &str = "&$orderby=receivedDateTime%20desc";
 
 /// The `value` array of a Graph collection response, or a protocol error.
 fn value_array<'a>(doc: &'a Value, what: &str) -> Result<&'a Vec<Value>, GraphError> {
@@ -389,6 +399,9 @@ fn entry_key(entry: &Value) -> Result<ProviderKey, GraphError> {
 fn odata_link(doc: &Value, key: &str) -> Option<String> {
     doc.get(key).and_then(Value::as_str).map(str::to_owned)
 }
+
+#[path = "fetch_window.rs"]
+pub(crate) mod window;
 
 #[cfg(test)]
 #[path = "fetch_tests.rs"]

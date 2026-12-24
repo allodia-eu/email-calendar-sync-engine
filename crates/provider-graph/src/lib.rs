@@ -95,6 +95,10 @@ mod write_outcome;
 #[cfg(test)]
 mod cal_export_tests;
 #[cfg(test)]
+mod capped_folder_fake;
+#[cfg(test)]
+mod capped_folder_tests;
+#[cfg(test)]
 mod contact_fixture_tests;
 #[cfg(test)]
 mod contact_tests;
