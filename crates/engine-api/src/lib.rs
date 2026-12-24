@@ -38,10 +38,9 @@
 //!
 //! The types that appear in the facade's own signatures are re-exported, so a sync host
 //! can depend on `engine-api` and its adapters alone and still name everything it needs to
-//! call it. [`query_page`] is here with them, and the [`Account`] it asks: for a JMAP account it
-//! goes on at the server with a list [`Engine::query_mail`] ended at the edge of what the store
-//! holds. The rest of the store-less contract is not: a host that keeps no store depends on
-//! `engine-provider`.
+//! call it. [`Account`] is here with them, and [`NotConnected`] for one that cannot be reached:
+//! [`Engine::list_mail`] goes on at their servers with a list where the store's copy ends. The rest
+//! of the store-less contract is not: a host that keeps no store depends on `engine-provider`.
 
 mod body;
 mod clock;
@@ -214,21 +213,21 @@ pub use engine_provider::{
     JitsiServerError, KeywordName, LabelChange, LabelReceipt, MailEdit, MailEditReceipt,
     MailLabels, MailRules, MailboxEdit, MailboxEditReceipt, MailboxWrites, MeetingDraft,
     MeetingKey, MeetingKeyError, MeetingRequest, MeetingService, MessageReport, NewConference,
-    Occurrence, OverrideSurvival, PatchTarget, PersonBusy, Provider, ProviderError, ProviderResult,
-    RecurrenceEdit, ReplyDelivery, ReportControls, ReportEvidence, ReportReceipt, ReportVerdict,
-    ReportVerdicts, Room, RoomCoverage, RoomList, Rooms, RsvpControls, RsvpResponse,
+    NotConnected, Occurrence, OverrideSurvival, PatchTarget, PersonBusy, Provider, ProviderError,
+    ProviderResult, RecurrenceEdit, ReplyDelivery, ReportControls, ReportEvidence, ReportReceipt,
+    ReportVerdict, ReportVerdicts, Room, RoomCoverage, RoomList, Rooms, RsvpControls, RsvpResponse,
     SchedulingIdentity, SenderIdentity, SenderIdentityId, SentCopy, SharedAccount, SharedAccounts,
-    SourceStream, StoreDomains, SubmissionReceipt, TextEdit, TieBound, Vacation,
-    VacationPrecondition, WriteGuard, WritePrecondition, query_page,
+    SourceStream, StoreDomains, SubmissionReceipt, TextEdit, Vacation, VacationPrecondition,
+    WriteGuard, WritePrecondition,
 };
 pub use engine_recurrence::{
     ExpandError, Horizon, available_zones, day_bounds_utc, is_supported_zone, primary_zone,
     resolve_instant, resolve_instant_in, series_end, to_local,
 };
 pub use engine_search::{
-    Authority, Continuation, ContinuationError, ListOrder, MailListQuery, MailQuery, MailSource,
-    Onward, PageRequest, ParseError, QueryPage, ScopedTerm, SearchHit, SearchResults,
-    SourceCoverage, TextField, TextQuery, Unavailable,
+    AnsweredBy, Authority, Continuation, ContinuationError, ListOrder, MailListQuery, MailQuery,
+    MailSource, Onward, PageRequest, ParseError, QueryPage, Rest, ScopedTerm, SearchHit,
+    SearchResults, SourceCoverage, TextField, TextQuery, Unavailable,
 };
 use engine_store::StoreError;
 pub use engine_store::{

@@ -186,17 +186,20 @@ so a host changes between the two without a new sync.
   the page's failure.
 - **A list paged forward is keyed by date and id** (`account_keyset.rs`), and takes no `anchor`: RFC
   8620 §5.5 answers `anchorNotFound` once the message is destroyed or filed elsewhere. `before`
-  excludes its instant and `after` includes it (RFC 8621 §4.4.1). The first page is one request:
-  `Mailbox/get` for the one mailbox (whose `totalEmails` is the total, so nothing is counted, and
-  which tells a missing mailbox from an empty one), `Email/query` for one row more than the page,
-  `Email/get`. A later page is one request too, with two queries: the rest of the second the last
-  page ended in, and the mail `before` it. **A second request is made where a page ends between
+  excludes its instant and `after` includes it (RFC 8621 §4.4.1). The first page is one request for
+  all of the account's mailboxes in the list: one `Mailbox/get` (whose `totalEmails` is the total,
+  so nothing is counted, and which tells a missing mailbox from an empty one), and for each mailbox
+  `Email/query` for one row more than the page and `Email/get`. A later page is one request too,
+  with two queries for each: the rest of the second the last page ended in, and the mail `before`
+  it. A list of more mailboxes than `maxCallsInRequest` has room for (four calls each, one for all)
+  is read by several. **A second request is made where what is read of a mailbox ends between
   messages of one second**: that second is then read whole and ordered by id (and where a message
   was destroyed between the query and the get, which leaves the page as short), since the order of
   equal dates is the server's own. Stalwart's is by when the message was filed, which is not the
   order of the ids' bytes once one id is longer than another (observed,
-  `tests/live_account_keyset.rs`). `TieBound` (256) messages of one second is the most it reads, or
-  fewer where `maxObjectsInGet` or the server's own `limit` is lower.
+  `tests/live_account_keyset.rs`). `TieBound` messages of one second is the most it reads (256
+  unless the host says otherwise, 1,000 for `Engine::list_mail`), or fewer where `maxObjectsInGet`
+  or the server's own `limit` is lower.
 - **`JmapProvider::from_client`** wraps a client the host connected, so a process that serves many
   users builds a provider per request over a `JmapEndpoint` binding, whose session is cached.
 - **"No such account" is an answer of its own**, `JmapError::NoSuchAccount` (`Permanent`), apart from

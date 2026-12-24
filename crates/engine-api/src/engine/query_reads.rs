@@ -1,15 +1,17 @@
 //! A paged list of mail, answered from the store.
 
 use engine_search::{
-    MailListQuery, PageRequest, QueryPage, Reach, SourceAnswer, SourceEntry, SourceRows,
-    Unavailable, Walk, merge,
+    AnsweredBy, MailListQuery, PageRequest, QueryPage, Reach, Rest, SourceAnswer, SourceEntry,
+    SourceRows, Unavailable, Walk, merge,
 };
 use engine_store::{HeldMail, MailAfter, MailPlace};
 
 use crate::{ApiError, Engine};
 
 impl Engine {
-    /// The page of `query` that `request` asks for, from what this device holds.
+    /// The page of `query` that `request` asks for, from what this device holds and nothing else:
+    /// no server is asked, and the page ends for every mailbox where the first copy does. A list a
+    /// person reads is [`list_mail`](Self::list_mail), which goes on from there.
     ///
     /// The list is one order over every mailbox it spans, and a page is asked for by the
     /// [`QueryPage::next`] of the one before. That names a place in the list and not a row count
@@ -20,20 +22,16 @@ impl Engine {
     ///
     /// The store speaks for what its syncs have finished ([`QueryPage::coverage`]):
     ///
-    /// - A mailbox held back to a date is listed to that date, and there the page ends for every
-    ///   mailbox of the list: [`EndsAt`](crate::SourceCoverage::EndsAt) says which one ended. The
-    ///   same continuation, asked of the accounts' servers ([`query_page`](crate::query_page)),
-    ///   goes on from there. **Only JMAP answers from a server today**: for any other account the
-    ///   store is all there is, and the older mail it holds of the other mailboxes is given to a
-    ///   request that goes [past ends](PageRequest::past_ends).
+    /// - A mailbox held back to a date is listed to that date
+    ///   ([`EndsAt`](crate::SourceCoverage::EndsAt)). It may have older mail elsewhere, which
+    ///   belongs between the older mail of the others, so those wait for it
+    ///   ([`Onward::Elsewhere`](crate::Onward::Elsewhere)).
     /// - A mailbox no sync has finished is [`Unavailable`](crate::SourceCoverage::Unavailable), and
     ///   so are its rows if some are stored: nothing says what is missing between them.
     ///   [`Engine::mailbox_window`] shows such rows meanwhile. This is also so after an update that
     ///   has the store read every account anew, until that sync ends.
     /// - A mailbox the account did not have at its last sync is
     ///   [`NoSuchMailbox`](crate::Unavailable::NoSuchMailbox).
-    ///
-    /// [`QueryPage::onward`] says whether the store, a server or nobody has the next page.
     ///
     /// What it says is as good as the sync beneath it. Two cases are known in which a mailbox lacks
     /// mail the page claims to cover: an IMAP first sync that is still running, which records its
@@ -55,12 +53,25 @@ impl Engine {
 }
 
 /// The page of `query` that `request` asks for, from `store`.
-async fn page<S: MailAfter>(
+pub(super) async fn page<S: MailAfter>(
     store: &S,
     query: &MailListQuery,
     request: &PageRequest,
 ) -> Result<QueryPage, ApiError> {
     let walk = Walk::resume(query, request)?;
+    let held = held(store, query, &walk, request).await?;
+    let answers = held.into_iter().map(|held| answer(held, Rest::Elsewhere));
+    let answers = query.sources.iter().cloned().zip(answers).collect();
+    Ok(merge(query, request, walk, answers))
+}
+
+/// What `store` holds of each source of `query`, in their order, from where `walk` stands.
+pub(super) async fn held<S: MailAfter>(
+    store: &S,
+    query: &MailListQuery,
+    walk: &Walk,
+    request: &PageRequest,
+) -> Result<Vec<HeldMail>, ApiError> {
     let limit = usize::try_from(request.limit.get()).unwrap_or(usize::MAX);
     let places = query.sources.iter().map(|source| MailPlace {
         account: source.account.clone(),
@@ -68,13 +79,11 @@ async fn page<S: MailAfter>(
         after: walk.after(source).cloned(),
     });
     // One read: a sync that moves a message between two of the mailboxes cannot fall between them.
-    let held = store.mail_after(&places.collect::<Vec<_>>(), limit).await?;
-    let answers = held.into_iter().map(answer);
-    let answers = query.sources.iter().cloned().zip(answers).collect();
-    Ok(merge(query, request, walk, answers))
+    Ok(store.mail_after(&places.collect::<Vec<_>>(), limit).await?)
 }
 
-fn answer(held: HeldMail) -> SourceAnswer {
+/// What the store answers for a mailbox, of which `rest` gives the mail older than the copy.
+pub(super) fn answer(held: HeldMail, rest: Rest) -> SourceAnswer {
     match held {
         HeldMail::NoSuchMailbox => SourceAnswer::Unavailable(Unavailable::NoSuchMailbox),
         HeldMail::NotHeld => SourceAnswer::Unavailable(Unavailable::NotHeld),
@@ -84,7 +93,8 @@ fn answer(held: HeldMail) -> SourceAnswer {
                 .map(|row| SourceEntry::Row(Box::new(row)))
                 .collect(),
             more,
-            reach: since.map_or(Reach::Whole, Reach::Since),
+            reach: since.map_or(Reach::Whole, |since| Reach::Since { since, rest }),
+            by: AnsweredBy::Store,
             // Counting them would cost the size of the mailbox (`Engine::mailbox_counts_of`).
             total: None,
             unplaced: Vec::new(),

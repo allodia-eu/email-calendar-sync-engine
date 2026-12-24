@@ -4,6 +4,7 @@ use core::num::NonZeroU32;
 use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{
+    error::FailureClass,
     ids::{AccountId, MailboxId},
     mail::Message,
     membership::Memberships,
@@ -22,6 +23,7 @@ pub struct World {
     away: BTreeSet<MailSource>,
     held: BTreeMap<AccountId, MailboxWindows>,
     unserved: BTreeSet<AccountId>,
+    failing: BTreeMap<AccountId, FailureClass>,
 }
 
 /// The mailboxes every account has. A list may name another, which no account has.
@@ -91,18 +93,35 @@ impl World {
         !self.unserved.contains(account)
     }
 
-    /// The same mail with every copy of it whole, for a store that stands in for the servers: of an
-    /// account none [serves](Self::serves) it has nothing.
+    /// How every request to `account`'s server fails, where it does. A copy of its mail answers all
+    /// the same.
+    #[must_use]
+    pub fn failure(&self, account: &AccountId) -> Option<FailureClass> {
+        self.failing.get(account).copied()
+    }
+
+    /// The same mail with every copy of it whole, for a store that stands in for the servers.
     #[must_use]
     pub fn whole(&self) -> Self {
-        let unserved = self.unserved.iter();
-        let away = unserved
-            .flat_map(|account| MAILBOXES.map(|id| MailSource::new(account.clone(), mailbox(id))));
         Self {
-            mail: self.mail.clone(),
-            away: self.away.iter().cloned().chain(away).collect(),
-            ..Self::default()
+            held: BTreeMap::new(),
+            ..self.clone()
         }
+    }
+
+    /// The same mail with the copy of every account held back to `day`, for a case that says
+    /// nothing of copies.
+    ///
+    /// # Panics
+    ///
+    /// When `day` is no date.
+    #[must_use]
+    pub fn held_everywhere_since(mut self, day: &str) -> Self {
+        let accounts: BTreeSet<&str> = self.mail.iter().map(|mail| mail.account).collect();
+        for account in accounts {
+            self = self.held_since(account, day, &[]);
+        }
+        self
     }
 
     pub(super) fn with(mut self, account: &'static str, mail: &[(&str, &str)]) -> Self {
@@ -143,6 +162,11 @@ impl World {
 
     pub(super) fn with_unserved(mut self, account: &str) -> Self {
         self.unserved.insert(self::account(account));
+        self
+    }
+
+    pub(super) fn with_failing(mut self, account: &str, class: FailureClass) -> Self {
+        self.failing.insert(self::account(account), class);
         self
     }
 

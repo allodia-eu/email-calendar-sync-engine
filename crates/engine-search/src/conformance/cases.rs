@@ -223,7 +223,7 @@ where
         );
     let without = world.clone().with_away("b", "inbox");
     let (page, next) = check(answer, &without, &query, &first(2), rows(&["m01", "m05"])).await;
-    assert_eq!(page.coverage[&a], SourceCoverage::Whole);
+    assert!(!is_unavailable(page.coverage[&a]), "{:?}", page.coverage);
     assert!(is_unavailable(page.coverage[&b]), "{:?}", page.coverage);
     assert_eq!(page.total, None, "nobody knows how many there are");
 

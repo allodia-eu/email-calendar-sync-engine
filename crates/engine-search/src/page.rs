@@ -1,27 +1,20 @@
 //! A list of mail asked for a page at a time, and the page that answers it.
 //!
-//! One query, two answerers: the store, from what it holds, and a server. Both read each mailbox
-//! from where the last page left it ([`Walk`](crate::Walk)) and both put their page together with
-//! [`merge`](crate::merge), so a list begun with one can be continued with the other.
+//! A list is read from what a device holds, from the servers, or from both. Each mailbox is read
+//! from where the last page left it ([`Walk`](crate::Walk)) and every page is put together by
+//! [`merge`](crate::merge), so a list begun one way can be continued another.
 //!
-//! **Only JMAP answers from a server today.** A mailbox of any other account is
-//! [`Unavailable::NotServed`] there, and what the store holds of it is all there is to list.
+//! - **A host with a store** calls the engine's `list_mail` for every page. It reads the store for
+//!   as far as that goes and the servers from there on, mailbox by mailbox, and there is nothing to
+//!   decide between two pages: [`QueryPage::onward`] says whether to ask for the next one now or
+//!   later.
+//! - **A host without one** calls `query_page`, which reads the servers alone.
 //!
-//! # Reading a list to its end
+//! The engine's `query_mail` reads the store alone. A page of it is what the device can give
+//! without a server, and the list ends there for every mailbox where the first of them does.
 //!
-//! [`QueryPage::onward`] says who has the next page, always asked for with
-//! [`QueryPage::next`]:
-//!
-//! 1. [`Onward::Here`]: ask the same answerer again.
-//! 2. [`Onward::Elsewhere`] or [`Onward::Stuck`] from the store: ask the servers.
-//! 3. The same from the servers: ask the store, now [past ends](PageRequest::past_ends). The
-//!    servers could not extend a mailbox the store holds in part, because it is
-//!    [`Unavailable`](SourceCoverage::Unavailable) there or [stops](SourceCoverage::StopsAt) at a
-//!    second too full for the server's own limit, and the store may hold mail of the others that is
-//!    older.
-//! 4. [`Onward::Stuck`] from the store past ends, straight after the servers were stuck: nobody has
-//!    more now. The list is shown as it is, and [`QueryPage::coverage`] says what is missing.
-//! 5. [`Onward::Ended`]: it is complete.
+//! **Only JMAP answers lists from a server today.** What the store holds of a mailbox of any other
+//! account is all there is to list, and its coverage says so ([`Rest::Nowhere`]).
 
 use core::{fmt, num::NonZeroU32, time::Duration};
 use std::collections::{BTreeMap, BTreeSet};
@@ -134,14 +127,6 @@ pub struct PageRequest {
     pub now: UtcDateTime,
     /// How long after [`now`](Self::now) the page's own continuation is accepted.
     pub valid_for: Duration,
-    /// Whether the page goes on past the end of a source that has more the answerer cannot give
-    /// ([`SourceCoverage::EndsAt`], [`SourceCoverage::StopsAt`]), with what the others have below
-    /// it. `false` unless set: the others wait, so that their rows come in their place.
-    ///
-    /// For an end nobody can extend. Such a page [reaches above](QueryPage::reaches_above), since
-    /// the rest of that source belongs above it should it ever come, and the source stays at its
-    /// end, which its coverage still names.
-    pub past_ends: bool,
 }
 
 impl PageRequest {
@@ -157,11 +142,23 @@ impl PageRequest {
             authority: Authority::default(),
             now,
             valid_for: Self::VALID_FOR,
-            past_ends: false,
         }
     }
 
-    /// The page after the one that gave `continuation` (builder-style).
+    /// The page after the one this request was answered with, asked for at `now` by its
+    /// [`QueryPage::next`]: the same limit, authority and validity.
+    #[must_use]
+    pub fn following(&self, next: Continuation, now: UtcDateTime) -> Self {
+        Self {
+            continuation: Some(next),
+            now,
+            ..self.clone()
+        }
+    }
+
+    /// The page after the one that gave `continuation` (builder-style), for a host that kept the
+    /// continuation and not the request ([`following`](Self::following) keeps what that asked
+    /// for).
     #[must_use]
     pub fn after(mut self, continuation: Continuation) -> Self {
         self.continuation = Some(continuation);
@@ -175,14 +172,6 @@ impl PageRequest {
         self
     }
 
-    /// Goes on past the end of a source that has more the answerer cannot give (builder-style). See
-    /// [`past_ends`](Self::past_ends).
-    #[must_use]
-    pub fn past_ends(mut self) -> Self {
-        self.past_ends = true;
-        self
-    }
-
     /// Accepts the page's own continuation for `valid_for` (builder-style).
     #[must_use]
     pub fn valid_for(mut self, valid_for: Duration) -> Self {
@@ -192,21 +181,57 @@ impl PageRequest {
 }
 
 /// Who has the page after this one.
+///
+/// Exhaustive on purpose: a host does something else for each, and one it did not know of would
+/// leave a list standing still.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Onward {
-    /// The answerer that gave this one. This page may hold fewer rows than asked for, or none.
+    /// Whoever gave this one, now. This page may hold fewer rows than asked for, or none.
     Here,
-    /// Not this answerer, asked as it was: a source could not be read, or it ends or stops
-    /// ([`SourceCoverage`]) and the others wait for the rest of it. Another answerer goes on from
-    /// here, or this one [past ends](PageRequest::past_ends).
+    /// Whoever gave this one, later: what it has now is given, and a source
+    /// [failed](Rest::Failed) or has not been synced yet ([`Unavailable::NotHeld`]). The next page
+    /// is asked for the same way when that may have changed. Until then it says the same.
+    Later,
+    /// Somebody else. The store alone cannot go on past the date it holds a mailbox to, nor the
+    /// servers alone with an account they do not serve, or with a second fuller than the bound they
+    /// were asked with. Never said where a list is read from both.
     Elsewhere,
-    /// As [`Elsewhere`](Self::Elsewhere), and this page got nowhere: it has no rows, and every
-    /// source is where it was. Asked the same again, this answerer says the same until its mail or
-    /// its reach changes. When every answerer is stuck, the list goes no further for now, although
-    /// it has not ended.
-    Stuck,
-    /// Nobody: every source has been read to its end.
+    /// Nobody: every source has been read as far as anyone goes.
+    /// [`coverage`](QueryPage::coverage) says which of them has more mail all the same
+    /// ([`Rest::Nowhere`]).
     Ended,
+}
+
+/// Who gives what a source has beyond what was given of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Rest {
+    /// Whoever gave this page, with a later one.
+    Here,
+    /// A server that could not be read. The list waits at this source's end until it can be, so
+    /// that every row comes in its place, unless the failure is
+    /// [`Permanent`](FailureClass::Permanent): then the other sources go on without it.
+    Failed {
+        /// What kind of failure, which says whether asking again may help.
+        class: FailureClass,
+        /// How long the server asked to be left alone, where it said.
+        retry_after: Option<engine_core::time::Duration>,
+    },
+    /// Somebody else ([`Onward::Elsewhere`]). The list waits for it.
+    Elsewhere,
+    /// Nobody. The list goes on without it.
+    Nowhere,
+}
+
+/// Who was read for a source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnsweredBy {
+    /// The local copy.
+    Store,
+    /// The account's server.
+    Server,
+    /// The local copy down to its end, and the server from there on.
+    Both,
 }
 
 /// One page of a list.
@@ -214,14 +239,14 @@ pub enum Onward {
 /// For as long as no page has [`reaches_above`](Self::reaches_above) set, the pages of a list are
 /// one sorted list with no message in it twice, and with every message in it that its mailbox had,
 /// as the answerer of the page held it, when that part of the list was read. So a message that
-/// arrives or is filed above the place reached is not in it, nor is one a copy had not synced yet
-/// when the copy gave that part. A list begun anew has them.
+/// arrives or is filed above the place reached is not in it, nor is one a copy had not synced
+/// yet, or did not go back to, when it gave that part. A list begun anew has what has come since.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct QueryPage {
     /// The rows, in the list's order.
     pub rows: Vec<MailListRow>,
-    /// What asks for the page after this one, whoever is asked for it. `None` exactly where
+    /// What asks for the page after this one, whoever is asked and whenever. `None` exactly where
     /// [`onward`](Self::onward) is [`Onward::Ended`].
     pub next: Option<Continuation>,
     /// Who has the page after this one.
@@ -232,10 +257,15 @@ pub struct QueryPage {
     /// - read a mailbox from above where the list had read another of its account to: one that
     ///   could not be read for a page, or whose end a page went past;
     /// - gave a row that belongs above one given before. Beside those mailboxes, that is one of
-    ///   another account that could not be read for a page, or mail that arrived since just above
-    ///   the last place, where two accounts have a message of one instant and key and a page ended
-    ///   between the two;
-    /// - went [past the end](PageRequest::past_ends) of a mailbox, whose rest belongs above it.
+    ///   another account that could not be read for a page or whose end a page went past and which
+    ///   goes on after all, or mail that arrived since just above the last place, where two
+    ///   accounts have a message of one instant and key and a page ended between the two;
+    /// - went past the end of a mailbox whose server has more and does not give it: a second too
+    ///   full to be read ([`SourceCoverage::StopsAt`]), or a refusal for good. The rest belongs
+    ///   above this page, should it ever come, and the mailbox stays at its end.
+    ///
+    /// A mailbox that ends at the date the device holds it to, of an account no server lists, sets
+    /// nothing: nobody has the rest, and the mailbox goes along with the list.
     ///
     /// A continuation holds places and no messages. So a page that reads such a mailbox goes by
     /// where the answerer has a message filed **now**: one that is also in a mailbox of the
@@ -243,16 +273,20 @@ pub struct QueryPage {
     ///
     /// - is given **again**, where the answerer no longer has it in the mailbox it was given from:
     ///   it was moved, or another answerer gave it and the two differ;
-    /// - is **left out**, where the mailbox read past it did not have it then: it was filed there
-    ///   since, the answerer that read it was a copy that had not synced it, or this answerer is a
-    ///   copy that still has it in a mailbox it has left. It then stays out of the list, wherever
-    ///   it is moved.
+    /// - is **left out**, where the mailbox read past it did not give it then: it was filed there
+    ///   since, the answerer that read it was a copy that had not synced it or does not go back
+    ///   that far, or this answerer is a copy that still has it in a mailbox it has left. It then
+    ///   stays out of the list, wherever it is moved.
     ///
-    /// A reader knows a repeat by its account and key. One that cannot do without the others
-    /// begins the list anew.
+    /// A reader knows a repeat by its account and key, where the key stays with the message: on
+    /// IMAP a message that is moved gets another, and comes as another message. One that cannot do
+    /// without the others begins the list anew.
     pub reaches_above: bool,
     /// What each source of the query answered.
     pub coverage: BTreeMap<MailSource, SourceCoverage>,
+    /// Who was read for each source. One that gave nothing
+    /// ([`Unavailable`](SourceCoverage::Unavailable)) is not in it.
+    pub answered_by: BTreeMap<MailSource, AnsweredBy>,
     /// How many messages the list holds, where every source gave its number without counting for
     /// it. `None` as well when two sources are of the same account, since a message may be filed
     /// in both.
@@ -264,10 +298,22 @@ pub struct QueryPage {
 }
 
 impl QueryPage {
-    /// Whether to ask the same answerer for the next page ([`Onward::Here`]).
+    /// Whether to ask for the next page the same way, now ([`Onward::Here`]).
     #[must_use]
     pub fn more(&self) -> bool {
         self.onward == Onward::Here
+    }
+}
+
+impl Rest {
+    /// Whether the list waits at the source's end for what is beyond it, rather than going on with
+    /// the others.
+    pub(crate) fn is_awaited(self) -> bool {
+        match self {
+            Self::Here | Self::Elsewhere => true,
+            Self::Failed { class, .. } => class != FailureClass::Permanent,
+            Self::Nowhere => false,
+        }
     }
 }
 
@@ -275,30 +321,54 @@ impl QueryPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SourceCoverage {
-    /// The answerer has the whole mailbox.
+    /// To the end of the mailbox.
     Whole,
-    /// A copy that holds the mailbox back to a date and no further.
+    /// To the date a local copy holds the mailbox back to. Of a source that goes on at its server
+    /// this is said on the pages before that.
     EndsAt {
         /// The oldest instant it holds everything from.
         since: UtcDateTime,
-        /// Whether this page has read the copy to that end. The rows after it are the server's to
-        /// give, and the whole list waits for them there, unless the request goes
-        /// [past ends](PageRequest::past_ends).
+        /// Whether the copy has been read to that end.
         reached: bool,
+        /// Who gives the older mail. [`Rest::Nowhere`] once that end is reached is what a list
+        /// says as "older mail is not on this device".
+        rest: Rest,
     },
-    /// More messages arrived in one second than the answerer reads to put them in order, so it
-    /// stopped above them. The rows given are complete down to there. An answerer that holds the
-    /// mail in order goes on from there, and so does this one with a larger bound, unless the bound
-    /// it names is smaller than the one it was given: that is the server's own limit, which no
-    /// larger one changes.
+    /// To just above a second in which more messages arrived than are read to put them in order.
+    /// The rows given are complete down to there. A copy that holds the mail has them in order.
     StopsAt {
         /// The second, by its first instant.
         at: UtcDateTime,
-        /// How many messages of one second the answerer could read.
+        /// How many messages of one second could be read.
         bound: u32,
+        /// Who gives the mail of that second and below. [`Rest::Elsewhere`] includes the same
+        /// servers asked with a larger bound, and [`Rest::Nowhere`] is a bound that is the
+        /// server's own, or the largest the engine asks with.
+        rest: Rest,
     },
     /// The source gave nothing, and keeps the place it had.
     Unavailable(Unavailable),
+}
+
+impl SourceCoverage {
+    /// Who has the next page as far as this source goes, once it has no row to give.
+    pub(crate) fn onward(self) -> Onward {
+        match self {
+            // What a copy still has waits for another source.
+            Self::Whole | Self::EndsAt { reached: false, .. } => Onward::Ended,
+            Self::EndsAt { rest, .. } | Self::StopsAt { rest, .. } => match rest {
+                Rest::Here => Onward::Here,
+                Rest::Failed { .. } => Onward::Later,
+                Rest::Elsewhere => Onward::Elsewhere,
+                Rest::Nowhere => Onward::Ended,
+            },
+            Self::Unavailable(why) => match why {
+                Unavailable::Failed { .. } | Unavailable::NotHeld => Onward::Later,
+                Unavailable::NotServed => Onward::Elsewhere,
+                Unavailable::NoSuchMailbox => Onward::Ended,
+            },
+        }
+    }
 }
 
 /// Why a source gave nothing.
@@ -315,9 +385,10 @@ pub enum Unavailable {
     /// The account has no such mailbox. A store says so as of its last sync of the account's list
     /// of them.
     NoSuchMailbox,
-    /// The local copy has no finished pass over the mailbox, so nothing says what it lacks.
+    /// The local copy has no finished pass over the mailbox, so nothing says what it lacks. Where
+    /// the servers were to be read too, none lists it.
     NotHeld,
-    /// The answerer was given no account that could answer for it: none, or one whose protocol
-    /// answers no lists.
+    /// The servers were read alone, and no account was given that could answer for it: none, or one
+    /// whose protocol answers no lists.
     NotServed,
 }

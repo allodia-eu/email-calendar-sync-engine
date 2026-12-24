@@ -26,6 +26,7 @@ fn rows(entries: Vec<SourceEntry>, more: bool) -> SourceRows {
         entries,
         more,
         reach: Reach::Whole,
+        by: AnsweredBy::Server,
         total: None,
         unplaced: Vec::new(),
     }
@@ -155,9 +156,114 @@ fn a_source_that_did_not_answer_keeps_the_list_open_and_says_why() {
         page.coverage[&c],
         SourceCoverage::Unavailable(Unavailable::NotServed)
     );
-    assert!(!page.more(), "this answerer has nothing more now");
+    assert_eq!(page.onward, Onward::Later);
     assert!(page.next.is_some(), "and the list is not at its end");
     assert_eq!(page.total, None);
+    let who: Vec<(&MailSource, &AnsweredBy)> = page.answered_by.iter().collect();
+    assert_eq!(who, [(&a, &AnsweredBy::Server)]);
+}
+
+/// A copy held from `day` of the month on.
+fn since(day: u8, rest: Rest) -> Reach {
+    let since = format!("2026-03-{day:02}T00:00:00Z").parse().unwrap();
+    Reach::Since { since, rest }
+}
+
+fn failed(class: FailureClass) -> Rest {
+    Rest::Failed {
+        class,
+        retry_after: None,
+    }
+}
+
+/// What the page is where one source is read to its end of day 5 and another has older rows, and
+/// where the first stands after it.
+fn past_day_five(rest: Rest) -> (Vec<String>, Onward, bool, Option<UtcDateTime>) {
+    let (a, b) = (source("a", "inbox"), source("b", "inbox"));
+    let mut copy = rows(vec![row("a", 8, "a8")], false);
+    copy.reach = since(5, rest);
+    let other = rows(vec![row("b", 6, "b6"), row("b", 2, "b2")], true);
+    let query = MailListQuery::newest([a.clone(), b.clone()]);
+    let two = request(3);
+    let walk = Walk::resume(&query, &two).unwrap();
+    let answers = [
+        (a.clone(), SourceAnswer::Rows(copy)),
+        (b, SourceAnswer::Rows(other)),
+    ];
+    let page = merge(&query, &two, walk, answers.into());
+    let place = page.next.clone().and_then(|next| {
+        let walk = Walk::resume(&query, &two.after(next)).unwrap();
+        walk.after(&a)?.date
+    });
+    let keys = keys(&page).into_iter().map(str::to_owned).collect();
+    (keys, page.onward, page.reaches_above, place)
+}
+
+#[test]
+fn a_list_waits_at_an_end_for_whoever_goes_on_from_there() {
+    let place = Some("2026-03-06T09:00:00Z".parse().unwrap());
+    for (rest, onward) in [
+        (Rest::Here, Onward::Here),
+        (Rest::Elsewhere, Onward::Elsewhere),
+        (failed(FailureClass::Retryable), Onward::Later),
+        (failed(FailureClass::RateLimited), Onward::Later),
+        (failed(FailureClass::Authentication), Onward::Later),
+    ] {
+        let expected = (vec!["a8".to_owned(), "b6".to_owned()], onward, false, place);
+        assert_eq!(past_day_five(rest), expected, "{rest:?}");
+    }
+}
+
+#[test]
+fn a_list_goes_on_without_what_nobody_gives() {
+    let all: Vec<String> = ["a8", "b6", "b2"].map(str::to_owned).into();
+    // A copy no server extends has nothing more: it goes along, and nothing is out of order.
+    let along = Some("2026-03-02T09:00:00Z".parse().unwrap());
+    let expected = (all.clone(), Onward::Here, false, along);
+    assert_eq!(past_day_five(Rest::Nowhere), expected);
+    // A server that refuses for good has more, and the copy stays at its end.
+    let end = Some("2026-03-06T09:00:00Z".parse().unwrap());
+    let expected = (all, Onward::Here, true, end);
+    assert_eq!(past_day_five(failed(FailureClass::Permanent)), expected);
+}
+
+/// Read as far as anyone goes, a list ends, whatever is missing; what may still come keeps it open.
+#[test]
+fn a_list_ends_where_nobody_has_more() {
+    let onward = |rest: Rest| {
+        let mut copy = rows(vec![row("a", 8, "a8")], false);
+        copy.reach = since(5, rest);
+        page(5, [(source("a", "inbox"), SourceAnswer::Rows(copy))]).onward
+    };
+    assert_eq!(onward(Rest::Nowhere), Onward::Ended);
+    assert_eq!(onward(failed(FailureClass::Permanent)), Onward::Later);
+    let onward = |why: Unavailable| {
+        let nothing = (source("a", "inbox"), SourceAnswer::Unavailable(why));
+        page(5, [nothing]).onward
+    };
+    assert_eq!(onward(Unavailable::NoSuchMailbox), Onward::Ended);
+    assert_eq!(onward(Unavailable::NotHeld), Onward::Later);
+    assert_eq!(onward(Unavailable::NotServed), Onward::Elsewhere);
+}
+
+/// A copy with rows left behind another source's end says nothing of who goes on.
+#[test]
+fn a_copy_that_waits_for_another_is_not_at_its_end() {
+    let mut a = rows(vec![], false);
+    a.reach = since(9, failed(FailureClass::Retryable));
+    let mut b = rows(vec![row("b", 6, "b6")], false);
+    b.reach = since(5, Rest::Here);
+    let (first, second) = (source("a", "inbox"), source("b", "inbox"));
+    let answers = [
+        (first, SourceAnswer::Rows(a)),
+        (second.clone(), SourceAnswer::Rows(b)),
+    ];
+    let page = page(5, answers);
+    assert_eq!((page.rows.len(), page.onward), (0, Onward::Later));
+    let SourceCoverage::EndsAt { reached, .. } = page.coverage[&second] else {
+        panic!("{:?}", page.coverage);
+    };
+    assert!(!reached);
 }
 
 #[test]
@@ -165,13 +271,17 @@ fn a_stop_above_a_crowded_second_is_said_on_the_page_that_gets_there() {
     let a = source("a", "inbox");
     let at = "2026-03-07T09:00:00Z".parse().unwrap();
     let mut answer = rows(vec![row("a", 9, "a9"), row("a", 8, "a8")], false);
-    answer.reach = Reach::Above { at, bound: 3 };
+    let rest = Rest::Elsewhere;
+    answer.reach = Reach::Above { at, bound: 3, rest };
     let first = page(1, [(a.clone(), SourceAnswer::Rows(answer.clone()))]);
     assert_eq!(first.coverage[&a], SourceCoverage::Whole);
     assert!(first.more());
     let both = page(2, [(a.clone(), SourceAnswer::Rows(answer))]);
-    assert_eq!(both.coverage[&a], SourceCoverage::StopsAt { at, bound: 3 });
-    assert!(!both.more());
+    assert_eq!(
+        both.coverage[&a],
+        SourceCoverage::StopsAt { at, bound: 3, rest }
+    );
+    assert_eq!(both.onward, Onward::Elsewhere);
     assert!(both.next.is_some());
 }
 
@@ -267,7 +377,7 @@ fn undated_mail_of_several_mailboxes_comes_last_and_waits_for_a_copy_that_ends()
     assert_eq!(read, [["a9", "b8", "u4"], ["u3", "u2", "u1"]]);
 
     let mut copy = rows(vec![row("b", 8, "b8")], false);
-    copy.reach = Reach::Since("2026-03-05T00:00:00Z".parse().unwrap());
+    copy.reach = since(5, Rest::Elsewhere);
     let page = page(
         5,
         [

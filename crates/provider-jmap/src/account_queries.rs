@@ -10,12 +10,12 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use engine_core::{
     ids::{MailboxId, ProviderKey, ThreadId},
-    mail::{MailPosition, Mailbox, MailboxRole, Message},
+    mail::{Mailbox, MailboxRole, Message},
     sync::SyncUpdate,
 };
 use engine_provider::{
-    Account, ListFolder, ListPage, ListState, ListThread, MailList, MailQueries, Provider,
-    ProviderResult, TieBound,
+    Account, ListFolder, ListPage, ListPlace, ListState, ListThread, MailList, MailQueries,
+    Provider, ProviderResult, TieBound,
 };
 use engine_search::SourceAnswer;
 use serde_json::{Map, Value, json};
@@ -128,12 +128,11 @@ impl MailQueries for JmapAccount {
 
     async fn page_after(
         &self,
-        mailbox: &MailboxId,
-        after: Option<&MailPosition>,
+        places: &[ListPlace],
         limit: NonZeroU32,
         ties: TieBound,
-    ) -> ProviderResult<SourceAnswer> {
-        self.list_after(mailbox, after, limit, ties).await
+    ) -> Vec<ProviderResult<SourceAnswer>> {
+        self.list_after(places, limit, ties).await
     }
 }
 

@@ -1,7 +1,7 @@
 //! The shared suite over a scripted server, the requests a page takes, and what a server may do
 //! that the suite cannot ask of every answerer.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use engine_api::{ApiError, Engine};
 use engine_core::{
@@ -11,10 +11,8 @@ use engine_core::{
 };
 use engine_provider::query_page;
 use engine_search::{
-    ContinuationError, MailListQuery, MailSource, PageRequest, QueryPage, SourceCoverage,
-    conformance::{
-        MAILBOXES, Mail, World, run_all, run_bounded, run_copy, run_past_a_crowd, run_past_ends,
-    },
+    ContinuationError, MailListQuery, MailSource, Onward, PageRequest, QueryPage, SourceCoverage,
+    conformance::{MAILBOXES, Mail, World, run_all, run_bounded, run_copy},
 };
 use engine_store::{
     ManualClock,
@@ -28,6 +26,8 @@ use crate::JmapProvider;
 
 #[path = "account_keyset_server.rs"]
 mod server;
+#[path = "account_keyset_store_tests.rs"]
+mod with_a_store;
 use server::ListServer;
 
 type Answer = Result<QueryPage, ContinuationError>;
@@ -64,12 +64,34 @@ fn server_of(world: &World, account: &AccountId, max_objects_in_get: usize) -> L
         let mailbox = (*id).try_into().unwrap();
         !world.answers(&MailSource::new(account.clone(), mailbox))
     });
+    server.refuses = world.failure(account).map(|class| match class {
+        FailureClass::Permanent => 404,
+        _ => 503,
+    });
     server
 }
 
 fn jmap(server: &Arc<ListServer>, account: &AccountId) -> JmapAccount {
     let provider = JmapProvider::with_executor(Box::new(server.clone()));
     JmapAccount::new(provider, account.clone())
+}
+
+/// The accounts of `query` that have a server.
+fn accounts_of(
+    world: &World,
+    query: &MailListQuery,
+    max_objects_in_get: usize,
+) -> Vec<JmapAccount> {
+    let mut ids: Vec<&AccountId> = query.sources.iter().map(|s| &s.account).collect();
+    ids.dedup();
+    ids.retain(|id| world.serves(id));
+    let server = |id| server_of(world, id, max_objects_in_get);
+    let accounts = ids.into_iter().map(|id| jmap(&Arc::new(server(id)), id));
+    accounts.collect()
+}
+
+fn as_given(accounts: &[JmapAccount]) -> Vec<&dyn Account> {
+    accounts.iter().map(|a| a as &dyn Account).collect()
 }
 
 async fn from_servers(
@@ -79,48 +101,63 @@ async fn from_servers(
     ties: TieBound,
     max_objects_in_get: usize,
 ) -> Answer {
-    let mut ids: Vec<&AccountId> = query.sources.iter().map(|s| &s.account).collect();
-    ids.dedup();
-    ids.retain(|id| world.serves(id));
-    let server = |id| server_of(world, id, max_objects_in_get);
-    let accounts = ids.into_iter().map(|id| jmap(&Arc::new(server(id)), id));
-    let accounts: Vec<JmapAccount> = accounts.collect();
-    let accounts: Vec<&dyn Account> = accounts.iter().map(|a| a as &dyn Account).collect();
-    query_page(&accounts, query, request, ties).await
+    let accounts = accounts_of(world, query, max_objects_in_get);
+    query_page(&as_given(&accounts), query, request, ties).await
 }
 
 async fn from_jmap(world: &World, query: &MailListQuery, request: &PageRequest) -> Answer {
     from_servers(world, query, request, TieBound::default(), 500).await
 }
 
-/// The store's answer, by an engine that opens its file anew for each page.
-async fn from_store(world: &World, query: &MailListQuery, request: &PageRequest) -> Answer {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mail.sqlite");
-    let clock = ManualClock::new(request.now);
-    let store = SqliteStore::open(&path, clock).unwrap();
-    for source in &query.sources {
-        let scope = |data_type| SyncScope::JmapType {
-            account: source.account.clone(),
+/// The store at `path` as finished passes over what `world` answers leave it, by scopes that hold a
+/// mailbox each where it does not answer for all of an account.
+async fn fill(path: &Path, world: &World, query: &MailListQuery, now: UtcDateTime) {
+    let store = SqliteStore::open(path, ManualClock::new(now)).unwrap();
+    let mut accounts: Vec<&AccountId> = query.sources.iter().map(|s| &s.account).collect();
+    accounts.dedup();
+    for account in accounts {
+        let jmap = |data_type| SyncScope::JmapType {
+            account: account.clone(),
             data_type,
         };
-        commit_mailboxes(&store, &scope(JmapDataType::Mailbox), &MAILBOXES).await;
-        let held = world.held(&source.account);
-        let end = StampedCursor::new(SyncState::new("s"), held).to_state();
-        let mail = world.mail(&source.account);
-        let mail = mail.iter().map(Mail::message);
-        let scope = scope(JmapDataType::Email);
-        commit_mail(&store, &scope, mail.collect(), Some(&end)).await;
+        commit_mailboxes(&store, &jmap(JmapDataType::Mailbox), &MAILBOXES).await;
+        let held = world.held(account);
+        let end = |windows| StampedCursor::new(SyncState::new("s"), windows).to_state();
+        let mail = world.mail(account);
+        let own = MAILBOXES.map(|id| MailSource::new(account.clone(), id.try_into().unwrap()));
+        if own.iter().all(|source| world.answers(source)) {
+            let mail = mail.iter().map(Mail::message).collect();
+            commit_mail(&store, &jmap(JmapDataType::Email), mail, Some(&end(held))).await;
+            continue;
+        }
+        for source in own.into_iter().filter(|source| world.answers(source)) {
+            let id = source.mailbox.as_str();
+            let filed = mail.iter().filter(|mail| mail.mailboxes.contains(&id));
+            let window = held.window_for(&source.mailbox).into();
+            let scope = SyncScope::GraphFolder {
+                account: account.clone(),
+                folder: source.mailbox.clone(),
+            };
+            let filed = filed.map(Mail::message).collect();
+            commit_mail(&store, &scope, filed, Some(&end(window))).await;
+        }
     }
-    drop(store);
-    let answer = Engine::open(&path)
-        .unwrap()
-        .query_mail(query, request)
-        .await;
+}
+
+fn refused(answer: Result<QueryPage, ApiError>) -> Answer {
     answer.map_err(|error| match error {
         ApiError::Continuation(refused) => refused,
         other => panic!("{other}"),
     })
+}
+
+/// The store's answer, by an engine that opens its file anew for each page.
+async fn from_store(world: &World, query: &MailListQuery, request: &PageRequest) -> Answer {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mail.sqlite");
+    fill(&path, world, query, request.now).await;
+    let engine = Engine::open(&path).unwrap();
+    refused(engine.query_mail(query, request).await)
 }
 
 fn three() -> TieBound {
@@ -155,15 +192,39 @@ async fn more_mail_in_one_second_than_is_read_stops_the_list_above_it() {
     assert_eq!(run_bounded(bounded, from_store).await, 4);
 }
 
-/// The store has older mail than its list can show in order, and no server helps: none lists the
-/// account, or the second is too full for the most messages one answer gives, whatever the bound.
+/// A second over the server's own limit is one no bound goes on from: the other account's mail is
+/// given without it.
 #[tokio::test]
-async fn a_list_no_server_goes_on_with_is_read_past_its_ends() {
-    assert_eq!(run_past_ends(from_store, from_jmap).await, 2);
-    let capped = async |world: &World, query: &MailListQuery, request: &PageRequest| {
-        from_servers(world, query, request, TieBound::default(), 4).await
+async fn a_second_over_the_servers_own_limit_is_not_waited_for() {
+    let noon = |id: &str| email(id, "2026-03-05T12:00:00Z", &["inbox"]);
+    let crowded = Arc::new(ListServer::new(["t1", "t2", "t3"].map(noon).into(), 3));
+    let other = Arc::new(ListServer::new(a_message_a_day(), 500));
+    let b: AccountId = "b".try_into().unwrap();
+    let accounts = [jmap(&crowded, &id()), jmap(&other, &b)];
+    let source = |account: AccountId| MailSource::new(account, "inbox".try_into().unwrap());
+    let query = MailListQuery::newest([source(id()), source(b)]);
+    let ask = async |bound: u32| {
+        let ties = TieBound(NonZeroU32::new(bound).unwrap());
+        query_page(&as_given(&accounts), &query, &first(9), ties)
+            .await
+            .unwrap()
     };
-    assert_eq!(run_past_a_crowd(from_store, capped).await, 1);
+    let stopped = |bound, rest| SourceCoverage::StopsAt {
+        at: "2026-03-05T12:00:00Z".parse().unwrap(),
+        bound,
+        rest,
+    };
+    let page = ask(1).await;
+    assert_eq!(listed(&page), ["d09", "d08", "d07", "d06"]);
+    assert_eq!(page.coverage[&source(id())], stopped(1, Rest::Elsewhere));
+    assert_eq!(
+        (page.onward, page.reaches_above),
+        (Onward::Elsewhere, false)
+    );
+    let page = ask(256).await;
+    assert_eq!(page.rows.len(), 9);
+    assert_eq!(page.coverage[&source(id())], stopped(2, Rest::Nowhere));
+    assert_eq!((page.onward, page.reaches_above), (Onward::Ended, true));
 }
 
 fn id() -> AccountId {
@@ -285,8 +346,10 @@ async fn a_server_that_gives_less_than_asked_makes_short_pages_and_loses_nothing
         let server = Arc::new(server);
         let mut request = first(50);
         let mut read = Vec::new();
+        let mut last = None;
         for _ in 0..20 {
             let page = ask(&server, &inbox(), &request).await;
+            last = Some(coverage(&page));
             read.extend(listed(&page).into_iter().map(str::to_owned));
             let more = page.more();
             request.continuation = page.next;
@@ -300,7 +363,7 @@ async fn a_server_that_gives_less_than_asked_makes_short_pages_and_loses_nothing
         if cap == Some(1) || max_objects_in_get == 1 {
             // One at a time leaves no way to know a second was read whole: it says so and stops.
             assert!(read.len() < all.len());
-            assert!(request.continuation.is_some());
+            assert_ne!(last, Some(SourceCoverage::Whole));
         } else {
             assert_eq!(read, all, "{cap:?} {max_objects_in_get}");
             assert_eq!(request.continuation, None);

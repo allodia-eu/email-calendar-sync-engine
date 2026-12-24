@@ -8,9 +8,9 @@ mobile (UniFFI), desktop/daemon (the C ABI), the CLI, or a server — drives the
 engine through this crate. It is a convenience, not a gate: any host may use the
 provider layer directly, as a transfer host always does, and a direct host gets
 its own store-less facade, `engine-direct` (planned). Of the store-less contract (`providers.md`,
-"One account, explicit endings") only `Account`, `query_page` and `TieBound` are re-exported here,
-for a list the store ends and the server goes on with: a host that uses the rest depends on
-`engine-provider` and its adapters.
+"One account, explicit endings") only `Account` and `NotConnected` are re-exported here, for a list
+the servers go on with where the store ends: a host that uses the rest depends on `engine-provider`
+and its adapters.
 
 This doc is authoritative for the facade's shape and the order its slices land.
 Read it before touching `engine-api` or adding a binding/reference-host seam.
@@ -28,16 +28,18 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   (unread, flagged, with files, addressed to them; by sender, subject, size, importance, flag) is
   `mail_list_ordered`, counted by `mail_count`: it ranks the whole folder before the window is
   cut, so the first page is the true top of the order. **A list read page by page is
-  `query_mail`**: newest first over any mailboxes, each page asked for by the continuation of the
-  one before, which is a place in the list and holds through a sync, a delete and a restart. It says
-  per mailbox what the store can speak for, and where a copy ends at a date the page ends too and
-  the same continuation goes to the server (`query_page`). ⚠️ **Only JMAP answers from a server
-  today**: an IMAP, Graph or Gmail account is `NotServed` there, so a host reads on in the store
-  with `PageRequest::past_ends`, or older mail that is on the device is never listed.
-  `QueryPage::onward` says who has the next page, and the docs of `engine_search::page` give the
-  rule step by step. A mailbox with no finished sync is unavailable there, and `mailbox_window`
-  still shows what is stored of it. Complete a list's conversations with `mail_on_threads` and
-  resolve a named message with `mail_by_keys`; read one mailbox's messages between two instants with
+  `list_mail`**: newest first over any mailboxes, each page asked for by the continuation of the
+  one before, which is a place in the list and holds through a sync, a delete and a restart. It is
+  given the accounts the host is connected to, and reads each mailbox from the store down to where
+  its copy ends and from the server below that. `QueryPage::onward` says whether to ask for the next
+  page now, later or not at all, and the coverage which mailbox has older mail that is not on this
+  device. ⚠️ **Only JMAP answers from a server today**, so that is where an IMAP, Graph or Gmail
+  account ends. ⚠️ **An account left out counts as one with no server**: one that cannot be reached is
+  given as `NotConnected`, or its older mail is taken not to exist. `query_mail` is the store's part
+  alone. A mailbox with no finished sync and no server to list it is unavailable there, and
+  `mailbox_window` still shows what is stored of it. Complete a list's conversations with
+  `mail_on_threads` and resolve a named message with `mail_by_keys`; read one mailbox's messages
+  between two instants with
   `mail_in_mailbox_between` (newest first, capped, with the oldest date the store holds for that
   mailbox beside them, so a host can tell "nothing older exists here" from "nothing older was
   synced"); read `mailboxes` / `messages` /

@@ -1,26 +1,39 @@
 //! A paged list of mail, answered by the servers of the accounts it spans.
 
+use core::num::NonZeroU32;
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use engine_core::{error::FailureClass, ids::AccountId};
 use engine_search::{
     ContinuationError, MailListQuery, MailSource, PageRequest, QueryPage, SourceAnswer,
     Unavailable, Walk, merge,
 };
 use futures_util::future::join_all;
 
-use crate::{Account, ProviderError, TieBound};
+use crate::{
+    Account, AccountInfo, ListPage, ListPlace, ListStart, MailList, MailQueries, ProviderError,
+    ProviderResult, TieBound,
+};
 
-/// The page of `query` that `request` asks for, read from the servers of `accounts`.
+/// The page of `query` that `request` asks for, read from the servers of `accounts` alone: for a
+/// host that keeps no copy of the mail. One that has a store calls `engine_api::Engine::list_mail`,
+/// which reads both.
 ///
-/// Every mailbox is asked at once, each through its account's
-/// [`MailQueries::page_after`](crate::MailQueries::page_after). Nothing is kept between pages, so
-/// the next one may be asked of another process, or of a store that holds the same accounts.
+/// Every account is asked at once, and once for all of its mailboxes
+/// ([`MailQueries::page_after`](crate::MailQueries::page_after)). Nothing is kept between pages, so
+/// the next one may be asked of another process.
 ///
 /// An account that fails does not fail the page: its mailboxes are
-/// [`Unavailable`](engine_search::SourceCoverage::Unavailable) in it and keep their places, and so
-/// is a mailbox of an account not in `accounts`, or of one that answers no lists. A list of one
-/// account that failed is therefore an empty page that says why. **Only a JMAP account answers
-/// lists today**: a mailbox of any other is [`Unavailable::NotServed`], and what a store holds of
-/// it is read there, past the end of what the others have if need be
-/// ([`PageRequest::past_ends`]).
+/// [`Unavailable`](engine_search::SourceCoverage::Unavailable) in it and keep their places, and the
+/// others are listed without them. A list of one account that failed is therefore an empty page
+/// that says why. So is a mailbox of an account not in `accounts`, or of one that answers no lists:
+/// **only a JMAP account does today**, and a mailbox of any other is [`Unavailable::NotServed`].
+///
+/// A second in which more messages arrived than `ties` allows for ends the page for every mailbox,
+/// and a larger bound goes on from there
+/// ([`Rest::Elsewhere`](engine_search::Rest::Elsewhere)). Past one that is over the server's own
+/// limit the other mailboxes go on, flagged.
 ///
 /// The page is not one view of the servers: a message moved between two of the mailboxes while they
 /// are being read may be found in neither, and is then in no later page.
@@ -36,27 +49,117 @@ pub async fn query_page(
     ties: TieBound,
 ) -> Result<QueryPage, ContinuationError> {
     let walk = Walk::resume(query, request)?;
-    let ask = async |source: &MailSource| {
-        let queries = accounts
-            .iter()
-            .find(|account| account.info().account == source.account)
-            .and_then(|account| account.mail_queries());
-        let Some(queries) = queries else {
-            return SourceAnswer::Unavailable(Unavailable::NotServed);
-        };
-        queries
-            .page_after(&source.mailbox, walk.after(source), request.limit, ties)
-            .await
-            .unwrap_or_else(|error| SourceAnswer::Unavailable(failed(&error)))
-    };
-    let answers = join_all(query.sources.iter().map(ask)).await;
-    let answers = query.sources.iter().cloned().zip(answers).collect();
+    let sources = query.sources.iter();
+    let places = sources.map(|source| (source.clone(), ListStart::from(walk.after(source))));
+    let answers = ask_servers(accounts, places.collect(), request, ties).await;
     Ok(merge(query, request, walk, answers))
 }
 
-fn failed(error: &ProviderError) -> Unavailable {
-    Unavailable::Failed {
+/// The rows of each of `places` from there on, enough for the page `request` asks for: what a page
+/// is [merged](merge) from, for whoever has other rows to merge them with. Every account is asked
+/// at once and once, and one that fails or answers no lists says so for each of its mailboxes.
+pub async fn ask_servers(
+    accounts: &[&dyn Account],
+    places: BTreeMap<MailSource, ListStart>,
+    request: &PageRequest,
+    ties: TieBound,
+) -> BTreeMap<MailSource, SourceAnswer> {
+    let mut of_accounts: BTreeMap<AccountId, Vec<ListPlace>> = BTreeMap::new();
+    for (source, start) in places {
+        let mailbox = source.mailbox;
+        let places = of_accounts.entry(source.account).or_default();
+        places.push(ListPlace { mailbox, start });
+    }
+    let ask = async |(account, places): (AccountId, Vec<ListPlace>)| {
+        let answers = match mail_queries_of(accounts, &account) {
+            None => {
+                let not_served = SourceAnswer::Unavailable(Unavailable::NotServed);
+                vec![not_served; places.len()]
+            }
+            Some(queries) => {
+                let answers = queries.page_after(&places, request.limit, ties).await;
+                let answers = answers.into_iter();
+                answers
+                    .map(|answer| answer.unwrap_or_else(|error| failed(&error)))
+                    .collect()
+            }
+        };
+        let sources = places
+            .into_iter()
+            .map(move |place| MailSource::new(account.clone(), place.mailbox));
+        sources.zip(answers).collect::<Vec<_>>()
+    };
+    let answers = join_all(of_accounts.into_iter().map(ask)).await;
+    answers.into_iter().flatten().collect()
+}
+
+/// What answers lists for `account` among `accounts`, if one of them does.
+#[must_use]
+pub fn mail_queries_of<'a>(
+    accounts: &'a [&dyn Account],
+    account: &AccountId,
+) -> Option<&'a dyn MailQueries> {
+    let mut accounts = accounts.iter();
+    let of_it = accounts.find(|candidate| candidate.info().account == *account)?;
+    of_it.mail_queries()
+}
+
+fn failed(error: &ProviderError) -> SourceAnswer {
+    SourceAnswer::Unavailable(Unavailable::Failed {
         class: error.class(),
         retry_after: error.retry_after(),
+    })
+}
+
+/// An account whose server answers lists and cannot be reached now, for a host that has no
+/// connection to put in its place: at a start with no network, say.
+///
+/// A list treats an account it is not given as one no server lists, and goes on without the mail
+/// the device does not hold. Given this, it waits for that mail
+/// ([`Rest::Failed`](engine_search::Rest::Failed)). It is for a JMAP account, since a server that
+/// answers no lists is not waited for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotConnected {
+    account: AccountId,
+    class: FailureClass,
+}
+
+impl NotConnected {
+    /// `account`, whose last attempt to connect failed with `class`.
+    #[must_use]
+    pub fn new(account: AccountId, class: FailureClass) -> Self {
+        Self { account, class }
+    }
+
+    fn error(&self) -> ProviderError {
+        ProviderError::new(self.class, "the account is not connected")
+    }
+}
+
+impl Account for NotConnected {
+    fn info(&self) -> AccountInfo {
+        AccountInfo {
+            account: self.account.clone(),
+        }
+    }
+
+    fn mail_queries(&self) -> Option<&dyn MailQueries> {
+        Some(self)
+    }
+}
+
+#[async_trait]
+impl MailQueries for NotConnected {
+    async fn page(&self, _: &MailList, _: u32, _: u32) -> ProviderResult<ListPage> {
+        Err(self.error())
+    }
+
+    async fn page_after(
+        &self,
+        places: &[ListPlace],
+        _: NonZeroU32,
+        _: TieBound,
+    ) -> Vec<ProviderResult<SourceAnswer>> {
+        places.iter().map(|_| Err(self.error())).collect()
     }
 }

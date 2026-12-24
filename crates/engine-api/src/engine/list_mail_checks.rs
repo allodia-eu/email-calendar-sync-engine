@@ -7,10 +7,9 @@ use engine_core::{
     mail::MailPosition,
 };
 
-use super::Filed;
+use super::fakes::Filed;
 #[allow(unused_imports, reason = "named by the docs")]
-use crate::QueryPage;
-use crate::page::MailSource;
+use crate::{MailSource, QueryPage};
 
 /// One row given.
 pub(super) struct Given {
@@ -87,8 +86,8 @@ impl Kept {
 
     /// A message its mailbox had when that part of it was read is given, by then. The exception is
     /// on a flagged page: one the answerer also has in a mailbox that did not have it when that
-    /// was read. Once left out, it is left out of every mailbox it is moved to.
-    pub(super) fn check_omissions(&self, seed: u64) {
+    /// was read. Once left out, it is left out of every mailbox it is moved to. Gives those.
+    pub(super) fn check_omissions(&self, seed: u64) -> BTreeSet<(AccountId, MailPosition)> {
         let mut left_out: BTreeMap<(AccountId, MailPosition), usize> = BTreeMap::new();
         for read in &self.reads {
             for message in read.view.iter().filter(|m| m.is_in(&read.source)) {
@@ -112,5 +111,6 @@ impl Kept {
                 assert!(lacked || first < read.turn, "{what}");
             }
         }
+        left_out.into_keys().collect()
     }
 }

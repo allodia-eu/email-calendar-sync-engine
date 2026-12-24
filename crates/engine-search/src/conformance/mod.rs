@@ -9,8 +9,8 @@
 //! - [`run_all`] is every answerer's;
 //! - [`run_copy`] is for a store that holds a mailbox back to a date, with whoever has the rest;
 //! - [`run_bounded`] is for a server whose messages of one second are read up to a bound;
-//! - [`run_past_ends`] and [`run_past_a_crowd`] are for such a store and a server that cannot go on
-//!   for all of it.
+//! - [`run_store_and_servers`] is for a list read from such a store and the servers together, where
+//!   not every account has a server that lists it or one that can be reached.
 //!
 //! The checks panic on failure: they are assertions for a test.
 
@@ -22,11 +22,11 @@ use crate::{
 mod cases;
 mod handover;
 mod mailboxes;
-mod past_ends;
+mod store_and_servers;
 mod world;
 
 pub use handover::{run_bounded, run_copy};
-pub use past_ends::{run_past_a_crowd, run_past_ends};
+pub use store_and_servers::run_store_and_servers;
 pub use world::{MAILBOXES, Mail, World};
 
 /// What an answerer under test gives: a page, or a continuation it refused.

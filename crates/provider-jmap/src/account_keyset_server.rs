@@ -19,6 +19,9 @@ use crate::{
     session::{Session, SessionUrlPolicy},
 };
 
+/// The most calls the scripted server takes in one request, as a real one does.
+const MAX_CALLS: usize = 16;
+
 pub(super) struct ListServer {
     session: Session,
     /// The account's `Email` objects, in the order they were filed.
@@ -28,8 +31,10 @@ pub(super) struct ListServer {
     /// The most ids a query names, whatever was asked for.
     pub(super) query_cap: Option<usize>,
     max_objects_in_get: usize,
-    /// The mailboxes a request about fails, as an overloaded server's does.
+    /// The mailboxes whose list it cannot give for now, as an overloaded server answers.
     pub(super) fails: Vec<&'static str>,
+    /// The HTTP status it answers everything with, if it answers nothing.
+    pub(super) refuses: Option<u16>,
     pub(super) requests: Mutex<Vec<Value>>,
 }
 
@@ -38,7 +43,10 @@ impl ListServer {
         let mail_urn = "urn:ietf:params:jmap:mail";
         let document = json!({
             "capabilities": {
-                "urn:ietf:params:jmap:core": { "maxObjectsInGet": max_objects_in_get },
+                "urn:ietf:params:jmap:core": {
+                    "maxObjectsInGet": max_objects_in_get,
+                    "maxCallsInRequest": MAX_CALLS,
+                },
                 (mail_urn): {},
             },
             "primaryAccounts": { (mail_urn): "c" },
@@ -56,6 +64,7 @@ impl ListServer {
             query_cap: None,
             max_objects_in_get,
             fails: Vec::new(),
+            refuses: None,
             requests: Mutex::new(Vec::new()),
         }
     }
@@ -93,6 +102,9 @@ impl ListServer {
         let filter = args["filter"].as_object().unwrap();
         if !self.mailboxes.iter().any(|id| filter["inMailbox"] == *id) {
             return Err("invalidArguments");
+        }
+        if self.fails.iter().any(|id| filter["inMailbox"] == **id) {
+            return Err("serverUnavailable");
         }
         let instant = |name: &str| -> Option<UtcDateTime> {
             Some(filter.get(name)?.as_str().unwrap().parse().unwrap())
@@ -157,17 +169,11 @@ impl Executor for Arc<ListServer> {
     async fn execute(&self, request: &Request) -> Result<Response, JmapError> {
         let request = request.to_json();
         self.requests.lock().unwrap().push(request.clone());
-        let about = |call: &Value| {
-            let fails = |id: &&str| {
-                let named = call[1]["ids"].as_array();
-                call[0] == "Mailbox/get" && named.is_some_and(|ids| ids.contains(&json!(id)))
-                    || call[1]["filter"]["inMailbox"] == **id
-            };
-            self.fails.iter().any(fails)
-        };
-        if request["methodCalls"].as_array().unwrap().iter().any(about) {
-            return Err(JmapError::status(503, "away"));
+        if let Some(status) = self.refuses {
+            return Err(JmapError::status(status, "away"));
         }
+        let calls = request["methodCalls"].as_array().unwrap().len();
+        assert!(calls <= MAX_CALLS, "{calls} calls");
         let mut answers: Vec<Value> = Vec::new();
         for call in request["methodCalls"].as_array().unwrap() {
             let mut args = Map::new();

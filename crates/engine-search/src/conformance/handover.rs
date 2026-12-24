@@ -4,7 +4,7 @@ use super::{
     Answer, World, check, rows, walk,
     world::{first, fortnight, inboxes, mailboxes_of_a, source},
 };
-use crate::{MailListQuery, PageRequest, SourceCoverage};
+use crate::{MailListQuery, Onward, PageRequest, Rest, SourceCoverage};
 
 /// Runs the cases of a copy that ends at a date: `copy` answers from one
 /// ([`World::held`]), `whole` from the mail itself. Returns how many there were.
@@ -52,6 +52,7 @@ where
     let ends_at = |reached| SourceCoverage::EndsAt {
         since: "2026-03-15T00:00:00Z".parse().expect("an instant"),
         reached,
+        rest: Rest::Elsewhere,
     };
     let inbox = source("a", "inbox");
     let (page, next) = check(copy, &world, &query, &first(2), rows(&["m01", "m02"])).await;
@@ -69,7 +70,7 @@ where
     )
     .await;
     assert_eq!(page.coverage[&inbox], ends_at(true));
-    assert!(!page.more(), "the copy has no more");
+    assert_eq!(page.onward, Onward::Elsewhere, "the copy has no more");
 
     let next = first(2).after(page.next.expect("the list goes on"));
     // Asked again, the copy says the same and keeps the place.
@@ -132,6 +133,7 @@ where
         SourceCoverage::EndsAt {
             since: "2026-03-15T00:00:00Z".parse().expect("an instant"),
             reached: true,
+            rest: Rest::Elsewhere,
         }
     );
     assert_eq!(page.coverage[&source("b", "inbox")], SourceCoverage::Whole);
@@ -237,6 +239,7 @@ fn stopped() -> SourceCoverage {
     SourceCoverage::StopsAt {
         at: "2026-03-10T09:00:00Z".parse().expect("an instant"),
         bound: 3,
+        rest: Rest::Elsewhere,
     }
 }
 
@@ -248,7 +251,7 @@ where
     let (world, query) = (crowd(5), inboxes(&["a"]));
     let (page, next) = check(bounded, &world, &query, &first(2), rows(&["new"])).await;
     assert_eq!(page.coverage[&source("a", "inbox")], stopped());
-    assert!(!page.more(), "this answerer goes no further");
+    assert_eq!(page.onward, Onward::Elsewhere, "it goes no further");
     let next = first(2).after(next.expect("the list goes on"));
     let (page, _) = check(bounded, &world, &query, &next, rows(&[])).await;
     assert_eq!(page.coverage[&source("a", "inbox")], stopped());

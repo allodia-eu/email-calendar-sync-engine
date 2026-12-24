@@ -160,7 +160,8 @@ pub use keyword_name::{KeywordName, keyword_named};
 pub use mail_edit::{MailEdit, MailEditReceipt};
 pub use mail_labels::{LabelChange, LabelReceipt, MailLabels};
 pub use mail_queries::{
-    ListFolder, ListPage, ListState, ListThread, MailList, MailQueries, TieBound,
+    ListFolder, ListPage, ListPlace, ListStart, ListState, ListThread, MailList, MailQueries,
+    TieBound,
 };
 pub use mail_rules::{MailRules, guard_version};
 pub use mailbox_edit::{CreateRoleError, MailboxEdit, MailboxEditReceipt};
@@ -176,7 +177,7 @@ pub use pass::{
     PassOutcome,
 };
 pub use provider::Provider;
-pub use query_page::query_page;
+pub use query_page::{NotConnected, ask_servers, mail_queries_of, query_page};
 pub use rebuild::{LeftOut, MessageRebuilder, RebuiltSource};
 #[cfg(feature = "http")]
 pub use redirect::{redirect_off_tls, redirect_refused, redirect_target};

@@ -18,7 +18,8 @@ use engine_api::Engine;
 use engine_core::{ids::ProviderKey, sync::SyncWindow};
 use engine_provider::{Account, TieBound, query_page};
 use engine_search::{
-    Continuation, MailListQuery, MailSource, Onward, PageRequest, QueryPage, SourceCoverage,
+    AnsweredBy, Continuation, MailListQuery, MailSource, Onward, PageRequest, QueryPage, Rest,
+    SourceCoverage,
 };
 use engine_sync::{IgnoreCommits, StreamTuning};
 use provider_jmap::{Credentials, JmapAccount, JmapConfig, JmapProvider};
@@ -302,7 +303,7 @@ async fn the_message_a_page_ended_at_is_destroyed() {
 }
 
 /// A store synced back to a day lists its mail to there, and the server goes on from the same
-/// continuation.
+/// continuation. Read together, no page shows where the one took over from the other.
 #[tokio::test]
 async fn a_synced_copy_ends_and_the_server_goes_on() {
     let Some(own) = OwnMailbox::new("keysetcopy") else {
@@ -324,7 +325,8 @@ async fn a_synced_copy_ends_and_the_server_goes_on() {
         .await;
     println!("synced: {report:?}");
 
-    let query = MailListQuery::newest([MailSource::new(id, own.mailbox("Filed"))]);
+    let source = MailSource::new(id, own.mailbox("Filed"));
+    let query = MailListQuery::newest([source.clone()]);
     let ids = |page: &QueryPage| -> Vec<String> {
         let rows = page.rows.iter();
         rows.map(|row| row.mail.key.as_str().to_owned()).collect()
@@ -338,6 +340,7 @@ async fn a_synced_copy_ends_and_the_server_goes_on() {
     let ended = SourceCoverage::EndsAt {
         since: "2026-03-06T00:00:00Z".parse().unwrap(),
         reached: true,
+        rest: Rest::Elsewhere,
     };
     assert_eq!(local.coverage.values().next(), Some(&ended));
 
@@ -350,6 +353,25 @@ async fn a_synced_copy_ends_and_the_server_goes_on() {
     let local = engine.query_mail(&query, &first(10)).await.unwrap();
     let remote = served(&account, &query, &first(10)).await;
     assert_eq!(local.rows, remote.rows);
+
+    // The third page has two rows of the store's and two of the server's.
+    let mut request = first(4);
+    let mut by = Vec::new();
+    for (number, expected) in list.chunks(4).enumerate() {
+        let page = engine.list_mail(&[&account], &query, &request).await;
+        let page = page.unwrap();
+        assert_eq!(ids(&page), expected, "page {number}");
+        assert!(!page.reaches_above);
+        by.push(page.answered_by[&source]);
+        let Some(next) = page.next else {
+            assert_eq!((number, page.onward), (3, Onward::Ended));
+            assert_eq!(page.coverage[&source], SourceCoverage::Whole);
+            break;
+        };
+        request = request.following(next, request.now);
+    }
+    let store = AnsweredBy::Store;
+    assert_eq!(by, [store, store, AnsweredBy::Both, AnsweredBy::Server]);
 }
 
 /// More messages in one second than the bound: the list stops above them and says so, and a
@@ -371,6 +393,7 @@ async fn a_crowded_second_stops_the_list_until_it_is_read_whole() {
     let stopped = SourceCoverage::StopsAt {
         at: "2026-03-07T09:00:00Z".parse().unwrap(),
         bound: 4,
+        rest: Rest::Elsewhere,
     };
     assert_eq!(page.coverage[&source], stopped);
     assert_eq!(page.onward, Onward::Elsewhere);
@@ -378,7 +401,7 @@ async fn a_crowded_second_stops_the_list_until_it_is_read_whole() {
     // Asked the same again it gets nowhere, and says that this is not the end.
     let same = first(3).after(next.clone());
     let again = query_page(&[&account], &query, &same, four).await.unwrap();
-    assert_eq!((again.rows.len(), again.onward), (0, Onward::Stuck));
+    assert_eq!((again.rows.len(), again.onward), (0, Onward::Elsewhere));
     assert!(again.next.is_some());
     let next = first(50).after(next);
     let five = TieBound(NonZeroU32::new(5).unwrap());

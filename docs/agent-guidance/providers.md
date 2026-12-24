@@ -341,13 +341,15 @@ one request or guarantee with a typed answer.
   Filtering, other sorts and text search over the same accessor are designed in
   `docs/design/query-and-engine-direct.md`. Bridged adapters have none.
 - **A list that is paged forward is read from a place, not a position** (`MailQueries::page_after`,
-  gathered over mailboxes and accounts by `query_page`): the date and provider key of the last row
-  used. The answer is **every** row after it, in the list's order, down to the last one given: a
-  row an adapter leaves out is one the reader never sees. So an adapter whose server does not
-  order equal dates by key reads the whole of a tied date and orders it itself, up to `TieBound`,
-  and past that stops above it and says so (`Reach::Above`) rather than guess. It passes
-  `engine_search::conformance` (`run_all`, and `run_bounded` where it has a bound), whose pages are
-  written from the rule and not from another adapter.
+  gathered over accounts by `query_page` and `ask_servers`): the date and provider key of the last
+  row used, or a date alone where a copy ends. It takes all of an account's mailboxes a page needs,
+  and answers each for itself. The answer is **every** row after it, in the list's order, down to
+  the last one given: a row an adapter leaves out is one the reader never sees. So an adapter whose
+  server does not order equal dates by key reads the whole of a tied date and orders it itself, up
+  to `TieBound`, and past that stops above it and says so (`Reach::Above`, with whether a larger
+  bound would help) rather than guess. It passes `engine_search::conformance` (`run_all`, and
+  `run_bounded` where it has a bound), whose pages are written from the rule and not from another
+  adapter.
 
 **`Bridged` serves any `Provider` as an `Account` until its adapter has one**, claiming only what
 the old stream proves. A delta that ends after its first page looks the same whether the second

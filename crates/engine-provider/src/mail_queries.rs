@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use engine_core::{
     ids::{MailboxId, ProviderKey, ThreadId},
     mail::{MailPosition, MailboxRole, Message},
+    time::UtcDateTime,
 };
 use engine_search::SourceAnswer;
 
@@ -115,6 +116,33 @@ pub struct ListFolder {
     pub role: Option<MailboxRole>,
 }
 
+/// Where in the list of a mailbox to read on from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListPlace {
+    /// The mailbox.
+    pub mailbox: MailboxId,
+    /// Where its rows start.
+    pub start: ListStart,
+}
+
+/// Where the rows of a list start. No message has to be there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListStart {
+    /// At the newest.
+    Top,
+    /// After this position: where a page left off.
+    After(MailPosition),
+    /// With the newest that arrived before this instant: below a copy that holds everything from
+    /// it on.
+    Before(UtcDateTime),
+}
+
+impl From<Option<&MailPosition>> for ListStart {
+    fn from(place: Option<&MailPosition>) -> Self {
+        place.cloned().map_or(Self::Top, Self::After)
+    }
+}
+
 /// How many messages that arrived in one second a server is asked for at most, to put them in
 /// order.
 ///
@@ -145,24 +173,26 @@ pub trait MailQueries: Send + Sync {
     /// asked or refuses.
     async fn page(&self, list: &MailList, position: u32, limit: u32) -> ProviderResult<ListPage>;
 
-    /// The messages of `mailbox` that come after `after`, or from the top when it is `None`: as
-    /// many as fill a page of `limit` rows, in the order of [`MailPosition`] reversed, none left
-    /// out down to the last one given. `after` is a place, and no message has to be at it.
+    /// The messages of each of `places` from there on, in the places' order: as many of each as
+    /// fill a page of `limit` rows, in the order of [`MailPosition`] reversed, none left out down
+    /// to the last one given.
     ///
-    /// Fewer where the server gives fewer at once
-    /// ([`SourceRows::more`](engine_search::SourceRows::more) says there are others). A mailbox
-    /// the account does not have is an answer:
+    /// All of an account's mailboxes a page needs are asked for together, so that they cost one
+    /// request where the protocol takes several questions in one.
+    ///
+    /// Fewer rows where the server gives fewer at once
+    /// ([`SourceRows::more`](engine_search::SourceRows::more) says there are others). A mailbox the
+    /// account does not have is an answer:
     /// [`Unavailable::NoSuchMailbox`](engine_search::Unavailable::NoSuchMailbox).
     ///
     /// # Errors
     ///
-    /// Returns a classified [`ProviderError`](crate::ProviderError) when the server cannot be
-    /// asked or refuses.
+    /// Each place has a result of its own: a classified
+    /// [`ProviderError`](crate::ProviderError) when the server cannot be asked for it or refuses.
     async fn page_after(
         &self,
-        mailbox: &MailboxId,
-        after: Option<&MailPosition>,
+        places: &[ListPlace],
         limit: NonZeroU32,
         ties: TieBound,
-    ) -> ProviderResult<SourceAnswer>;
+    ) -> Vec<ProviderResult<SourceAnswer>>;
 }

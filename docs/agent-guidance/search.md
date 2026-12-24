@@ -33,7 +33,7 @@ one `UID SORT` and refuses what IMAP cannot state (an attachment filter, a locat
 label term) rather than dropping it. The sorted, paged `MailQueries` that will put them behind one
 trait is `docs/design/query-and-engine-direct.md`.
 
-## A list paged alike by the store and a server
+## A list paged alike by the store and the servers
 
 `engine-search` also holds the unfiltered list of mail (`MailListQuery`), for which one contract
 binds every answerer:
@@ -49,20 +49,31 @@ binds every answerer:
 - **Every source that answered moves to the last place of the page**, whichever source gave that row
   (`Walk::pass`). Left at its own last row, a source would take in a message moved to it from
   another mailbox and give it twice. Only a source that could not be read stays behind.
-- **A page ends where a source ends that is not whole** (a copy's date, a crowded second). Going on
-  with the other sources would put their older mail above the rest of that one, whoever gives it. So
-  the host hands the list over there. `PageRequest::past_ends` goes on all the same, for an end
-  nobody can extend: the source stays at its end, and the page is flagged.
-- **`QueryPage::onward` says who has the next page**, and tells an answerer that got nowhere
-  (`Stuck`) from the end of the list (`Ended`). The rule a host follows with it is in the `page`
-  module's docs. Every answerer needs its case of a list the other cannot go on with
-  (`run_past_ends`): **only JMAP answers from a server today**, so that is every IMAP, Graph and
-  Gmail account.
+- **A host with a store reads a list with `Engine::list_mail`** and decides nothing between two
+  pages. It reads each source from the store down to where the copy ends and from the account's
+  server below that, in one merge, so a row has its place whoever gives it. `Engine::query_mail`
+  (the store alone) and `engine_provider::query_page` (the servers alone, for a host without a
+  store) are the plain reads beside it. Two answerers a host switches between by a rule of its own
+  do not make one list: whichever is asked holds back mail the other has.
+- **What a source has beyond its end is said with a `Rest`**, and that alone decides whether the
+  list waits there (a copy's date, a crowded second). It waits for whoever gives the rest, or the
+  others' older mail would stand above it: `Here`, `Elsewhere`, and a server that `Failed` in
+  passing. It does not wait for what nobody gives, or one account would hide the others' mail for
+  good: `Nowhere`, and a server that refuses for good. **Only JMAP answers from a server today**, so
+  for an IMAP, Graph or Gmail account `Nowhere` is where the copy ends.
+- **A copy whose rest is `Nowhere` is at its end and goes along with the page.** A crowded second
+  and a refusal are not ends: the server has more, so the source stays, and every page past it is
+  flagged.
+- **A page the store has whole asks no server**, and any other asks each account once for all of its
+  mailboxes (`MailQueries::page_after` takes them together).
+- **`QueryPage::onward`** is what a host acts on: the next page now, later (a server failed, a sync
+  has not finished), from somebody else (the plain reads only), or none. A list that has ended may
+  still lack mail nobody gives, which is in its coverage.
 - **`reaches_above` flags every exception to "each message once, in order".** A page that reads a
   source from above where another of its account has been read to goes by where a message is filed
   now, and that can give one twice or leave one out. `QueryPage` documents each kind, and
-  `merge_promise_tests.rs` holds every repeat and omission of its lists to one of them: a new kind
-  is a change of the promise.
+  `list_mail_tests.rs` (`engine-api`) holds every repeat and omission of its lists to one of them: a
+  new kind is a change of the promise.
 - **It is checked before any I/O** (`Walk::resume`): length, version, authority, expiry, then the
   sources and order. It is not sealed. A changed form takes a new `VERSION`.
 - **A new answerer passes `engine_search::conformance`.** A new case states its pages by hand, from

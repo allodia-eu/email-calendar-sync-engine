@@ -4,8 +4,8 @@
 use core::num::NonZeroU32;
 
 use engine_api::{
-    CalendarDate, Engine, MailListQuery, MailSource, MailboxWindows, PageRequest, SourceCoverage,
-    UtcDateTime,
+    CalendarDate, Engine, MailListQuery, MailSource, MailboxWindows, PageRequest, Rest,
+    SourceCoverage, UtcDateTime,
 };
 
 use super::*;
@@ -116,6 +116,7 @@ async fn a_pruned_account_is_not_listed_as_whole_and_can_be_widened_back() {
     let ends = SourceCoverage::EndsAt {
         since: "2026-01-01T00:00:00Z".parse().unwrap(),
         reached: true,
+        rest: Rest::Elsewhere,
     };
     assert_eq!(list().await, (1, ends, true));
 

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use engine_api::{CalendarDate, Engine, MailboxWindows, SourceCoverage};
+use engine_api::{CalendarDate, Engine, MailboxWindows, Rest, SourceCoverage};
 use futures_util::StreamExt;
 
 use super::{mailbox_windows::keys, *};
@@ -139,6 +139,7 @@ fn from(year: i32) -> SourceCoverage {
     SourceCoverage::EndsAt {
         since: format!("{year}-01-01T00:00:00Z").parse().unwrap(),
         reached: true,
+        rest: Rest::Elsewhere,
     }
 }
 

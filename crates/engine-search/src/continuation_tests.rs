@@ -70,6 +70,23 @@ fn a_continuation_resumes_where_it_was_made_from_its_string_alone() {
 }
 
 #[test]
+fn the_following_page_is_asked_for_as_the_one_before_was() {
+    let asked = request().valid_for(Duration::from_secs(60));
+    let next = continued().continuation.unwrap();
+    let later = "2026-04-01T12:30:00Z".parse().unwrap();
+    let following = asked.following(next.clone(), later);
+    assert_eq!(
+        (&following.continuation, following.now),
+        (&Some(next), later)
+    );
+    let same = |request: &PageRequest| {
+        let authority = request.authority.clone();
+        (request.limit, authority, request.valid_for)
+    };
+    assert_eq!(same(&following), same(&asked));
+}
+
+#[test]
 fn a_place_among_undated_mail_survives() {
     let mut walk = walk();
     walk.after

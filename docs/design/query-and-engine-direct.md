@@ -13,8 +13,9 @@ ships each part updates `search.md`,
 - **A list of one mailbox by position**, by message or by conversation, on JMAP
   (`MailQueries::page`, `providers.md`).
 - **The unfiltered list of messages, newest first, over any mailboxes and accounts, paged
-  forward**, from the store (`Engine::query_mail`) and from JMAP (`engine_provider::query_page`)
-  alike. `search.md`, "A list paged alike by the store and a server", is its contract. It
+  forward**, from the store (`Engine::query_mail`), from JMAP (`engine_provider::query_page`) and
+  from both in one merge (`Engine::list_mail`). `search.md`, "A list paged alike by the store and the
+  servers", is its contract. It
   implements this note's `Continue`, and settles it differently in these points:
   - **The continuation is the same for every source**: per mailbox, the arrival and provider key
     it has been read down to. It is no source's own resume point, so a list begun in the store goes
@@ -24,9 +25,9 @@ ships each part updates `search.md`,
     and an authority the host chooses. It stays unsealed (decision 4).
   - The query is a type of its own, `MailListQuery`, holding the mailboxes and the order.
     `MailQuery` gains nothing yet, so decisions 3 and 5 stand unimplemented.
-  - Coverage is per mailbox (`SourceCoverage`) and not `LocalCoverage::complete_since`. A page ends
-    at the latest floor of its mailboxes, and the rest of the list is asked of the server by the
-    continuation, not by a second query with `before`.
+  - Coverage is per mailbox (`SourceCoverage`) and not `LocalCoverage::complete_since`. The host
+    makes no second query with `before` for what is below the floor: `list_mail` reads each mailbox on
+    from its own floor at the server, on the page that gets there.
   - The row keeps its name: `MailListRow` moved to `engine-core`, and `engine-store` re-exports it
     with no deprecation (decision 2 has it renamed `MailListItem`).
   - The total is there where a source has it without counting, and is not asked for.

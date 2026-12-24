@@ -15,7 +15,8 @@ use engine_core::{
 use crate::{
     continuation::Walk,
     page::{
-        MailListQuery, MailSource, Onward, PageRequest, QueryPage, SourceCoverage, Unavailable,
+        AnsweredBy, MailListQuery, MailSource, Onward, PageRequest, QueryPage, Rest,
+        SourceCoverage, Unavailable,
     },
 };
 
@@ -43,6 +44,8 @@ pub struct SourceRows {
     pub more: bool,
     /// How far the answerer can go in this source.
     pub reach: Reach,
+    /// Who was read for them.
+    pub by: AnsweredBy,
     /// How many messages the source holds, where the answerer knows without counting.
     pub total: Option<u64>,
     /// Messages with no arrival where every message has to have one, so that they stand nowhere
@@ -75,8 +78,14 @@ impl SourceEntry {
 pub enum Reach {
     /// To the end of the mailbox.
     Whole,
-    /// To the end of a copy that holds everything from this instant on.
-    Since(UtcDateTime),
+    /// To the end of a copy that holds everything from an instant on
+    /// ([`SourceCoverage::EndsAt`]).
+    Since {
+        /// The instant.
+        since: UtcDateTime,
+        /// Who gives what is older.
+        rest: Rest,
+    },
     /// To just above a second in which more messages arrived than it reads
     /// ([`SourceCoverage::StopsAt`]).
     Above {
@@ -84,6 +93,9 @@ pub enum Reach {
         at: UtcDateTime,
         /// How many messages of one second it could read.
         bound: u32,
+        /// Who gives that second and what is older: [`Rest::Elsewhere`] for a bound that was asked
+        /// for, which a larger one replaces, and [`Rest::Nowhere`] for the server's own.
+        rest: Rest,
     },
 }
 
@@ -94,13 +106,13 @@ pub enum Reach {
 /// alike. The page stops short of the limit
 ///
 /// - where a source ran out of entries but has more, and
-/// - at the end of a source the answerer can go no further in ([`Reach`]), unless the request goes
-///   on [past ends](PageRequest::past_ends),
+/// - at the end of a source ([`Reach`]) whose [`Rest`] the list waits for,
 ///
 /// since what that source has next may belong before the rows the others still have. After the page
 /// every source that answered stands at the last row of it, whichever source gave that: the merge
-/// has seen that none of them has anything unread above it. Of one whose end the page went past it
-/// has not, and that one stays at its end.
+/// has seen that none of them has anything unread above it. Of one that has more, and whose end the
+/// page went past for want of anybody to give it, it has not, and that one stays at its end. A copy
+/// whose rest is nowhere to be had has no more: it goes along.
 ///
 /// A source with no answer counts as [`Unavailable::NotServed`].
 #[must_use]
@@ -122,7 +134,7 @@ pub fn merge(
     let mut passed: Vec<MailPosition> = Vec::new();
     let mut past_an_end = false;
     while rows.len() < limit && !open.iter().any(Open::ran_out) {
-        let Some(Next { at, is_past_an_end }) = next(&open, request) else {
+        let Some(Next { at, is_past_an_end }) = next(&open) else {
             break;
         };
         past_an_end |= is_past_an_end;
@@ -151,20 +163,21 @@ pub fn merge(
     let reaches_above =
         past_an_end || walk.is_behind(&open) || walk.lowest.as_ref().is_some_and(above);
     walk.lowest = walk.lowest.into_iter().chain(given).min();
-    let moved = walk.pass(&open, &passed);
-    let more = open.iter().any(Open::ran_out) || next(&open, request).is_some();
+    walk.pass(&open, &passed);
+    let more = open.iter().any(Open::ran_out) || next(&open).is_some();
+    let mut answered_by = BTreeMap::new();
     for source in open {
         coverage.insert(source.source.clone(), source.coverage());
+        answered_by.insert(source.source, source.by);
     }
-    let whole = |coverage: &SourceCoverage| matches!(coverage, SourceCoverage::Whole);
-    let onward = if more {
+    let of_a_source: Vec<Onward> = coverage.values().map(|c| c.onward()).collect();
+    let onward = [Onward::Later, Onward::Elsewhere]
+        .into_iter()
+        .find(|onward| of_a_source.contains(onward));
+    let onward = if more || of_a_source.contains(&Onward::Here) {
         Onward::Here
-    } else if coverage.values().all(whole) {
-        Onward::Ended
-    } else if moved {
-        Onward::Elsewhere
     } else {
-        Onward::Stuck
+        onward.unwrap_or(Onward::Ended)
     };
     QueryPage {
         rows,
@@ -172,6 +185,7 @@ pub fn merge(
         onward,
         reaches_above,
         coverage,
+        answered_by,
         total,
         unreadable,
     }
@@ -197,6 +211,7 @@ fn opened(
                     rest: rows.entries.into_iter(),
                     more: rows.more,
                     reach: rows.reach,
+                    by: rows.by,
                     total: rows.total,
                 };
                 source.advance();
@@ -214,22 +229,26 @@ fn opened(
 struct Next {
     /// Which source has it.
     at: usize,
-    /// Whether it is older than the end of a source the answerer can go no further in.
+    /// Whether it is older than the end of a source with more that nobody gives.
     is_past_an_end: bool,
 }
 
-/// `None` when no source has an entry, or when the next is past an end and `request` does not go
-/// there.
-fn next(open: &[Open], request: &PageRequest) -> Option<Next> {
+/// `None` when no source has an entry, or when the next is past an end the list waits at.
+fn next(open: &[Open]) -> Option<Next> {
     let at = (0..open.len())
         .filter(|&at| open[at].head.is_some())
         .max_by(|&a, &b| open[a].standing().cmp(&open[b].standing()))?;
     let (position, _) = open[at].standing()?;
-    let end = open.iter().filter_map(Open::end).max();
+    let mut is_past_an_end = false;
     // Undated mail is older than any end.
-    let is_past_an_end = position.date < end;
-    let is_given = !is_past_an_end || request.past_ends;
-    is_given.then_some(Next { at, is_past_an_end })
+    let passed = open.iter().filter_map(Open::end);
+    for end in passed.filter(|end| position.date < Some(end.at)) {
+        if end.is_awaited {
+            return None;
+        }
+        is_past_an_end = true;
+    }
+    Some(Next { at, is_past_an_end })
 }
 
 impl Walk {
@@ -263,13 +282,12 @@ impl Walk {
     }
 
     /// Moves each source of `open` on to the last place in `passed`, never back and never past its
-    /// own end. Whether any moved.
+    /// own [`end`](Open::end).
     ///
     /// Another account may have an entry at that very place, still to be given: an account with
     /// one moves to the place before it. All mailboxes of an account move together, so a message
     /// moved between them is above the place of each or below that of each.
-    fn pass(&mut self, open: &[Open], passed: &[MailPosition]) -> bool {
-        let mut moved = false;
+    fn pass(&mut self, open: &[Open], passed: &[MailPosition]) {
         for source in open {
             let of_account = open
                 .iter()
@@ -277,7 +295,7 @@ impl Walk {
             let unread = of_account
                 .filter_map(|other| Some(&other.head.as_ref()?.0))
                 .max();
-            let end = source.end();
+            let end = source.end().map(|end| end.at);
             let mut passed = passed.iter().rev();
             let place = passed.find(|place| Some(*place) > unread && place.date >= end);
             let held = self.after.entry(source.source.clone()).or_default();
@@ -285,10 +303,8 @@ impl Walk {
                 && held.as_ref().is_none_or(|held| place < held)
             {
                 *held = Some(place.clone());
-                moved = true;
             }
         }
-        moved
     }
 }
 
@@ -309,7 +325,16 @@ struct Open {
     rest: IntoIter<SourceEntry>,
     more: bool,
     reach: Reach,
+    by: AnsweredBy,
     total: Option<u64>,
+}
+
+/// Where a source ends that has more than can be given of it now.
+struct End {
+    /// The oldest instant the source is known down to.
+    at: UtcDateTime,
+    /// Whether the list waits there.
+    is_awaited: bool,
 }
 
 impl Open {
@@ -336,17 +361,23 @@ impl Open {
         self.head.is_none() && self.more
     }
 
-    /// The oldest instant the source is known down to, once everything the answerer can give of it
-    /// has been read and it is not all there is.
-    fn end(&self) -> Option<UtcDateTime> {
-        if self.has_more() {
-            return None;
-        }
-        match self.reach {
-            Reach::Whole => None,
-            Reach::Since(since) => Some(since),
-            Reach::Above { at, .. } => Some(at.checked_add(SECOND).unwrap_or(at)),
-        }
+    /// Its end, once everything there is to give of it has been read. A copy has none where nobody
+    /// has the older mail: it is all there is.
+    fn end(&self) -> Option<End> {
+        let (at, rest) = match self.reach {
+            _ if self.has_more() => return None,
+            Reach::Whole
+            | Reach::Since {
+                rest: Rest::Nowhere,
+                ..
+            } => return None,
+            Reach::Since { since, rest } => (since, rest),
+            Reach::Above { at, rest, .. } => (at.checked_add(SECOND).unwrap_or(at), rest),
+        };
+        Some(End {
+            at,
+            is_awaited: rest.is_awaited(),
+        })
     }
 
     fn has_more(&self) -> bool {
@@ -356,13 +387,14 @@ impl Open {
     fn coverage(&self) -> SourceCoverage {
         match self.reach {
             Reach::Whole => SourceCoverage::Whole,
-            Reach::Since(since) => SourceCoverage::EndsAt {
+            Reach::Since { since, rest } => SourceCoverage::EndsAt {
                 since,
                 reached: !self.has_more(),
+                rest,
             },
             // What lies above the second is still to be given, and that much is there.
             Reach::Above { .. } if self.has_more() => SourceCoverage::Whole,
-            Reach::Above { at, bound } => SourceCoverage::StopsAt { at, bound },
+            Reach::Above { at, bound, rest } => SourceCoverage::StopsAt { at, bound, rest },
         }
     }
 }
@@ -370,7 +402,3 @@ impl Open {
 #[cfg(test)]
 #[path = "merge_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "merge_promise_tests.rs"]
-mod promise_tests;

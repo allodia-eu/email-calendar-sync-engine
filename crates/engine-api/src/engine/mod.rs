@@ -30,6 +30,7 @@ mod contacts;
 mod forget;
 mod identities;
 mod labels;
+mod list_mail;
 mod mail_depth;
 mod mailbox_reads;
 mod mailbox_writes;
