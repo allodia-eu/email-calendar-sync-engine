@@ -1,0 +1,247 @@
+//! What asks for the next page: where the list left off in each of its sources.
+//!
+//! It records the last row **consumed** from each source, never how far a source was fetched or an
+//! anchor or offset of a server's. So it means the same in another process, to another answerer,
+//! and after the row it names has gone.
+
+use core::fmt;
+use std::collections::BTreeMap;
+
+use engine_core::{
+    ids::{AccountId, MailboxId, ProviderKey},
+    mail::MailPosition,
+    time::UtcDateTime,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    base64url,
+    page::{ListOrder, MailListQuery, MailSource, PageRequest},
+};
+
+/// The form written by this build. Another is refused, never guessed at.
+const VERSION: u32 = 1;
+
+/// Asks for the page after the one it came with. Opaque: a host stores or sends it as it is, and
+/// reads nothing in it.
+///
+/// Plain ASCII, safe in a URL. It is **not sealed**: it holds account and mailbox ids, dates and
+/// provider keys that whoever has it can read, and somebody may write one. The engine checks that
+/// it belongs to the request it comes back with, which is all it promises; what a reader may see
+/// is decided by the accounts and credential the host asks with. A host that hands it across a
+/// boundary and wants more seals the string itself.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Continuation(Box<str>);
+
+impl Continuation {
+    /// A continuation as it was handed out. Nothing is checked until a page is asked for with it.
+    #[must_use]
+    pub fn new(continuation: impl Into<Box<str>>) -> Self {
+        Self(continuation.into())
+    }
+
+    /// The string to keep or send.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Continuation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Continuation(<{} bytes>)", self.0.len())
+    }
+}
+
+/// Why a [`Continuation`] was refused. Nothing was read. The list is begun again from its first
+/// page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ContinuationError {
+    /// It is not a continuation, or not a whole one.
+    #[error("the continuation cannot be read")]
+    Malformed,
+    /// Another version of the engine wrote it, in a form this one does not read.
+    #[error("the continuation has another version")]
+    OtherVersion,
+    /// It continues a list of other mailboxes, or in another order.
+    #[error("the continuation belongs to another query")]
+    OtherQuery,
+    /// It was made under another [`Authority`](crate::Authority).
+    #[error("the continuation was made under another authority")]
+    OtherAuthority,
+    /// Its time has passed ([`PageRequest::valid_for`]).
+    #[error("the continuation has expired")]
+    Expired,
+}
+
+/// Where a list stands before a page: the last row consumed from each source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Walk {
+    pub(crate) after: BTreeMap<MailSource, Option<MailPosition>>,
+    /// The lowest row any page gave, which says whether a later one reaches above it.
+    pub(crate) lowest: Option<(MailPosition, MailSource)>,
+}
+
+impl Walk {
+    /// Where the page `request` asks for begins. An answerer calls this first: it is the check of
+    /// the continuation, and does no I/O.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ContinuationError`] when the request's continuation is not one of `query`,
+    /// made under the request's authority and still valid.
+    pub fn resume(query: &MailListQuery, request: &PageRequest) -> Result<Self, ContinuationError> {
+        match &request.continuation {
+            None => Ok(Self {
+                after: query.sources.iter().map(|s| (s.clone(), None)).collect(),
+                lowest: None,
+            }),
+            Some(continuation) => read(continuation, query, request),
+        }
+    }
+
+    /// The last row consumed from `source`, which its next rows come after. `None` when none was.
+    #[must_use]
+    pub fn after(&self, source: &MailSource) -> Option<&MailPosition> {
+        self.after.get(source)?.as_ref()
+    }
+
+    /// The continuation that resumes here.
+    pub(crate) fn continuation(&self, order: ListOrder, request: &PageRequest) -> Continuation {
+        let wire = Wire {
+            v: VERSION,
+            order,
+            authority: request.authority.as_str().to_owned(),
+            expires: request
+                .now
+                .checked_add(request.valid_for)
+                .unwrap_or(request.now),
+            sources: self
+                .after
+                .iter()
+                .map(|(source, after)| WireSource {
+                    account: source.account.clone(),
+                    mailbox: source.mailbox.clone(),
+                    after: after.as_ref().map(WirePosition::from),
+                })
+                .collect(),
+            lowest: self.lowest.as_ref().map(|(position, source)| WireLowest {
+                source: self.after.keys().take_while(|s| *s != source).count(),
+                at: position.into(),
+            }),
+        };
+        let json = serde_json::to_vec(&wire).expect("strings, numbers and lists always serialize");
+        Continuation(base64url::encode(&json).into())
+    }
+}
+
+fn read(
+    continuation: &Continuation,
+    query: &MailListQuery,
+    request: &PageRequest,
+) -> Result<Walk, ContinuationError> {
+    let malformed = |_| ContinuationError::Malformed;
+    let json = base64url::decode(continuation.as_str()).ok_or(ContinuationError::Malformed)?;
+    let Version { v } = serde_json::from_slice(&json).map_err(malformed)?;
+    if v != VERSION {
+        return Err(ContinuationError::OtherVersion);
+    }
+    let wire: Wire = serde_json::from_slice(&json).map_err(malformed)?;
+    if wire.authority != request.authority.as_str() {
+        return Err(ContinuationError::OtherAuthority);
+    }
+    if wire.expires <= request.now {
+        return Err(ContinuationError::Expired);
+    }
+    let listed = wire.sources.len();
+    let after: BTreeMap<MailSource, Option<MailPosition>> = wire
+        .sources
+        .into_iter()
+        .map(|source| {
+            (
+                MailSource::new(source.account, source.mailbox),
+                source.after.map(MailPosition::from),
+            )
+        })
+        .collect();
+    if after.len() != listed {
+        return Err(ContinuationError::Malformed);
+    }
+    if wire.order != query.order || !after.keys().eq(&query.sources) {
+        return Err(ContinuationError::OtherQuery);
+    }
+    let lowest = match wire.lowest {
+        None => None,
+        Some(lowest) => {
+            let source = after
+                .keys()
+                .nth(lowest.source)
+                .ok_or(ContinuationError::Malformed)?;
+            Some((lowest.at.into(), source.clone()))
+        }
+    };
+    Ok(Walk { after, lowest })
+}
+
+/// What every version of the form has, read before anything else is.
+#[derive(Deserialize)]
+struct Version {
+    v: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wire {
+    v: u32,
+    order: ListOrder,
+    authority: String,
+    expires: UtcDateTime,
+    sources: Vec<WireSource>,
+    lowest: Option<WireLowest>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireSource {
+    account: AccountId,
+    mailbox: MailboxId,
+    after: Option<WirePosition>,
+}
+
+/// A row, with its source by its place in [`Wire::sources`].
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireLowest {
+    source: usize,
+    at: WirePosition,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WirePosition {
+    date: Option<UtcDateTime>,
+    key: ProviderKey,
+}
+
+impl From<&MailPosition> for WirePosition {
+    fn from(position: &MailPosition) -> Self {
+        Self {
+            date: position.date,
+            key: position.key.clone(),
+        }
+    }
+}
+
+impl From<WirePosition> for MailPosition {
+    fn from(position: WirePosition) -> Self {
+        Self {
+            date: position.date,
+            key: position.key,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "continuation_tests.rs"]
+mod tests;

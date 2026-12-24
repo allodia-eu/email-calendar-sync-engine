@@ -518,6 +518,7 @@ dependencies = [
  "async-stream",
  "async-trait",
  "engine-core",
+ "engine-search",
  "futures-core",
  "futures-util",
  "http",

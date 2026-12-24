@@ -10,10 +10,14 @@ license.workspace = true
 [dependencies]
 engine-core = { workspace = true }
 serde = { workspace = true }
+# The form of a list's continuation, inside its base64.
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
-[dev-dependencies]
-serde_json = { workspace = true }
+[features]
+# The suite every answerer of a paged mail query must pass (`engine_search::conformance`), written
+# once for all of them. For dev-dependencies only: it panics on a failed claim.
+conformance = []
 
 [lints]
 workspace = true

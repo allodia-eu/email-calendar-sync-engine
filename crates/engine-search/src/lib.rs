@@ -26,17 +26,33 @@
 //!   store-agnostic and generic over the candidate key.
 //! - [`coverage`] — assemble per-scope coverage facts into one answer's
 //!   [`engine_core::coverage::SearchCoverage`].
+//! - [`page`] — a list of mail asked for a page at a time ([`MailListQuery`], [`PageRequest`],
+//!   [`QueryPage`]), its opaque [`Continuation`], and [`merge`], which puts a page together from
+//!   what each mailbox answered. Every answerer goes through it, so they answer alike; the
+//!   `conformance` feature has the suite that holds them to it.
 //! - [`result`] — the ranked [`SearchResults`] an executor returns: object keys plus the coverage
 //!   of the answer.
 
+mod base64url;
+#[cfg(feature = "conformance")]
+pub mod conformance;
+mod continuation;
 pub mod coverage;
+mod merge;
+pub mod page;
 pub mod parse;
 pub mod query;
 mod render;
 pub mod result;
 pub mod rrf;
 
+pub use continuation::{Continuation, ContinuationError, Walk};
 pub use coverage::assemble;
+pub use merge::{Reach, SourceAnswer, SourceEntry, SourceRows, merge};
+pub use page::{
+    Authority, ListOrder, MailListQuery, MailSource, PageRequest, QueryPage, SourceCoverage,
+    Unavailable,
+};
 pub use parse::ParseError;
 pub use query::{CalendarQuery, MailQuery, Query, ScopedTerm, TextField, TextQuery};
 pub use result::{SearchHit, SearchResults};
