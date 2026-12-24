@@ -32,8 +32,8 @@ pub(crate) fn true_keys<'a>(value: &'a Value, key: &str) -> impl Iterator<Item =
         })
 }
 
-/// Parses a `Z`-terminated `UTCDate` field (RFC 8620 §1.4 — `created`,
-/// `updated`), or `None` for an absent/null value.
+/// Parses a `Z`-terminated `UTCDate` field (RFC 8620 §1.4), a calendar object's `created` or
+/// `updated`, or `None` for an absent/null value.
 pub(crate) fn datetime(value: &Value, key: &str) -> Result<Option<UtcDateTime>, JmapError> {
     match value.get(key).and_then(Value::as_str) {
         None => Ok(None),

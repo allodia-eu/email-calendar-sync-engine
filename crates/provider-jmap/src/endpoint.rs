@@ -330,8 +330,8 @@ impl JmapBinding {
     pub async fn connect(self) -> Result<JmapClient, JmapError> {
         let subjects = &self.endpoint.0.subjects;
         let subject = self.source.subject();
-        let kept = || subjects.get_or_insert_with(subject, SubjectState::default);
-        let mut state = kept();
+        let kept = subjects.get_or_insert_with(subject, SubjectState::default);
+        let mut state = Arc::clone(&kept);
         let held = match (state.cached(), self.session.clone()) {
             (Some(cached), _) => Some(cached),
             (None, Some(handed)) => Some(handed.reached_from(&self.endpoint.0.start()?)?),
@@ -343,10 +343,9 @@ impl JmapBinding {
                     state.keep(held);
                     return Ok(client);
                 }
-                Err(JmapError::NoSuchAccount) => {
-                    subjects.invalidate_if_current(subject, &state);
-                    state = kept();
-                }
+                // What is kept stays until the session has been read again: it serves the
+                // credential's other accounts, also where that read fails.
+                Err(JmapError::NoSuchAccount) => state = Arc::default(),
                 Err(error) => return Err(error),
             }
         }
@@ -356,6 +355,10 @@ impl JmapBinding {
         // not kept.
         if matches!(client, Ok(_) | Err(JmapError::NoSuchAccount)) {
             state.keep(served);
+            // In place of what was kept, unless that was replaced or forgotten meanwhile.
+            if !Arc::ptr_eq(&state, &kept) && subjects.invalidate_if_current(subject, &kept) {
+                subjects.insert(subject, state);
+            }
         }
         client
     }

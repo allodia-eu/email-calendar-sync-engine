@@ -110,6 +110,52 @@ async fn an_account_the_server_does_not_list_is_no_such_account() {
     );
 }
 
+/// The session read again is no good, and the one there was still serves the credential's own
+/// account without a request.
+#[tokio::test]
+async fn a_session_that_cannot_be_read_again_leaves_the_cached_one() {
+    let server = Server::serving(vec![listing(&["a"]), json!({}), listing(&["a", "shared"])]);
+    let endpoint = server.endpoint();
+    endpoint.bind(source("a")).connect().await.unwrap();
+    let error = shared(&endpoint, "shared").connect().await.unwrap_err();
+    assert!(matches!(error, JmapError::Session(_)), "{error:?}");
+    assert_eq!(server.asked(), 2);
+    endpoint.bind(source("a")).connect().await.unwrap();
+    assert_eq!(server.asked(), 2, "the cached session is still there");
+    shared(&endpoint, "shared").connect().await.unwrap();
+    assert_eq!(server.asked(), 3);
+}
+
+/// Signs its subject out of the endpoint it is given, as soon as the server serves a session.
+#[derive(Default)]
+struct SignsOut(Mutex<Option<JmapEndpoint>>);
+
+impl ConnectObserver for SignsOut {
+    fn step(&self, step: &ConnectStep<'_>) {
+        if matches!(step, ConnectStep::Authenticated)
+            && let Some(endpoint) = self.0.lock().unwrap().take()
+        {
+            endpoint.forget(source("a").subject());
+        }
+    }
+}
+
+/// A subject signed out while its session is read again is not remembered by that read.
+#[tokio::test]
+async fn a_session_read_again_does_not_bring_back_a_subject_that_signed_out() {
+    let server = Server::serving(vec![listing(&["a"]), listing(&["a", "shared"])]);
+    let signs_out = Arc::new(SignsOut::default());
+    let agent = engine_http::test_server::user_agent();
+    let config = JmapEndpointConfig::new(&server.base, agent);
+    let endpoint = JmapEndpoint::new(config.with_connect_observer(signs_out.clone())).unwrap();
+    endpoint.bind(source("a")).connect().await.unwrap();
+    *signs_out.0.lock().unwrap() = Some(endpoint.clone());
+    shared(&endpoint, "shared").connect().await.unwrap();
+    assert_eq!(server.asked(), 2);
+    endpoint.bind(source("a")).connect().await.unwrap();
+    assert_eq!(server.asked(), 3, "nothing was kept for it");
+}
+
 #[tokio::test]
 async fn a_malformed_session_is_another_failure_and_is_not_kept() {
     let server = Server::serving(vec![json!({}), listing(&["a"])]);

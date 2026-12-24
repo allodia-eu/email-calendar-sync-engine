@@ -190,8 +190,10 @@ so a host changes between the two without a new sync.
   a session that cannot be read (`JmapError::Session`). It is given only from a session read for
   that connect: a cached one that does not list the bound account is read once more first, because
   the account may have been shared after it was cached. So an id that is not the credential's costs
-  one request each time, and a host that takes ids from its own callers bounds those. The session
-  read again is the one kept; it still serves the credential's other accounts.
+  one discovery each time (a request for every redirect hop and one for the session), and a host
+  that takes ids from its own callers bounds those. The session read again is the one kept; it still
+  serves the credential's other accounts. Until it has been read, the cached one stays: a server
+  that is away for that moment costs the other accounts nothing.
 - **A host with JMAP calls of its own shares two things with the engine.**
   - Its session: `JmapBinding::with_session` takes the document and the URL that served it
     (`SessionDocument`), and connects without a request where the endpoint has none cached. It is
