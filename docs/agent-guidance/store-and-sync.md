@@ -919,17 +919,21 @@ cursors and re-syncing (until the prune lowers the recorded depth itself, slice 
 prune would widen back to nothing): the snapshot under the narrower window carries only
 in-window ids, so its reconciliation **tombstones the out-of-window rows**. That path needs the
 provider. When the account cannot reach it, the app can store the new depth but cannot force
-that re-snapshot — so the engine owns a local cleanup that reproduces the *same* end state
-offline: `SqliteStore::prune_account_mail_outside_window` (`Engine::prune_account_mail_outside_window`),
+that re-snapshot, so the engine owns a local cleanup that reaches that state offline, but for the
+differences below: `SqliteStore::prune_account_mail_outside_window` (`Engine::prune_account_mail_outside_window`),
 returning a `PruneReport { messages_removed }` (`engine-store`).
 
-- It filters `message.date_utc` — the message's `received_at` falling back to `sent_at`,
-  which is exactly the field a provider window maps to (IMAP `SINCE`, JMAP `after` on
-  `receivedAt`, Graph `receivedDateTime ge`) — so it tombstones precisely the mail a
-  narrower-window snapshot would. Comparison is on the UTC **date** prefix against the window's
-  **inclusive** floor date, so mail *on* the floor is kept and only strictly-earlier mail drops.
-- A message whose arrival is unknown is judged by its `sent_at` here, unlike in a delta: the row
-  holds one date, and what a host prunes is what its list shows as older.
+- It filters `message.date_utc`: the message's `received_at`, falling back to `sent_at`. A
+  provider's window compares the arrival (IMAP `SINCE`, JMAP `after` on `receivedAt`, Graph
+  `receivedDateTime ge`), so for a message whose arrival is known the prune removes what a
+  narrower-window snapshot would. On IMAP that snapshot leaves held mail of the day before the
+  floor in place too, because it searches a day further (`imap-smtp.md`). Comparison is on the UTC
+  **date** prefix against the window's **inclusive** floor date, so mail *on* the floor is kept and
+  only strictly-earlier mail drops.
+- **A message whose arrival is unknown is the exception.** The prune judges it by its `sent_at`,
+  because the row holds one date and what a host prunes is what its list shows as older. A sync
+  admits such a message whatever its `sent_at` says, so the prune can remove one that a delta
+  stored.
 - **Undated mail is kept.** A message with no `date_utc` is not provably out of window, and a
   prune must never over-delete; a `NULL` date is left in place (an unbounded window is likewise
   a no-op — nothing is outside it).

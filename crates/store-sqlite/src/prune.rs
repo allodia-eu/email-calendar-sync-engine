@@ -4,17 +4,17 @@
 //! The reachable way to narrow sync depth is to clear the mail cursors and re-sync:
 //! the provider snapshot under the narrower window tombstones the out-of-window rows
 //! (`store-and-sync.md`). That path needs the provider. When the account cannot reach
-//! it, a host still wants the reduced depth to hold locally — so this prune reproduces
-//! the *same* end state offline, tombstoning exactly the mail a narrower-window
-//! snapshot would have.
+//! it, a host still wants the reduced depth to hold locally, so this prune removes offline
+//! what such a snapshot would, where a message's arrival is known.
 //!
-//! It filters on `message.date_utc`, which is the message's `received_at` (falling
-//! back to `sent_at`) — the very field a provider window maps to (IMAP `SINCE`, JMAP
-//! `after` on `receivedAt`, Graph `receivedDateTime ge`). Comparison is on the UTC
-//! **date** prefix against the window's inclusive floor date, so a message *on* the
-//! floor date is kept and only strictly-earlier mail is dropped. Mail with **no** date
-//! is kept: an undated message is not provably out of window, and a prune must not
-//! over-delete.
+//! It filters on `message.date_utc`: the message's `received_at`, the date a provider window
+//! compares (IMAP `SINCE`, JMAP `after` on `receivedAt`, Graph `receivedDateTime ge`),
+//! falling back to `sent_at`. A message whose arrival is unknown is therefore judged by its
+//! `sent_at` and may be removed, though a sync admits it whatever that says: the row holds one
+//! date, and it is the one a host's list shows. Comparison is on the UTC **date** prefix
+//! against the window's inclusive floor date, so a message *on* the floor date is kept and only
+//! strictly-earlier mail is dropped. Mail with **no** date is kept: an undated message is not
+//! provably out of window, and a prune must not over-delete.
 //!
 //! A mailbox the host holds further back ([`MailboxWindows::deepen`]) keeps its older mail: a
 //! message is kept when the window of any mailbox it is filed in admits it, the same rule a sync
@@ -43,8 +43,8 @@ impl<C: Clock> SqliteStore<C> {
     /// floor, keeping in-window mail, undated mail, non-mail objects, account metadata,
     /// and every other account. This is the offline counterpart of a sync-depth
     /// reduction: after the user narrows the window a host calls this so the new depth
-    /// holds even without a provider round trip, producing the same local state a
-    /// narrower-window re-snapshot would (`store-and-sync.md`).
+    /// holds even without a provider round trip. A message whose arrival is unknown is judged by
+    /// its `sent_at`, where a re-snapshot would keep it (`store-and-sync.md`).
     ///
     /// `window` is a plain [`SyncWindow`](engine_core::sync::SyncWindow) for the whole
     /// account, or [`MailboxWindows`] when some mailboxes are held further back: a message

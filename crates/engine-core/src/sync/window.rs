@@ -89,9 +89,11 @@ impl SyncWindow {
 
     /// Whether a message dated `date` belongs inside this window.
     ///
-    /// `date` is the message's `received_at` falling back to `sent_at` — the same value
-    /// `MailRow::date_utc` carries and every adapter maps its protocol's date filter to, so
-    /// what a pass fetches and what the engine keeps cannot disagree.
+    /// Which date that is, is the caller's to say. A sync gives the message's `received_at` and
+    /// nothing in its place: the arrival is what each adapter's date filter compares, and a
+    /// message whose arrival is unknown is admitted whatever its `sent_at` says. A local prune
+    /// gives the one date the store holds (`MailRow::date_utc`, the `received_at` falling back to
+    /// `sent_at`), so it can remove such a message.
     ///
     /// Two rules, both deliberate:
     ///
@@ -132,7 +134,8 @@ impl SyncWindow {
 /// message is filed in exactly that folder, so the rule reduces to the folder's own window.
 ///
 /// What a pass fetches, what a delta may store and what a local prune keeps all read the depth
-/// from here, so the three cannot disagree about a mailbox (`store-and-sync.md`).
+/// from here, so the three hold a mailbox to one floor. Which date of a message is compared with
+/// it differs where the arrival is unknown ([`SyncWindow::admits`], `store-and-sync.md`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MailboxWindows {
     account: SyncWindow,
