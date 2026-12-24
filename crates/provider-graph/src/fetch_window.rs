@@ -3,7 +3,7 @@
 //! Microsoft documents that a message delta under a `$filter` "returns only up to 5,000 messages"
 //! (<https://learn.microsoft.com/en-us/graph/delta-query-messages>), and nothing in the answer
 //! would say that it was cut. The plain `/messages` collection has no documented limit, so
-//! [`WindowCheck`] asks it how many messages the window holds and, where that is more than the
+//! [`WindowCheck`] asks it how many messages the window holds and, where that is not what the
 //! delta listed, reads the window from it ([`WindowListing`]).
 //!
 //! The listing asks for each page by date and does not follow `@odata.nextLink`. That link counts
@@ -19,6 +19,7 @@ use engine_core::{
     mail::Message,
     time::{CalendarDate, UtcDateTime},
 };
+use engine_provider::SyncPage;
 use serde_json::Value;
 
 use super::{NEWEST_FIRST, Reading, odata_link, since_filter, value_array};
@@ -43,11 +44,15 @@ pub(crate) struct Listed {
 }
 
 impl Listed {
-    /// Adds a page of the delta: every key it named, and those that came without an
-    /// `internetMessageId`.
-    pub(crate) fn add(&mut self, present: &[ProviderKey], without_id: Vec<ProviderKey>) {
-        self.keys.extend(present.iter().cloned());
+    /// Adds a page of the delta, and the keys on it that came without an `internetMessageId`. What
+    /// the page takes back is no longer listed, whatever page had named it.
+    pub(crate) fn add(&mut self, page: &SyncPage<Message>, without_id: Vec<ProviderKey>) {
+        self.keys.extend(page.present.iter().cloned());
         self.without_id.extend(without_id);
+        for key in &page.removed {
+            self.keys.remove(key);
+            self.without_id.remove(key);
+        }
     }
 
     /// How many of them `/messages` is sure to count: at most as many as it does count.
@@ -105,7 +110,9 @@ impl<'a> WindowCheck<'a> {
     pub(crate) async fn next(&mut self) -> Result<Option<LeftOut>, GraphError> {
         if self.state == State::Counting {
             let count = lasting(self.listing.count().await)?.flatten();
-            self.state = if count.is_some_and(|count| count <= self.listed.counted()) {
+            // A smaller count proves no more than a larger one: messages deleted since the delta
+            // may be more than it left out.
+            self.state = if count == Some(self.listed.counted()) {
                 State::Ended { whole: true }
             } else {
                 State::Reading
@@ -141,17 +148,33 @@ impl<'a> WindowCheck<'a> {
     }
 }
 
-/// `None` for a failure that asking again would not change, and the failure for any other.
+/// `None` for a failure that a later pass would meet again, and the failure for any other.
 fn lasting<T>(answer: Result<T, GraphError>) -> Result<Option<T>, GraphError> {
     match answer {
         Ok(answer) => Ok(Some(answer)),
-        Err(error) => match error.failure_class() {
-            FailureClass::Retryable | FailureClass::RateLimited | FailureClass::Authentication => {
-                Err(error)
-            }
-            _ => Ok(None),
-        },
+        Err(error) if may_pass(&error) => Err(error),
+        Err(_) => Ok(None),
     }
+}
+
+/// Whether the same request may succeed in a later pass. A `408` may, although its class is
+/// permanent.
+fn may_pass(error: &GraphError) -> bool {
+    matches!(
+        error.failure_class(),
+        FailureClass::Retryable | FailureClass::RateLimited | FailureClass::Authentication
+    ) || matches!(error, GraphError::Status { status: 408, .. })
+}
+
+/// Whether the server answered that it failed.
+fn is_server_fault<T>(answer: &Result<T, GraphError>) -> bool {
+    matches!(
+        answer,
+        Err(GraphError::Status {
+            status: 500..=599,
+            ..
+        })
+    )
 }
 
 /// One page of a [`WindowListing`]: its messages, and what is known of the rest.
@@ -223,17 +246,28 @@ impl<'a> WindowListing<'a> {
     /// The next page. Messages of the second the last page ended in are listed again.
     ///
     /// Where a page of the largest size gets no further by date, because one second fills it or it
-    /// is out of order, the rest is read by the server's links and stays [`Rest::Unproven`].
+    /// is out of order, the rest is read by the server's links and stays [`Rest::Unproven`]. A
+    /// server that fails twice on such a link ends the listing: no later pass could prove more.
     pub(crate) async fn next(&mut self) -> Result<WindowPage, GraphError> {
         let mut top = self.page_size;
         loop {
             let url = self.link.take().unwrap_or_else(|| self.url(top));
-            let doc = self.client.get(&url).await?;
+            let by_date = self.followed.is_empty();
+            let mut answer = self.client.get(&url).await;
+            if !by_date && is_server_fault(&answer) {
+                answer = self.client.get(&url).await;
+                if is_server_fault(&answer) {
+                    return Ok(WindowPage {
+                        messages: Vec::new(),
+                        rest: Rest::Unproven,
+                    });
+                }
+            }
+            let doc = answer?;
             let messages = value_array(&doc, "messages")?
                 .iter()
                 .map(|entry| message_from_json(entry, self.reading.names))
                 .collect::<Result<Vec<_>, _>>()?;
-            let by_date = self.followed.is_empty();
             let rest = match odata_link(&doc, "@odata.nextLink") {
                 None if by_date => Rest::Nothing,
                 None => Rest::Unproven,

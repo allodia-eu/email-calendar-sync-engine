@@ -293,9 +293,12 @@ each over its own `GraphClient` on the same token. The mail layers:
   `/mailFolders/{id}/messages?$count=true` under the same filter: one request, 0.1 s in a folder
   of 170 messages and up to 0.8 s in one of 23,124. It needs no `ConsistencyLevel` header, which
   is for directory objects.
-  - **More counted than listed:** the adapter lists the window from `/mailFolders/{id}/messages`,
-    stores what the delta left out and reconciles against both, at one request per page of the
-    window. It does the same where the count cannot be had.
+  - **Any other count than the delta listed:** the adapter lists the window from
+    `/mailFolders/{id}/messages`, stores what the delta left out and reconciles against both, at
+    one request per page of the window. It does the same where the count cannot be had. A smaller
+    count is no proof either: more messages may have been deleted since the delta than it left
+    out. What a later page of the delta takes back (`@removed`) does not count as listed. So an
+    arrival or a deletion between the delta and the count costs a listing.
   - **Only entries with an `internetMessageId` are compared.** The delta of Deleted Items also
     names items that `/messages` neither lists nor counts, and that answer `404` as messages: 262
     of 1,297 on a work account, 129 of 129 on a personal one. None has the property, as calendar
@@ -309,15 +312,21 @@ each over its own `GraphClient` on the same token. The mail layers:
     message (observed), as if a fraction of a second is compared and left out of the answer.
   - **A listing that cannot prove itself whole removes nothing.** That is a full page of 1,000
     within one second with older mail behind it, an answer out of order, a refusal that would meet
-    every pass (a `400`, say), or a cut delta that named items `/messages` does not. What can be
-    read is still stored, past such a page by the server's own links. The pass ends with an
-    additive chunk, `with_unproven` and `with_cut_short`, and **its cursor advances and is
-    recorded as covering the window**. So a message it missed is not fetched again, and one the
-    server deleted before it stays stored, until the listing starts over: a `410`, a cleared
-    cursor or a widened window. A failure that may pass (`429`, `5xx`, a lost connection) fails
-    the pass and leaves the cursor.
-  - **What the count does not see:** a cut that left out no more messages than were deleted
-    between the delta and the count.
+    every pass (a `400`, say), or a listing that found a message the delta had not named in a
+    folder where the delta did name items `/messages` does not: older items may be missing with
+    it. One message that arrives in Deleted Items between the delta and the count is enough for
+    that. What can be read is still stored, past a crowded second or an answer out of order by the
+    server's own links. The pass ends with an additive chunk, `with_unproven` and
+    `with_cut_short`, and **its cursor advances and is recorded as covering the window**. So a
+    message it missed is not fetched again, and one the server deleted before it stays stored,
+    until the listing starts over: a `410`, a cleared cursor or a widened window. Neither the sync
+    report nor a bridged pass says so.
+  - **A failure that may pass** (`401`, `408`, `429`, `5xx`, a lost connection) fails the pass and
+    leaves the cursor. The exception is a `5xx` on one of the server's own links: that listing can
+    prove nothing any more, so a second one in a row ends it.
+  - **What the count does not see:** a cut that left out exactly as many messages as were deleted
+    between the delta and the count, and one that left out only items `/messages` does not count.
+    Both read as whole.
   - **The cap was not observed.** On one Exchange Online mailbox in December 2026 the filtered
     delta returned every message of windows holding 4,902 to 23,124, newest first with and without
     the `$orderby`. Whether the deltaLink of an answer that was cut reports changes to the

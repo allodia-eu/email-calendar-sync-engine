@@ -51,8 +51,13 @@ pub(crate) struct Folder {
     pub(crate) fail_lists: Option<u16>,
     /// The same for the count.
     pub(crate) fail_counts: Option<u16>,
+    /// The statuses the next requests by the listing's own link (`$skip`) are refused with, one
+    /// each.
+    pub(crate) link_faults: Vec<u16>,
     /// Destroys the newest message after each page of the plain listing.
     pub(crate) delete_newest_per_list_page: bool,
+    /// Happen once, after the first page of a delta, whose next page reports them.
+    pub(crate) before_second_round: Vec<Change>,
     /// Happen once, after the delta ended and before the count.
     pub(crate) before_count: Vec<Change>,
     /// Happen once, before the first page of the plain listing.
@@ -75,7 +80,9 @@ impl Folder {
             list_order: Order::NewestFirst,
             fail_lists: None,
             fail_counts: None,
+            link_faults: Vec::new(),
             delete_newest_per_list_page: false,
+            before_second_round: Vec::new(),
             before_count: Vec::new(),
             before_listing: Vec::new(),
             changes: Vec::new(),
@@ -146,7 +153,12 @@ impl Folder {
             let changes = core::mem::take(&mut self.changes);
             return Ok(json!({ "value": changes, "@odata.deltaLink": self.link() }));
         }
+        let mut reported = Vec::new();
         let from = if let Some(from) = after(url, "$skiptoken=") {
+            for change in core::mem::take(&mut self.before_second_round) {
+                self.apply(&change);
+                reported.append(&mut self.changes);
+            }
             from.parse().unwrap()
         } else {
             self.changes.clear();
@@ -164,7 +176,9 @@ impl Folder {
         } else {
             ("@odata.deltaLink", self.link())
         };
-        Ok(json!({ "value": entries(&self.listing[from..to]), link: next }))
+        let mut value = entries(&self.listing[from..to]);
+        value.append(&mut reported);
+        Ok(json!({ "value": value, link: next }))
     }
 
     fn list(&mut self, url: &str) -> Result<Value, GraphError> {
@@ -183,6 +197,12 @@ impl Folder {
         self.lists += 1;
         if let Some(status) = self.fail_lists {
             return Err(GraphError::status(status, String::new()));
+        }
+        if url.contains("&$skip=") && !self.link_faults.is_empty() {
+            return Err(GraphError::status(
+                self.link_faults.remove(0),
+                String::new(),
+            ));
         }
         for change in core::mem::take(&mut self.before_listing) {
             self.apply(&change);
@@ -221,7 +241,7 @@ fn entries(messages: &[(String, i64)]) -> Vec<Value> {
             });
             if id.starts_with("bare") {
                 entry["internetMessageId"] = json!("<>");
-            } else if is_mail(id) {
+            } else if is_mail(id) && !id.starts_with("noid") {
                 entry["internetMessageId"] = json!(format!("<{id}@example.com>"));
             }
             entry
@@ -229,9 +249,9 @@ fn entries(messages: &[(String, i64)]) -> Vec<Value> {
         .collect()
 }
 
-/// Whether `id` is a message; a `bare` one has an empty `Message-ID`. An `item` is a calendar item
-/// or a contact: the delta names it, with no `Message-ID`, and the plain listing and the count
-/// leave it out.
+/// Whether `id` is a message; a `bare` one has an empty `Message-ID`, a `noid` one none. An `item`
+/// is a calendar item or a contact: the delta names it, with no `Message-ID`, and the plain listing
+/// and the count leave it out.
 fn is_mail(id: &str) -> bool {
     !id.starts_with("item")
 }

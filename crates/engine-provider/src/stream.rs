@@ -222,8 +222,10 @@ impl EmailChunk {
     ///
     /// The cursor advances to where the pass got and the next pass continues from it; until one
     /// comes back without the mark, the passes are not the whole difference since the first
-    /// one's cursor. A snapshot that cannot finish fails, except one that can never list its scope
-    /// whole: it ends cut short and [`unproven`](Self::unproven), and no later pass completes it.
+    /// one's cursor. A snapshot that meets a passing failure fails and keeps its cursor. One that
+    /// cannot list its scope whole for a reason that lasts ends cut short and
+    /// [`unproven`](Self::unproven): its cursor counts as covering the scope, and no later pass
+    /// fetches what it missed until the scope is listed again.
     #[must_use]
     pub fn is_cut_short(&self) -> bool {
         self.cut_short

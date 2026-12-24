@@ -100,7 +100,7 @@ pub(super) fn email<'a>(
             let is_last = page.next_page.is_none();
             let next_cursor = page.next_cursor.clone();
             if floor.is_some() && pass_mode == PassMode::Reconcile {
-                listed.add(&page.present, without_id);
+                listed.add(&page, without_id);
             }
             for chunk in split_page(
                 pass_mode,

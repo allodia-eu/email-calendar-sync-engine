@@ -393,6 +393,53 @@ async fn items_that_are_no_mail_neither_hide_a_cut_nor_cost_a_listing() {
     assert_unproven(&cut.chunks(window()).await);
 }
 
+/// Mail that is deleted while the pass runs makes the count smaller, and may not hide what the
+/// delta left out: here ten messages are deleted and three were left out.
+#[tokio::test]
+async fn a_count_below_what_the_delta_listed_is_no_proof_either() {
+    let leaving = [
+        "m43", "m44", "m45", "m46", "m47", "m48", "m49", "m50", "m51", "m52",
+    ];
+    let synced = Synced::new(hourly(CAP + 3));
+    synced.pass().await;
+    synced.server().expire();
+    synced.server().before_count = leaving.map(Change::Leaves).to_vec();
+    assert_eq!(synced.pass().await.tombstoned(), 0);
+    let stored = synced.stored().await;
+    let missing = &synced.server().keys() - &stored;
+    assert!(missing.is_empty(), "{} removed", missing.len());
+    assert_eq!(synced.pass().await.tombstoned(), 10);
+    synced.assert_whole().await;
+}
+
+/// A later page of a delta takes back what an earlier one named. Counted all the same, the two
+/// taken back would stand for the two the delta left out.
+#[tokio::test]
+async fn a_message_the_delta_takes_back_is_not_counted_as_listed() {
+    let synced = Synced::new(hourly(CAP + 2));
+    synced.pass().await;
+    synced.server().expire();
+    synced.server().before_second_round = vec![Change::Leaves("m51"), Change::Leaves("m50")];
+    assert_eq!(synced.pass().await.tombstoned(), 2);
+    synced.assert_whole().await;
+    assert!(synced.server().list_requests() > 0);
+}
+
+/// A message without the property is counted by the server and not by the comparison. The listing
+/// names it, so it is known for mail, and the window is proven whole.
+#[tokio::test]
+async fn a_message_without_a_message_id_does_not_keep_the_window_unproven() {
+    for cap in [CAP, usize::MAX] {
+        let mut messages = hourly(CAP + 30);
+        messages.push(("noid".to_owned(), (FLOOR + 500 * 3_600) * 1000));
+        let synced = Synced::new(messages);
+        synced.server().cap = cap;
+        let chunks = synced.chunks(window()).await;
+        assert_same(&handed_over(&chunks), &synced.server().keys());
+        assert!(chunks.last().unwrap().is_reconcile_final(), "{cap}");
+    }
+}
+
 /// Graph gives a message whose `Message-ID` is empty as `<>`, and counts it.
 #[tokio::test]
 async fn a_message_with_an_empty_message_id_costs_no_listing() {
@@ -408,54 +455,6 @@ async fn a_message_with_an_empty_message_id_costs_no_listing() {
             .is_reconcile_final()
     );
     assert_eq!(synced.server().list_requests(), 0);
-}
-
-/// The pass fails with its cursor where it was, so the next one lists the window again.
-#[tokio::test]
-async fn a_failure_that_may_pass_fails_the_pass_and_removes_nothing() {
-    for (counts, lists) in [(Some(503), None), (Some(429), None), (None, Some(503))] {
-        let synced = Synced::new(hourly(CAP + 30));
-        synced.pass().await;
-        synced.server().expire();
-        synced.server().fail_counts = counts;
-        synced.server().fail_lists = lists;
-        let before = synced.cursor().await;
-        let failed = synced.pass_within(window()).await;
-        let Some(SyncError::Provider(error)) = failed.first_error() else {
-            panic!("the pass fails on what the provider said")
-        };
-        assert!(error.class().is_retryable(), "{error:?}");
-        assert_eq!(synced.cursor().await, before);
-        synced.assert_whole().await;
-
-        synced.server().fail_counts = None;
-        synced.server().fail_lists = None;
-        synced.server().delete("m7");
-        assert_eq!(synced.pass().await.tombstoned(), 1);
-        synced.assert_whole().await;
-    }
-}
-
-/// A count that is refused for good is replaced by the listing. Where that is refused too nothing
-/// can be proven, and the folder's sync goes on: its cursor moves, and new mail arrives.
-#[tokio::test]
-async fn a_refusal_that_lasts_does_not_stop_the_folder() {
-    let synced = Synced::new(hourly(CAP + 30));
-    synced.server().fail_counts = Some(400);
-    synced.pass().await;
-    synced.assert_whole().await;
-
-    synced.server().fail_lists = Some(400);
-    synced.server().expire();
-    synced.server().delete("m75");
-    let expired = synced.cursor().await;
-    assert_eq!(synced.pass().await.tombstoned(), 0);
-    assert_ne!(synced.cursor().await, expired);
-
-    // The new link reports what is deleted from here on.
-    synced.server().delete("m70");
-    assert_eq!(synced.pass().await.tombstoned(), 1);
-    assert_unproven(&synced.chunks(window()).await);
 }
 
 /// A host reading the folder as a feed is told of a listing, whether the window was read whole or
@@ -478,3 +477,6 @@ async fn a_feed_reads_either_ending_as_a_listing() {
         assert_eq!(part.why(), Stopped::Listed(ListedAfter::LostCheckpoint));
     }
 }
+
+#[path = "capped_folder_failure_tests.rs"]
+mod failure_tests;

@@ -145,7 +145,7 @@ async fn live_a_window_is_read_whole_from_a_whole_delta_and_from_a_cut_one() {
             .await
             .unwrap();
     let mut listed = Listed::default();
-    listed.add(&first.present, without_id);
+    listed.add(&first, without_id);
     let (from_delta, mut left_out) = (first.changed.len(), 0);
     let mut check = WindowCheck::new(listing(), listed);
     while let Some(page) = check.next().await.unwrap() {
