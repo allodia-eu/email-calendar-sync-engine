@@ -147,7 +147,7 @@ fn key_of(row: &FetchRow, mailbox: &MailboxId, uid_validity: u32) -> ProviderKey
 
 /// `low..high` as UID ranges of at most `limit` UIDs each (`0` = one range). A range can hold
 /// no more messages than UIDs, so this respects a message cap whatever the gaps.
-fn range_sets(low: u32, high: u32, limit: usize) -> Vec<String> {
+pub(crate) fn range_sets(low: u32, high: u32, limit: usize) -> Vec<String> {
     if high <= low {
         return Vec::new();
     }

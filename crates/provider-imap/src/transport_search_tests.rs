@@ -162,6 +162,41 @@ async fn a_search_refused_for_its_size_is_decided_by_each_messages_date() {
     assert_eq!(uids, [4]);
 }
 
+/// RFC 9738 §3.1: the limit counts the messages searched, so an answer cut off by it can hold
+/// fewer matches than the limit, and says so in a response code.
+#[tokio::test]
+async fn a_search_that_says_it_was_cut_off_is_decided_by_each_messages_date() {
+    let rows = dated(
+        "a3",
+        &[
+            (1, "2-Jul-2026 09:00:00 +0000"),
+            (5, "3-Sep-2026 09:00:00 +0000"),
+        ],
+    );
+    for cut in [
+        "* SEARCH 5\r\na2 OK [MESSAGELIMIT 3 3] partial results\r\n",
+        "* SEARCH 5\r\n* NO [MESSAGELIMIT 3 3] partial results\r\na2 OK [EXPUNGEISSUED] done\r\n",
+        "a2 NO [MESSAGELIMIT 3] too many\r\n",
+    ] {
+        let (uids, sent) = searched(&["MESSAGELIMIT=3", "PARTIAL"], &[cut, &rows]).await;
+        assert_eq!(uids, [1, 5], "{cut}");
+        assert!(
+            sent.contains("a3 UID FETCH 1:* (UID INTERNALDATE)"),
+            "{sent}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_search_cut_off_at_a_limit_nobody_stated_is_refused_not_taken_for_the_whole() {
+    let select = "* 5 EXISTS\r\n* OK [UIDVALIDITY 7] v\r\n* OK [UIDNEXT 6] n\r\na1 OK done\r\n";
+    let cut = "* SEARCH 5\r\na2 OK [MESSAGELIMIT 3 3] partial results\r\n";
+    let (stream, _) = MockStream::new(script(&["* OK ready\r\n", select, cut]));
+    let mut conn = Connection::open(stream).await.unwrap();
+    conn.select("INBOX").await.unwrap();
+    assert!(conn.uid_search_since("1-Jul-2026").await.is_err());
+}
+
 /// A delta stores a message whose arrival nobody can read, so a window must list it too, or the
 /// pass that lists the window would remove the copy held.
 #[tokio::test]

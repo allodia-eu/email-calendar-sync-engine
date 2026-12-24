@@ -6,9 +6,10 @@
 //! [`engine_provider::ProviderError`] carrying an engine-neutral [`FailureClass`],
 //! so callers branch on the class and never on IMAP specifics (`providers.md`).
 //!
-//! Note a **UIDVALIDITY change is not an error**: it is a valid server state that
-//! the sync layer turns into a snapshot (rediscovery), the IMAP analogue of JMAP
-//! `cannotCalculateChanges` — see [`crate::sync`].
+//! Note a **UIDVALIDITY change between two passes is not an error**: it is a valid server state
+//! that the sync layer turns into a snapshot (rediscovery), the IMAP analogue of JMAP
+//! `cannotCalculateChanges` (see [`crate::sync`]). One **during** a read ends that read
+//! ([`ImapError::Renumbered`]), and the next pass is that snapshot.
 
 use engine_core::error::FailureClass;
 use engine_provider::{ProviderError, ReplyStatus, TargetRefusal};
@@ -85,6 +86,12 @@ pub enum ImapError {
     #[error("IMAP server closed the connection: {0}")]
     Bye(ServerReply),
 
+    /// The open mailbox's `UIDVALIDITY` changed while it was being read, so what was read names
+    /// messages of two numberings. Retryable: the next pass opens the mailbox again, finds the
+    /// new value and starts the folder over.
+    #[error("the mailbox was renumbered while it was being read")]
+    Renumbered,
+
     /// A command that changes mail or folders went out, or may have, and no answer to it came
     /// back: the connection failed, the server closed it or fell silent, or what it wrote was no
     /// completion. The change may have been made, so the command is never sent again, whatever the
@@ -153,7 +160,7 @@ impl ImapError {
     pub fn failure_class(&self) -> FailureClass {
         match self {
             // Connection/read/write/handshake failures are transient.
-            Self::Io(_) | Self::Bye(_) => FailureClass::Retryable,
+            Self::Io(_) | Self::Bye(_) | Self::Renumbered => FailureClass::Retryable,
             Self::Auth(_) | Self::AuthUnsupported(_) => FailureClass::Authentication,
             Self::RateLimited(_) => FailureClass::RateLimited,
             Self::Credential(source) => source.class(),

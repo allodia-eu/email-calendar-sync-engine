@@ -162,6 +162,8 @@ mod mail_write_outcome_tests;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]
+mod partial_answer_tests;
+#[cfg(test)]
 mod process_kill_tests;
 #[cfg(test)]
 mod stored_cursor_tests;

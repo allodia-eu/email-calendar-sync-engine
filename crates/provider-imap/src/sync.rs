@@ -115,10 +115,18 @@ where
     // would never reconcile them. Re-snapshotting once both reconciles them and
     // establishes the baseline; thereafter deltas are incremental. Without QRESYNC the
     // matching cursor stays a delta, which `crate::resync` reconciles.
+    //
+    // A UIDNEXT that went back under one UIDVALIDITY (a mailbox restored from a backup) hands
+    // out UIDs this cursor's pass already used, so a held key may name another message now: that
+    // is a snapshot too. Only a stated UIDNEXT counts, since one derived from the highest UID
+    // goes back whenever the newest message is expunged.
     let prior = cursor.and_then(MailboxCursor::current);
-    let needs_baseline = qresync && prior.is_some_and(|p| p.highest_modseq.is_none());
+    let needs_baseline = qresync
+        && select.highest_modseq.is_some()
+        && prior.is_some_and(|p| p.highest_modseq.is_none());
+    let went_back = prior.is_some_and(|p| select.uid_next.is_some_and(|next| next < p.uid_next));
     let (kind, low_bound) = match prior {
-        Some(p) if p.uid_validity == uid_validity && !needs_baseline => {
+        Some(p) if p.uid_validity == uid_validity && !needs_baseline && !went_back => {
             (SyncKind::Delta, p.uid_next)
         }
         _ => (SyncKind::Snapshot, 1),
@@ -127,10 +135,13 @@ where
     // QRESYNC incremental delta (RFC 7162): an enabled session with a prior
     // HIGHESTMODSEQ baseline reconciles flag changes AND expunges of already-synced
     // mail — not just new arrivals. A session without QRESYNC reads the same two facts
-    // the long way (`crate::resync`). `low_bound` is the prior UIDNEXT, which splits the
+    // the long way (`crate::resync`), and so does one whose mailbox states no HIGHESTMODSEQ
+    // (`NOMODSEQ`) or a lower one than the baseline: changes below the baseline would be in no
+    // answer to a `CHANGEDSINCE` from it. `low_bound` is the prior UIDNEXT, which splits the
     // already-synced mail from the arrivals.
     if let (SyncKind::Delta, true, Some(prior)) = (kind, qresync, prior)
         && let Some(modseq) = prior.highest_modseq
+        && select.highest_modseq.is_some_and(|now| now >= modseq)
     {
         return crate::qresync::delta_page(
             conn,
@@ -153,7 +164,7 @@ where
     {
         return Ok(empty_page(SyncKind::Delta, next_cursor, None));
     }
-    if kind == SyncKind::Delta && !qresync {
+    if kind == SyncKind::Delta {
         return crate::resync::resync_page(
             conn,
             mailbox,
@@ -218,6 +229,9 @@ where
         let mut fetched = conn
             .uid_fetch(&format!("{window_low}:{window_high}"), fetch_items(detail))
             .await?;
+        // A row the server interleaved for a flag change is no message (`FetchRow::is_message`).
+        // The next delta reports the change, since the cursor is from before it.
+        fetched.retain(FetchRow::is_message);
         rows.append(&mut fetched);
         if window_low == low_bound {
             break true;
@@ -355,6 +369,7 @@ where
     let mut set = chunk.to_vec();
     set.sort_unstable();
     let mut rows = conn.uid_fetch_metadata(&uid_set_spec(&set), detail).await?;
+    rows.retain(FetchRow::is_message);
     rows.sort_unstable_by_key(|row| Reverse(row.uid)); // newest first for display
     let messages: Vec<Message> = rows
         .iter()

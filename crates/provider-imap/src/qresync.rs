@@ -25,14 +25,15 @@
 //! whose pass did not leave the folder reconciled
 //! ([`MailboxCursor::reconciled`](crate::cursor::MailboxCursor::reconciled); a resumed backfill,
 //! which saw only its own part of the folder) may therefore stand over stored mail no delta will
-//! ever name. From such a cursor the delta also lists the folder's UIDs, one `UID SEARCH` within
+//! ever name. From such a cursor, or when a `VANISHED` could not be read whole, the delta also
+//! lists the folder's UIDs, one `UID SEARCH` within
 //! the window, and **reconciles** against them: a stored message the server no longer has is
 //! tombstoned, nothing is fetched again, and the cursor it ends on needs no second listing.
 //!
 //! The pass is a **single page** — for periodic sync the changed set is what moved
 //! since the last sync, but a bulk server-side change returns every changed message in
-//! one response, so this does **not** honor the `limit`/paging the snapshot path uses
-//! (a documented limitation; paging the delta is a later refinement). It also fetches
+//! one response, so this does **not** honor the `limit`/paging the snapshot path uses. Only a
+//! server's own `MESSAGELIMIT` (RFC 9738) splits its commands, by UID range. It also fetches
 //! from UID 1 regardless of any sync-depth window, and that is safe from both halves: a
 //! state change for an out-of-window message applies as an `UPDATE` matching no row, and
 //! an arrival above `UIDNEXT` — which is what filing an old message into the folder mints,
@@ -54,6 +55,8 @@ use crate::{
     error::ImapResult,
     mail::{flags_to_keywords, message_from_fetch, message_key},
     parse::FetchRow,
+    parse_qresync::Vanished,
+    resync::range_sets,
     transport::Connection,
     transport_search::DatedSearch,
 };
@@ -104,24 +107,36 @@ where
     } = baseline;
     // Nothing was synced below UID 1, so there is no state half and nothing an expunge
     // could remove — the whole mailbox is new arrivals.
-    let (state_rows, vanished) = if synced_below > 1 {
-        conn.uid_fetch_changedsince(&format!("1:{}", synced_below - 1), STATE_ITEMS, modseq)
-            .await?
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let limit = conn.negotiated.within_message_limit(0);
+    let mut state_rows: Vec<FetchRow> = Vec::new();
+    let mut vanished = Vanished::default();
+    for set in range_sets(1, synced_below, limit) {
+        let (rows, gone) = conn
+            .uid_fetch_changedsince(&set, STATE_ITEMS, modseq)
+            .await?;
+        state_rows.extend(rows);
+        vanished.uids.extend(gone.uids);
+        vanished.whole &= gone.whole;
+    }
 
     // Every UID at or above the prior UIDNEXT was assigned after the baseline, so all of
     // them are changed and `CHANGEDSINCE` would only restate that. Guarded on the current
     // UIDNEXT because `n:*` matches the *highest* UID when nothing reaches `n`
     // (RFC 9051 §6.4.8) — unguarded, an idle mailbox would re-fetch its newest message
     // as an arrival on every sync.
-    let mut arrivals = if uid_next > synced_below {
-        conn.uid_fetch_metadata(&format!("{synced_below}:*"), detail)
-            .await?
-    } else {
+    // Under a message limit the ranges end at the current UIDNEXT instead: what arrives after it
+    // is the next delta's either way.
+    let arriving = if uid_next <= synced_below {
         Vec::new()
+    } else if limit == 0 {
+        vec![format!("{synced_below}:*")]
+    } else {
+        range_sets(synced_below, uid_next, limit)
     };
+    let mut arrivals: Vec<FetchRow> = Vec::new();
+    for set in arriving {
+        arrivals.extend(conn.uid_fetch_metadata(&set, detail).await?);
+    }
     // Newest UID first, so a streaming host renders the most recent arrivals first —
     // the same ordering the snapshot/new-arrivals paths use.
     arrivals.sort_unstable_by_key(|row| Reverse(row.uid));
@@ -155,11 +170,12 @@ where
     );
 
     let removed: Vec<ProviderKey> = vanished
+        .uids
         .iter()
         .map(|&uid| message_key(mailbox.as_str(), uid_validity, uid))
         .collect();
     // Listed last, so every message the pass stores is in it unless it went meanwhile.
-    let (kind, present) = if reconciled {
+    let (kind, present) = if reconciled && vanished.whole {
         (SyncKind::Delta, Vec::new())
     } else {
         let listed = conn

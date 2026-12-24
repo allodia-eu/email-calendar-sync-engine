@@ -324,9 +324,12 @@ is authoritative for the `provider-caldav` calendar client.
 - **Message limits and UID mode** (RFC 9738, RFC 9586, RFC 9394). A server advertising
   `MESSAGELIMIT=<n>` may refuse or cut short a command over `n` messages. Every sync `FETCH`
   is capped at `n` (`Negotiated::within_message_limit`), including a page whose caller set no
-  limit. A window search (`transport_search`) that returns `n` matches, or is refused with
-  `NO [LIMIT]`, is read as cut off: the window (or a band, with its `BEFORE` and its UID bound
-  too) is then decided from each message's own `INTERNALDATE`, compared by day as `SINCE` and
+  limit and both halves of a QRESYNC delta. A window search (`transport_search`) that returns `n`
+  matches, is refused with `NO [LIMIT]`, or says it stopped at the limit is read as cut off. RFC
+  9738 §3.1 has it say so with a `MESSAGELIMIT` code on the completion, or on an untagged `NO`
+  where the completion carries another code; the limit counts the messages searched, so such an
+  answer can hold any number of matches. Then the window (or a band, with its `BEFORE` and its UID bound
+  too) is decided from each message's own `INTERNALDATE`, compared by day as `SINCE` and
   `BEFORE` compare (a message whose date cannot be read is in the window and in no band, as the
   engine admits one whose arrival is unknown), fetched `PARTIAL 1:<n>` at a time
   where `PARTIAL` is advertised and in UID spans of width `n` otherwise. Yahoo is why: it
@@ -376,8 +379,15 @@ is authoritative for the `provider-caldav` calendar client.
   what the server no longer lists is tombstoned, no message is fetched again, and the cursor it
   writes carries `;r`, so the pass after it is the delta alone. An import cursor carries `;r` from
   the start: it stands for what is stored after it, and a delta from it lists exactly that. The set
-  is expanded per UID and bounded by a cap so a
-  hostile range cannot exhaust memory. The pass is a single page (the changed set is
+  is expanded per UID and bounded by a cap (`MAX_VANISHED`, 2²⁰) so a
+  hostile range cannot exhaust memory; a set cut there, or with a part that is no UID, is not the
+  whole of what went, so that delta ends with the same listing.
+
+  `CHANGEDSINCE` is asked only from a baseline the mailbox is at or past. One whose `SELECT` states
+  `NOMODSEQ`, or a lower `HIGHESTMODSEQ` than the cursor's, would answer that nothing changed: it is
+  read as without QRESYNC, flags and keys. A stated `UIDNEXT` below the cursor's (a mailbox restored
+  from a backup) means UIDs are handed out twice, so a held key may name another message: that is a
+  snapshot, on any session. The pass is a single page (the changed set is
   bounded to what moved since the last sync); the new baseline is the SELECT-time
   `HIGHESTMODSEQ`. So a host "refresh" that must reflect server-side flag/move/delete
   changes no longer needs `Engine::clear_mail_cursors` against a QRESYNC server — a plain
@@ -1571,10 +1581,13 @@ it does not re-root.
   cannot re-enter the store. The snapshot path is not re-checked there: its bound is the
   `UID SEARCH SINCE` above, in the server's own date semantics. An *unsolicited* flag-only `FETCH` (no `ENVELOPE`) that the server
   interleaves mid-response is dropped, so it can never overwrite a stored message's
-  metadata; the change it signals rides a later `CHANGEDSINCE`. A `* VANISHED` set larger
-  than the `MAX_VANISHED` cap (2²⁰, the adversarial-allocation guard) is truncated — an
-  implausible size for a real delta, but a host hitting it would need a snapshot to
-  reconcile the remainder.
+  metadata; the change it signals rides a later `CHANGEDSINCE`. The backfill and the snapshot pages
+  drop such a row too: their cursor is from the pass's start, so the next delta reports it.
+- **A `UIDVALIDITY` that moves during a read fails the pass.** A sync read whose answer carries an
+  untagged `OK [UIDVALIDITY <n>]` with another value than the folder was opened with
+  (`Connection::check_numbering`) ends as `ImapError::Renumbered`, retryable: what was read names
+  messages of two numberings, so nothing is concluded from it. The next pass opens the folder,
+  finds the cursor of another validity and starts over.
 - **First sync after a QRESYNC upgrade re-snapshots.** A store with a **pre-QRESYNC
   cursor** (no `HIGHESTMODSEQ`) does one **snapshot** on its first QRESYNC sync rather
   than a new-arrivals delta — otherwise it would record a modseq baseline while never

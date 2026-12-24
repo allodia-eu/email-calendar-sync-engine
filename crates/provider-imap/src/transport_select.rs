@@ -15,7 +15,7 @@
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    error::ImapResult,
+    error::{ImapError, ImapResult},
     parse::{self, SelectData},
     transport::Connection,
 };
@@ -42,6 +42,39 @@ impl<S> Connection<S> {
             .filter(|selection| selection.mailbox == mailbox)
             .map(|selection| selection.uid_validity)
     }
+
+    /// Refuses an answer of the open mailbox that carries another `UIDVALIDITY` than it was
+    /// opened with: the server renumbered it meanwhile, so no UID read before or after names what
+    /// it seems to. The next read opens it again and sees the new one.
+    ///
+    /// # Errors
+    ///
+    /// [`ImapError::Renumbered`].
+    pub(crate) fn check_numbering(&mut self, untagged: &[Vec<u8>]) -> ImapResult<()> {
+        let Some(opened) = self.selected.as_ref().map(|open| open.uid_validity) else {
+            return Ok(());
+        };
+        let moved = untagged
+            .iter()
+            .filter_map(|line| stated_validity(line))
+            .any(|stated| stated != opened);
+        if moved {
+            self.selected = None;
+            return Err(ImapError::Renumbered);
+        }
+        Ok(())
+    }
+}
+
+/// The value of an untagged `OK [UIDVALIDITY <n>]`.
+fn stated_validity(line: &[u8]) -> Option<u32> {
+    const CODE: &[u8] = b"OK [UIDVALIDITY ";
+    let head = line.get(..CODE.len())?;
+    if !head.eq_ignore_ascii_case(CODE) {
+        return None;
+    }
+    let value = line[CODE.len()..].split(|&byte| byte == b']').next()?;
+    core::str::from_utf8(value).ok()?.trim().parse().ok()
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {

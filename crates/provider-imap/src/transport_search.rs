@@ -5,7 +5,9 @@
 //! `MESSAGELIMIT` matches by date and a plain `OK`, in either mode, and applies that cut before
 //! any other criterion, so neither narrowing by UID nor its `PARTIAL` (`BAD` for any range not
 //! starting at 1) reaches the rest. A search that returns as many matches as the limit, or
-//! that is refused with `NO [LIMIT]`, is therefore read as cut off, and the window is decided from
+//! that is refused with `NO [LIMIT]`, is therefore read as cut off, as is one answered with the
+//! `MESSAGELIMIT` code RFC 9738 §3.1 asks for (it counts the messages searched, so such an answer
+//! can hold any number of matches), and the window is decided from
 //! each message's own `INTERNALDATE`, fetched no more than the limit at a time. A window under the
 //! limit, or a server stating none, keeps the single search (`docs/spec-deviations.md`,
 //! YAHOO-12 and YAHOO-13).
@@ -21,7 +23,7 @@ use crate::{
     capability::Extension,
     error::{ImapError, ImapResult},
     parse::{self, FetchRow},
-    transport::Connection,
+    transport::{Connection, Response},
     transport_command::imap_day,
 };
 
@@ -105,14 +107,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         let uid_next = self.selected.as_ref().and_then(|open| open.uid_next);
         let fallback = limit.zip(uid_next);
         // `None` when the server refused the search for its size, as Yahoo documents UID mode
-        // doing.
-        let found = match self.uid_search(&search.criteria()).await {
-            Ok(found) => Some(found),
-            Err(ImapError::No(reply)) if fallback.is_some() && reply.opens_with("LIMIT") => None,
+        // doing, or says it searched only part of the mailbox.
+        let command = format!("UID SEARCH {}", search.criteria());
+        let found = match self.command(&command).await {
+            Ok(response) if says_cut_off(&response) => None,
+            Ok(response) => {
+                self.check_numbering(response.untagged())?;
+                Some(parse::parse_search(response.untagged()))
+            }
+            Err(ImapError::No(reply))
+                if fallback.is_some()
+                    && (reply.opens_with("LIMIT") || reply.opens_with("MESSAGELIMIT")) =>
+            {
+                None
+            }
             Err(err) => return Err(err),
         };
         let Some((limit, uid_next)) = fallback else {
-            return Ok(found.unwrap_or_default());
+            // Part of a listing taken for the whole would remove the mail it leaves out.
+            return found.ok_or_else(|| {
+                ImapError::protocol("a search cut off at a message limit the server never stated")
+            });
         };
         if let Some(found) = found.filter(|found| found.len() < limit) {
             return Ok(found);
@@ -169,6 +184,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             low = highest.saturating_add(1);
         }
     }
+}
+
+/// Whether an answered command carries `[MESSAGELIMIT …]`: on its completion, or on an untagged
+/// `NO` where the completion has another code to carry (RFC 9738 §3.1).
+fn says_cut_off(response: &Response) -> bool {
+    const CODE: &[u8] = b"[MESSAGELIMIT";
+    let opens = |text: &[u8]| {
+        text.get(..CODE.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(CODE))
+    };
+    opens(response.detail.as_bytes())
+        || response.untagged().iter().any(|line| {
+            line.get(3..)
+                .is_some_and(|rest| line[..3].eq_ignore_ascii_case(b"NO ") && opens(rest))
+        })
 }
 
 /// `1..uid_next` as UID spans of at most `limit` UIDs each, so a `FETCH` over one names at

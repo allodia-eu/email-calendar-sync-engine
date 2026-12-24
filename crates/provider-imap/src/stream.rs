@@ -253,6 +253,9 @@ where
             let mut settled = false;
             loop {
                 let (row, first_seen) = match conn.next_fetch_row().await? {
+                    // A flag change the server interleaved, not a message: the delta from this
+                    // backfill's start reports it.
+                    Some(row) if !row.is_message() => continue,
                     Some(row) => {
                         if needs_structure(&row, detail) {
                             open.push(row.clone());

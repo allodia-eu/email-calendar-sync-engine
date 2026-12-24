@@ -17,6 +17,7 @@ use crate::{
     deadline::{self, BOUNDS},
     error::{ImapError, ImapResult},
     parse::{self, FetchRow, ListRow},
+    parse_qresync::{Vanished, parse_enabled, parse_vanished},
     secret_line::{Part, secret_line},
     transport_command::{ListReturn, list_command},
 };
@@ -278,7 +279,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             .await
         {
             Ok(response) => {
-                let enabled = crate::parse_qresync::parse_enabled(response.untagged());
+                let enabled = parse_enabled(response.untagged());
                 self.negotiated.confirm_enabled(&enabled);
             }
             Err(ImapError::No(_) | ImapError::Bad(_)) => {}
@@ -290,6 +291,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// `UID FETCH <set> (<items>)`, returning the parsed rows.
     pub(crate) async fn uid_fetch(&mut self, set: &str, items: &str) -> ImapResult<Vec<FetchRow>> {
         let response = self.command(&format!("UID FETCH {set} ({items})")).await?;
+        self.check_numbering(&response.untagged)?;
         parse::parse_fetch(&response.untagged)
     }
 
@@ -304,14 +306,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         set: &str,
         items: &str,
         modseq: u64,
-    ) -> ImapResult<(Vec<FetchRow>, Vec<u32>)> {
+    ) -> ImapResult<(Vec<FetchRow>, Vanished)> {
         let response = self
             .command(&format!(
                 "UID FETCH {set} ({items}) (CHANGEDSINCE {modseq} VANISHED)"
             ))
             .await?;
+        self.check_numbering(&response.untagged)?;
         let rows = parse::parse_fetch(&response.untagged)?;
-        let vanished = crate::parse_qresync::parse_vanished(&response.untagged);
+        let vanished = parse_vanished(&response.untagged);
         Ok((rows, vanished))
     }
 

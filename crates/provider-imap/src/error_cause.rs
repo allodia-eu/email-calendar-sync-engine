@@ -13,7 +13,7 @@ use engine_provider::{CauseCode, FailureCause, ReplyStatus};
 
 use crate::error::ImapError;
 
-/// The response codes IMAP registers (RFC 3501, 4315, 4551, 5162, 5530, 9208 and the IANA
+/// The response codes IMAP registers (RFC 3501, 4315, 4551, 5162, 5530, 9208, 9738 and the IANA
 /// registry's others). One outside it reads as `other`.
 const RESPONSE_CODES: &[&str] = &[
     "ALERT",
@@ -42,6 +42,7 @@ const RESPONSE_CODES: &[&str] = &[
     "LIMIT",
     "MAXCONVERTMESSAGES",
     "MAXCONVERTPARTS",
+    "MESSAGELIMIT",
     "METADATA",
     "MODIFIED",
     "NOMODSEQ",

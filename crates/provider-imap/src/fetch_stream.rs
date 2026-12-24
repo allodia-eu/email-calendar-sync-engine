@@ -67,7 +67,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// # Errors
     ///
     /// [`ImapError::No`]/[`ImapError::Bad`] if the command completed with a failure,
-    /// [`ImapError::Protocol`] on an unexpected line, or [`ImapError::Io`] on transport.
+    /// [`ImapError::Protocol`] on an unexpected line, [`ImapError::Renumbered`] when the mailbox's
+    /// `UIDVALIDITY` moved meanwhile, or [`ImapError::Io`] on transport.
     pub(crate) async fn next_fetch_row(&mut self) -> ImapResult<Option<FetchRow>> {
         let Some(tag) = self.pending_tag.clone() else {
             return Ok(None);
@@ -76,7 +77,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             let line = self.read_line().await?;
             if let Some(body) = strip_ascii_prefix(&line, b"* ") {
                 // Parse this one untagged line; a non-FETCH response yields no row.
-                if let Some(row) = parse::parse_fetch(&[body.to_vec()])?.into_iter().next() {
+                let body = [body.to_vec()];
+                self.check_numbering(&body)?;
+                if let Some(row) = parse::parse_fetch(&body)?.into_iter().next() {
                     return Ok(Some(row));
                 }
                 continue;
