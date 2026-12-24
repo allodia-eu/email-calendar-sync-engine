@@ -287,17 +287,17 @@ is authoritative for the `provider-caldav` calendar client.
   `HIGHESTMODSEQ` a server reports without that capability is not trusted for this. Mail
   that aged out of a sync-depth window is dropped on the next pass that finds a change, as
   on the QRESYNC path.
-- **Widening a folder by band (`band.rs`).** A pass asked for more than its folder's cursor
-  covers runs its delta, then `widen_email`: one `UID SEARCH UID 1:<UIDNEXT−1> SINCE <day before
-  the new floor> BEFORE <day after the old floor>` (`SINCE` left out for a band reaching the whole
-  history, `transport_search::DatedSearch`), whose UIDs are fetched in the cold backfill's
-  descending groups as additive chunks that tombstone nothing. The UID bound is the kept cursor's
-  `UIDNEXT`, so mail arriving during the band comes through the next delta. Each group checkpoints
-  a **band watermark**, `;w<low>`, beside the kept cursor; the last chunk advances to the kept
-  cursor alone, so the `UIDNEXT` and `HIGHESTMODSEQ` the band started from replay every change made
-  to band mail afterwards. A band that could not be counted ("What proves a pass whole", below) ends on
-  the kept cursor without its `;r` and with `;x`, since no delta fetches older mail: the next pass
-  lists the folder and fetches it again. **The band continues below a watermark only when the caller says the
+- **Widening a folder by band (`band.rs`).** A pass asked for more than its folder's cursor covers
+  runs its delta, then `widen_email`: one `UID SEARCH UID 1:<UIDNEXT−1> SINCE <day before the new
+  floor> BEFORE <day after the old floor>` (`SINCE` left out for a band reaching the whole history,
+  `transport_search::DatedSearch`), whose UIDs are fetched in the cold backfill's descending groups
+  as additive chunks that tombstone nothing. The UID bound is the kept cursor's `UIDNEXT`, so mail
+  arriving during the band comes through the next delta. Each group checkpoints a **band
+  watermark**, `;w<low>`, beside the kept cursor; the last chunk advances to the kept cursor alone,
+  so the `UIDNEXT` and `HIGHESTMODSEQ` the band started from replay every change made to band mail
+  afterwards. A band that could not be counted ("What proves a pass whole", below) ends on the kept
+  cursor without its `;r` and with `;x`, since no delta fetches older mail: the next pass lists the
+  folder and fetches it again. **The band continues below a watermark only when the caller says the
   widening resumes** (`Widening::resumes`); otherwise it starts afresh. The watermark rides through
   every delta on the same UID space, a reconciling one (no QRESYNC) included: the orchestrator asks
   that delta under the depth the band widens to, so its reconcile lists, and keeps, every message
@@ -383,16 +383,16 @@ is authoritative for the `provider-caldav` calendar client.
   it, or its content did not come): it stores nothing, and the message is asked for again ("Mail the
   server does not give", below).
 
-  `* VANISHED (EARLIER) <set>` rides the first command and lists the UIDs expunged since the baseline, which become
-  the page's `removed` keys (the store tombstones them inline — `store-and-sync.md`
-  `Delta { changed, removed }`). It names nothing that was gone before the baseline. A cursor without
-  `;r` may stand over such mail: a resumed backfill saw part of the folder, so a message expunged
-  before it began, and held from an earlier sync, is in no answer. A delta from that cursor
-  therefore lists the folder, within the window, and reconciles against that ("What proves a pass whole", below):
-  what the server no longer lists is tombstoned, no message is fetched again, and the cursor it
-  writes carries `;r`, so the pass after it is the delta alone. An import cursor carries `;r` from
-  the start: it stands for what is stored after it, and a delta from it lists exactly that. The set
-  is expanded per UID and bounded by a cap (`MAX_VANISHED`, 2²⁰) so a
+  `* VANISHED (EARLIER) <set>` rides the first command and lists the UIDs expunged since the
+  baseline, which become the page's `removed` keys (the store tombstones them inline:
+  `store-and-sync.md` `Delta { changed, removed }`). It names nothing that was gone before the
+  baseline. A cursor without `;r` may stand over such mail: a resumed backfill saw part of the
+  folder, so a message expunged before it began, and held from an earlier sync, is in no answer. A
+  delta from that cursor therefore lists the folder, within the window, and reconciles against that
+  ("What proves a pass whole", below): what the server no longer lists is tombstoned, no message is
+  fetched again, and the cursor it writes carries `;r`, so the pass after it is the delta alone. An
+  import cursor carries `;r` from the start: it stands for what is stored after it, and a delta from
+  it lists exactly that. The set is expanded per UID and bounded by a cap (`MAX_VANISHED`, 2²⁰) so a
   hostile range cannot exhaust memory; a set cut there, one with a part that is no UID, or a
   `VANISHED` with no set is not the whole of what went, so that delta ends with the same listing.
 
@@ -418,15 +418,16 @@ is authoritative for the `provider-caldav` calendar client.
   restore again), and then a held key names another message. A server that computes `UIDNEXT` as its
   highest UID plus one takes the same step whenever the newest message is expunged. That is no fault
   of the folder's and nothing to fail or retry over, but no answer tells it from the first case. So
-  on any session the cursor counts as lost and the folder is backfilled in checkpointed groups, which
-  a connection too short for the whole folder can resume. When `UIDNEXT` alone goes back during that
-  backfill, or any other, it keeps what it read and goes on from the lower value: starting over would
-  never end in a folder whose newest messages come and go. A UID handed out again is at or above that
-  value, so the pass after the backfill fetches it, and that pass lists the folder. The pass is a single page (the changed set is
-  bounded to what moved since the last sync); the new baseline is the SELECT-time
-  `HIGHESTMODSEQ`. So a host "refresh" that must reflect server-side flag/move/delete
-  changes no longer needs `Engine::clear_mail_cursors` against a QRESYNC server — a plain
-  delta sync reconciles them.
+  on any session the cursor counts as lost and the folder is backfilled in checkpointed groups,
+  which a connection too short for the whole folder can resume. When `UIDNEXT` alone goes back
+  during that backfill, or any other, it keeps what it read and goes on from the lower value:
+  starting over would never end in a folder whose newest messages come and go. A UID handed out
+  again is at or above that value, so the pass after the backfill fetches it, and that pass lists
+  the folder.
+
+  The QRESYNC pass is a single page (the changed set is bounded to what moved since the last sync); the new baseline is the SELECT-time `HIGHESTMODSEQ`. So a host "refresh" that must reflect
+  server-side flag/move/delete changes no longer needs `Engine::clear_mail_cursors` against a
+  QRESYNC server: a plain delta sync reconciles them.
 - **The feed of a folder (`feed.rs`).** `ImapProvider::folder_feed(&account)` is the bound folder's
   mail as a `MailFeed` (`providers.md`): one scope, the provider's `email_scope`, and the cursors
   `stream_email` stores, so a host goes from one to the other and back. It hands on the same items
@@ -520,19 +521,20 @@ is authoritative for the `provider-caldav` calendar client.
   **The cost** of a proof is the `EXAMINE`, and for a window the opposite search. Beside it, nothing
   in a folder whose rows number it, and one `UID SEARCH ALL` a pass where a UID is missing on a
   backfill, which is any folder mail was ever deleted from; on a delta only when something was
-  expunged as it ran. **In a folder of `n` messages or more, where `n` is the
-  server's limit,** a window of `n` or more, or with as many outside it, is counted from the dates of
-  the whole folder, a command per `n` messages, on every pass that finds a change.
+  expunged as it ran. **In a folder of `n` messages or more, where `n` is the server's limit,** a
+  window of `n` or more, or with as many outside it, is counted from the dates of the whole folder,
+  a command per `n` messages, on every pass that finds a change.
 - **After an unproven pass.** The next pass lists the folder before anything else, or, where nothing
   was missed that the pass knows of, reads its delta and lists after it.
 
   **What the first pass missed is fetched.** A backfill from the start whose count fails, and any
   pass with a new UID that gave nothing and that no whole listing explains, end on `;x`: a message
-  may be held that no pass delivered. The first whole listing after one backfills the folder afresh from it, in checkpointed
-  groups, since a message that was only listed would count as held and never be fetched. A backfill
-  that is interrupted records the lowest UID it was not told of as its `UIDNEXT`, so the delta after
-  it fetches from there. Neither is a new form of cursor: a build from before this reads `;x` without
-  `;b` as a cursor without `;r` and lists the folder, and a lower `UIDNEXT` as any other.
+  may be held that no pass delivered. The first whole listing after one backfills the folder afresh
+  from it, in checkpointed groups, since a message that was only listed would count as held and
+  never be fetched. A backfill that is interrupted records the lowest UID it was not told of as its
+  `UIDNEXT`, so the delta after it fetches from there. Neither is a new form of cursor: a build from
+  before this reads `;x` without `;b` as a cursor without `;r` and lists the folder, and a lower
+  `UIDNEXT` as any other.
 
   **A folder can stay unproven for ever.** Its new mail and flags keep coming; what was expunged by
   another client stays in the store (with QRESYNC only what went before the cursor), and so do the
