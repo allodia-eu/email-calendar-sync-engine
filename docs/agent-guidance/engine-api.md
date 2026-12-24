@@ -20,74 +20,84 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
 - An [`Engine`] owns **one durable [`SqliteStore`]** driven by a host wall clock
   ([`SystemClock`]), and exposes high-level operations over it.
 - Hosts call `Engine::open` / `open_in_memory`, then `sync_mail` / `sync_calendar`; build a mailbox
-  list with `mail_window` (the projected rows a list renders, across any set of accounts in one
-  ordered answer) for an account-wide window, or `mailbox_window` (the newest rows filed in chosen
-  `(account, mailbox)` pairs, each matched within its own account) for **a folder's list or a
-  unified inbox**: filtering `mail_window` to a folder shows nothing for a quiet folder whose mail
-  is older than the account's newest `limit` rows. A list the person sorted or narrowed (unread,
-  flagged, with files, addressed to them; by sender, subject, size, importance, flag) is
-  `mail_list_ordered`, counted by `mail_count`: it ranks the whole folder before the window is cut,
-  so the first page is the true top of the order. **A list read page by page is `query_mail`**:
-  newest first over any mailboxes, each page asked for by the continuation of the one before, which
-  is a place in the list and holds through a sync, a delete and a restart. It says per mailbox what
-  the store can speak for, and where a copy ends at a date the page ends too and the same
-  continuation goes to the server (`query_page`). ⚠️ **Only JMAP answers from a server today**: an
-  IMAP, Graph or Gmail account is `NotServed` there, so a host reads on in the store with
-  `PageRequest::past_ends`, or older mail that is on the device is never listed. `QueryPage::onward`
-  says who has the next page, and the docs of `engine_search::page` give the rule step by step. A
-  mailbox with no finished sync is unavailable there, and `mailbox_window` still shows what is
-  stored of it. Complete its conversations with `mail_on_threads` and resolve a named message with
-  `mail_by_keys`; read one mailbox's messages between two instants with `mail_in_mailbox_between`
-  (newest first, capped, with the oldest date the store holds for that mailbox beside them, so a
-  host can tell "nothing older exists here" from "nothing older was synced"); read `mailboxes` /
-  `messages` / `calendars` / `events` and `search_mail` / `search_calendar` (which now also matches
-  fetched **body** text); open a message with `message_body` (fetch-on-demand; caches the raw bytes
-  on disk and the extracted text in SQLite, so reopen is a fast SQLite read and the body becomes
-  searchable), plan a bulk body-warming pass with `mail_missing_body` (the newest synced messages
-  whose body text is not yet cached — a host feeds each through `message_body` to make its window
-  readable offline), resolve inline CID resources with `message_inline_parts`, list ordinary
-  downloadable attachments with `message_attachments`, fetch a selected attachment with
-  `message_attachment`, hand a host the delivered bytes themselves with `message_source` (the read
-  behind exporting a message to a file — cache-first on the same blob, so it is the *original*
-  message and not a re-serialization of the projection), read a message the host holds on its own,
-  with no account behind it (a saved `.eml`), with the free functions `read_message` and
-  `extract_attachment` (`mime.md`, "A standalone message"), recognize a meeting invitation with
-  `message_scheduling` (the inbound iMIP read — cache-first on the same raw source, so it costs no
-  extra fetch; it *reports* what arrived and deliberately makes no decision, because whether to
-  offer an RSVP is a product rule over the `METHOD` plus an `ATTENDEE` matching one of the account's
-  own addresses — see `calendar-semantics.md`); and write with `submit_mail` (send) / `edit_mail`
-  (mark-read/flag, move, delete) / `create_calendar_event` / `patch_calendar_event` /
-  `delete_calendar_event` (+ `put_calendar_document`, the iMIP RSVP escape hatch) /
-  `pending_op_state`, and change the folder tree with `edit_mailbox` (create, rename or move, trash,
-  delete: a `MailboxChange` carrying where the user saw the folder, checked against the server's
-  list before anything is sent), which re-reads the folder list afterwards; after a drain pass lands
-  a queued one, `reconcile_folders` is that same re-read. Labels: `labels(account)` reads the stored
-  list (offline), then the labels the account's messages carry that it does not list, as
-  `Label::new(id, keyword or category name)` with no colour (a category already listed under another
-  capitalisation is not repeated); `label_support(provider, account)` says what the account lets a
-  host do (`None` where the provider keeps no labels); `edit_label` changes the list through the
-  outbox (`LabelEditOutcome::label` is the new id after a rename on an account where a label is its
-  name) and the stored list and messages show the result when it returns
-  (`LabelEditOutcome::labels_refreshed`). Contact hosts use `sync_address_books`, source-bound
-  `sync_contact_cards`, or combined `sync_contacts`; browse via generation-bound `people_page` and
-  `person`, or read every match at once with `people` (the same `PeopleFilter` and order, plus the
-  address books each match is filed in, so a host drawing the whole list reads the index once rather
-  than once per page); list one account's books with `address_books` and one person's live source
-  cards with `person_sources` (the two reads a host needs *before* a write: where a new card may go,
-  and which stored card a person's values live in, since a person is several cards and a merged
-  person's values must not be written back into one account's book); write one explicit destination
-  with `create_contact` / `patch_contact` / `delete_contact`; fetch authenticated media with
-  `contact_photo`; and compose recipients with `recipient_suggestions` plus the history-forget/clear
-  methods. Unsupported destination fields are rejected before enqueue and successful writes refetch
-  the canonical card. `contact_destinations(adapters)` enumerates the explicitly **writable** books
-  and takes no account: each adapter is already bound to one, so an account parameter could only
-  re-state what the caller chose when it assembled the list. A read-only source belongs in an
-  address-book listing, never in a "save to…" picker. Group membership is a `PeopleFilter` field,
-  and `contact_photo` is fingerprint-cache-first. A JMAP adapter must be rebound to each discovered
-  opaque address-book id with `with_contact_address_book` before it is supplied as a host-facing
-  destination — unbound, it offers no destination at all. `Person::display_name` is an `Option`: a
-  person with no name and no address has none, and the host — not the engine — chooses what to call
-  them.
+  list with `mail_window` (the projected rows a list renders, across any set of accounts
+  in one ordered answer) for an account-wide window, or `mailbox_window` (the newest rows filed in
+  chosen `(account, mailbox)` pairs, each matched within its own account) for **a folder's list or
+  a unified inbox**: filtering `mail_window` to a folder shows nothing for a quiet folder whose
+  mail is older than the account's newest `limit` rows. A list the person sorted or narrowed
+  (unread, flagged, with files, addressed to them; by sender, subject, size, importance, flag) is
+  `mail_list_ordered`, counted by `mail_count`: it ranks the whole folder before the window is
+  cut, so the first page is the true top of the order. **A list read page by page is
+  `query_mail`**: newest first over any mailboxes, each page asked for by the continuation of the
+  one before, which is a place in the list and holds through a sync, a delete and a restart. It says
+  per mailbox what the store can speak for, and where a copy ends at a date the page ends too and
+  the same continuation goes to the server (`query_page`). ⚠️ **Only JMAP answers from a server
+  today**: an IMAP, Graph or Gmail account is `NotServed` there, so a host reads on in the store
+  with `PageRequest::past_ends`, or older mail that is on the device is never listed.
+  `QueryPage::onward` says who has the next page, and the docs of `engine_search::page` give the
+  rule step by step. A mailbox with no finished sync is unavailable there, and `mailbox_window`
+  still shows what is stored of it. Complete a list's conversations with `mail_on_threads` and
+  resolve a named message with `mail_by_keys`; read one mailbox's messages between two instants with
+  `mail_in_mailbox_between` (newest first, capped, with the oldest date the store holds for that
+  mailbox beside them, so a host can tell "nothing older exists here" from "nothing older was
+  synced"); read `mailboxes` / `messages` /
+  `calendars` / `events` and `search_mail` / `search_calendar` (which now also
+  matches fetched **body** text); open a message with `message_body` (fetch-on-demand;
+  caches the raw bytes on disk and the extracted text in SQLite, so reopen is a fast
+  SQLite read and the body becomes searchable), plan a bulk body-warming pass with
+  `mail_missing_body` (the newest synced messages whose body text is not yet
+  cached — a host feeds each through `message_body` to make its window readable
+  offline), resolve inline CID resources with
+  `message_inline_parts`, list ordinary downloadable attachments with
+  `message_attachments`, fetch a selected attachment with `message_attachment`,
+  hand a host the delivered bytes themselves with `message_source` (the read behind
+  exporting a message to a file — cache-first on the same blob, so it is the *original*
+  message and not a re-serialization of the projection),
+  read a message the host holds on its own, with no account behind it (a saved `.eml`), with
+  the free functions `read_message` and `extract_attachment` (`mime.md`, "A standalone
+  message"),
+  recognize a meeting invitation with `message_scheduling` (the inbound iMIP read —
+  cache-first on the same raw source, so it costs no extra fetch; it *reports* what
+  arrived and deliberately makes no decision, because whether to offer an RSVP is a
+  product rule over the `METHOD` plus an `ATTENDEE` matching one of the account's own
+  addresses — see `calendar-semantics.md`); and
+  write with `submit_mail` (send) / `edit_mail` (mark-read/flag, move, delete) /
+  `create_calendar_event` / `patch_calendar_event` / `delete_calendar_event`
+  (+ `put_calendar_document`, the iMIP RSVP escape hatch) / `pending_op_state`, and change
+  the folder tree with `edit_mailbox` (create, rename or move, trash, delete: a
+  `MailboxChange` carrying where the user saw the folder, checked against the server's list
+  before anything is sent), which re-reads the folder list afterwards; after a drain pass
+  lands a queued one, `reconcile_folders` is that same re-read.
+  Labels: `labels(account)` reads the stored list (offline), then the labels the account's
+  messages carry that it does not list, as `Label::new(id, keyword or category name)` with no
+  colour (a category already listed under another capitalisation is not repeated);
+  `label_support(provider, account)` says what the account lets a host do (`None` where the
+  provider keeps no labels); `edit_label` changes the list through the outbox
+  (`LabelEditOutcome::label` is the new id after a rename on an account where a label is its
+  name) and the stored list and messages show the result when it returns (`LabelEditOutcome::labels_refreshed`).
+  Contact hosts use `sync_address_books`, source-bound `sync_contact_cards`, or
+  combined `sync_contacts`; browse via generation-bound `people_page` and
+  `person`, or read every match at once with `people` (the same `PeopleFilter` and order, plus
+  the address books each match is filed in, so a host drawing the whole list reads the index
+  once rather than once per page); list one account's books with `address_books` and one person's live
+  source cards with `person_sources` (the two reads a host needs *before* a write:
+  where a new card may go, and which stored card a person's values live in, since a
+  person is several cards and a merged person's values must not be written back into
+  one account's book); write one explicit destination with `create_contact` /
+  `patch_contact` / `delete_contact`; fetch authenticated media with
+  `contact_photo`; and compose recipients with `recipient_suggestions` plus the
+  history-forget/clear methods. Unsupported destination fields are rejected
+  before enqueue and successful writes refetch the canonical card.
+  `contact_destinations(adapters)` enumerates the explicitly **writable** books
+  and takes no account: each adapter is already bound to one, so an account
+  parameter could only re-state what the caller chose when it assembled the
+  list. A read-only source belongs in an address-book listing, never in a "save
+  to…" picker. Group membership is a `PeopleFilter` field, and `contact_photo`
+  is fingerprint-cache-first. A JMAP adapter must be rebound to each discovered
+  opaque address-book id with `with_contact_address_book` before it is supplied
+  as a host-facing destination — unbound, it offers no destination at all.
+  `Person::display_name` is an `Option`: a person with no name and no address
+  has none, and the host — not the engine — chooses what to call them.
 - `message_previews(account, keys, max_chars)` reads short text previews from the body text
   already cached in the store: no provider, no network; a key with no cached body is absent from
   the map. It is not a second source of the list snippet: a row's `preview` stays the provider's
