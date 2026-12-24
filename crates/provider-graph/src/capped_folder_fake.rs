@@ -239,6 +239,9 @@ fn entries(messages: &[(String, i64)]) -> Vec<Value> {
                 "parentFolderId": "folder-inbox",
                 "receivedDateTime": at.unwrap().to_string(),
             });
+            if id.starts_with("bad") {
+                entry["parentFolderId"] = json!("");
+            }
             if id.starts_with("bare") {
                 entry["internetMessageId"] = json!("<>");
             } else if is_mail(id) && !id.starts_with("noid") {
@@ -249,9 +252,9 @@ fn entries(messages: &[(String, i64)]) -> Vec<Value> {
         .collect()
 }
 
-/// Whether `id` is a message; a `bare` one has an empty `Message-ID`, a `noid` one none. An `item`
-/// is a calendar item or a contact: the delta names it, with no `Message-ID`, and the plain listing
-/// and the count leave it out.
+/// Whether `id` is a message; a `bad` one names no folder, so it cannot be read, a `bare` one has
+/// an empty `Message-ID`, a `noid` one none. An `item` is a calendar item or a contact: the delta
+/// names it, with no `Message-ID`, and the plain listing and the count leave it out.
 fn is_mail(id: &str) -> bool {
     !id.starts_with("item")
 }

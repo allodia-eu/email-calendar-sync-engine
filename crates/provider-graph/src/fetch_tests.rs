@@ -12,6 +12,7 @@ use super::*;
 const FULL: Reading<'static> = Reading {
     detail: MessageDetail::Full,
     names: &[],
+    unreadable: crate::readable::Unreadable::Fails,
 };
 use crate::test_support::{
     FakeRoute, answered_folder_routes, fake_client, fake_client_fallible, folder_routes, json,

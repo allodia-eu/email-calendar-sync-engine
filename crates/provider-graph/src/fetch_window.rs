@@ -22,10 +22,12 @@ use engine_core::{
 use engine_provider::SyncPage;
 use serde_json::Value;
 
-use super::{NEWEST_FIRST, Reading, odata_link, since_filter, value_array};
+use super::{NEWEST_FIRST, odata_link, since_filter, value_array};
 use crate::{
     error::GraphError,
-    normalize::{MESSAGE_EXPAND, message_from_json, message_select},
+    json::instant,
+    normalize::{MESSAGE_EXPAND, message_select},
+    readable::Reading,
     transport::GraphClient,
 };
 
@@ -66,6 +68,9 @@ impl Listed {
 pub(crate) struct LeftOut {
     /// The messages the delta had not listed.
     pub(crate) messages: Vec<Message>,
+    /// Those of them that could not be read
+    /// ([`Unreadable::Named`](crate::readable::Unreadable::Named)).
+    pub(crate) unreadable: Vec<ProviderKey>,
     /// Every key the page named.
     pub(crate) present: Vec<ProviderKey>,
 }
@@ -127,6 +132,7 @@ impl<'a> WindowCheck<'a> {
         };
         let present: Vec<_> = (page.messages.iter())
             .map(|message| message.id.key().clone())
+            .chain(page.unreadable.iter().cloned())
             .collect();
         for key in &present {
             self.listed.without_id.remove(key);
@@ -134,7 +140,10 @@ impl<'a> WindowCheck<'a> {
         let messages: Vec<_> = (page.messages.into_iter())
             .filter(|message| self.listed.keys.insert(message.id.key().clone()))
             .collect();
-        self.found_more |= !messages.is_empty();
+        let unreadable: Vec<_> = (page.unreadable.into_iter())
+            .filter(|key| self.listed.keys.insert(key.clone()))
+            .collect();
+        self.found_more |= !(messages.is_empty() && unreadable.is_empty());
         self.state = match page.rest {
             Rest::More => State::Reading,
             Rest::Unproven => State::Ended { whole: false },
@@ -144,7 +153,11 @@ impl<'a> WindowCheck<'a> {
                 whole: !self.found_more || self.listed.without_id.is_empty(),
             },
         };
-        Ok(Some(LeftOut { messages, present }))
+        Ok(Some(LeftOut {
+            messages,
+            unreadable,
+            present,
+        }))
     }
 }
 
@@ -181,6 +194,9 @@ fn is_server_fault<T>(answer: &Result<T, GraphError>) -> bool {
 #[derive(Debug)]
 pub(crate) struct WindowPage {
     pub(crate) messages: Vec<Message>,
+    /// The messages that could not be read
+    /// ([`Unreadable::Named`](crate::readable::Unreadable::Named)).
+    pub(crate) unreadable: Vec<ProviderKey>,
     pub(crate) rest: Rest,
 }
 
@@ -259,19 +275,27 @@ impl<'a> WindowListing<'a> {
                 if is_server_fault(&answer) {
                     return Ok(WindowPage {
                         messages: Vec::new(),
+                        unreadable: Vec::new(),
                         rest: Rest::Unproven,
                     });
                 }
             }
             let doc = answer?;
-            let messages = value_array(&doc, "messages")?
-                .iter()
-                .map(|entry| message_from_json(entry, self.reading.names))
-                .collect::<Result<Vec<_>, _>>()?;
+            let (mut messages, mut unreadable) = (Vec::new(), Vec::new());
+            // Read from the entries: one that is no readable message still has its place in the
+            // order.
+            let mut arrivals = Vec::new();
+            for entry in value_array(&doc, "messages")? {
+                match self.reading.message(entry, entry)? {
+                    Ok(message) => messages.push(message),
+                    Err(key) => unreadable.push(key),
+                }
+                arrivals.push(instant(entry, "receivedDateTime"));
+            }
             let rest = match odata_link(&doc, "@odata.nextLink") {
                 None if by_date => Rest::Nothing,
                 None => Rest::Unproven,
-                Some(link) => match self.listed_down_to(&messages).filter(|_| by_date) {
+                Some(link) => match self.listed_down_to(&arrivals).filter(|_| by_date) {
                     Some(before) => {
                         self.before = Some(before);
                         Rest::More
@@ -288,20 +312,21 @@ impl<'a> WindowListing<'a> {
                     None => Rest::Unproven,
                 },
             };
-            return Ok(WindowPage { messages, rest });
+            return Ok(WindowPage {
+                messages,
+                unreadable,
+                rest,
+            });
         }
     }
 
-    /// The instant from which on `page` completes the listing, if it is earlier than where the
-    /// pages before it had come.
+    /// The instant from which on a page of these `arrivals` completes the listing, if it is earlier
+    /// than where the pages before it had come.
     ///
     /// A second later than the page's last message: `receivedDateTime` leaves out the fraction the
     /// server compares, so others of that second may follow (`graph.md`).
-    fn listed_down_to(&self, page: &[Message]) -> Option<UtcDateTime> {
-        let arrivals: Vec<UtcDateTime> = page
-            .iter()
-            .map(|message| message.received_at)
-            .collect::<Option<_>>()?;
+    fn listed_down_to(&self, arrivals: &[Option<UtcDateTime>]) -> Option<UtcDateTime> {
+        let arrivals: Vec<UtcDateTime> = arrivals.iter().copied().collect::<Option<_>>()?;
         if !arrivals.is_sorted_by(|newer, older| newer >= older) {
             return None;
         }

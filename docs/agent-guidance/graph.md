@@ -61,6 +61,9 @@ each over its own `GraphClient` on the same token. The mail layers:
   the `patch`/`post` verbs (see **Mail writes** below). Account-level like submission,
   keyed by the message's immutable id, so any folder-bound provider can edit any
   message.
+- **`mail_pass`**: one pass over a folder's mail and how it ended. `stream_email` and the feed
+  read the same pass, so a rule about what a listing proves holds for both.
+- **`account`**: `GraphAccount`, that mail as a feed ("The Graph `Account`").
 - **`provider`** — `GraphProvider`, bound to one folder for email; submission and
   writes are account-level, so every bound provider advertises them.
 - **`rules`/`rules_read`/`rules_write`/`rules_apply`, `vacation`** — the inbox rules and the
@@ -289,9 +292,9 @@ each over its own `GraphClient` on the same token. The mail layers:
 - **What a snapshot does not prove.** Microsoft documents that a delta answer can lack a change
   already accepted ("due to replication delays, the changes to the object do not show up
   immediately", [delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview)).
-  That does not show in the answer, so the snapshot's last chunk is marked `with_unproven` and the
-  bridge ends it as `Listed` (`providers.md`), after `LostCheckpoint` when the pass was given a
-  cursor: what was deleted between an expired deltaLink and the start of the snapshot is in no pass.
+  That does not show in the answer, so the snapshot's last chunk is marked `with_unproven` and a
+  feed, bridged or its own, ends it as `Listed` (`providers.md`), after `LostCheckpoint` when the
+  pass was given a cursor: what was deleted between an expired deltaLink and the start of the snapshot is in no pass.
 - **A filtered snapshot is counted before it removes anything** (`fetch::window`). Microsoft
   documents that a message delta under a `$filter` "returns only up to 5,000 messages", and that
   its order is not guaranteed without `$orderby=receivedDateTime desc`, the one order it takes
@@ -328,7 +331,7 @@ each over its own `GraphClient` on the same token. The mail layers:
     `with_cut_short`, and **its cursor advances and is recorded as covering the window**. So a
     message it missed is not fetched again, and one the server deleted before it stays stored,
     until the listing starts over: a `410`, a cleared cursor or a widened window. Neither the sync
-    report nor a bridged pass says so.
+    report nor a feed says so.
   - **A failure that may pass** (`401`, `408`, `429`, `5xx`, a lost connection) fails the pass and
     leaves the cursor. The exception is a `5xx` on one of the server's own links: that listing can
     prove nothing any more, so a second one in a row ends it.
@@ -347,7 +350,50 @@ each over its own `GraphClient` on the same token. The mail layers:
   provenance; `@odata.etag`→`ETag` and (full `GET` only) `changeKey`→`ChangeKey`
   revision tokens; `bodyPreview`→the snippet. A date, an `internetMessageId` or a `conversationId`
   that cannot be read is left out (`modeling.md`): a message with no conversation is grouped by its
-  headers. Only an unusable `id` or `parentFolderId` fails the page.
+  headers. Only an unusable `id` or `parentFolderId` makes a message unreadable: it fails the page
+  of `stream_email`, and the feed names it.
+
+## The Graph `Account`
+
+`GraphAccount` offers a mailbox's mail as an `engine_provider::MailFeed` (`providers.md`, "One
+account, explicit endings"): a source to copy from. `GraphProvider` answers `None` to
+`Provider::mail_feed`, so **`engine-sync` reads Graph mail through `stream_email`**. It offers no
+writes. `GraphAccount::new` reads the folder its provider is bound to, and `with_folders` the
+folder list the host last read, one scope each.
+
+**Its guarantee is `MayLag`**, for the replication delay above: no pass of it is a `Finished`, so
+nothing it leaves out is proof that a message is gone or that a write did not land.
+
+| The pass | Ends as | Why | A host may conclude |
+|---|---|---|---|
+| From a stored link, to a new link | `Exhausted`, read as `Stopped::MayLag` | Graph documents that link as the end of the round | What was named is true; a change still on its way comes with a later pass |
+| The same, naming 5,000 entries or more | `Progress` | A link keeps the `$filter` it was opened under and does not show it. The filtered delta's cap is not documented to spare later rounds, nor to leave a sign | What was named is true; some changes may be in no pass |
+| From a stored link, to a last page with no link | `CutShort` at the link it began from | Graph did not say that the round ended | Ask again from there |
+| A first listing, windowed or not | `Listed(NoCheckpoint)` | The listing may lack a message already accepted | Record it; delete nothing |
+| A windowed listing the cap cut | the same, what was left out read from `/messages` | As above, whether the count proved it whole or not | As above; one not proven whole may have missed messages, and the outcome does not say so |
+| A listing in the place of a stored cursor: `410`, "Badly formed token.", another detail's cursor, one without a link | `Listed(LostCheckpoint)` | What was deleted since the cursor is in no pass | Its copy may hold messages that are gone |
+| A page that fails | `PassFailure`, with no checkpoint | Graph documents the link that ends a round as the one to save, and says nothing of how long a page's link lasts | Start again from the baseline; the pass repeats what it named |
+
+- **Its cursors are those of `stream_email`**, both ways, the placeholder of a listing that ended
+  without a link included.
+- **A window bounds a listing alone.** A link keeps the window it was opened under, so a host that
+  wants more drops its checkpoint and lists the folder again.
+- **A move is two passes' news.** The key stays the same (immutable ids): the folder left names it
+  in `removed`, the folder it came to in `changed`, in either order. A host that keys messages by
+  account removes one only from the folder whose scope reported it.
+- **A message that cannot be read is named** in `unreadable`, and in a listing in `present` too,
+  since the server holds it. It counts as listed when the window is checked, so it costs no listing
+  of its own. An entry without a usable `id` cannot be named, and fails the pass.
+- **A link that lost its whole token** is answered with a first listing (above), which reads as a
+  delta here as well.
+- **To sync through it**, `engine-sync` would need a rule for a feed that proves no absence: it
+  passes over one today. Such a rule has to let a listing the count proved whole remove mail and a
+  delta settle a lost answer, as the stream does, and the feed would have to say which listings
+  were proven whole.
+
+`account_tests.rs` holds each end and refusal, `account_unreadable_tests.rs` the unreadable ones,
+and `account_parity_tests.rs` the feed against `stream_email` over one server, and every recorded
+cursor. `tests/live_feed.rs` reads the same ends from a real mailbox.
 
 ## Submission (mail send)
 

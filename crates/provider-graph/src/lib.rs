@@ -28,11 +28,14 @@
 //!   against captured fixtures.
 //! - `transport` — bearer HTTP behind the `GraphTransport` seam ([`GraphClient`]).
 //! - `fetch` — the folder-list resolution and the message snapshot/delta + re-fetch paging.
+//! - `mail_pass`: one pass over a folder's mail and how it ended.
 //! - `provider` — [`GraphProvider`], the [`Provider`](engine_provider::Provider) impl.
+//! - `account`: [`GraphAccount`], the same mail as a feed that ends every pass explicitly.
 //!
 //! Tier-1 metadata only: like the other adapters, the raw MIME/body is fetched on
 //! demand later, not materialized here.
 
+mod account;
 mod affiliation;
 mod cal_conference;
 mod cal_conference_write;
@@ -71,6 +74,7 @@ mod labels;
 mod labels_items;
 mod labels_palette;
 mod mail_cursor;
+mod mail_pass;
 mod mailbox_write;
 mod mutate;
 mod normalize;
@@ -78,6 +82,7 @@ mod normalize_state;
 mod paging;
 mod principal;
 mod provider;
+mod readable;
 mod rebuild;
 mod report;
 mod rooms;
@@ -117,6 +122,7 @@ mod test_support;
 #[cfg(test)]
 mod write_outcome_tests;
 
+pub use account::GraphAccount;
 pub use calendar::GraphCalendarProvider;
 pub use contact::{GraphContactProvider, GraphContactSource};
 pub use directory::{DirectoryMailbox, MailboxKind};

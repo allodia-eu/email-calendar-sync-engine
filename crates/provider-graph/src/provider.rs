@@ -26,7 +26,12 @@ use engine_provider::{
     ReportVerdicts, ScopeSync, SenderIdentity, SharedAccount, SharedAccounts, SubmissionReceipt,
 };
 
-use crate::{categories::Categories, fetch, transport::GraphClient};
+use crate::{
+    categories::Categories,
+    fetch,
+    readable::{Reading, Unreadable},
+    transport::GraphClient,
+};
 
 /// The folder list is re-discovered as a snapshot each pass (`GET /me/mailFolders`),
 /// so it carries no provider cursor of its own — like IMAP's folder list.
@@ -161,6 +166,20 @@ impl GraphProvider {
     /// The client every request goes through.
     pub(crate) fn client(&self) -> &GraphClient {
         &self.client
+    }
+
+    /// The folder it is bound to.
+    pub(crate) fn folder(&self) -> &MailboxId {
+        &self.folder
+    }
+
+    /// How its listings read a message.
+    pub(crate) fn reading(&self) -> Reading<'_> {
+        Reading {
+            detail: self.detail,
+            names: self.categories.names(),
+            unreadable: Unreadable::Fails,
+        }
     }
 }
 

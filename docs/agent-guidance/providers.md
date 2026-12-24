@@ -287,8 +287,8 @@ one request or guarantee with a typed answer.
     answer may lag behind what it has accepted. Such a feed is good enough to copy from: what it
     reports is true and a later pass reports the rest. It never judges whether a write landed, so
     neither kind of end makes a `Finished`: an exhausted delta stops as `Stopped::MayLag`, and a
-    complete snapshot reads as `Stopped::Listed`, whose keys are no present set. No adapter says so
-    yet.
+    complete snapshot reads as `Stopped::Listed`, whose keys are no present set. `GraphAccount`
+    says so (`graph.md`, "The Graph `Account`").
 - **A pass is read whole or step by step.** `Collected` holds it all. `PagedPass` hands on each item
   as it arrives, for a host that records page by page and must not hold a first sync in memory. It
   ends in `FinishedPages` or `UnfinishedPages`, by the same rule, and only a `FinishedPages` permits
@@ -311,8 +311,9 @@ one request or guarantee with a typed answer.
 - **`Provider::mail_feed` is the switch, per adapter, of how its mail is synced.** `Some` means that
   the sync layer reads this adapter's mail through the feed; `None`, the default, that it reads
   `stream_email`. `JmapProvider` is the one adapter that answers `Some`. An adapter that has a feed
-  and is not to be synced through it yet offers the feed by its `Account` alone, or as IMAP does by a
-  method of its own (`ImapProvider::folder_feed`; `imap-smtp.md`, "The feed of a folder").
+  and is not to be synced through it yet offers the feed by its `Account` alone, as Graph's does, or
+  as IMAP does by a method of its own (`ImapProvider::folder_feed`; `imap-smtp.md`, "The feed of a
+  folder").
   - The feed offers the provider's `email_scope` at `RAW_STATE_FEED`: its cursors are the ones
     `stream_email` takes and returns, so an account goes from one to the other and back without a
     new sync, and `stream_email` stays implemented beside it.
@@ -355,8 +356,8 @@ one request or guarantee with a typed answer.
   deletes nothing for being absent. The outcome carries what the listing followed
   (`ListedAfter`):
   - `NoCheckpoint`, a first sync. A host whose copy of the scope was empty when the listing began
-    lost nothing, except from a bridged Graph feed that could not list its window whole: that one
-    may have missed messages, and the outcome does not say so (`graph.md`). A host that dropped its
+    lost nothing, except from a Graph feed, its own or bridged, that could not list its window
+    whole: that one may have missed messages, and the outcome does not say so (`graph.md`). A host that dropped its
     checkpoint and kept its messages (to widen a window) is in the next case, and only the host
     knows so.
   - `LostCheckpoint`: the feed was given a checkpoint and could not continue from it. What the
@@ -367,8 +368,9 @@ one request or guarantee with a typed answer.
   The listing begins where its adapter took the new position: for the Gmail API the `historyId`
   read when the backfill restarted, some passes before the one that says `Listed`; for Graph the
   start of the pass itself; for IMAP the `UIDNEXT` and `HIGHESTMODSEQ` read when the interrupted
-  backfill began. The doubt lasts until a `Finished` covers everything. A bridged Graph or Gmail
-  API feed never yields one: it takes an adapter with an `Account` of its own. An IMAP feed yields
+  backfill began. The doubt lasts until a `Finished` covers everything. A bridged Gmail API feed
+  never yields one: it takes an adapter with an `Account` of its own. Nor does any Graph feed, whose
+  answers may lag, so a host that must be sure asks for each message it doubts. An IMAP feed yields
   one on its next pass, with QRESYNC or without.
 - **A checkpoint is bound to its scope and feed version.** `FeedScope` holds the stored `SyncScope`
   and, beside it and never inside it, the version of the feed that wrote the cursor; a checkpoint
@@ -413,7 +415,7 @@ short as well, but `Listed` wins, so the outcome does not tell a host that messa
 | IMAP | bridged; the feed of one folder is `ImapProvider::folder_feed` | `Progress`; the folder feed `Exhausted`, with QRESYNC. Without it every pass is a snapshot | `Complete`: everything below the `UIDNEXT` read in the pass, with its flags (`imap-smtp.md`, "What proves a pass whole"). `Listed` for a backfill that was interrupted and resumed, which saw only the rest of the keys, and for a pass whose keys do not number the folder | refused as unsupported |
 | Google over IMAP | bridged | `Progress` | `Complete`: every message in the window, or, where a count fell, the arrivals and changed states up to the pass's start and then the keys | refused as unsupported |
 | Google API | bridged | `Progress` | `Listed`: the reconcile lists keys and reads no history (`google.md`) | refused as unsupported |
-| Graph | bridged | `Progress` | `Listed`: the answer can be behind (`graph.md`) | refused as unsupported |
+| Graph | `GraphAccount`, the feed alone | `Exhausted` at a new link, `Progress` where the round may have been cut, `CutShort` without a link; none finishes a pass (`MayLag`) | `Listed`: the answer can be behind (`graph.md`) | no writes; bridged, refused as unsupported |
 
 ## Import
 
