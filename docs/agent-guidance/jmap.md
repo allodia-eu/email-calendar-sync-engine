@@ -157,6 +157,37 @@ are what this replaces.
 
 Kept internal: `Walk` and the sync passes, the normalizers, and the `Executor` test seam.
 
+## The JMAP `Account`
+
+`JmapAccount` is a `JmapProvider` as an `engine_provider::Account` (`providers.md`, "One account,
+explicit endings"). Its cursors are the ones `stream_email` stores, a widening's place included,
+so a host changes between the two without a new sync.
+
+- **The feed ends explicitly.** Each delta page's `newState` is a point to resume from (RFC 8620
+  §5.2) and is checkpointed. A `cannotCalculateChanges` on the first page falls back to a snapshot;
+  past it the pass is `CutShort` at the last page.
+- **`hasMoreChanges: false` does not end a delta by itself.** The RFC makes `newState` the current
+  state then, but Stalwart fixes a paged walk's end when the walk begins (STALWART-TBD-2 in
+  `spec-deviations.md`). The `Email/get`s of the same request carry the state they were read at, so
+  where that is another one the pass walks once more from the end it reached. That second walk
+  begins inside the pass, so it holds everything from before it, and an account in constant change
+  still lets a pass end.
+- **A guarded edit sends `ifInState`**, and each edit of a batch is guarded by the `newState` the
+  one before it left. An edit whose answer names none, or was lost, leaves the old guard, so the
+  next is refused rather than sent on a state nobody read. A permanent delete reads the message's
+  mailboxes first (`mail_delete.rs`); under a caller's guard it does not read again when the
+  account has moved, and answers stale.
+- **A list page is one request** (`account_queries.rs`): `Email/query` on the mailbox, newest first,
+  with `Email/get`, `Mailbox/get` (id and role) and, for conversations, `Thread/get` by
+  back-reference, so a page holds at most `maxObjectsInGet` rows. The other members of its
+  conversations are read after it, 5,000 a page shared evenly among them, each conversation's
+  newest first in line. A mailbox count over one `/get` is refused alone (`requestTooLarge`), and the
+  mailboxes are then read by the pages of a sync.
+- **`JmapProvider::from_client`** wraps a client the host connected, so a process that serves many
+  users builds a provider per request over a `JmapEndpoint` binding, whose session is cached.
+- **The evidence** comes from `JmapError::Unconfirmed` alone, which `executor::write` sets. The same
+  failure of a delete's read is `NeverSent`: no write followed it.
+
 ## Labels (`MailLabels`)
 
 `JmapProvider::mail_labels` (`keyword_labels`) is the keyword account: `LabelSupport::keywords()`,
@@ -225,7 +256,8 @@ account with neither could send no message, so it imports nothing.
   `invalidEmail`, `tooLarge`, `tooManyMailboxes` and `tooManyKeywords` are `item_unavailable`;
   the target's own state is its named `TargetRefusal` (`overQuota`, as a `SetError` or a method
   error, is `StorageFull`; `invalidProperties` naming only `mailboxIds` is `NoSuchContainer`;
-  `forbidden` is `ReadOnlyContainer`); `blobNotFound` is retryable; a message named nowhere, or
+  `forbidden` is `ReadOnlyContainer`); `blobNotFound`, and an `invalidProperties` that
+  names only `blobId`, is retryable; a message named nowhere, or
   a `serverPartialFail`, may be stored (`requires_confirmation`).
 - **A refused blob is its message's cause.** RFC 9404 refuses a blob on its own (`notCreated`),
   and Stalwart then fails the whole `Email/import` with `invalidResultReference`. Only that
@@ -245,6 +277,13 @@ account with neither could send no message, so it imports nothing.
   `5xx` included (`providers.md`), and every later message by `not_sent`. An upload that fails stored no
   message, whatever the transport says. A failure's detail names its status or method error,
   never the server's text.
+- **A guarded batch sends its bytes first** (`guarded.rs`): `Blob/upload` in a request of its own,
+  then an `Email/import` that holds blob ids and `ifInState` alone. Stalwart compares the state
+  when the call starts and stores later (STALWART-18), so the call is kept short. The answer's
+  `newState` guards the next request. A `stateMismatch` ends the batch as a conflict; an answer
+  that is lost, or names no state or leaves a message out, ends it with nothing to guard by; any
+  other refusal stored nothing and keeps the guard. A refused blob is then its message's alone,
+  since the import does not name it.
 - **The import cursor is the account's `Email` state**, read in one request beside a
   `Mailbox/get` that says the mailbox exists (`TargetRefusal::NoSuchContainer` when it does
   not, as on IMAP). A delta from it lists what was stored in any mailbox. Its failure names its
@@ -617,9 +656,11 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
     tried is gone; an id it is given again is not handed on twice. The pages a step back
     re-reads are allowed for in the page size the server serves, which may be smaller
     than the one asked for.
-  - The cursor is the type's `state` read with the **first** page, so whatever changes
-    during the walk (a destroy, a create above the walk, a flag) is replayed by the next
-    delta.
+  - The cursor is the type's `state` read **before** the first page, by a `Foo/get` of no ids
+    ahead of the query in the same request, so whatever changes during the walk (a destroy, a
+    create above the walk, a flag) is replayed by the next delta. The state of the page's own
+    `/get` is too late: a message stored between the query and that `/get` is in neither, and a
+    snapshot of one page has no closing listing to find it.
   - A walk of more than one page ends with a listing of the ids, and any the walk did not
     see are fetched by id. The listing fetches no objects, so `maxObjectsInGet` does not
     bound it: it asks for 5,000 ids a page and usually takes one request, which is
@@ -655,7 +696,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   Stalwart: `tests/live_scope_limits.rs` fails on unpaged code; `tests/live_snapshot_walk.rs`
   deletes the newest message and the next page's anchor between two pages of a first mail
   sync (position paging loses two messages), and stores a message just before one (a walk
-  without the closing listing loses it).
+  without the closing listing loses it); `tests/live_account_feed.rs` has another client's
+  message stored between the calls of one request.
 - **Streaming member fetch (`stream_email` re-chunks a `MemberPass`).** Email streams
   as `EmailChunk`s so a host stays responsive. The JMAP round trip is atomic (a page
   arrives whole), so `stream_email` pulls one `MemberPass` page at a time and re-chunks
@@ -722,6 +764,27 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   correctly; there is no longer a single-page degradation. The orchestrator commits
   intermediate chunks additively (cursor held) and applies the tombstoning snapshot
   only on the final chunk (`store-and-sync.md`).
+- **A `sinceState` the server cannot read starts the scope over.** RFC 8620 §5.2 names
+  `cannotCalculateChanges` for a state the server cannot calculate from and does not say what a
+  string that is no state of its own gets; Stalwart answers `invalidArguments`. The state is the
+  only argument of a `Foo/changes` that comes from storage, so `fetch::changes_result` reads both
+  as `cannotCalculateChanges` and every kind of object recovers with a snapshot, where it would
+  otherwise fail the same way on every pass. It first asks once more from the server's current
+  state: a server that refuses that too refuses another argument (`maxChanges: 0`, from a session
+  that states `maxObjectsInGet: 0`), and the pass fails with that answer rather than fetch the
+  whole scope every time. Offline: `unreadable_state_tests.rs`.
+- **An answer that leaves something out is no answer.** `hasMoreChanges`, the three lists of a
+  `Foo/changes` and the `ids` of a `Foo/query` are required (RFC 8620 §5.2, §5.5), and one that is
+  missing fails the pass (`sync_ops.rs`): read as "no more" or "none", it would end a delta early
+  or have a snapshot delete the whole scope. A page with no ids while `total` counts more
+  is not believed at once either, though a server's count can be steadily too high: the closing
+  listing decides, for a walk of one page too, and a listing that itself stops short of `total` is
+  taken once it gives the same ids as the one before it (at most three are asked for). Every id any
+  listing named is fetched, so none is left out because a later listing stopped sooner. An empty
+  first page the listing contradicts, and listings that never agree, fail as `Retryable`
+  (`JmapError::Unsettled`, whose text says what the server did). All of it holds for
+  `stream_email`, a widening's band, the whole-scope passes and the `Account` feed alike, since a
+  store deletes by most of them and keeps a cursor by all. Offline: `walk_short_tests.rs`.
 - **An `Email/changes` `updated` id is a state change, never a content change.** RFC 8621
   §4.1 makes `keywords` and `mailboxIds` the *only* mutable `Email` properties — the bytes are
   immutable, and editing a draft creates a new object — so an id in `updated` cannot be
@@ -927,7 +990,9 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
 
   The write carries that read's `state` as `ifInState`, so a mailbox added in between has the server
   refuse it (`stateMismatch`) and the mailboxes are read again, five times at most; then the delete
-  is `JmapError::Overtaken`, `Retryable`, and the outbox tries later. The state is the account's, so
+  is `JmapError::Overtaken`, `Retryable`, and the outbox tries later. A guarded delete
+  (`MailWrites::edit`) reads once, and is `JmapError::LeftBehind`, a `Conflict` as every write
+  under a state the account has left is. The state is the account's, so
   any other change to its mail costs a read too. The guard does not hold between two calls that
   overlap on Stalwart (STALWART-18). A caller that wants a stored draft gone uses `delete_draft`,
   which destroys. Live: `tests/live_delete_memberships.rs`, with a second client filing the message
@@ -994,7 +1059,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   piece of its body (`providers.md`). A `5xx`, a `408`, an unreadable body, a response missing the
   submission and a `serverPartialFail` need confirming too. A `SetError`, any other method error
   (RFC 8620 §3.6.2: nothing changed) and a request-level problem (§3.6.1: nothing ran), under a
-  `5xx` included, are refusals and keep their class.
+  `5xx` included, are refusals and keep their class. Of these only the `SetError` is the server's
+  answer about the message (`ProviderError::refused_the_message`, `providers.md`).
   A refused submission whose draft was created has that draft destroyed again
   (`submit::remove_unsent`): the outbox keeps the send and its next attempt creates the message
   anew, so each refusal would otherwise leave a draft nobody wrote. Where that call fails too, the

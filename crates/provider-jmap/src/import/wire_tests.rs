@@ -49,13 +49,13 @@ fn account() -> JmapAccountId {
 }
 
 fn read_fixture(name: &str, entries: &[Entry<'_>]) -> Vec<ProviderResult<ImportedMessage>> {
-    let built = build(&account(), entries);
+    let built = build(&account(), entries, None);
     let response = Response::parse(&fixture(name)).unwrap();
     read(&built, &response, entries).answers
 }
 
 fn read_whole(answers: &Value, entries: &[Entry<'_>]) -> Read {
-    let built = build(&account(), entries);
+    let built = build(&account(), entries, None);
     let response = Response::parse(&json!({ "methodResponses": answers })).unwrap();
     read(&built, &response, entries)
 }
@@ -67,7 +67,7 @@ fn read_answer(answers: &Value, entries: &[Entry<'_>]) -> Vec<ProviderResult<Imp
 #[test]
 fn an_inline_message_is_uploaded_in_the_request_and_referenced_by_its_creation_id() {
     let one = dated(message("From: a@example.com\r\n\r\nbody", &["ec"]));
-    let built = build(&account(), &[inline(3, &one)]);
+    let built = build(&account(), &[inline(3, &one)], None);
     let wire = built.request.to_json();
 
     assert_eq!(
@@ -104,7 +104,7 @@ fn an_uploaded_message_is_referenced_by_its_blob_id_and_an_undated_one_carries_n
         message: &one,
         blob: Blob::Uploaded(BlobId::try_from("G1").unwrap()),
     }];
-    let wire = build(&account(), &entries).request.to_json();
+    let wire = build(&account(), &entries, None).request.to_json();
 
     // Nothing inline: no `Blob/upload`, and no blob capability declared.
     assert_eq!(wire["using"], json!([capability::CORE, capability::MAIL]));
@@ -244,6 +244,26 @@ fn beside_a_refused_blob_only_a_reference_failure_means_not_stored() {
     }
 }
 
+/// A `notFound` is about something the entry names. A message to store has not moved on, and
+/// `Conflict` is what a guarded import answers when the account has.
+#[test]
+fn a_not_found_on_a_blob_or_an_import_is_permanent_and_no_conflict() {
+    let (a, b) = (message("1", &["x"]), message("2", &["x"]));
+    let not_found = json!({ "type": "notFound" });
+    let answers = read_answer(
+        &json!([
+            uploaded(&["b0000000001"], &json!({ "b0000000000": not_found })),
+            ["Email/import", { "notCreated": { "m0000000001": not_found } }, "1"]
+        ]),
+        &[inline(0, &a), inline(1, &b)],
+    );
+    for answer in &answers {
+        let error = answer.as_ref().unwrap_err();
+        assert_eq!(error.class(), FailureClass::Permanent, "{error}");
+        assert!(!error.requires_confirmation());
+    }
+}
+
 #[test]
 fn a_refused_blob_is_the_answer_where_the_import_refuses_its_entry_too() {
     let (a, b) = (message("1", &["x"]), message("2", &["x"]));
@@ -295,7 +315,7 @@ fn already_there_is_a_link_not_a_failure() {
 
 #[test]
 fn a_message_the_target_will_never_take_is_unavailable_and_an_expired_blob_retryable() {
-    let messages: Vec<_> = (0..5).map(|n| message(&n.to_string(), &["x"])).collect();
+    let messages: Vec<_> = (0..6).map(|n| message(&n.to_string(), &["x"])).collect();
     let entries: Vec<_> = messages
         .iter()
         .enumerate()
@@ -303,12 +323,13 @@ fn a_message_the_target_will_never_take_is_unavailable_and_an_expired_blob_retry
         .collect();
     let answers = read_answer(
         &json!([
-            uploaded(&["b0000000000", "b0000000001", "b0000000002", "b0000000003", "b0000000004"], &json!({})),
+            uploaded(&["b0000000000", "b0000000001", "b0000000002", "b0000000003", "b0000000004", "b0000000005"], &json!({})),
             ["Email/import", { "notCreated": {
                 "m0000000000": { "type": "invalidEmail" },
                 "m0000000001": { "type": "tooManyMailboxes" },
                 "m0000000002": { "type": "tooManyKeywords" },
                 "m0000000003": { "type": "blobNotFound" },
+                "m0000000004": { "type": "invalidProperties", "properties": ["blobId"] },
             } }, "1"]
         ]),
         &entries,
@@ -316,12 +337,10 @@ fn a_message_the_target_will_never_take_is_unavailable_and_an_expired_blob_retry
     for unavailable in &answers[..3] {
         assert!(unavailable.as_ref().unwrap_err().is_item_unavailable());
     }
-    assert_eq!(
-        answers[3].as_ref().unwrap_err().class(),
-        FailureClass::Retryable
-    );
+    let class = |n: usize| answers[n].as_ref().unwrap_err().class();
+    assert_eq!([class(3), class(4)], [FailureClass::Retryable; 2]);
     // Named in neither map: it may be stored.
-    assert!(answers[4].as_ref().unwrap_err().requires_confirmation());
+    assert!(answers[5].as_ref().unwrap_err().requires_confirmation());
 }
 
 #[test]
@@ -470,7 +489,7 @@ fn a_throttle_copied_to_end_a_batch_keeps_what_the_server_answered() {
             .with_cause(Some(
                 engine_provider::FailureCause::http(429).with_code("limit"),
             ));
-    let copy = copy_throttle(&throttle);
+    let copy = super::super::copy(&throttle);
     assert_eq!(copy.retry_after(), throttle.retry_after());
     assert_eq!(
         copy.cause().map(ToString::to_string).as_deref(),

@@ -252,12 +252,17 @@ async fn became_in(
                 { "id": "f3", "name": "2026", "role": null, "parentId": "f1" },
             ]);
             let list = json!({ "state": "s1", "list": boxes });
-            // A snapshot asks for the ids first, in the same request.
+            // A snapshot asks for the state and the ids first, in the same request.
             let ids =
                 json!({ "ids": ["d", "junk", "t", "f1", "f3"], "queryState": "s1", "total": 5 });
-            let both = json!([["Mailbox/query", ids, "0"], ["Mailbox/get", list, "1"]]);
+            let state = json!({ "state": "s1", "list": [] });
+            let walked = json!([
+                ["Mailbox/get", state, "state"],
+                ["Mailbox/query", ids, "0"],
+                ["Mailbox/get", list, "1"]
+            ]);
             return if body.contains("Mailbox/query") {
-                json("200 OK", &json!({ "methodResponses": both }))
+                json("200 OK", &json!({ "methodResponses": walked }))
             } else {
                 answers("Mailbox/get", &list)
             };

@@ -37,6 +37,9 @@ fn mail_scopes() -> Vec<(SyncScope, SyncState)> {
         account: account("imap"),
         mailbox: mailbox(id),
     };
+    let gmail = |id: &str| SyncScope::GmailMessages {
+        account: account(id),
+    };
     let folder = "AAMkAGI2TGuLAAA=";
     let covered = MailboxWindows::new(since("2026-04-01"))
         .deepen(mailbox("Sent\\Old"), since("2020-01-01"))
@@ -77,6 +80,16 @@ fn mail_scopes() -> Vec<(SyncScope, SyncState)> {
             imap("Projets/Été \"2026\"\\Überblick"),
             SyncState::new("v1782900001;n900;g1;b450"),
         ),
+        // The same where the folder had a cursor of an older sync, with a mod-sequence and
+        // without.
+        (
+            imap("Restarted"),
+            SyncState::new("v1782900002;n900;g1;m715194045007;x;b450"),
+        ),
+        (
+            imap("Restarted/No modseq"),
+            SyncState::new("v1782900003;n900;g1;x;b450"),
+        ),
         (
             SyncScope::GraphFolderList {
                 account: account("graph"),
@@ -110,6 +123,20 @@ fn mail_scopes() -> Vec<(SyncScope, SyncState)> {
                 account: account("gmail-backfill"),
             },
             SyncState::new("backfill;h=987654;l=INBOX;p=09876543210987654321"),
+        ),
+        (gmail("gmail-listed"), SyncState::new("reconcile;h=987654")),
+        // Restarted after the server no longer knew an older historyId.
+        (
+            gmail("gmail-restarted"),
+            SyncState::new("backfill;h=987654;lost;p="),
+        ),
+        (
+            gmail("gmail-restarted-label"),
+            SyncState::new("backfill;h=987654;lost;l=INBOX;p=09876543210987654321"),
+        ),
+        (
+            gmail("gmail-restarted-listed"),
+            SyncState::new("reconcile;h=987654;lost"),
         ),
         (
             SyncScope::GmailMessages {

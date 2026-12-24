@@ -118,6 +118,51 @@ async fn a_band_walks_its_filter_keeps_the_state_and_checkpoints_each_page() {
     assert_eq!(checkpoints[2], &kept, "the band ends on the state it kept");
 }
 
+/// A band with no mail in it, of which the server counts one: it ends, keeping the state.
+#[tokio::test]
+async fn an_empty_band_the_server_counts_one_too_many_of_ends() {
+    let server = Arc::new(BoundedServer::new(LIMIT).with_overcount());
+    let kept = SyncState::new("s7");
+    let chunks = band(&provider_over(&server), &kept, usize::MAX).await;
+    assert_eq!(keys(&chunks), [] as [&str; 0]);
+    assert_eq!(chunks.last().unwrap().advance_to, Some(kept));
+}
+
+/// A listing that stops before the place the band resumed from names only what was read before the
+/// interruption, so none of it is fetched again.
+#[tokio::test]
+async fn a_listing_that_stops_before_the_resumed_place_costs_no_message() {
+    let server = Arc::new(BoundedServer::new(LIMIT).with_query_cap(100));
+    server.seed("Email", (0..1203).map(email));
+    let provider = provider_over(&server);
+    let first = band(&provider, &SyncState::new("7"), 3).await;
+    let resume_from = first[2].advance_to.clone().unwrap();
+    // The rest of the band takes ten pages; the first listing after it stops at its second.
+    server.answer_no_ids(server.request_count() + 11);
+    let rest = resumed(&provider, &resume_from, usize::MAX).await;
+    assert_eq!(keys(&rest).len(), 903);
+    assert!(!keys(&rest).contains(&"x00000".to_owned()));
+}
+
+/// The band's mail was all deleted while the band was interrupted, and the server counts one: no
+/// answer named anything since, so that is the band.
+#[tokio::test]
+async fn a_resumed_band_emptied_since_ends() {
+    let server = Arc::new(BoundedServer::new(LIMIT).with_overcount());
+    server.seed("Email", (0..600).map(email));
+    let provider = provider_over(&server);
+    let kept = SyncState::new("s7");
+    let first = band(&provider, &kept, 1).await;
+    let resume_from = first[0].advance_to.clone().unwrap();
+    server.change("Email", |store| {
+        for at in 0..600 {
+            store.destroy(email(at)["id"].as_str().unwrap());
+        }
+    });
+    let rest = resumed(&provider, &resume_from, usize::MAX).await;
+    assert_eq!(rest.last().unwrap().advance_to, Some(kept));
+}
+
 #[tokio::test]
 async fn a_killed_band_resumes_after_its_stored_anchor() {
     let server = mailbox_of(1203);

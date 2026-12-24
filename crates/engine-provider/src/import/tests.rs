@@ -11,12 +11,14 @@ use engine_core::{
     mail::{Keyword, MessageMetadata},
     membership::Memberships,
     raw::RawMime,
-    sync::SyncState,
+    sync::{SyncScope, SyncState},
     time::UtcDateTime,
 };
 
-use super::{CreationMark, ImportedMessage, MailImportLimits, MailImporter, MessageImport};
-use crate::{ProviderError, ProviderResult};
+use super::{
+    CreationMark, GuardedImport, ImportedMessage, MailImportLimits, MailImporter, MessageImport,
+};
+use crate::{Checkpoint, FeedScope, ProviderError, ProviderResult};
 
 fn mailbox(id: &str) -> MailboxId {
     MailboxId::try_from(id).unwrap()
@@ -24,6 +26,11 @@ fn mailbox(id: &str) -> MailboxId {
 
 fn account() -> AccountId {
     AccountId::try_from("acct").unwrap()
+}
+
+fn at(state: &str) -> Checkpoint {
+    let scope = SyncScope::GmailMessages { account: account() };
+    Checkpoint::new(FeedScope::new(scope, 1), SyncState::new(state))
 }
 
 fn key(value: &str) -> ProviderKey {
@@ -173,6 +180,22 @@ impl MailImporter for Recording {
             })
             .collect()
     }
+
+    fn guards_imports(&self) -> bool {
+        true
+    }
+
+    async fn import_guarded(
+        &self,
+        account: &AccountId,
+        batch: &[MessageImport],
+        guard: &Checkpoint,
+    ) -> GuardedImport {
+        GuardedImport {
+            answers: self.import_messages(account, batch).await,
+            next: Some(at(&format!("{}+", guard.state().as_str()))),
+        }
+    }
 }
 
 #[tokio::test]
@@ -217,7 +240,16 @@ async fn drive<I: MailImporter + ?Sized>(importer: &I) -> (MailImportLimits, Syn
     let answers = importer
         .import_messages(&account(), &[message_of(1, &["inbox"])])
         .await;
-    (limits, cursor, answers.len())
+    assert!(importer.guards_imports());
+    let guarded = importer
+        .import_guarded(
+            &account(),
+            &[message_of(1, &["inbox"])],
+            &at(cursor.as_str()),
+        )
+        .await;
+    assert_eq!(guarded.next, Some(at("n1+")));
+    (limits, cursor, answers.len() + guarded.answers.len())
 }
 
 fn recording() -> Recording {
@@ -230,7 +262,7 @@ fn recording() -> Recording {
 
 #[tokio::test]
 async fn a_boxed_or_shared_importer_delegates_every_method_to_the_one_inside() {
-    let expected = (recording().limits, SyncState::new("n1"), 1);
+    let expected = (recording().limits, SyncState::new("n1"), 2);
     let boxed: Box<dyn MailImporter> = Box::new(recording());
     assert_eq!(drive(&boxed).await, expected);
     let shared: Arc<dyn MailImporter> = Arc::new(recording());
@@ -245,9 +277,10 @@ async fn a_boxed_or_shared_importer_delegates_every_method_to_the_one_inside() {
     assert_eq!(boxed.creation_mark(&key("other")), None);
 }
 
-/// An importer that says nothing of order has none: the default is `None`.
-#[test]
-fn an_importer_that_does_not_say_has_no_creation_mark() {
+/// An importer that says nothing of order or guards has neither: a guarded batch is refused, and
+/// nothing of it is sent.
+#[tokio::test]
+async fn an_importer_that_does_not_say_has_no_creation_mark_and_no_guard() {
     struct Silent;
     #[async_trait]
     impl MailImporter for Silent {
@@ -268,6 +301,15 @@ fn an_importer_that_does_not_say_has_no_creation_mark() {
         }
     }
     assert_eq!(Silent.creation_mark(&key("u1")), None);
+    assert!(!Silent.guards_imports());
+    let batch = [message_of(1, &["inbox"]), message_of(1, &["inbox"])];
+    let state = at("n1");
+    let refused = Silent.import_guarded(&account(), &batch, &state).await;
+    assert_eq!((refused.answers.len(), refused.next), (2, Some(state)));
+    for answer in &refused.answers {
+        let error = answer.as_ref().unwrap_err();
+        assert!(!error.requires_confirmation() && !error.class().is_retryable());
+    }
 }
 
 /// A provider that can import, as an adapter that implements both traits is.
@@ -340,6 +382,19 @@ impl MailImporter for ImportingProvider {
     ) -> Vec<ProviderResult<ImportedMessage>> {
         self.importer.import_messages(account, batch).await
     }
+
+    fn guards_imports(&self) -> bool {
+        self.importer.guards_imports()
+    }
+
+    async fn import_guarded(
+        &self,
+        account: &AccountId,
+        batch: &[MessageImport],
+        guard: &Checkpoint,
+    ) -> GuardedImport {
+        self.importer.import_guarded(account, batch, guard).await
+    }
 }
 
 fn importer_of<P: crate::Provider + ?Sized>(provider: &P) -> Option<&dyn MailImporter> {
@@ -361,8 +416,12 @@ async fn a_host_holding_a_boxed_provider_reaches_its_importer_through_the_access
 
     assert_eq!(
         drive(importer).await,
-        (recording().limits, SyncState::new("n1"), 1)
+        (recording().limits, SyncState::new("n1"), 2)
     );
+
+    let bridged = crate::Bridged::new(held, account());
+    let importer = crate::Account::importers(&bridged).expect("and so does its account");
+    assert!(importer.guards_imports());
 }
 
 #[test]

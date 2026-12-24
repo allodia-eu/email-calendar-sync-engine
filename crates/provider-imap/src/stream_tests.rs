@@ -179,44 +179,6 @@ async fn a_small_chunk_size_commits_within_a_group() {
 }
 
 #[tokio::test]
-async fn a_backfill_resumes_below_its_watermark() {
-    // A prior cursor at watermark 6 means UIDs 6..=8 are already synced; the resume
-    // fetches only below it (high = 5), newest-first: groups 3:5, 1:2.
-    let select = select_resp("a2", 1000, 9, 8);
-    let server = script(&[
-        GREETING,
-        LOGIN_OK,
-        &select,
-        &fetch_resp("a3", &[3, 4, 5]),
-        &fetch_resp("a4", &[1, 2]),
-    ]);
-    let (mut conn, recorded) = logged_in(server).await;
-
-    let chunks = drain(&mut conn, Some("v1000;n9;g1;b6"), 3, 0).await;
-    // Two group chunks (last completes); the already-synced group (6:8) is NOT refetched.
-    assert_eq!(chunks.len(), 2);
-    assert_eq!(key_of(&chunks[0], 0), "imap:v1000:u3@INBOX");
-    assert_eq!(
-        chunks[0].advance_to.as_ref().unwrap().as_str(),
-        "v1000;n9;g1;b3"
-    );
-    // No `;r`: a resumed backfill did not reconcile, so the next pass may not skip the folder.
-    assert_eq!(
-        chunks[1].advance_to.as_ref().unwrap().as_str(),
-        "v1000;n9;g1"
-    );
-    // A resume saw only part of the set this session, so it completes additively (no
-    // tombstone) rather than reconciling against a partial present set.
-    assert!(chunks.iter().all(|c| !c.is_reconcile_final()));
-    let sent = written(&recorded);
-    assert!(
-        !sent.contains("UID FETCH 6:8"),
-        "already-synced group not refetched"
-    );
-    assert!(sent.contains("UID FETCH 3:5"));
-}
-
-#[tokio::test]
 async fn a_windowed_backfill_fetches_only_the_in_window_uids() {
     // A sync-depth window: `UID SEARCH SINCE` reports UIDs 5,7,8 in window; the backfill
     // fetches exactly those (newest-first), never the whole 1..=8 range.
@@ -467,3 +429,6 @@ async fn a_streamed_fetch_skips_non_fetch_untagged_responses() {
         "then the tagged completion"
     );
 }
+
+#[path = "stream_resume_tests.rs"]
+mod resumed;

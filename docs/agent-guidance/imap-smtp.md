@@ -215,7 +215,11 @@ is authoritative for the `provider-caldav` calendar client.
   resumes below the watermark instead of restarting; the last group clears the
   watermark to the steady-state `frontier` cursor (the `UIDNEXT`/`HIGHESTMODSEQ`
   captured when the backfill first started, so mail arriving during it is caught by the
-  first delta afterwards). Previews are **not** hydrated on this path (reading bodies
+  first delta afterwards). A resumed backfill saw only the rest of the keys, so its last chunk
+  is additive and marked `with_unproven`: the store tombstones nothing by it, and a feed ends as
+  `Listed` (`providers.md`). A backfill that replaced a cursor of an older sync carries `;x` beside
+  `;b`, so that end says what was lost: with QRESYNC the deltas after it name what vanished since
+  the backfill began, and nothing before. Previews are **not** hydrated on this path (reading bodies
   would defeat fast metadata streaming); a host fetches bodies on demand. The
   connection **self-heals** a dropped mid-command streamed fetch: an abandoned tag is
   recorded in `pending_tag` and drained by the next command (`drain_pending`). A
@@ -786,11 +790,13 @@ credential.
   drops the connection mid-`DATA` with nothing queued (RFC 5321 §4.1.1.4), and the send is
   retried; a `.` that could not be written is as ambiguous as a lost reply.
 - **Post-`DATA` disposition.** `2xx` → delivered; `5xx` → permanent rejection;
-  `4xx` → transient (retryable — the message was not queued); any **unreadable
-  acknowledgement once the message bytes are on the wire** — a dropped connection,
-  a reply that did not come within the `submission` bound, *or* a malformed final reply —
-  → **ambiguous** (never a plain transport error, so
-  an already-sent message is never reported as a clean failure). The
+  `4xx` → transient (retryable: the message was not queued). Anything else once the message bytes
+  are on the wire is **ambiguous**, never a plain transport error, so an already-sent message is
+  never reported as a clean failure: a dropped connection, a reply that did not come within the
+  `submission` bound, a malformed final reply, one whose lines are of different classes (`250-…`
+  then `550 …`; RFC 5321 §4.2.1 requires one code on every line), or one that neither accepts nor
+  refuses the message (`1xx`, a stray second `354`, a code outside `2xx`–`5xx`). In the reply to
+  any other command the last line's code is the answer, whatever the lines before it say. The
   ambiguous case becomes `ProviderError::needs_confirmation`, which
   `engine_sync::submit_mail` routes to `PendingOutcome::NeedsConfirmation` rather
   than `Failed` — so the outbox never blind-retries and risks a double-send
@@ -803,7 +809,8 @@ credential.
   delivers the mail and loses the copy.
   Three rules follow, and the third is the one that was missing:
   1. A delivered send is **never** returned as an error for a filing failure. The mail has
-     gone; a caller that saw `Err` would re-send it.
+     gone; a caller that saw `Err` would re-send it. So the copy is assembled before the send,
+     `Bcc` header included: a value no header can carry refuses the message while it is still here.
   2. The placement is **retried once on a connection proved alive** (`acquire_checked`: a
      parked one that answers `NOOP`, else a fresh dial), because a dead pooled connection
      is the expected cause, not an exotic one — the failed one is discarded, not parked. The retry first asks whether the copy

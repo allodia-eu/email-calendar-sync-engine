@@ -39,7 +39,7 @@ impl Changes {
             has_more: result
                 .get("hasMoreChanges")
                 .and_then(Value::as_bool)
-                .unwrap_or(false),
+                .ok_or_else(|| JmapError::protocol("missing hasMoreChanges"))?,
         })
     }
 }
@@ -56,10 +56,11 @@ pub(crate) fn objects<T>(
     list.iter().map(normalize).collect()
 }
 
-/// Reads a string-array field as an ordered list of [`ProviderKey`]s.
+/// Reads a required string-array field as an ordered list of [`ProviderKey`]s. A field that is
+/// missing is an error, never an empty list: "no ids" is what a snapshot deletes by.
 pub(crate) fn keys(result: &Value, field: &str) -> Result<Vec<ProviderKey>, JmapError> {
     let Some(list) = result.get(field).and_then(Value::as_array) else {
-        return Ok(Vec::new());
+        return Err(JmapError::protocol(format!("missing {field} list")));
     };
     list.iter()
         .map(|id| {
@@ -142,9 +143,35 @@ mod tests {
         assert!(!changes.has_more);
     }
 
+    /// Read as "nothing more", an answer without `hasMoreChanges` would end a delta that has pages
+    /// left; one without a list would drop that kind of change.
+    #[test]
+    fn a_changes_answer_missing_a_field_is_no_answer() {
+        let whole = json!({
+            "newState": "s2",
+            "hasMoreChanges": true,
+            "created": ["e1"],
+            "updated": [],
+            "destroyed": []
+        });
+        assert!(Changes::parse(&whole).unwrap().has_more);
+        for field in [
+            "newState",
+            "hasMoreChanges",
+            "created",
+            "updated",
+            "destroyed",
+        ] {
+            let mut short = whole.clone();
+            short.as_object_mut().unwrap().remove(field);
+            let error = Changes::parse(&short).unwrap_err();
+            assert!(error.to_string().contains(field), "{field}: {error}");
+        }
+    }
+
     #[test]
     fn empty_changes_is_a_valid_no_op_delta() {
-        let result = json!({ "newState": "s1", "created": [], "updated": [], "destroyed": [] });
+        let result = json!({ "newState": "s1", "hasMoreChanges": false, "created": [], "updated": [], "destroyed": [] });
         let changes = Changes::parse(&result).unwrap();
         assert_eq!(changes.created, []);
         assert_eq!(changes.updated, []);
@@ -160,8 +187,9 @@ mod tests {
     #[test]
     fn malformed_id_arrays_error_rather_than_panic() {
         assert!(keys(&json!({ "created": [42] }), "created").is_err());
-        // Absent array is an empty list, not an error.
-        assert_eq!(keys(&json!({}), "created").unwrap(), []);
+        // An absent array says nothing; an empty one says none.
+        assert!(keys(&json!({}), "created").is_err());
+        assert_eq!(keys(&json!({ "created": [] }), "created").unwrap(), []);
     }
 
     #[test]

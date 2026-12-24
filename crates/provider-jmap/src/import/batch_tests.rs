@@ -324,3 +324,34 @@ async fn an_upload_whose_source_is_down_ends_the_batch_before_any_import() {
         assert!(err.is_credential_failure(), "{err:?}");
     }
 }
+
+/// A throttle the import itself answers, for the whole call or for one of its messages, reaches
+/// every message after it: each further request would carry its bytes to be refused again.
+#[tokio::test]
+async fn a_throttled_import_ends_the_batch() {
+    let whole = json!({ "methodResponses": [
+        ["Blob/upload", { "created": { (wire::blob_creation(0)): { "id": "B0" } } }, "0"],
+        ["error", { "type": "rateLimit" }, "1"],
+    ]});
+    let mut one = stored(&[], &[0]);
+    one["methodResponses"][1][1]["notCreated"] =
+        json!({ (wire::email_creation(0)): { "type": "rateLimit" } });
+    for (name, reply) in [("the call", whole), ("the message", one)] {
+        let one_at_a_time = |doc: &mut Value| {
+            doc["capabilities"]["urn:ietf:params:jmap:core"]["maxObjectsInSet"] = json!(1);
+        };
+        let (provider, scripted) = target(session(one_at_a_time), vec![Ok(reply)], vec![]);
+        let batch = [message(10, 1), message(10, 1), message(10, 1)];
+        let answers = provider.import_messages(&account(), &batch).await;
+        for answer in &answers {
+            let failed = answer.as_ref().unwrap_err();
+            assert_eq!(
+                failed.class(),
+                FailureClass::RateLimited,
+                "{name}: {failed}"
+            );
+            assert!(!failed.requires_confirmation(), "{name}: {failed}");
+        }
+        assert_eq!(scripted.sent.lock().unwrap().len(), 1, "{name}");
+    }
+}

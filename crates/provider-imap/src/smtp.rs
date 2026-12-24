@@ -324,10 +324,21 @@ where
     // The post-DATA reply decides delivery. ANY failure to read the acknowledgement — a
     // dropped connection, a reply that never came, OR a malformed reply — is the ambiguous
     // case: it may have delivered, so it must be confirmed, never blind-retried (never a
-    // plain transport error here). A reply that came is the server's answer either way.
-    let disposition = match smtp.read_reply_lines_within(BOUNDS.submission()).await {
-        Ok((code, _)) if is_success(code) => Disposition::Delivered,
-        Ok((code, lines)) => classify(code, &lines.join(" ")),
+    // plain transport error here). A reply that came is an answer to the message only as 2xx, 4xx
+    // or 5xx (RFC 5321 §4.2.1): any other, a stray second `354` say, tells nothing about it, and
+    // neither does one whose lines are of two classes.
+    let disposition = match smtp.read_reply_within(BOUNDS.submission()).await {
+        Ok(reply) if !reply.one_class => Disposition::Ambiguous(
+            "the lines of the answer to the end of the message contradict each other".to_owned(),
+        ),
+        Ok(reply) if is_success(reply.code) => Disposition::Delivered,
+        Ok(reply) if (400..600).contains(&reply.code) => {
+            classify(reply.code, &reply.lines.join(" "))
+        }
+        Ok(reply) => Disposition::Ambiguous(format!(
+            "the end of the message was answered with {}, which neither accepts nor refuses it",
+            reply.code
+        )),
         Err(_) => Disposition::Ambiguous("post-DATA acknowledgement unreadable".to_owned()),
     };
     let _ = smtp.write_line("QUIT").await;
@@ -401,6 +412,10 @@ pub(crate) fn classify(code: u16, text: &str) -> Disposition {
 #[cfg(test)]
 #[path = "smtp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "smtp_reply_tests.rs"]
+mod reply_tests;
 
 #[cfg(test)]
 #[path = "smtp_starttls_tests.rs"]

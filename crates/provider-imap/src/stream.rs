@@ -13,7 +13,8 @@
 //!   prior watermark) sees the whole in-window set in one run, so its completing chunk
 //!   **reconciles** against the accumulated present set — tombstoning local rows the server no
 //!   longer has (the `reset`/`clear`/normalizer contract); a *resumed* pass completes additively
-//!   (its present set is partial), deferring the reconcile to the next uninterrupted pass.
+//!   (its present set is partial). Without QRESYNC the next pass reconciles; with it no later delta
+//!   names what was expunged before the backfill began, so the last chunk is marked unproven.
 //! - A **delta** (new arrivals, or a QRESYNC flag/expunge reconcile) or a **`UIDVALIDITY`-reset
 //!   re-snapshot** is delegated to the battle-tested [`crate::sync::sync_page`] and re-chunked with
 //!   [`split_page`]. These are small (a delta) or rare (a reset), so fetching a page whole before
@@ -36,7 +37,8 @@ use engine_core::{
     time::CalendarDate,
 };
 use engine_provider::{
-    EmailChunk, MessageDetail, PassMode, ProviderError, ProviderResult, SyncKind, split_page,
+    EmailChunk, ListedAfter, MessageDetail, PassMode, ProviderError, ProviderResult, SyncKind,
+    split_page,
 };
 use futures_util::Stream;
 use time::Month;
@@ -102,8 +104,8 @@ where
             // whole in-window set in one run, so its completing chunk reconciles: it
             // tombstones local rows the server no longer has (the `reset`/`clear`/
             // normalizer contract). A *resumed* backfill only saw part of the set this
-            // session, so it completes additively (no tombstone) — the reconcile lands
-            // on the next uninterrupted pass, which its cursor therefore may not skip.
+            // session, so it completes additively, with no tombstone (`Completion::end`).
+            // Without QRESYNC the next pass reconciles, which its cursor therefore may not skip.
             let is_fresh = prior.is_none();
             let frontier = MailboxCursor {
                 uid_validity,
@@ -113,6 +115,8 @@ where
                 reconciled: is_fresh,
                 version: crate::cursor::CURSOR_VERSION,
                 band_low: None,
+                // A cursor that was given and not continued is a lost one, unlike none.
+                lost: prior.map_or(cursor.is_some(), |p| p.lost),
             };
             let (groups, windowed_total) =
                 backfill_groups(conn, high, since.as_deref(), fetch_batch).await?;
@@ -141,11 +145,7 @@ where
             // fresh pass reconciles against the empty present set (tombstoning every
             // stale local row); a resume just completes.
             if empty {
-                yield if is_fresh {
-                    EmailChunk::reconcile_last(Vec::new(), Vec::new(), total, frontier.encode())
-                } else {
-                    EmailChunk::additive(Vec::new(), Vec::new(), total, frontier.encode())
-                };
+                yield completion.end(Vec::new(), Vec::new(), total);
             }
             return;
         }
@@ -297,16 +297,7 @@ where
             if index == last_index {
                 // The completing chunk advances to the steady-state cursor and, for a fresh
                 // pass, reconciles against the accumulated present set.
-                yield if is_fresh {
-                    EmailChunk::reconcile_last(
-                        changed,
-                        core::mem::take(&mut present),
-                        total,
-                        completion.last(),
-                    )
-                } else {
-                    EmailChunk::additive(changed, Vec::new(), total, completion.last())
-                };
+                yield completion.end(changed, core::mem::take(&mut present), total);
             } else {
                 // An intermediate group checkpoints its lowest UID (the resume point).
                 let checkpoint = completion.checkpoint(group_low);
@@ -355,10 +346,36 @@ impl Completion {
         .encode()
     }
 
-    fn last(self) -> SyncState {
+    /// The chunk that ends the scan, `present` being every key it saw.
+    ///
+    /// A resumed backfill is the rest of a listing whose start an earlier pass read, so it cannot
+    /// say which messages are gone. No later pass may either: a QRESYNC delta tells what vanished
+    /// since the backfill began, not what was gone by then.
+    fn end(
+        self,
+        changed: Vec<Message>,
+        present: Vec<ProviderKey>,
+        total: Option<usize>,
+    ) -> EmailChunk {
+        let additive = |changed, cursor: MailboxCursor| {
+            EmailChunk::additive(changed, Vec::new(), total, cursor.encode())
+        };
         match self {
-            Self::Backfill { frontier, .. } => frontier.encode(),
-            Self::Band { kept } => kept.encode(),
+            Self::Backfill { frontier, is_fresh } => {
+                let last = MailboxCursor {
+                    lost: false,
+                    ..frontier
+                };
+                if is_fresh {
+                    return EmailChunk::reconcile_last(changed, present, total, last.encode());
+                }
+                additive(changed, last).with_unproven(if frontier.lost {
+                    ListedAfter::LostCheckpoint
+                } else {
+                    ListedAfter::NoCheckpoint
+                })
+            }
+            Self::Band { kept } => additive(changed, kept),
         }
     }
 }

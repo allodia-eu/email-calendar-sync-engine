@@ -11,9 +11,9 @@ use engine_core::{
     calendar::{Event, RecurrenceBound, RecurrenceOverride},
     ids::ProviderKey,
     patch::PatchObject,
+    search_index::OccurrenceRow,
     time::{CalendarDateTime, Duration, LocalDateTime, TimeZoneId, UtcDateTime},
 };
-use engine_store::OccurrenceRow;
 use jiff::civil::{Date, Time};
 use serde_json::Value;
 

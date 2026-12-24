@@ -303,6 +303,12 @@ Mail older than a sync window cannot be seeded by `APPEND` (the seeder stamps th
 seeding), so a depth test plants it in a scratch account over JMAP with the `receivedAt` it
 needs, which Stalwart also serves as the IMAP `INTERNALDATE`, and removes it when it ends.
 
+A test that asserts on an account's **state** can share no account, since any write moves it.
+`Harness::own_account` makes one, `<name>@test.local`, and destroys it with its mail when it is
+dropped (`provider-jmap`'s `live_account_feed`, `live_account_queries` and `live_account_guards`).
+A run that was killed leaves its account behind; its name holds the time it was made, so nothing
+meets it again, and `docker compose down -v` clears it.
+
 ### The shared-mailbox fixture: two shares, deliberately unequal
 
 Alice can open two stores besides her own, and they differ in **rights**, because that

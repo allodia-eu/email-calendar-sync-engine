@@ -28,6 +28,7 @@ pub(crate) use crate::{error::JmapError, executor::Executor, request::Request};
 use crate::{
     response::Response,
     session::{Session, SessionUrlPolicy},
+    walk::STATE_CALL,
 };
 
 /// The `(method, arguments)` calls one expected request holds.
@@ -39,7 +40,7 @@ type ExpectedCalls = Vec<(String, Value)>;
 /// `fetch_message_source` template substitution can be asserted without a server.
 pub(crate) struct FakeExecutor {
     session: Session,
-    responses: Mutex<VecDeque<Response>>,
+    responses: Mutex<VecDeque<Value>>,
     /// Every request the fake was handed, as the exact `{using, methodCalls}` JSON that
     /// would have gone on the wire — the only way an offline test can check a request
     /// *shape*, since the canned response is served regardless.
@@ -111,13 +112,9 @@ impl FakeExecutor {
             handle.as_ref(),
         )
         .unwrap();
-        let parsed = responses
-            .into_iter()
-            .map(|v| Response::parse(&v).unwrap())
-            .collect();
         Self {
             session,
-            responses: Mutex::new(parsed),
+            responses: Mutex::new(responses.into()),
             requests: Mutex::new(Vec::new()),
             download_body: None,
             blob_bodies: Vec::new(),
@@ -258,12 +255,11 @@ impl Executor for FakeExecutor {
                 .collect();
             assert_eq!(calls, want, "the request sent is not the one expected");
         }
+        let canned = self.responses.lock().unwrap().pop_front();
+        let answer = canned.map(|canned| with_walk_state(&sent, canned));
         self.requests.lock().unwrap().push(sent);
-        self.responses
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| JmapError::protocol("fake executor exhausted"))
+        let answer = answer.ok_or_else(|| JmapError::protocol("fake executor exhausted"))?;
+        Ok(Response::parse(&answer).unwrap())
     }
 
     async fn download(&self, url: &str) -> Result<Vec<u8>, JmapError> {
@@ -293,6 +289,21 @@ impl Executor for FakeExecutor {
     fn session(&self) -> &Session {
         &self.session
     }
+}
+
+/// `canned` with the state a walk asks for ahead of its first page ([`STATE_CALL`]), which a
+/// recorded page does not hold: nothing changed in between, so it is that of the page's `/get`.
+fn with_walk_state(sent: &Value, mut canned: Value) -> Value {
+    let first = &sent["methodCalls"][0];
+    let answers = canned["methodResponses"].as_array_mut().unwrap();
+    let recorded = answers.iter().any(|answer| answer[2] == STATE_CALL);
+    if first[2] == STATE_CALL && !recorded {
+        let get = answers.iter().find(|answer| answer[0] == first[0]);
+        if let Some(state) = get.map(|get| get[1]["state"].clone()) {
+            answers.insert(0, json!([first[0], { "state": state }, STATE_CALL]));
+        }
+    }
+    canned
 }
 
 /// A provider over `exec`, whose handle the caller keeps (see [`recording`]).

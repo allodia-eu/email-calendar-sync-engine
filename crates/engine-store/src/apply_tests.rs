@@ -70,20 +70,6 @@ fn push_event_flattens_a_projection_into_the_row_lists() {
 }
 
 #[test]
-fn occurrence_row_roundtrips_with_optional_override() {
-    let occ = OccurrenceRow {
-        event: key("evt-1"),
-        start: "2026-03-01T09:00:00Z".parse().unwrap(),
-        end: "2026-03-01T10:00:00Z".parse().unwrap(),
-        recurrence_id: Some("2026-03-01T09:00:00Z".parse().unwrap()),
-        tzdata_version: TzdataVersion::new("2025b"),
-    };
-    let json = serde_json::to_string(&occ).unwrap();
-    assert_eq!(serde_json::from_str::<OccurrenceRow>(&json).unwrap(), occ);
-    assert_eq!(occ.tzdata_version.as_str(), "2025b");
-}
-
-#[test]
 fn reconciliation_carries_expected_state_and_target() {
     let rec = PendingReconciliation::new(PendingOpId::new(3), PendingOpState::InFlight, key("m9"));
     assert_eq!(rec.op, PendingOpId::new(3));

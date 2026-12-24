@@ -13,7 +13,6 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use engine_core::{
-    error::FailureClass,
     ids::{AccountId, MailboxId, ProviderKey},
     mail::{Mailbox, Message, MessageMetadata},
     raw::RawMime,
@@ -21,14 +20,13 @@ use engine_core::{
     time::CalendarDate,
 };
 use engine_provider::{
-    CalendarSync, CalendarWrites, Capabilities, ConnectionInfo, Draft, DraftReceipt, EmailChunk,
-    EmailStream, IdentityControls, KeywordName, MailEdit, MailEditReceipt, MailboxEdit,
-    MailboxEditReceipt, MailboxWrites, MessageDetail, PageToken, PassMode, Provider,
-    ProviderResult, ReportControls, ReportEvidence, ReportVerdicts, ScopeSync, SenderIdentity,
-    SharedAccount, SharedAccounts, SubmissionReceipt, SyncKind, split_page,
+    CalendarSync, CalendarWrites, Capabilities, ConnectionInfo, Draft, DraftReceipt, EmailStream,
+    IdentityControls, KeywordName, MailEdit, MailEditReceipt, MailboxEdit, MailboxEditReceipt,
+    MailboxWrites, MessageDetail, Provider, ProviderResult, ReportControls, ReportEvidence,
+    ReportVerdicts, ScopeSync, SenderIdentity, SharedAccount, SharedAccounts, SubmissionReceipt,
 };
 
-use crate::{categories::Categories, fetch, mail_cursor, transport::GraphClient};
+use crate::{categories::Categories, fetch, transport::GraphClient};
 
 /// The folder list is re-discovered as a snapshot each pass (`GET /me/mailFolders`),
 /// so it carries no provider cursor of its own — like IMAP's folder list.
@@ -259,101 +257,7 @@ impl Provider for GraphProvider {
         fetch_batch: usize,
         chunk_size: usize,
     ) -> EmailStream<'a> {
-        // A sync-depth window bounds a snapshot via a `receivedDateTime` `$filter`. A
-        // delta cannot carry one (the `deltaLink` is opaque), so a message moved into the
-        // folder is reported however old it is; the engine drops it on apply
-        // (`SyncWindow::admits`), which is where the delta's bound holds for every adapter.
-        // The snapshot's bound is this `$filter`, and is not re-checked there. The bound folder
-        // fetches under its own window.
-        let floor = window.window_for(&self.folder).floor();
-        Box::pin(async_stream::try_stream! {
-            // Each Graph page is fetched whole over HTTP and re-chunked for incremental
-            // commit; intermediate chunks hold the cursor and a final marker advances it
-            // (a delta is not cheaply resumable mid-pass).
-            let mut page_token: Option<PageToken> = None;
-            let mut mode: Option<PassMode> = None;
-            let mut total: Option<usize> = None;
-            // Shadowed, so an aged-out deltaLink can be dropped and the pass restarted below. A
-            // cursor taken at another detail is dropped here: its link would go on reading the
-            // fields it was opened with (`mail_cursor`).
-            let mut cursor =
-                cursor.filter(|cursor| mail_cursor::link(cursor, self.detail).is_some());
-            let final_cursor = loop {
-                let page = match fetch::messages_page(
-                    &self.client,
-                    &self.folder,
-                    cursor,
-                    page_token.as_ref(),
-                    floor,
-                    fetch::Reading {
-                        detail: self.detail,
-                        names: self.categories.names(),
-                    },
-                    fetch_batch,
-                )
-                .await
-                {
-                    Ok(page) => page,
-                    // Graph has expired the stored deltaLink (`410 SyncStateNotFound`): it cannot
-                    // produce a delta from that cursor again, ever. Drop it and restart the pass
-                    // as a full snapshot. Without this the folder is wedged for good — every pass
-                    // replays the same dead cursor, upserts nothing, and no new mail is delivered
-                    // again.
-                    //
-                    // It restarts the *pass*, not just this one call, and that distinction is
-                    // load-bearing: `cursor` is what decides each page's `SyncKind`, and a
-                    // reconciling pass tombstones against the `present` set that *every* page
-                    // contributes. Re-fetching only this page without the cursor, while later
-                    // pages still carried it, would leave those pages `Delta` — contributing
-                    // nothing to `present` — and the reconcile would then tombstone every message
-                    // they returned. Hence only before the first page is committed; after that
-                    // the mode is already fixed and a restart would drop what was yielded.
-                    Err(err)
-                        if cursor.is_some()
-                            && page_token.is_none()
-                            && err.failure_class() == FailureClass::NeedsResync =>
-                    {
-                        cursor = None;
-                        continue;
-                    }
-                    Err(err) => Err(err)?,
-                };
-                total = total.or(page.total);
-                // Decide the pass mode once, from the first page: a snapshot (first sync)
-                // reconciles — its present set tombstones absent rows; a delta is additive.
-                let pass_mode = *mode.get_or_insert(match page.kind {
-                    SyncKind::Snapshot => PassMode::Reconcile,
-                    SyncKind::Delta => PassMode::Additive,
-                });
-                let is_last = page.next_page.is_none();
-                let next_cursor = page.next_cursor.clone();
-                for chunk in split_page(
-                    pass_mode,
-                    page.changed,
-                    page.patched,
-                    page.removed,
-                    page.present,
-                    total,
-                    chunk_size,
-                ) {
-                    yield chunk;
-                }
-                if is_last {
-                    break next_cursor;
-                }
-                page_token = page.next_page;
-            };
-            // The final marker carries the cursor (and, for reconcile, tombstones against
-            // the accumulated present set).
-            yield match mode.unwrap_or(PassMode::Additive) {
-                PassMode::Additive => {
-                    EmailChunk::additive(Vec::new(), Vec::new(), total, final_cursor)
-                }
-                PassMode::Reconcile => {
-                    EmailChunk::reconcile_last(Vec::new(), Vec::new(), total, final_cursor)
-                }
-            };
-        })
+        stream::email(self, cursor, &window, fetch_batch, chunk_size)
     }
 
     fn message_rebuilder(&self) -> Option<&dyn engine_provider::MessageRebuilder> {
@@ -493,6 +397,9 @@ impl MailboxWrites for GraphProvider {
     }
 }
 impl CalendarWrites for GraphProvider {}
+
+#[path = "provider_stream.rs"]
+mod stream;
 
 #[cfg(test)]
 #[path = "provider_tests.rs"]

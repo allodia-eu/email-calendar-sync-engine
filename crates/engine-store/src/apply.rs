@@ -10,14 +10,14 @@
 //! expansion and text/structured extraction run in pure engine code *before* the
 //! call: the full-text and structured rows come from
 //! [`engine_core::search_index`] (re-exported below and assembled with
-//! [`DerivedWrite::push_mail`]/[`DerivedWrite::push_event`]), and occurrence
-//! expansion comes from the recurrence layer. This keeps the write transaction
+//! [`DerivedWrite::push_mail`]/[`DerivedWrite::push_event`]), and the occurrence
+//! rows from the recurrence layer's expansion. This keeps the write transaction
 //! short (no expansion under lock).
 
-// The full-text row types are defined in engine-core, beside the projection that
-// produces them; they are re-exported here so the store's `DerivedWrite`
-// vocabulary stays discoverable in one place.
-pub use engine_core::search_index::{FtsField, FtsRow};
+// The full-text and occurrence row types are defined in engine-core, beside the other
+// derived rows; they are re-exported here so the store's `DerivedWrite` vocabulary stays
+// discoverable in one place.
+pub use engine_core::search_index::{FtsField, FtsRow, OccurrenceRow};
 // The release an occurrence and its scope's window were expanded under; engine-core owns it
 // so `ExpansionWindow` can carry it.
 pub use engine_core::time::TzdataVersion;
@@ -36,31 +36,6 @@ use engine_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::outbox::PendingOpState;
-
-/// One materialized occurrence of a (possibly recurring) event, within the
-/// rolling horizon.
-///
-/// Range queries use these rows, not the master event (`store-and-sync.md`).
-/// `start`/`end` are resolved UTC instants for indexing; the floating/zoned
-/// semantics stay on the master event. `recurrence_id` is set for an overridden
-/// instance. `tzdata_version` records the bundled tzdb release the resolution used
-/// (`calendar-semantics.md`). Unlike the full-text and structured rows,
-/// occurrences are **not** produced by [`engine_core::search_index`]: expanding
-/// recurrence to UTC instants needs bundled tzdata and lives in the
-/// recurrence/index layer, so this carrier type stays here.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OccurrenceRow {
-    /// The master event this occurrence expands from.
-    pub event: ProviderKey,
-    /// The occurrence start instant.
-    pub start: UtcDateTime,
-    /// The occurrence end instant (exclusive).
-    pub end: UtcDateTime,
-    /// The `RECURRENCE-ID` instant if this is an overridden instance.
-    pub recurrence_id: Option<UtcDateTime>,
-    /// The bundled tzdata release this occurrence was expanded under.
-    pub tzdata_version: TzdataVersion,
-}
 
 /// Precomputed derived rows for one scope.
 ///

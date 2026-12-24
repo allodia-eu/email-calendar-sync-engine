@@ -9,7 +9,6 @@ license.workspace = true
 
 [dependencies]
 engine-core = { workspace = true }
-engine-store = { workspace = true }
 jiff = { workspace = true }
 jiff-tzdb = { workspace = true }
 serde_json = { workspace = true }

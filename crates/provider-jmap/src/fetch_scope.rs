@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::{
     error::JmapError,
     executor::Executor,
-    fetch::{MemberFetch, cannot_calculate_changes, changes_request},
+    fetch::{MemberFetch, cannot_calculate_changes, changes_request, changes_result},
     request::Request,
     sync_ops::{Changes, objects, state},
     walk::{Order, Walk},
@@ -170,7 +170,7 @@ async fn paged_delta<T: SyncObject>(
     loop {
         let call = changes_request(fetch, &since, limit, fetch.properties);
         let resp = fetch.executor.execute(&call.request).await?;
-        let diff = Changes::parse(resp.result(&call.changes)?)?;
+        let diff = Changes::parse(changes_result(fetch, limit, &resp, &call.changes).await?)?;
         fetched.upsert(objects(resp.result(&call.created)?, normalize)?);
         fetched.upsert(objects(resp.result(&call.updated)?, normalize)?);
         fetched.destroy(diff.destroyed);

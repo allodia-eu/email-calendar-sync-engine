@@ -83,6 +83,75 @@ async fn rate_limited_submission_is_retryable() {
     assert!(err.failure_class().is_retryable());
 }
 
+/// There is no target that could have moved on: what is not found is something the request names,
+/// an identity or a blob, and the same request fails again.
+#[tokio::test]
+async fn something_a_send_names_and_the_server_lacks_is_permanent() {
+    let proof = proof().await;
+    let made = json!({ "created": { "draft": { "id": "e1" } } });
+    let lacking = |creation: &str| json!({ "notCreated": { creation: { "type": "notFound" } } });
+    for (email, submission) in [(made, lacking("sub")), (lacking("draft"), lacking("sub"))] {
+        let err = receipt(&email, &submission, &proof).unwrap_err();
+        assert_eq!(err.failure_class(), FailureClass::Permanent, "{err}");
+        assert!(err.into_submission_error().refused_the_message());
+    }
+}
+
+/// A `SetError` answers for the message; a method error of the same type answers for the call. All
+/// else the two say can be the same, so the difference is a fact of its own.
+#[tokio::test]
+async fn only_a_refused_object_is_the_servers_answer_about_the_message() {
+    let created = json!(["Email/set", { "created": { "draft": { "id": "e1" } } }, "0"]);
+    let of = |calls: Value, proof: &engine_provider::HandedOver| {
+        read(&json!({ "methodResponses": calls }), proof)
+            .unwrap_err()
+            .into_submission_error()
+    };
+    let proof = proof().await;
+    for kind in ["forbidden", "serverFail"] {
+        let set = |method: &str, creation: &str, call: &str| json!([method, { "notCreated": { creation: { "type": kind } } }, call]);
+        let submission = set("EmailSubmission/set", "sub", "1");
+        let draft = set("Email/set", "draft", "0");
+        let method = |call: &str| json!(["error", { "type": kind }, call]);
+        let refused = of(json!([created, submission]), &proof);
+        let undrafted = of(json!([draft, submission]), &proof);
+        let failed = of(json!([created, method("1")]), &proof);
+        let unread = of(json!([method("0"), method("1")]), &proof);
+        assert!(refused.refused_the_message(), "{kind}: {refused:?}");
+        assert!(undrafted.refused_the_message(), "{kind}: {undrafted:?}");
+        assert!(!failed.refused_the_message(), "{kind}: {failed:?}");
+        assert!(!unread.refused_the_message(), "{kind}: {unread:?}");
+        assert_eq!(refused.class(), failed.class(), "{kind}");
+        assert_eq!(refused.cause(), failed.cause(), "{kind}");
+        let reworded = refused.reworded("in our words");
+        assert!(reworded.refused_the_message(), "{kind}");
+    }
+}
+
+/// No answer at all, and one that says some of it was done, are not about the message.
+#[tokio::test]
+async fn an_open_answer_never_reads_as_a_refused_message() {
+    let proof = proof().await;
+    let email = json!({ "created": { "draft": { "id": "e1" } } });
+    let unnamed = receipt(&email, &json!({ "created": {} }), &proof).unwrap_err();
+    let partial = json!({ "methodResponses": [
+        ["Email/set", email, "0"],
+        ["error", { "type": "serverPartialFail" }, "1"]
+    ]});
+    for error in [
+        unnamed,
+        read(&partial, &proof).unwrap_err(),
+        JmapError::status(500, ""),
+        JmapError::status(502, ""),
+    ] {
+        let error = error.into_submission_error();
+        assert!(error.requires_confirmation(), "{error:?}");
+        assert!(!error.refused_the_message(), "{error:?}");
+    }
+    let refused = JmapError::status(403, "").into_submission_error();
+    assert!(!refused.refused_the_message() && !refused.requires_confirmation());
+}
+
 #[test]
 fn build_draft_targets_drafts_and_carries_message_id() {
     let context = SubmitContext {

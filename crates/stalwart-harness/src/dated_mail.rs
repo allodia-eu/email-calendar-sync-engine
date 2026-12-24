@@ -202,7 +202,7 @@ impl Harness {
     }
 
     /// `auth`'s primary mail account id.
-    fn mail_account_as(&self, auth: (&str, &str)) -> Result<String, HarnessError> {
+    pub(crate) fn mail_account_as(&self, auth: (&str, &str)) -> Result<String, HarnessError> {
         let session = self.jmap_session_as(auth)?;
         session["primaryAccounts"]["urn:ietf:params:jmap:mail"]
             .as_str()

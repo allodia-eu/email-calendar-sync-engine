@@ -28,7 +28,8 @@ use engine_core::{
 use futures_core::stream::Stream;
 
 use crate::{
-    DEFAULT_DRAIN_PAGE, Provider, ProviderError, ProviderResult, ScopeSync, error::unsupported,
+    DEFAULT_DRAIN_PAGE, ListedAfter, Provider, ProviderError, ProviderResult, ScopeSync,
+    error::unsupported,
 };
 
 /// How the orchestrator must apply a pass's chunks — set by the adapter, constant
@@ -108,6 +109,8 @@ pub struct EmailChunk {
     pub advance_to: Option<SyncState>,
     /// See [`is_cut_short`](EmailChunk::is_cut_short).
     cut_short: bool,
+    /// See [`unproven`](EmailChunk::unproven).
+    unproven: Option<ListedAfter>,
 }
 
 impl EmailChunk {
@@ -129,6 +132,7 @@ impl EmailChunk {
             total,
             advance_to: Some(checkpoint),
             cut_short: false,
+            unproven: None,
         }
     }
 
@@ -151,6 +155,7 @@ impl EmailChunk {
             total,
             advance_to: None,
             cut_short: false,
+            unproven: None,
         }
     }
 
@@ -171,6 +176,7 @@ impl EmailChunk {
             total,
             advance_to: None,
             cut_short: false,
+            unproven: None,
         }
     }
 
@@ -193,6 +199,7 @@ impl EmailChunk {
             total,
             advance_to: Some(cursor),
             cut_short: false,
+            unproven: None,
         }
     }
 
@@ -218,6 +225,25 @@ impl EmailChunk {
     #[must_use]
     pub fn is_cut_short(&self) -> bool {
         self.cut_short
+    }
+
+    /// Marks this as the last chunk of a listing that cannot prove itself whole, and says what the
+    /// listing followed.
+    #[must_use]
+    pub fn with_unproven(mut self, after: ListedAfter) -> Self {
+        self.unproven = Some(after);
+        self
+    }
+
+    /// Set where the server may have accepted changes before this listing began that none of its
+    /// chunks carry: it listed keys without reading what changed, its server documents an answer
+    /// that can be behind or capped, or it resumed a listing and saw only the rest of the keys.
+    ///
+    /// `Provider`'s sync does not read it. A host that decides from a pass deletes nothing by this
+    /// one ([`Stopped::Listed`](crate::Stopped::Listed)).
+    #[must_use]
+    pub fn unproven(&self) -> Option<ListedAfter> {
+        self.unproven
     }
 
     /// Whether this is the final chunk of a [`PassMode::Reconcile`] pass (the one
@@ -262,6 +288,7 @@ pub fn split_page(
                 total,
                 advance_to: None,
                 cut_short: false,
+                unproven: None,
             },
         };
     if changed.is_empty() {
@@ -444,57 +471,5 @@ pub(crate) async fn drain_whole<P: Provider + ?Sized>(
 }
 
 #[cfg(test)]
-mod tests {
-    use engine_core::{
-        ids::{MailboxId, MessageId},
-        mail::Message,
-        membership::Memberships,
-    };
-
-    use super::*;
-
-    fn message(id: &str) -> Message {
-        Message::new(
-            MessageId::try_from(id).unwrap(),
-            Memberships::of_one(MailboxId::try_from("a").unwrap()),
-        )
-    }
-
-    fn key(value: &str) -> ProviderKey {
-        ProviderKey::new(value).unwrap()
-    }
-
-    #[test]
-    fn additive_chunk_checkpoints_and_never_tombstones() {
-        let chunk = EmailChunk::additive(
-            vec![message("m1")],
-            vec![key("gone")],
-            Some(10),
-            SyncState::new("v1;n5;b3"),
-        );
-        assert_eq!(chunk.mode, PassMode::Additive);
-        assert!(!chunk.mode.tombstones());
-        assert!(!chunk.is_reconcile_final());
-        assert_eq!(chunk.advance_to, Some(SyncState::new("v1;n5;b3")));
-        assert_eq!(chunk.present, []);
-    }
-
-    #[test]
-    fn reconcile_pages_hold_then_tombstone_on_the_last() {
-        let intermediate =
-            EmailChunk::reconcile_page(vec![message("m1")], vec![key("m1")], Some(2));
-        assert_eq!(intermediate.mode, PassMode::Reconcile);
-        assert!(intermediate.mode.tombstones());
-        assert!(intermediate.advance_to.is_none());
-        assert!(!intermediate.is_reconcile_final());
-
-        let last = EmailChunk::reconcile_last(
-            vec![message("m2")],
-            vec![key("m2")],
-            Some(2),
-            SyncState::new("v1;n9"),
-        );
-        assert!(last.is_reconcile_final());
-        assert_eq!(last.advance_to, Some(SyncState::new("v1;n9")));
-    }
-}
+#[path = "stream_tests.rs"]
+mod tests;

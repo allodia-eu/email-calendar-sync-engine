@@ -252,6 +252,98 @@ If product pressure changes the order, the domain model tests still need JMAP an
 - Sync cursors are provider-specific (state strings, MODSEQ, sync-tokens, history ids, delta tokens); calendar sync may be inherently time-windowed (a date-bounded view). Such an adapter advertises `Capabilities::windowed_events` and takes the window from the engine (the `window` of `CalendarSync::sync_events`, which a transport fetching whole ignores), which records the window each cursor was opened over and reopens it over a wider one when a host reaches past it (`store-and-sync.md` → "The fetch window is the store's too"). Graph and Google are windowed; CalDAV and JMAP fetch a calendar whole.
 - Providers that support push or idle signals emit wake hints; the engine still performs pull sync to fetch changes. This is a **provider-neutral** capability: the `idle` capability flag advertises it, and a `Watch` session (`engine-provider`) yields a `WatchEvent` stream (`Changed` | `KeepAlive`) for one scope. A watch event carries **no data** and is never a source of truth — it means only "run the scope's normal sync," which is the authoritative, idempotent reconciliation. So a missed/coalesced/spurious notification cannot corrupt the store; push only lowers the *latency* of seeing a change, and a poll-only host is fully correct. (**Implemented** for IMAP `IDLE` — `imap-smtp.md` — and for **JMAP EventSource** (`StateChange`, RFC 8620 §7.3) via `JmapWatcher` — `jmap.md`; a Graph webhook is a later slice over the same `Watch` contract.)
 
+## One account, explicit endings (`Account`)
+
+`engine_provider::Account` is the contract every kind of host moves to: a sync host that keeps a
+store, a direct host that asks the server for each page, and a transfer host that reads one
+account and imports into another. It stands beside `Provider`, which `engine-sync` still drives.
+It is provider-layer API, usable without a store, so `engine-api`, the store-backed facade of a
+sync host, does not re-export it: a direct or transfer host depends on `engine-provider` and its
+adapters (`engine-api.md`).
+Each capability family is one accessor answering `Option`, and a present family may still refuse
+one request or guarantee with a typed answer.
+
+- **A pass ends explicitly.** `MailFeed::pass` yields changes, checkpoints and one terminal
+  `PassOutcome`: `Exhausted { from, to }` (a delta with every change of the interval), `Complete`
+  (a snapshot), `CutShort` (a delta that stopped early), `Progress` (the feed cannot tell) or
+  `Listed` (a listing that cannot prove it is whole). A bare end of the stream is
+  `PassFailure::Interrupted`, whatever it delivered. An adapter emits `Exhausted` only where it
+  knows the server's changes ran out, including a server that ends a paged walk where the walk
+  began (`jmap.md`, "The JMAP `Account`").
+- **Only a finished pass may be decided from.** Absence proves something (a write that did not
+  land, a message that is gone) only when the pass reached its end. `Collected::read` drives a pass
+  and answers `Finished` or `Unfinished`, two types that share nothing, so a match arm cannot hand
+  an unfinished pass to a function that takes a `Finished`; the compile-fail examples in
+  `collected.rs` pin it. `Finished::covers` says whether the pass reports a message of that date in
+  that folder at all: a delta the server could not calculate becomes a snapshot of the window, and
+  a message from before the window is then missing from it whether it exists or not.
+- **A pass that fails late keeps its progress.** `Collected::read` fails with a `ReadFailure`: the
+  failure, and beside it what had arrived up to the last checkpoint, to record and resume from.
+- **What an unfinished pass saw is recorded before resuming.** Its `resume` checkpoint lies behind
+  every change in `Seen`, a destroy it names included, and the resumed pass does not repeat them.
+  `NetChanges` nets a pass's items, so a message created and then destroyed within one is only
+  destroyed.
+- **`Stopped::Listed` says whether destroys were lost.** The feed listed the scope instead of its
+  changes, without proof that the listing is whole. A host records what it saw and resumes, and
+  deletes nothing for being absent. The outcome carries what the listing followed
+  (`ListedAfter`):
+  - `NoCheckpoint`, a first sync. A host whose copy of the scope was empty when the listing began
+    lost nothing. A host that dropped its checkpoint and kept its messages (to widen a window) is
+    in the next case, and only the host knows so.
+  - `LostCheckpoint`: the feed was given a checkpoint and could not continue from it. What the
+    server destroyed between that checkpoint and the start of the listing is in no pass, so the
+    copy can hold messages the server no longer has, and nothing may rest on their presence. What
+    is destroyed after the listing began comes by the next deltas.
+
+  The listing begins where its adapter took the new position: for the Gmail API the `historyId`
+  read when the backfill restarted, some passes before the one that says `Listed`; for Graph the
+  start of the pass itself; for IMAP the `UIDNEXT` and `HIGHESTMODSEQ` read when the interrupted
+  backfill began. The doubt lasts until a `Finished` covers everything. A bridged Graph or Gmail
+  API feed never yields one: it takes an adapter with an `Account` of its own. An IMAP feed yields
+  one on its next pass without QRESYNC, and with QRESYNC only when a folder is synced anew.
+- **A checkpoint is bound to its scope and feed version.** `FeedScope` holds the stored `SyncScope`
+  and, beside it and never inside it, the version of the feed that wrote the cursor; a checkpoint
+  of another scope or version is refused before any I/O (`refuse_mismatch`). The stored key stays
+  byte-identical, so no account is fetched again: `bridge_tests.rs` reads every recorded scope and
+  cursor (`store-sqlite/tests/fixtures/README.md`) through these types.
+- **A write answers with evidence.** `WriteEvidence` is `Applied`, `Unapplied` (with why:
+  `NotApplied`), `Unknown` or, for a batch, `Partial` with an answer per item. The host decides
+  recovery, and never replays what `forbids_replay`. The error beside `Unapplied` keeps every fact
+  the adapter gave it, a send's `ProviderError::refused_the_message` included; the contract has no
+  accessor for submission, which stays `Provider::submit_email`. The evidence rests on the rule
+  below ("A write is refused only where the answer says so"), not on the error's class. An adapter
+  that sends a batch item by item collects it in `BatchEvidence`, which ends it at a failure that
+  reaches every later item (`ProviderError::ends_batch`) and answers those as never sent.
+- **A guard is the state of the read that justified the write** (`unless_changed_since`). It
+  refuses a write decided on a stale read; it is not a lock, since a server may compare the state
+  when a call starts and store later. An adapter whose server cannot guard answers
+  `NotApplied::Unsupported` and applies nothing.
+- **A list is the server's** (`MailQueries`): a page of one mailbox, a row per message or per
+  conversation, for a host that keeps no copy. A conversation carries its messages from every
+  mailbox, and the page the account's mailboxes as id and role, so a host can tell a copy in Sent
+  or Trash. It is a read for drawing: rows are not whole messages, and no pass starts from its
+  state. The mailboxes are read anew with every page, so a role changed elsewhere is never shown
+  from memory: on JMAP that is one call in the page's own request, and an account with more
+  mailboxes than one `Mailbox/get` takes pays the requests of a mailbox sync on every page.
+  Sorting, filtering and text search over the same accessor are designed in
+  `docs/design/query-and-engine-direct.md`. Bridged adapters have none.
+
+**`Bridged` serves any `Provider` as an `Account` until its adapter has one**, claiming only what
+the old stream proves. A delta that ends after its first page looks the same whether the second
+was never delivered or never existed, so a bridged delta is `Progress` at best, and never yields a
+`Finished`. A chunk marked cut short is `CutShort`, and a reconcile's final chunk is `Complete`
+unless the adapter marked it `with_unproven`: a reconcile that may lack a message or change the
+server had accepted before it began is `Listed`, and its keys are no present set to delete by. The
+mark on an additive chunk ends the rest of a listing an earlier pass began the same way.
+
+| Adapter | `Account` | A delta's end | A snapshot's end | A guarded edit |
+|---|---|---|---|---|
+| JMAP | `JmapAccount` | `Exhausted`, or `CutShort` past the first page | `Complete` | `ifInState` |
+| IMAP | bridged | `Progress` | `Complete`: everything below the `UIDNEXT` read in the pass, with its flags. A backfill that was interrupted and resumed is `Listed`: it saw only the rest of the keys | refused as unsupported |
+| Google over IMAP | bridged | `Progress` | `Complete`: every message in the window, or, where a count fell, the arrivals and changed states up to the pass's start and then the keys | refused as unsupported |
+| Google API | bridged | `Progress` | `Listed`: the reconcile lists keys and reads no history (`google.md`) | refused as unsupported |
+| Graph | bridged | `Progress` | `Listed`: the answer can be behind or capped (`graph.md`) | refused as unsupported |
+
 ## Import
 
 Importing stores an object that already exists in a target, as it was: the bytes it has, the
@@ -272,6 +364,16 @@ it. An adapter that can import implements the trait; there is no capability flag
   that crashed mid-batch finds what was stored through the target's own `stream_email` delta.
   `mail_import_limits` is what the target states (largest message, mailboxes per message);
   `MailImportLimits::check` is the one rule every adapter refuses an over-limit message by.
+- **A guarded import: `MailImporter::import_guarded`** (`guards_imports` says whether the target
+  has one; the default stores nothing). It stores only while the account's mail is where the
+  checkpoint of the read by which the host knows the batch is not there has it, and hands back the
+  checkpoint that guards the next batch; one of another account is refused before anything is
+  sent. It exists for an import whose answer was lost: the request may still reach the target
+  after the host has read the account and sent the batch again, and the changed state then refuses
+  it. A message refused for that answers `Conflict` and was not stored. `next: None` means an
+  outcome is open, the account moved, or the guard was another account's (nothing was sent, and
+  each answer is `Permanent`), so the host reads a finished pass of this account first. It is not
+  a lock: a target may compare the state when a request starts and store later.
 - **The metadata is the one every write that stores a message uses**
   (`engine_core::mail::MessageMetadata`, above under drafts and Sent copies), and
   `Message::metadata` maps a message read at a source onto it. The import types are
@@ -591,7 +693,9 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   received, a status that can follow a request carried out
   (`engine_http::may_follow_acceptance`: any `5xx`, a `408`, an unfollowed `3xx`) and any answer
   that cannot be read is `ProviderError::needs_confirmation`: the server can have carried the
-  request out and failed afterwards. Any other status is a refusal and keeps its class, however
+  request out and failed afterwards. A `5xx` is a refusal in one case only, a body or status the
+  table below names, such as a JMAP request-level problem type, which is given before any call
+  runs. Any other status is a refusal and keeps its class, however
   little of its body arrived, and so does a request that was never received whole
   (`SendError::may_have_been_received`): a connect or handshake that did not complete, or an
   answer given before the server had all of it. A body under one of the open statuses counts as
@@ -606,7 +710,20 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   | CalDAV, CardDAV | `CalDavError::after_write`, from `DavClient::send_write` and `HttpResponse::into_write_etag` | `501`, a method the server does not do (RFC 9110 §15.6.2); `507`, a representation it cannot store (RFC 4918 §11.5) | nothing: a write needs only its status and `ETag` header, so a lost body changes nothing |
   | IMAP `APPEND` | `AppendFailure` | none: only a tagged `NO` or `BAD` refuses | any other end once the closing CRLF may have left |
   | IMAP, any other changing command | `Connection::write_command`; `SUBSCRIBE` and `UNSUBSCRIBE`, which only follow a folder change already made, are plain commands whose answer changes nothing | none: only a tagged `NO` or `BAD` refuses | any other end once the command may have left |
-  | SMTP | `smtp::Disposition` | not HTTP: a `4xx` or `5xx` reply to the end of the message is the server's refusal | a reply that never came or does not parse |
+  | SMTP | `smtp::Disposition` | not HTTP: a `4xx` or `5xx` reply to the end of the message is the server's refusal | a reply that never came, does not parse, or is neither `2xx`, `4xx` nor `5xx` (a stray second `354`) |
+
+  **Whether the server refused this very message is a fact of its own**
+  (`ProviderError::refused_the_message`), for a host that sends without an outbox and has to tell a
+  person that the message did not go. It is set where the protocol answers for the message: a JMAP
+  `notCreated` for the message or its submission, and an SMTP reply of `4xx` or `5xx` to the end of
+  the message. It is not set for a method error, an HTTP status, an SMTP refusal of an earlier
+  command, a timeout or an unreadable answer, though class and cause can be the same (`forbidden`
+  as a `SetError` and as a method error). Graph's `sendMail` and Gmail's `messages.send` answer
+  with an HTTP status and nothing else, so a send through either never has it.
+  The fact is on the error the sending call returns (`SyncError::Provider` through the outbox).
+  The outbox stores a failed send's class, and neither this fact nor the provider's detail
+  (`PendingOutcome::Failed` has room for neither), so a row read back later (`PendingOpRow`) and a
+  drain pass's report (`DrainOutcome`) lack both.
 
   JMAP's `serverFail` is a refusal: RFC 8620 §3.6.2 says it made no changes. Each adapter
   classifies where the exchange happens, never earlier, so a validation, a read or an upload

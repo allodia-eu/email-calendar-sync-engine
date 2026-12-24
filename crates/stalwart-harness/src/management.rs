@@ -112,7 +112,10 @@ impl Harness {
     }
 
     /// Management method calls in one request, as the administrator; their answers in order.
-    fn manage<const N: usize>(&self, calls: &[Value; N]) -> Result<[Value; N], HarnessError> {
+    pub(crate) fn manage<const N: usize>(
+        &self,
+        calls: &[Value; N],
+    ) -> Result<[Value; N], HarnessError> {
         let body = json!({
             "using": ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
             "methodCalls": calls.as_slice(),

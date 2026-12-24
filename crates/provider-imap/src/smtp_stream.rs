@@ -14,6 +14,17 @@ use crate::{
     error::{ImapError, ImapResult},
 };
 
+/// A reply as [`SmtpStream::read_reply_within`] reads it.
+pub(crate) struct Reply {
+    /// The last line's code.
+    pub(crate) code: u16,
+    /// Each line, without its code.
+    pub(crate) lines: Vec<String>,
+    /// Whether every line's code had the same first digit. RFC 5321 §4.2.1 requires the same code
+    /// on each.
+    pub(crate) one_class: bool,
+}
+
 /// A line-based SMTP stream with multiline-reply assembly, driven by the conversation in
 /// [`crate::smtp`] and by the `AUTH` exchange in [`crate::smtp_auth`].
 pub(crate) struct SmtpStream<S> {
@@ -56,18 +67,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SmtpStream<S> {
     /// so a server emitting an endless stream of `NNN-...` lines cannot hang the
     /// submission or grow the reply without bound, and each line is awaited for at most
     /// [`Deadlines::reply`](engine_provider::Deadlines::reply), so neither can a server that
-    /// stops answering.
+    /// stops answering. The code is the last line's, also where an earlier line has another.
     pub(crate) async fn read_reply_lines(&mut self) -> ImapResult<(u16, Vec<String>)> {
-        self.read_reply_lines_within(BOUNDS.reply()).await
+        let reply = self.read_reply_within(BOUNDS.reply()).await?;
+        Ok((reply.code, reply.lines))
     }
 
-    /// [`read_reply_lines`](Self::read_reply_lines), awaiting each line for `stall`.
-    pub(crate) async fn read_reply_lines_within(
-        &mut self,
-        stall: Duration,
-    ) -> ImapResult<(u16, Vec<String>)> {
+    /// Reads a reply like [`read_reply_lines`](Self::read_reply_lines), awaiting each line for
+    /// `stall`, and says whether its lines were of one class.
+    pub(crate) async fn read_reply_within(&mut self, stall: Duration) -> ImapResult<Reply> {
         const MAX_REPLY_LINES: usize = 256;
         let mut lines = Vec::new();
+        let mut class = None;
+        let mut one_class = true;
         for _ in 0..MAX_REPLY_LINES {
             let mut line = String::new();
             let reading = self.inner.read_line(&mut line);
@@ -87,9 +99,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SmtpStream<S> {
                         crate::error_cause::echoed(trimmed)
                     ))
                 })?;
+            one_class &= *class.get_or_insert(code / 100) == code / 100;
             lines.push(trimmed.get(4..).unwrap_or("").to_owned());
             if trimmed.as_bytes().get(3) != Some(&b'-') {
-                return Ok((code, lines));
+                return Ok(Reply {
+                    code,
+                    lines,
+                    one_class,
+                });
             }
         }
         Err(ImapError::protocol(

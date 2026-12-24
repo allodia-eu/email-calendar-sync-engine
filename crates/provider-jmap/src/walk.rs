@@ -9,19 +9,22 @@
 //!   with the list. An anchor that was itself destroyed is answered with `anchorNotFound`, and the
 //!   walk steps back through the ids it was given, further each time ([`anchors`]); an id it is
 //!   given again is not handed on twice.
-//! - **The cursor is the type's `state` read with the first page**, so whatever changes during the
-//!   walk is replayed by the next delta: a destroy, a create above the walk, a flag.
+//! - **The cursor is the type's `state` read before the first page**, by a call of its own ahead of
+//!   the query in the same request, so whatever changes during the walk is replayed by the next
+//!   delta: a destroy, a create above the walk, a flag. The state of the page's own `/get` is too
+//!   late: an object that arrives between the query and that `/get` is in neither.
 //! - **A walk of more than one page ends with a listing of the ids** ([`Walk::settle`]), and any
-//!   the walk did not see are fetched. An object can move from ahead of the walk to behind it
-//!   unseen, and a delta does not name it if it moved without changing. In the server's own order
-//!   ([`Order::Server`]) an update can move it. In a sort no update changes ([`Order::Fixed`]) a
-//!   server can still move it: Stalwart lists a message it has just stored last, and sorts it into
-//!   place a moment later, leaving `queryState` as it was, so the move cannot be seen and the
-//!   listing is taken every time. A single move is caught either way: the walk saw the object
-//!   before it moved, or the listing sees it after. Where an update can move objects again, the
-//!   listing must hold still (`queryState` unchanged across it), and one that never does fails the
-//!   pass as one to retry ([`JmapError::Unsettled`]) rather than storing part of the scope. The
-//!   listing fetches no objects, so it asks for large pages, and usually takes one request.
+//!   the walk did not see are fetched. So does a first page that lists nothing while the server
+//!   counts more. An object can move from ahead of the walk to behind it unseen, and a delta does
+//!   not name it if it moved without changing. In the server's own order ([`Order::Server`]) an
+//!   update can move it. In a sort no update changes ([`Order::Fixed`]) a server can still move it:
+//!   Stalwart lists a message it has just stored last, and sorts it into place a moment later,
+//!   leaving `queryState` as it was, so the move cannot be seen and the listing is taken every
+//!   time. A single move is caught either way: the walk saw the object before it moved, or the
+//!   listing sees it after. Where an update can move objects again, the listing must hold still
+//!   (`queryState` unchanged across it), and one that never does fails the pass as one to retry
+//!   ([`JmapError::Unsettled`]) rather than storing part of the scope. The listing fetches no
+//!   objects, so it asks for large pages, and usually takes one request.
 //!
 //! `Foo/queryChanges` (§5.6) would name what moved in one call, but a server need not offer it
 //! (`canCalculateChanges`), and a server that moves results without moving `queryState` would
@@ -37,7 +40,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     error::JmapError,
-    fetch::{MemberFetch, get_ids},
+    fetch::MemberFetch,
     request::{Request, ResultRef, with_back_reference},
     sync_ops::{keys, state, total},
 };
@@ -45,12 +48,8 @@ use crate::{
 /// How many pages in a row may bring nothing new, beyond the pages a step back re-reads, before
 /// the walk gives up as unsettled.
 const IDLE_PAGES: usize = 3;
-/// How many times [`Walk::settle`] lists the ids again before the pass fails as unsettled.
-const LISTINGS: usize = 3;
-/// How many ids one page of the closing listing asks for. It fetches no objects, so
-/// `maxObjectsInGet` does not bound it; a server caps it as it likes and says so in `limit`, and
-/// a listing answered in one page is answered at once.
-const LISTING_PAGE: usize = 5_000;
+/// The call id of the `/get` that reads the state ahead of the first page.
+pub(crate) const STATE_CALL: &str = "state";
 /// How many times a walk starts again from the top when every anchor it tried was destroyed.
 const RESTARTS: usize = 1;
 
@@ -73,6 +72,28 @@ pub(crate) struct WalkPage<T> {
     pub(crate) total: Option<usize>,
 }
 
+/// Where a walk ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// At the last id the server counted, or at a page smaller than it could have been.
+    Whole,
+    /// At a page with no ids, while the server counted more than it had listed. What a snapshot
+    /// leaves out is deleted, so the closing listing decides ([`Walk::settle`]).
+    Short,
+}
+
+/// What the server answered to one page's request.
+struct Page {
+    /// Whether it was asked for from the top of the list, not after an id.
+    from_top: bool,
+    /// The type's state before the query, asked for until the walk has one.
+    before: Option<SyncState>,
+    /// The `Foo/query` result.
+    query: Value,
+    /// The `Foo/get` result, when the walk fetches objects.
+    objects: Option<Value>,
+}
+
 /// One walk over a whole `Foo/query`.
 pub(crate) struct Walk<'f, 'a> {
     fetch: &'f MemberFetch<'a>,
@@ -93,7 +114,7 @@ pub(crate) struct Walk<'f, 'a> {
     seen: BTreeSet<ProviderKey>,
     total: Option<usize>,
     pages: usize,
-    done: bool,
+    end: Option<End>,
     idle: usize,
     /// Pages a step back is expected to re-read before the walk is past where it was.
     reread: usize,
@@ -127,7 +148,7 @@ impl<'f, 'a> Walk<'f, 'a> {
             seen: BTreeSet::new(),
             total: None,
             pages: 0,
-            done: false,
+            end: None,
             idle: 0,
             reread: 0,
             restarts: 0,
@@ -157,10 +178,10 @@ impl<'f, 'a> Walk<'f, 'a> {
 
     /// Whether the walk has reached the end of the query.
     pub(crate) const fn is_done(&self) -> bool {
-        self.done
+        self.end.is_some()
     }
 
-    /// The type's state read with the first page: the cursor the snapshot records.
+    /// The type's state read before the first page: the cursor the snapshot records.
     ///
     /// # Errors
     ///
@@ -181,7 +202,15 @@ impl<'f, 'a> Walk<'f, 'a> {
         &mut self,
         normalize: impl Fn(&Value) -> Result<T, JmapError>,
     ) -> Result<WalkPage<T>, JmapError> {
-        let (query, objects_result) = self.fetch_page().await?;
+        let Page {
+            from_top,
+            before,
+            query,
+            objects,
+        } = self.fetch_page().await?;
+        if self.cursor.is_none() {
+            self.cursor = before;
+        }
         let ids = keys(&query, "ids")?;
         let count = |field: &str| {
             query
@@ -189,7 +218,11 @@ impl<'f, 'a> Walk<'f, 'a> {
                 .and_then(Value::as_u64)
                 .and_then(|n| usize::try_from(n).ok())
         };
-        let (position, page_limit) = (count("position"), count("limit").unwrap_or(self.limit));
+        // An anchored page has to say where it starts.
+        let position = count("position").or(from_top.then_some(0));
+        let page_limit = count("limit").unwrap_or(self.limit);
+        let counted = total(&query).unwrap_or(0);
+        let short = ids.is_empty() && position.is_some_and(|at| counted > at);
         self.served = page_limit.max(1);
         let query_state = query
             .get("queryState")
@@ -204,22 +237,20 @@ impl<'f, 'a> Walk<'f, 'a> {
         }
         self.pages += 1;
         self.total = total(&query).or(self.total);
-        self.done = ids.is_empty()
+        let done = ids.is_empty()
             || match (self.total, position) {
                 (Some(total), Some(position)) => position + ids.len() >= total,
                 _ => ids.len() < page_limit,
             };
+        self.end = done.then_some(if short { End::Short } else { End::Whole });
         let fresh: Vec<ProviderKey> = ids
             .iter()
             .filter(|id| !self.seen.contains(*id))
             .cloned()
             .collect();
         self.trail.extend(ids);
-        let changed = match objects_result {
+        let changed = match objects {
             Some(result) => {
-                if self.cursor.is_none() {
-                    self.cursor = Some(state(&result, "state")?);
-                }
                 let wanted: BTreeSet<&str> = fresh.iter().map(ProviderKey::as_str).collect();
                 result
                     .get("list")
@@ -237,10 +268,10 @@ impl<'f, 'a> Walk<'f, 'a> {
             }
             None => Vec::new(),
         };
-        if fresh.is_empty() && !self.done {
+        if fresh.is_empty() && !done {
             self.idle += 1;
             if self.idle > self.reread + IDLE_PAGES {
-                return Err(self.unsettled());
+                return Err(self.unsettled("page after page brought nothing new"));
             }
         } else {
             self.idle = 0;
@@ -254,86 +285,8 @@ impl<'f, 'a> Walk<'f, 'a> {
         })
     }
 
-    /// What the walk may have missed, once it is done: nothing for a walk of one page, whose
-    /// query was answered at once; otherwise the objects a closing listing names that the walk
-    /// did not see.
-    ///
-    /// # Errors
-    ///
-    /// The requests' own errors, and [`JmapError::Unsettled`] when no listing of a
-    /// server-ordered query holds still.
-    pub(crate) async fn settle<T: Keyed>(
-        &mut self,
-        normalize: impl Fn(&Value) -> Result<T, JmapError> + Copy,
-    ) -> Result<WalkPage<T>, JmapError> {
-        if self.pages <= 1 && self.resumed.is_empty() {
-            return Ok(WalkPage {
-                changed: Vec::new(),
-                present: Vec::new(),
-                total: self.total,
-            });
-        }
-        for _ in 0..LISTINGS {
-            let mut listing = Walk {
-                with_objects: false,
-                ..Walk::new(
-                    self.fetch,
-                    self.sort.clone(),
-                    self.filter.clone(),
-                    self.order,
-                    LISTING_PAGE.max(self.limit),
-                )
-            };
-            let mut listed = Ok(());
-            while listed.is_ok() && !listing.is_done() {
-                listed = listing.next(normalize).await.map(drop);
-            }
-            match listed {
-                // A server-ordered listing that lost its place moved under it: list again.
-                Err(JmapError::Unsettled(_)) if self.order == Order::Server => continue,
-                other => other?,
-            }
-            if self.order == Order::Server && !listing.steady {
-                continue;
-            }
-            // A resumed walk read everything up to where it resumed before it was interrupted:
-            // only what the listing places after that is still to be fetched.
-            let after = listing
-                .trail
-                .iter()
-                .rposition(|id| self.resumed.contains(id))
-                .map_or(0, |at| at + 1);
-            let missed: Vec<ProviderKey> = listing.trail[after..]
-                .iter()
-                .filter(|id| !self.seen.contains(*id))
-                .cloned()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            let mut changed = Vec::new();
-            for chunk in missed.chunks(self.limit) {
-                changed.extend(get_ids(self.fetch, chunk, normalize).await?);
-            }
-            // An id destroyed between the listing and its `/get` is answered as `notFound`, and
-            // is not present.
-            let fetched: BTreeSet<&ProviderKey> = changed.iter().map(Keyed::provider_key).collect();
-            let present: Vec<ProviderKey> = missed
-                .into_iter()
-                .filter(|id| fetched.contains(id))
-                .collect();
-            self.seen.extend(present.iter().cloned());
-            return Ok(WalkPage {
-                changed,
-                present,
-                total: listing.total.or(self.total),
-            });
-        }
-        Err(self.unsettled())
-    }
-
-    /// One page's `Foo/query` result and, when the walk fetches objects, its `Foo/get` result,
-    /// stepping back along the trail while the anchor tried was destroyed.
-    async fn fetch_page(&mut self) -> Result<(Value, Option<Value>), JmapError> {
+    /// One page's answers, stepping back along the trail while the anchor tried was destroyed.
+    async fn fetch_page(&mut self) -> Result<Page, JmapError> {
         if self.trail.is_empty() {
             return self.request(None).await;
         }
@@ -351,17 +304,14 @@ impl<'f, 'a> Walk<'f, 'a> {
         // seen stays seen, so the pages it re-reads hand nothing on twice, and they are allowed
         // for as a step back is.
         if self.restarts >= RESTARTS {
-            return Err(self.unsettled());
+            return Err(self.unsettled("every id read so far was destroyed, twice"));
         }
         self.restarts += 1;
         self.reread += self.trail.len() / self.served + 1;
         self.request(None).await
     }
 
-    async fn request(
-        &self,
-        anchor: Option<&ProviderKey>,
-    ) -> Result<(Value, Option<Value>), JmapError> {
+    async fn request(&self, anchor: Option<&ProviderKey>) -> Result<Page, JmapError> {
         let fetch = self.fetch;
         let mut req = Request::new(fetch.using.iter().copied());
         let query_method = format!("{}/query", fetch.type_name);
@@ -400,19 +350,41 @@ impl<'f, 'a> Walk<'f, 'a> {
                 ),
             )
         });
+        let before = (self.with_objects && self.cursor.is_none()).then(|| {
+            req.precede(
+                STATE_CALL,
+                format!("{}/get", fetch.type_name),
+                json!({ "accountId": fetch.account, "ids": [] }),
+            )
+        });
         let resp = fetch.executor.execute(&req).await?;
-        let query_result = resp.result(&query)?.clone();
-        let get_result = match get {
+        let query = resp.result(&query)?.clone();
+        let before = match before {
+            Some(before) => Some(state(resp.result(&before)?, "state")?),
+            None => None,
+        };
+        let objects = match get {
             Some(get) => Some(resp.result(&get)?.clone()),
             None => None,
         };
-        Ok((query_result, get_result))
+        Ok(Page {
+            from_top: anchor.is_none(),
+            before,
+            query,
+            objects,
+        })
     }
 
-    fn unsettled(&self) -> JmapError {
-        JmapError::Unsettled(self.fetch.type_name.to_owned())
+    fn unsettled(&self, why: impl Into<String>) -> JmapError {
+        JmapError::Unsettled {
+            type_name: self.fetch.type_name.to_owned(),
+            why: why.into(),
+        }
     }
 }
+
+#[path = "walk_settle.rs"]
+mod settle;
 
 /// How far back from the end of a trail of `len` ids each anchor tried sits: the last four,
 /// then twice as far each time, down to the first. A destroy rarely takes more than the last

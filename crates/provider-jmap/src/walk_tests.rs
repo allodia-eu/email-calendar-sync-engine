@@ -11,12 +11,12 @@ use engine_core::{
     sync::{Keyed, SyncState, SyncUpdate},
 };
 use engine_provider::{CalendarSync, Provider};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{
     JmapProvider,
     bounded_server::{BoundedServer, email, event},
-    provider_test_support::account,
+    provider_test_support::{account, provider},
 };
 use crate::walk::anchors;
 
@@ -137,13 +137,40 @@ async fn mail_arriving_during_the_walk_is_not_lost() {
     assert!(keys(changed).contains("x00000new"));
 }
 
+/// A page is a query and then a `/get`, and a message can arrive between the two: the query did not
+/// list it, so the cursor must be from before it, or no delta ever names it.
+#[tokio::test]
+async fn mail_arriving_between_the_calls_of_a_one_page_snapshot_is_not_lost() {
+    let server = mailbox_of(3);
+    let before = server.state("Email");
+    server.change_within("Email/query", "Email", |store| store.upsert(email(3)));
+    let provider = provider_over(&server);
+
+    let sync = provider.sync_email(&account(), None).await.unwrap();
+    let SyncUpdate::Snapshot { objects, .. } = &sync.update else {
+        panic!("a first sync is a snapshot");
+    };
+    assert_eq!(objects.len(), 3, "the query was answered before it arrived");
+    assert_eq!(server.request_count(), 1);
+    assert_eq!(sync.next_cursor.as_str(), before);
+
+    let delta = provider
+        .sync_email(&account(), Some(&sync.next_cursor))
+        .await
+        .unwrap();
+    let SyncUpdate::Delta { changed, .. } = &delta.update else {
+        panic!("a cursor gives a delta");
+    };
+    assert_eq!(keys(changed), BTreeSet::from(["x00003".to_owned()]));
+}
+
 /// A flag set on a message after it was read arrives with the next delta.
 #[tokio::test]
 async fn a_flag_set_during_the_walk_arrives_with_the_next_delta() {
     let server = mailbox_of(1203);
     server.change_after(0, "Email", |store| {
         let mut seen = email(0);
-        seen["keywords"] = serde_json::json!({ "$seen": true });
+        seen["keywords"] = json!({ "$seen": true });
         store.upsert(seen);
     });
     let provider = provider_over(&server);
@@ -317,6 +344,24 @@ async fn a_walk_whose_every_anchor_is_gone_starts_again_from_the_top() {
     assert_eq!(present.len(), 1203, "nothing handed on twice");
 }
 
+/// A snapshot deletes what it does not list, so an answer without the ids it has to give is no
+/// answer.
+#[tokio::test]
+async fn an_answer_without_ids_is_not_an_empty_scope() {
+    let first_sync = async |query: Value| {
+        let get = json!({ "state": "s9", "list": [], "notFound": [] });
+        let answers = json!([["Email/query", query, "0"], ["Email/get", get, "1"]]);
+        let jmap = provider(vec![json!({ "methodResponses": answers })]);
+        jmap.sync_email(&account(), None).await
+    };
+    let empty = first_sync(json!({ "queryState": "q", "ids": [], "position": 0, "total": 0 }));
+    assert!(empty.await.unwrap().is_snapshot());
+
+    let no_ids = first_sync(json!({ "queryState": "q", "position": 0, "total": 0 })).await;
+    let error = no_ids.expect_err("an answer without ids lists nothing, not none");
+    assert_eq!(error.class(), FailureClass::Permanent, "{error}");
+}
+
 /// A server that sends no `queryState` gives the closing listing nothing to compare, so it is
 /// taken as it is: the snapshot finishes rather than failing on every pass. The server caps its
 /// pages, so the listing takes several requests and has states to compare.
@@ -376,3 +421,6 @@ fn whole() -> engine_core::time::Horizon {
     )
     .unwrap()
 }
+
+#[path = "walk_short_tests.rs"]
+mod short;

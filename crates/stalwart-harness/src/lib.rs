@@ -1,7 +1,7 @@
 //! Test-support harness for the deterministic Stalwart protocol fixture.
 //!
 //! This crate is the Rust side of the Stalwart Docker harness described in
-//! `docs/agent-guidance/stalwart-harness.md`. It does four things and nothing
+//! `docs/agent-guidance/stalwart-harness.md`. It does five things and nothing
 //! more:
 //!
 //! 1. **Discovery + gating.** [`Harness::from_env`] returns `Some` only when `STALWART_HTTP_ADDR`
@@ -16,6 +16,8 @@
 //!    ETag).
 //! 4. **Settings.** [`Harness::settings`] and [`Harness::update_settings`] read and change the
 //!    server's own limits, for a suite that measures one the entrypoint raised.
+//! 5. **An account of a test's own.** [`Harness::own_account`] makes one for a test that asserts on
+//!    an account's state, which any other writer would move, and destroys it after.
 //!
 //! The deep protocol suites (JMAP `Email/changes`, IMAP `UIDVALIDITY`, …) are
 //! the provider clients' job in build-order steps 4–5; this crate only proves
@@ -25,6 +27,7 @@ mod dated_mail;
 mod http;
 mod imap;
 mod management;
+mod own_account;
 mod shared_stores;
 mod smtp;
 
@@ -33,6 +36,7 @@ use std::time::{Duration, Instant};
 pub use http::{HttpResponse, base64_encode};
 pub use imap::{ImapProbe, run_probe};
 pub use management::{RAISED_REQUESTS_PER_MINUTE, SHIPPED_REQUESTS_PER_MINUTE};
+pub use own_account::OwnAccount;
 pub use shared_stores::{
     CALENDAR_SHARE_OWNER, GROUP_CALENDAR_EVENT_UID, GROUP_CONTACT_EMAIL, SHARED_ADDRESS_BOOK_NAME,
     SHARED_CALENDAR_EVENT_UID, SHARED_CALENDAR_NAME, SHARED_CONTACT_EMAIL, dav_propfind,

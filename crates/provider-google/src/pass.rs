@@ -20,7 +20,9 @@ use engine_core::{
     ids::ProviderKey,
     sync::{MailboxWindows, SyncState},
 };
-use engine_provider::{EmailChunk, EmailStream, MessageDetail, PageToken, PassMode, split_page};
+use engine_provider::{
+    EmailChunk, EmailStream, ListedAfter, MessageDetail, PageToken, PassMode, split_page,
+};
 use serde_json::Value;
 
 use crate::{
@@ -47,8 +49,16 @@ pub(crate) fn stream<'a>(
 ) -> EmailStream<'a> {
     let listed = listings(window);
     match cursor.and_then(GmailCursor::read) {
-        Some(GmailCursor::Reconcile { history }) => reconcile(client, history, listed),
-        start => additive(client, labels, start, listed, chunk_size, detail),
+        Some(GmailCursor::Reconcile { history, lost }) => reconcile(client, history, lost, listed),
+        start => {
+            let start = match (start, cursor) {
+                // A cursor this build cannot read is a cursor lost, unlike none.
+                (None, Some(_)) => Err(ListedAfter::LostCheckpoint),
+                (None, None) => Err(ListedAfter::NoCheckpoint),
+                (Some(start), _) => Ok(start),
+            };
+            additive(client, labels, start, listed, chunk_size, detail)
+        }
     }
 }
 
@@ -69,11 +79,12 @@ fn position(listed: &[Listing], label: Option<&str>, page: Option<PageToken>) ->
     Some((at, None))
 }
 
-/// A delta, or a backfill carried on from where `start` left it.
+/// A delta, or a backfill carried on from where `start` left it; without one, a backfill from the
+/// top after what the error says.
 fn additive<'a>(
     client: &'a GoogleClient,
     labels: &'a Labels,
-    start: Option<GmailCursor>,
+    start: Result<GmailCursor, ListedAfter>,
     listed: Vec<Listing>,
     chunk_size: usize,
     detail: MessageDetail,
@@ -83,11 +94,16 @@ fn additive<'a>(
         // `backfill` is where the listing goes on from, `Some((0, None))` its start, and `None`
         // for a pass that is a delta and nothing more. A historyId captured a moment ago has
         // nothing to report yet, so the first page of a fresh backfill skips its delta.
+        let mut lost = match &start {
+            Ok(GmailCursor::Backfill { lost, .. }) => *lost,
+            Ok(_) => false,
+            Err(after) => *after == ListedAfter::LostCheckpoint,
+        };
         let (mut history, mut backfill, mut skip_delta) = match start {
-            Some(GmailCursor::Delta { history }) => (history, None, false),
-            Some(GmailCursor::Backfill { history, label, page }) => {
+            Ok(GmailCursor::Delta { history }) => (history, None, false),
+            Ok(GmailCursor::Backfill { history, label, page, .. }) => {
                 let Some(at) = position(&listed, label.as_deref(), page) else {
-                    yield checkpoint(&GmailCursor::Reconcile { history });
+                    yield checkpoint(&GmailCursor::Reconcile { history, lost });
                     return;
                 };
                 (history, Some(at), false)
@@ -121,6 +137,7 @@ fn additive<'a>(
                     {
                         history = fetch::current_history_id(client).await?;
                         backfill = Some((0, None));
+                        lost = true;
                         break;
                     }
                     Err(err) => Err(err)?,
@@ -156,6 +173,7 @@ fn additive<'a>(
             if history != caught_up_from {
                 yield checkpoint(&GmailCursor::Backfill {
                     history: history.clone(),
+                    lost,
                     label: listing.label.clone(),
                     page: page.clone(),
                 });
@@ -198,22 +216,35 @@ fn additive<'a>(
             if let Some((at, page)) = next {
                 yield checkpoint(&GmailCursor::Backfill {
                     history: history.clone(),
+                    lost,
                     label: listed[at].label.clone(),
                     page: page.clone(),
                 });
                 backfill = Some((at, page));
             } else {
-                yield checkpoint(&GmailCursor::Reconcile { history });
+                yield checkpoint(&GmailCursor::Reconcile { history, lost });
                 break;
             }
         }
     })
 }
 
-/// The window's ids, every listing's, listed and not fetched, ending on `history`.
-fn reconcile(client: &GoogleClient, history: SyncState, listed: Vec<Listing>) -> EmailStream<'_> {
+/// The window's ids, every listing's, listed and not fetched, ending on `history`. What changed
+/// since `history` is the next delta's to say, so the pass is marked unproven; `lost` is the
+/// backfill's ([`GmailCursor`]).
+fn reconcile(
+    client: &GoogleClient,
+    history: SyncState,
+    lost: bool,
+    listed: Vec<Listing>,
+) -> EmailStream<'_> {
+    let after = if lost {
+        ListedAfter::LostCheckpoint
+    } else {
+        ListedAfter::NoCheckpoint
+    };
     Box::pin(async_stream::try_stream! {
-        let last = listed.len() - 1;
+        let final_listing = listed.len() - 1;
         for (at, listing) in listed.iter().enumerate() {
             let mut page: Option<PageToken> = None;
             loop {
@@ -221,9 +252,10 @@ fn reconcile(client: &GoogleClient, history: SyncState, listed: Vec<Listing>) ->
                 let doc = client.get(&url).await?;
                 let present = listed_ids(&doc)?;
                 let next = opt_str(&doc, "nextPageToken");
-                if next.is_none() && at == last {
+                if next.is_none() && at == final_listing {
                     let done = GmailCursor::Delta { history: history.clone() }.state();
-                    yield EmailChunk::reconcile_last(Vec::new(), present, None, done);
+                    let listed = EmailChunk::reconcile_last(Vec::new(), present, None, done);
+                    yield listed.with_unproven(after);
                     break;
                 }
                 yield EmailChunk::reconcile_page(Vec::new(), present, None);

@@ -90,6 +90,18 @@ fn source_is_preserved_and_reachable() {
     assert!(std::error::Error::source(&err).is_some());
 }
 
+/// A refused message was not sent, so no failure says that and that it may have been.
+#[test]
+fn a_refused_message_is_never_an_unknown_send() {
+    let refused = || ProviderError::retryable("451").of_refused_message();
+    assert!(refused().refused_the_message() && !refused().requires_confirmation());
+    let stepped = refused().after_a_step_was_made();
+    assert!(!stepped.refused_the_message() && stepped.requires_confirmation());
+    let unasked = refused().of_credential(crate::CredentialFailureKind::Source);
+    assert!(!unasked.refused_the_message());
+    assert!(!ProviderError::needs_confirmation("lost").refused_the_message());
+}
+
 /// The target refused because of its own state, which waiting does not change: the class
 /// is `InvalidState`, with no wait, and the reason is there to read back, under a detail
 /// of the engine's own words.

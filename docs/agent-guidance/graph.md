@@ -242,6 +242,14 @@ each over its own `GraphClient` on the same token. The mail layers:
   whole-scope `sync_email` drain fetches under. The `chunk_size` knob is the commit
   granularity; the `fetch_batch` knob is each delta page's `odata.maxpagesize` (**Page
   size**, above).
+- **What a snapshot does not prove.** Microsoft documents that a delta answer can lack a change
+  already accepted ("due to replication delays, the changes to the object do not show up
+  immediately", [delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview))
+  and that a message delta under a `$filter` "returns only up to 5,000 messages"
+  ([messages](https://learn.microsoft.com/en-us/graph/delta-query-messages)). Neither shows in the
+  answer, so the snapshot's last chunk is marked `with_unproven` and the bridge
+  ends it as `Listed` (`providers.md`), after `LostCheckpoint` when the pass was given a cursor:
+  what was deleted between an expired deltaLink and the start of the snapshot is in no pass.
 - **Keyword/revision mapping.** `isRead`→`$seen`, `isDraft`→`$draft`,
   `flag.flagStatus == "flagged"`→`$flagged`; `internetMessageId` is preserved
   bracket-stripped as a threading hint (never identity); `conversationId`→thread

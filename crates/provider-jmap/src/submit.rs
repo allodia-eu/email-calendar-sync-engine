@@ -22,7 +22,7 @@ use engine_provider::{Draft, HandOver, HandedOver, ProviderResult, SubmissionRec
 use serde_json::{Map, Value, json};
 
 use crate::{
-    error::JmapError,
+    error::{JmapError, set_refusal},
     executor::Executor,
     mail::{IMPORTANCE_HEADER, X_PRIORITY_HEADER, mailbox_from_json},
     mutate::keyword_pointer,
@@ -393,11 +393,8 @@ pub(crate) fn created<'a>(resp: &'a Response, call: &CallId, creation: &str) -> 
     };
     if let Some(id) = created_id(result, creation) {
         Created::As(id)
-    } else if result
-        .get("notCreated")
-        .is_some_and(|refused| refused.get(creation).is_some())
-    {
-        Created::Refused(set_error(result, creation, call))
+    } else if let Some(refusal) = set_refusal(result, "notCreated", creation) {
+        Created::Refused(JmapError::refused_create(creation, refusal))
     } else {
         Created::Unsaid(JmapError::protocol(format!(
             "the answer gave '{creation}' neither an id nor a refusal"
@@ -454,18 +451,6 @@ pub(crate) fn created_id<'a>(result: &'a Value, creation_id: &str) -> Option<&'a
         .and_then(|created| created.get(creation_id))
         .and_then(|object| object.get("id"))
         .and_then(Value::as_str)
-}
-
-/// Turns a `notCreated` `SetError` (RFC 8620 §5.3) in the answer to `call` into a classified
-/// method error.
-fn set_error(result: &Value, creation_id: &str, call: &CallId) -> JmapError {
-    let error_type = result
-        .get("notCreated")
-        .and_then(|nc| nc.get(creation_id))
-        .and_then(|err| err.get("type"))
-        .and_then(Value::as_str)
-        .unwrap_or("unknown");
-    JmapError::method(call.clone(), error_type)
 }
 
 #[cfg(test)]

@@ -6,7 +6,11 @@
 {"scope_key":"{\"GmailLabelList\":{\"account\":\"gmail\"}}","account":"gmail","cursor":"gmail-labels"}
 {"scope_key":"{\"GmailMessages\":{\"account\":\"gmail\"}}","account":"gmail","cursor":"987654"}
 {"scope_key":"{\"GmailMessages\":{\"account\":\"gmail-backfill\"}}","account":"gmail-backfill","cursor":"backfill;h=987654;l=INBOX;p=09876543210987654321"}
+{"scope_key":"{\"GmailMessages\":{\"account\":\"gmail-listed\"}}","account":"gmail-listed","cursor":"reconcile;h=987654"}
 {"scope_key":"{\"GmailMessages\":{\"account\":\"gmail-over-imap\"}}","account":"gmail-over-imap","cursor":"imap;a=1.4392.715194.4100;s=2.12.715001.3;t=-"}
+{"scope_key":"{\"GmailMessages\":{\"account\":\"gmail-restarted\"}}","account":"gmail-restarted","cursor":"backfill;h=987654;lost;p="}
+{"scope_key":"{\"GmailMessages\":{\"account\":\"gmail-restarted-label\"}}","account":"gmail-restarted-label","cursor":"backfill;h=987654;lost;l=INBOX;p=09876543210987654321"}
+{"scope_key":"{\"GmailMessages\":{\"account\":\"gmail-restarted-listed\"}}","account":"gmail-restarted-listed","cursor":"reconcile;h=987654;lost"}
 {"scope_key":"{\"GoogleCalendar\":{\"account\":\"google\",\"calendar\":\"team@example.com\"}}","account":"google","cursor":"v1;CPDAlvWDx70CEPDAlvWDx70CGAU="}
 {"scope_key":"{\"GoogleCalendarList\":{\"account\":\"google\"}}","account":"google","cursor":"google-calendars"}
 {"scope_key":"{\"GoogleContactGroups\":{\"account\":\"google\"}}","account":"google","cursor":"google-groups-snapshot"}
@@ -25,6 +29,8 @@
 {"scope_key":"{\"GraphOrgContacts\":{\"account\":\"graph\"}}","account":"graph","cursor":"https://graph.microsoft.com/v1.0/contacts/delta?$deltatoken=Y29u"}
 {"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"INBOX\"}}","account":"imap","cursor":"v1782900000;n4392;g1;m715194045007;r"}
 {"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Projets/Été \\\"2026\\\"\\\\Überblick\"}}","account":"imap","cursor":"v1782900001;n900;g1;b450"}
+{"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Restarted\"}}","account":"imap","cursor":"v1782900002;n900;g1;m715194045007;x;b450"}
+{"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Restarted/No modseq\"}}","account":"imap","cursor":"v1782900003;n900;g1;x;b450"}
 {"scope_key":"{\"ImapMailboxList\":{\"account\":\"imap\"}}","account":"imap","cursor":"imap-folders"}
 {"scope_key":"{\"JmapType\":{\"account\":\"jmap\",\"data_type\":\"AddressBook\"}}","account":"jmap","cursor":"sabcdw"}
 {"scope_key":"{\"JmapType\":{\"account\":\"jmap\",\"data_type\":\"Calendar\"}}","account":"jmap","cursor":"sabcdu"}

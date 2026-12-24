@@ -1,8 +1,7 @@
-//! Unit tests for the Graph [`Provider`] adapter (`super`) — the folder-list scope,
-//! the `messages/delta` pass (snapshot vs delta, paging, chunking), and the recovery
-//! when a stored deltaLink has aged out. Split out to keep `provider.rs` under the
-//! 500-line limit (AGENTS.md).
+//! Unit tests for the Graph [`Provider`] adapter (`super`): its scopes, a message's source, an
+//! edit and the sender identity. The message pass has its own (`stream`).
 
+use engine_provider::EmailChunk;
 use futures_util::StreamExt;
 use serde_json::json as jval;
 
@@ -117,194 +116,6 @@ async fn syncs_the_folder_list_and_a_message_snapshot_page() {
     // The whole-scope drain streams `stream_email`; the single snapshot page holds 3.
     let email = provider.sync_email(&account(), None).await.unwrap();
     assert!(email.is_snapshot());
-}
-
-#[tokio::test]
-async fn snapshot_stream_reconciles_and_chunks_a_single_page() {
-    // The initial pass (no cursor) is a snapshot → a reconciling pass whose present
-    // set drives end-of-pass tombstoning. `chunk_size = 2` splits the 3-message page
-    // into two content chunks, then a final marker tombstones and advances.
-    let provider = GraphProvider::new(
-        fake_client(vec![("messages/delta", json(SNAPSHOT))]),
-        MailboxId::try_from("folder-inbox").unwrap(),
-    );
-
-    let chunks = drain(&provider, None, 2).await;
-    assert_eq!(upserted(&chunks), 3);
-    let present: usize = chunks.iter().map(|c| c.present.len()).sum();
-    assert_eq!(present, 3, "every snapshot id rides the reconcile chunks");
-    // Graph consumer delta advertises no total, and only the final chunk advances.
-    assert_eq!(chunks[0].total, None);
-    assert_eq!(
-        chunks.iter().filter(|c| c.advance_to.is_some()).count(),
-        1,
-        "intermediate chunks hold the cursor"
-    );
-    let last = chunks.last().unwrap();
-    assert!(last.is_reconcile_final());
-    assert!(
-        last.advance_to
-            .as_ref()
-            .unwrap()
-            .as_str()
-            .contains("deltatoken")
-    );
-}
-
-#[tokio::test]
-async fn snapshot_stream_drains_multiple_pages() {
-    // Page one reports an `@odata.nextLink`; page two is terminal (`@odata.deltaLink`).
-    // The stream drains both before the final marker (skiptoken route first, so it
-    // wins over the initial `messages/delta` substring match).
-    let page1 = delta_page(
-        &["m1"],
-        "@odata.nextLink",
-        "https://graph.microsoft.com/v1.0/me/mailFolders/folder-inbox/messages/delta?$skiptoken=PAGE2",
-    );
-    let page2 = delta_page(
-        &["m2"],
-        "@odata.deltaLink",
-        "https://graph.microsoft.com/v1.0/me/mailFolders/folder-inbox/messages/delta?$deltatoken=FINAL",
-    );
-    let provider = GraphProvider::new(
-        fake_client(vec![("skiptoken=PAGE2", page2), ("messages/delta", page1)]),
-        MailboxId::try_from("folder-inbox").unwrap(),
-    );
-
-    let chunks = drain(&provider, None, 0).await;
-    assert_eq!(upserted(&chunks), 2, "both pages drained");
-    let present: usize = chunks.iter().map(|c| c.present.len()).sum();
-    assert_eq!(present, 2);
-    let last = chunks.last().unwrap();
-    assert!(last.is_reconcile_final());
-    assert!(
-        last.advance_to
-            .as_ref()
-            .unwrap()
-            .as_str()
-            .contains("deltatoken=FINAL")
-    );
-}
-
-#[tokio::test]
-async fn delta_stream_is_additive_and_advances_to_the_delta_link() {
-    // A pass resumed from a cursor is a delta → additive (never tombstones). A full
-    // changed entry (with `@odata.etag`) is used directly, and the terminal
-    // `@odata.deltaLink` becomes the advanced cursor.
-    let cursor = SyncState::new("https://graph.test/me/mailFolders/folder-inbox/delta-token-1");
-    let provider = GraphProvider::new(
-        fake_client(vec![("delta-token-1", json(CHANGED_FULL))]),
-        MailboxId::try_from("folder-inbox").unwrap(),
-    );
-
-    let chunks = drain(&provider, Some(&cursor), 0).await;
-    assert_eq!(upserted(&chunks), 1);
-    assert_eq!(chunks.iter().map(|c| c.present.len()).sum::<usize>(), 0);
-    let last = chunks.last().unwrap();
-    assert_eq!(last.mode, PassMode::Additive);
-    assert!(!last.is_reconcile_final(), "a delta never tombstones");
-    assert!(
-        last.advance_to
-            .as_ref()
-            .unwrap()
-            .as_str()
-            .contains("deltatoken")
-    );
-}
-
-/// The body Graph actually returns once a stored deltaLink has aged out.
-fn sync_state_not_found() -> serde_json::Value {
-    jval!({
-        "error": {
-            "code": "SyncStateNotFound",
-            "message": "The sync state generation is not found; generation=108;[highest=143]."
-        }
-    })
-}
-
-#[tokio::test]
-async fn an_aged_out_delta_link_restarts_the_pass_as_a_full_snapshot() {
-    // Graph expires a stored deltaLink and answers `410 SyncStateNotFound`. That cursor can
-    // never produce a delta again, so the pass has to drop it and re-enumerate the folder.
-    // Without that the folder is wedged for good: every pass replays the same dead cursor,
-    // upserts nothing, and no new mail is ever delivered again.
-    let cursor =
-        SyncState::new("https://graph.test/me/mailFolders/folder-inbox/delta?$deltatoken=STALE");
-    let provider = GraphProvider::new(
-        fake_client_fallible(vec![
-            ("deltatoken=STALE", Err((410, sync_state_not_found()))),
-            ("messages/delta", Ok(json(SNAPSHOT))),
-        ]),
-        MailboxId::try_from("folder-inbox").unwrap(),
-    );
-
-    let chunks = drain(&provider, Some(&cursor), 0).await;
-
-    assert_eq!(
-        upserted(&chunks),
-        3,
-        "the folder re-enumerated from scratch"
-    );
-    let last = chunks.last().unwrap();
-    assert_eq!(
-        last.mode,
-        PassMode::Reconcile,
-        "the recovered pass is a snapshot, so it reconciles instead of appending"
-    );
-    assert_eq!(
-        chunks.iter().map(|c| c.present.len()).sum::<usize>(),
-        3,
-        "every re-enumerated id rides the present set the tombstoning is computed against"
-    );
-    assert!(
-        !last.advance_to.as_ref().unwrap().as_str().contains("STALE"),
-        "the dead cursor is replaced, never re-persisted"
-    );
-}
-
-#[tokio::test]
-async fn the_resync_restarts_the_whole_pass_so_every_page_feeds_the_present_set() {
-    // Guards the *shape* of the recovery, not just that it recovers. Recovering only the one
-    // failing call — refetching it without the cursor while later pages still carried it —
-    // would leave those later pages classed `Delta`, contributing nothing to `present`, while
-    // the pass as a whole reconciles from page one. End-of-pass tombstoning would then delete
-    // every message those pages returned: a sync stall turned into data loss. So after the
-    // fallback, *both* pages must feed `present`.
-    let page1 = delta_page(
-        &["m1"],
-        "@odata.nextLink",
-        "https://graph.test/me/mailFolders/folder-inbox/messages/delta?$skiptoken=PAGE2",
-    );
-    let page2 = delta_page(
-        &["m2"],
-        "@odata.deltaLink",
-        "https://graph.test/me/mailFolders/folder-inbox/messages/delta?$deltatoken=FRESH",
-    );
-    let cursor = SyncState::new(
-        "https://graph.test/me/mailFolders/folder-inbox/messages/delta?$deltatoken=STALE",
-    );
-    let provider = GraphProvider::new(
-        fake_client_fallible(vec![
-            ("deltatoken=STALE", Err((410, sync_state_not_found()))),
-            ("skiptoken=PAGE2", Ok(page2)),
-            ("messages/delta", Ok(page1)),
-        ]),
-        MailboxId::try_from("folder-inbox").unwrap(),
-    );
-
-    let chunks = drain(&provider, Some(&cursor), 0).await;
-
-    assert_eq!(
-        upserted(&chunks),
-        2,
-        "both pages of the restarted pass drained"
-    );
-    assert_eq!(
-        chunks.iter().map(|c| c.present.len()).sum::<usize>(),
-        2,
-        "page two feeds `present` too — otherwise the reconcile tombstones it"
-    );
-    assert!(chunks.last().unwrap().is_reconcile_final());
 }
 
 /// Drains the snapshot to a real [`Message`] whose provider key drives the
@@ -496,3 +307,6 @@ fn graph_advertises_a_read_only_directory_name() {
         Some(IdentityControls::ReadOnly)
     );
 }
+
+#[path = "provider_stream_tests.rs"]
+mod stream;

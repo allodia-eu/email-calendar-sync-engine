@@ -18,8 +18,8 @@ use crate::{
 
 /// The JMAP provider adapter.
 ///
-/// Construct one with [`JmapProvider::connect`]. It implements
-/// [`engine_provider::Provider`] for the step-4 mail spine (mailboxes + email);
+/// Construct one with [`JmapProvider::connect`], or [`from_client`](Self::from_client). It
+/// implements [`engine_provider::Provider`] for the step-4 mail spine (mailboxes + email);
 /// submission and calendar land in later slices.
 pub struct JmapProvider {
     pub(crate) executor: Box<dyn Executor>,
@@ -50,8 +50,15 @@ impl JmapProvider {
     ///
     /// Returns [`JmapError`] on a connect/HTTP failure or a malformed session.
     pub async fn connect(config: JmapConfig) -> Result<Self, JmapError> {
-        let client = JmapClient::connect(config).await?;
-        Ok(Self::with_executor(Box::new(client)))
+        Ok(Self::from_client(JmapClient::connect(config).await?))
+    }
+
+    /// The adapter over a client the host connected itself, such as through
+    /// [`JmapBinding::connect`](crate::JmapBinding::connect), which sends nothing for a subject
+    /// whose session is cached.
+    #[must_use]
+    pub fn from_client(client: JmapClient) -> Self {
+        Self::with_executor(Box::new(client))
     }
 
     /// Wraps an executor, snapshotting its advertised capabilities.

@@ -1,8 +1,49 @@
-//! Why a failure happened where the class cannot say: [`CredentialFailureKind`] and
-//! [`TargetRefusal`]. Split from `error.rs` for the 500-line limit.
+//! Why a failure happened where the class cannot say: [`CredentialFailureKind`],
+//! [`TargetRefusal`] and a [refused message](ProviderError::refused_the_message). Split from
+//! `error.rs` for the 500-line limit.
 
-#[cfg(doc)]
 use crate::ProviderError;
+
+impl ProviderError {
+    /// This failure of a submission, as the server's answer about the message itself
+    /// ([`refused_the_message`](Self::refused_the_message)). For an adapter whose protocol has
+    /// such an answer, set where it reads it.
+    #[must_use]
+    pub fn of_refused_message(mut self) -> Self {
+        self.message_refused = true;
+        self
+    }
+
+    /// Whether the server, asked to send this message, answered that it does not take **this
+    /// message**: a JMAP `notCreated` for the message or its submission, or a `4xx` or `5xx`
+    /// reply to the end of an SMTP message. The message is not on its way, and no late answer can
+    /// say otherwise. The [class](Self::class) still says whether to send it again.
+    ///
+    /// `false` is not the opposite. A failure of the whole call, request or exchange (a JMAP
+    /// method error, any HTTP status, a timeout, an answer that cannot be read) is not about the
+    /// message, whatever its class or [cause](Self::cause), which can be the same as a refused
+    /// message's. Where such a failure leaves the outcome open it
+    /// [requires confirmation](Self::requires_confirmation), which a refused message never does.
+    ///
+    /// It is a fact of this error value alone. A sync host has it where the call that sent the
+    /// message returns the error. The outbox stores the class of a failed send, and neither this
+    /// nor the [detail](Self::detail), so a queued send read back later, or sent by a drain pass,
+    /// does not say it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use engine_provider::ProviderError;
+    ///
+    /// let refused = ProviderError::permanent("554").of_refused_message();
+    /// assert!(refused.reworded("not sent").refused_the_message());
+    /// assert!(!ProviderError::permanent("554").refused_the_message());
+    /// ```
+    #[must_use]
+    pub fn refused_the_message(&self) -> bool {
+        self.message_refused
+    }
+}
 
 /// Where a failure to have a credential lies ([`ProviderError::credential_failure`]): what a
 /// host must change, which the [class](ProviderError::class) cannot say. One kind per situation,

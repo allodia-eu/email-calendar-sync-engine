@@ -7,7 +7,9 @@ outbox. It is that host's **composition point**: instead of wiring `engine-store
 mobile (UniFFI), desktop/daemon (the C ABI), the CLI, or a server — drives the
 engine through this crate. It is a convenience, not a gate: any host may use the
 provider layer directly, as a transfer host always does, and a direct host gets
-its own store-less facade, `engine-direct` (planned).
+its own store-less facade, `engine-direct` (planned). So the store-less `Account` contract
+(`providers.md`, "One account, explicit endings") is not re-exported here: a host that uses it
+depends on `engine-provider` and its adapters.
 
 This doc is authoritative for the facade's shape and the order its slices land.
 Read it before touching `engine-api` or adding a binding/reference-host seam.

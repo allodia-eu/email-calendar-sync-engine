@@ -172,7 +172,7 @@ async fn sync_email_backfills_again_when_the_history_cursor_expired() {
         .unwrap();
     // Recovery is a fresh backfill, not an error.
     assert!(!sync.is_snapshot());
-    assert_eq!(sync.next_cursor.as_str(), "reconcile;h=1988");
+    assert_eq!(sync.next_cursor.as_str(), "reconcile;h=1988;lost");
 }
 
 #[tokio::test]

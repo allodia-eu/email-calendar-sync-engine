@@ -160,7 +160,7 @@ fn head_end(bytes: &[u8]) -> Option<usize> {
 
 /// The next request, asking for its connection to be closed after the answer, so the answer ends
 /// where the connection does.
-async fn whole_request(client: &mut TcpStream) -> Option<Vec<u8>> {
+pub(crate) async fn whole_request(client: &mut TcpStream) -> Option<Vec<u8>> {
     let mut request = Vec::new();
     let mut chunk = vec![0_u8; 64 * 1024];
     loop {
