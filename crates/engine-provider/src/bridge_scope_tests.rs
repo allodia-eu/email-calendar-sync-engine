@@ -71,5 +71,5 @@ async fn a_bridged_feed_continues_every_stored_mail_scope() {
         assert_eq!(*bridged.provider.given.lock().unwrap(), [Some(own)]);
         continued += 1;
     }
-    assert_eq!(continued, 9);
+    assert_eq!(continued, 15);
 }
