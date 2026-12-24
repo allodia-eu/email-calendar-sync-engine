@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use engine_http::test_server::{read_request_blocking, reply, user_agent};
+use engine_http::test_server::{self, read_request_blocking, user_agent};
 use engine_tls::TlsClientConfig;
 
 use crate::{Discovery, TokenClient};
@@ -21,7 +21,7 @@ pub(crate) fn discovery() -> Discovery {
 
 /// A JSON answer with `status`, such as `"200 OK"`.
 pub(crate) fn json(status: &str, body: &str) -> String {
-    reply(status, "application/json", body)
+    test_server::reply(status, "application/json", body)
 }
 
 /// A server on loopback whose `answer` is given its base URL and each request. `""` closes the
@@ -48,4 +48,13 @@ pub(crate) fn server(
 /// The path of a recorded request.
 pub(crate) fn path(request: &str) -> &str {
     request.split(' ').nth(1).unwrap_or_default()
+}
+
+/// An answer as the token client hands it on.
+pub(crate) fn reply(status: u16, body: &str) -> crate::http::Reply {
+    crate::http::Reply {
+        status: reqwest::StatusCode::from_u16(status).expect("a status"),
+        headers: reqwest::header::HeaderMap::new(),
+        body: body.as_bytes().to_vec(),
+    }
 }

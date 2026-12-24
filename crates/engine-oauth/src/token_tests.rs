@@ -2,20 +2,10 @@
 
 use std::time::Duration;
 
-use reqwest::{StatusCode, header::HeaderMap};
-
 use super::{Answer, TokenSet, retry_after};
-use crate::{OAuthError, Timestamp, http::Reply};
+use crate::{OAuthError, Timestamp, test_support::reply};
 
 const NOW: Timestamp = Timestamp::from_unix(1_800_000_000);
-
-fn reply(status: u16, body: &str) -> Reply {
-    Reply {
-        status: StatusCode::from_u16(status).unwrap(),
-        headers: HeaderMap::new(),
-        body: body.as_bytes().to_vec(),
-    }
-}
 
 fn read(status: u16, body: &str) -> Answer {
     Answer::read(&reply(status, body), NOW)

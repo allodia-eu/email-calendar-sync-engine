@@ -11,8 +11,20 @@
 //!    custom scheme, an app link, a loopback port or a web route.
 //! 3. [`SignIn::complete`] takes the raw callback URL, checks its `state` and `iss`, and exchanges
 //!    the code for a [`TokenSet`].
+//! 4. [`Grant::sign_in`] stores them, and from then on [`Grant::access_token`] has a token that
+//!    works: it refreshes in time, by one presenter at a time, and says what a host should show
+//!    when it cannot ([`Standing`]).
 //!
 //! Nothing here waits for a person, and no call has to stay open while one signs in.
+//!
+//! # Why refreshing is the hard half
+//!
+//! A refresh token may be good for one use. Between presenting it and storing its successor, a
+//! process can be killed, a connection can drop, and a second process can present the same token.
+//! Each can end the grant, and then a person has to sign in again for no reason they can see. So
+//! the record says that a token is about to go out before it does, an attempt that got no answer is
+//! repeated soon, and nobody is asked to sign in as a precaution. The host provides what this
+//! rests on ([`GrantStore`], [`RefreshGuard`], [`SuspensionHold`]).
 //!
 //! # What stays with the host
 //!
@@ -20,27 +32,40 @@
 //! platform, where the record is kept, and every word shown to a person. An ID token is handed over
 //! unread ([`TokenSet::unverified_id_token`]): validating one is a maintained verifier's job.
 
+mod attempt;
 mod client;
 mod clock;
 mod discovery;
 mod error;
+mod grant;
 mod http;
 mod pkce;
+mod ports;
+mod record;
 mod redirect;
 mod register;
 mod request;
 mod resource_probe;
 mod resources;
+mod schedule;
 mod scopes;
 mod secure_url;
+mod standing;
+mod strict_json;
 mod token;
 
 pub use client::{PendingSignIn, SignIn};
 pub use clock::{Clock, SystemClock, Timestamp};
 pub use discovery::{AuthServerMetadata, Discovery, DiscoveryError, ProtectedResource};
 pub use error::{IssuerError, OAuthError};
+pub use grant::Grant;
 pub use http::TokenClient;
 pub use pkce::{Pkce, random_state};
+pub use ports::{
+    AttemptResult, Change, Decide, GrantId, GrantStore, Held, NeverSuspended, PortError, Ports,
+    RefreshEvent, RefreshGuard, RefreshObserver, SuspensionHold,
+};
+pub use record::{GrantRecord, RecordError};
 pub use redirect::{is_callback, parse_callback};
 pub use register::{RegisteredClient, Software};
 pub use request::{ClientConfig, TokenEndpoint};
@@ -49,6 +74,7 @@ pub use scopes::{
     DavUse, GrantedScopes, MailProtocol, grants_dav_access, grants_mail_access, requests_dav_use,
     select_dav_scopes, select_scopes,
 };
+pub use standing::{AccessToken, GrantError, SignInReason, Standing};
 pub use token::TokenSet;
 
 #[cfg(test)]
