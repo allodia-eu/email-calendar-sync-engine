@@ -59,11 +59,12 @@ impl Engine {
     /// clear. A sync under this one goes on from the cursor it had, and so does a widening that was
     /// under way, as far as `window` reaches.
     ///
-    /// A mail sync running meanwhile is stopped at its next commit, and brings none of it back. Two
-    /// are not: where there is nothing to drop and nothing to lower, the sync goes on to the depth
-    /// it was asked for; and an account's first sync, which has no cursor yet, begins again under
-    /// the depth it was asked for. A host that lowers the depth during either prunes again after
-    /// it.
+    /// **Prune again after any mail sync that was running**, which was asked for the old depth. The
+    /// pass over a mailbox is stopped at its next commit and brings none of the mail back, but the
+    /// sync goes on: a mailbox it had not come to yet is read under the depth it was asked for, and
+    /// so is one of an account's first sync, which has no cursor yet and begins again. Where there
+    /// was nothing to drop and nothing to lower, no pass is stopped at all. The second prune takes
+    /// away what these fetched.
     ///
     /// # Errors
     ///

@@ -1020,8 +1020,11 @@ returning a `PruneReport { messages_removed }` (`engine-store`).
   back with its next commit. A refused pass ends when it finds another cursor than it left and
   otherwise begins again under its own window (`engine_sync::stream`), so where the depth reads the
   same the record is **restamped** (`StampedCursor::restamped`): the same record in another text.
-  Two passes do not end: one in a scope with nothing to drop or lower, which nobody stops, and a
-  first pass, which has no cursor to be changed and begins again at the depth it was asked for.
+  **So a host prunes again after any mail sync that was running**: `sync_mail` reads a few mailboxes
+  at once, and one it comes to after the prune claims the lowered cursor, asks for the depth of the
+  sync and widens back to it. So does a pass in a scope with nothing to drop or lower, which nobody
+  stops, and a first pass, which has no cursor to be changed and begins again at the depth it was
+  asked for.
 - The **provider's cursor is kept**, so a later delta sync resumes unaffected: no delta re-adds the
   pruned tail (a QRESYNC delta's state changes match no row there, and the IMAP reconcile without
   QRESYNC reads only the window).
