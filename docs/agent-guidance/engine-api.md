@@ -26,7 +26,13 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   mail is older than the account's newest `limit` rows. A list the person sorted or narrowed
   (unread, flagged, with files, addressed to them; by sender, subject, size, importance, flag) is
   `mail_list_ordered`, counted by `mail_count`: it ranks the whole folder before the window is
-  cut, so the first page is the true top of the order. Complete its conversations with
+  cut, so the first page is the true top of the order. **A list read page by page is
+  `query_mail`**: newest first over any mailboxes, each page asked for by the continuation of the
+  one before, which is a place in the list and holds through a sync, a delete and a restart. It says
+  per mailbox what the store can speak for, and where a copy ends at a date the same continuation
+  goes to the server (`engine_provider::query_page`). A mailbox with no finished sync is
+  unavailable there, and `mailbox_window` still shows what is stored of it. Complete its
+  conversations with
   `mail_on_threads` and resolve a named message with `mail_by_keys`; read one mailbox's messages between two instants with
   `mail_in_mailbox_between` (newest first, capped, with the oldest date the store holds for that
   mailbox beside them, so a host can tell "nothing older exists here" from "nothing older was

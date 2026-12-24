@@ -1,12 +1,40 @@
 # Design: a sorted, paged mail query, and the store-less facade `engine-direct`
 
-Status: **accepted**. The public `provider-jmap` client is implemented ("What `provider-jmap`
-makes public"); the rest is not. The owner's decisions are listed at the end
+Status: **accepted**, and implemented in part: see "What is implemented". The owner's decisions are listed at the end
 ("Decisions (2026-11-23)") and written into the body; no question is left open. The slice that
 ships each part updates `search.md`,
 `search-coverage.md`, `engine-api.md`, `providers.md` and `jmap.md` in the same change
 (AGENTS.md, "Documentation Currency"). The host kinds and principles cited are those of
 `north-star.md` (#378); the credential side is the companion note `credential-source.md` (#381).
+
+## What is implemented
+
+- **The public `provider-jmap` client** ("What `provider-jmap` makes public").
+- **A list of one mailbox by position**, by message or by conversation, on JMAP
+  (`MailQueries::page`, `providers.md`).
+- **The unfiltered list of messages, newest first, over any mailboxes and accounts, paged
+  forward**, from the store (`Engine::query_mail`) and from JMAP (`engine_provider::query_page`)
+  alike. `search.md`, "A list paged alike by the store and a server", is its contract. It
+  implements this note's `Continue`, and settles it differently in these points:
+  - **The continuation is the same for every source**: per mailbox, the arrival and provider key
+    of the last row consumed. It is no source's own resume point, so a list begun in the store goes
+    on at the server. For JMAP it replaces the last id with `anchorOffset` 1: an anchor is gone
+    with its message, and means nothing to a store.
+  - It carries the sources and order themselves and not a fingerprint, with a version, an expiry
+    and an authority the host chooses. It stays unsealed (decision 4).
+  - The query is a type of its own, `MailListQuery`, holding the mailboxes and the order.
+    `MailQuery` gains nothing yet, so decisions 3 and 5 stand unimplemented.
+  - Coverage is per mailbox (`SourceCoverage`) and not `LocalCoverage::complete_since`. The rest
+    of the list is asked of the server by the continuation, not by a second query with `before`.
+  - The row keeps its name: `MailListRow` moved to `engine-core`, and `engine-store` re-exports it
+    with no deprecation (decision 2 has it renamed `MailListItem`).
+  - The total is there where a source has it without counting, and is not asked for.
+
+**Still design, with nothing in the code**: filters, text and the other orders in a paged list;
+relevance; the page types' `Position` and `Anchor` starts, `QuerySupport`, `Total` and
+`listing_state`; conversations paged by place; snippets; `MailReads`; `engine-direct`; and every
+adapter but JMAP. Where the sections below describe a JMAP continuation as anchored, the first
+list above is what holds.
 
 ## The problem
 
@@ -165,9 +193,9 @@ pub struct PageRequest {
 }
 
 /// An opaque continuation, minted by whoever answered the page. The engine encodes the source's
-/// own resume point in it: the last id and `anchorOffset` 1 for JMAP, the `(sort value, key)`
-/// keyset for the store, a sorted position or UID bound for IMAP, the `@odata.nextLink` for
-/// Graph, the `pageToken` for Gmail. It also carries a fingerprint of the query, so one handed
+/// own resume point in it: the `(sort value, key)` keyset for the store and for JMAP, a sorted
+/// position or UID bound for IMAP, the `@odata.nextLink` for Graph, the `pageToken` for Gmail. It
+/// also carries a fingerprint of the query, so one handed
 /// back with a different query is refused rather than answered wrongly. It is not sealed; see
 /// "Continuations across an untrusted boundary" below.
 pub struct Continuation(Box<str>);
@@ -189,8 +217,8 @@ pub enum Total { Exact(u64), Estimate(u64), Unknown }
 ```
 
 `Continue` is the honest common denominator: every source can do it, and on JMAP and the store it
-is anchored rather than positional, so a destroy or an arrival between pages neither skips nor
-repeats an item (the reason `walk.rs` anchors; `jmap.md`). `Position` and `Anchor` are offered
+is a place in the order rather than a position, so a destroy or an arrival between pages neither
+skips nor repeats an item, the destroy of the last item given included. `Position` and `Anchor` are offered
 only where the source has them, and a caller learns that **before** asking:
 
 ```rust
@@ -441,8 +469,8 @@ template goes.
    second PR. No provider change.
 2. **JMAP-answered sorted, paged mailbox list.** The `provider-jmap` primitives above become
    public; `MailQueries` (accessor on `Provider`) implemented for JMAP: one request of
-   `Email/query` (`inMailbox`, `receivedAt` descending, `collapseThreads`, `position`/`anchor`,
-   `calculateTotal` on request) with back-referenced `Email/get` and `Thread/get`. Live-tested
+   `Email/query` (`inMailbox`, `receivedAt` descending, `collapseThreads`, `position`, or
+   `before` a date for a continuation, `calculateTotal` on request) with back-referenced `Email/get` and `Thread/get`. Live-tested
    (below).
 3. **`engine-direct`** once `CredentialSource` lands (`credential-source.md`): `MailReads` for
    JMAP (thread, body values, blob stream, counts), `MailQueries::snippets`, the direct writes,
@@ -471,11 +499,11 @@ against the harness (`scripts/ci/stalwart-live.sh`), its response captured as a 
 1. **Pages concatenate to the listing.** Seed a mailbox larger than three pages with distinct
    `receivedAt`; page with `Continue` and with `Position`; both concatenations equal one request for
    the whole listing, in order.
-2. **Anchored continuation survives change; position does not.** Destroy an item above the next
+2. **A continuation survives change; position does not.** Destroy an item above the next
    page between two requests: `Continue` loses nothing, `Position` skips one (the
    `live_snapshot_walk` pattern, so the test can fail).
-3. **`anchorNotFound`.** Destroy the continuation's anchor; the adapter recovers as `walk.rs` does,
-   with no item repeated.
+3. **The row a continuation names is gone.** Destroy it before the next page, alone in its second
+   and among others; nothing is skipped or repeated (`live_account_keyset.rs`).
 4. **Collapse, both directions.** `collapseThreads: true` gives one row per thread and its total
    equals the mailbox's `totalThreads`; the same query with `false` gives more rows and equals
    `totalEmails`. Without the `false` arm, an adapter that never sent the flag would pass.

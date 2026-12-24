@@ -305,7 +305,8 @@ needs, which Stalwart also serves as the IMAP `INTERNALDATE`, and removes it whe
 
 A test that asserts on an account's **state** can share no account, since any write moves it.
 `Harness::own_account` makes one, `<name>@test.local`, and destroys it with its mail when it is
-dropped (`provider-jmap`'s `live_account_feed`, `live_account_queries` and `live_account_guards`).
+dropped (`provider-jmap`'s `live_account_feed`, `live_account_queries`,
+`live_account_keyset` and `live_account_guards`).
 A run that was killed leaves its account behind; its name holds the time it was made, so nothing
 meets it again, and `docker compose down -v` clears it.
 

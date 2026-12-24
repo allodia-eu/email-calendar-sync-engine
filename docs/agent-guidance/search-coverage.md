@@ -26,6 +26,10 @@ exhaustive*, and cannot represent the normal mobile-calendar state of "locally
 windowed **and** time-bounded **and** remotely augmented." Coverage is therefore
 a struct of orthogonal facts.
 
+A paged list of mail (`MailListQuery`) is not a search and does not carry this struct: it says per
+mailbox how far its answer reaches (`SourceCoverage`: whole, ends at a date, stops above a crowded
+second, unavailable and why), because a list in date order is complete down to somewhere.
+
 ## Model
 
 ```rust

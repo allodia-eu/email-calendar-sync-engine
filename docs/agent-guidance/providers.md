@@ -338,8 +338,16 @@ one request or guarantee with a typed answer.
   state. The mailboxes are read anew with every page, so a role changed elsewhere is never shown
   from memory: on JMAP that is one call in the page's own request, and an account with more
   mailboxes than one `Mailbox/get` takes pays the requests of a mailbox sync on every page.
-  Sorting, filtering and text search over the same accessor are designed in
+  Filtering, other sorts and text search over the same accessor are designed in
   `docs/design/query-and-engine-direct.md`. Bridged adapters have none.
+- **A list that is paged forward is read from a place, not a position** (`MailQueries::page_after`,
+  gathered over mailboxes and accounts by `query_page`): the date and provider key of the last row
+  used. The answer is **every** row after it, in the list's order, down to the last one given: a
+  row an adapter leaves out is one the reader never sees. So an adapter whose server does not
+  order equal dates by key reads the whole of a tied date and orders it itself, up to `TieBound`,
+  and past that stops above it and says so (`Reach::Above`) rather than guess. It passes
+  `engine_search::conformance` (`run_all`, and `run_bounded` where it has a bound), whose pages are
+  written from the rule and not from another adapter.
 
 **`Bridged` serves any `Provider` as an `Account` until its adapter has one**, claiming only what
 the old stream proves. A delta that ends after its first page looks the same whether the second
@@ -697,7 +705,8 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   has `SORT`, `ESORT`, `ESEARCH` and a non-synchronizing literal, searches one folder or many on
   the server and returns UIDs newest arrival first, with `arrivals` and `messages` for the hits
   — `imap-smtp.md`, "Searching on the server". It is not yet wired to the coverage fallback or
-  to a `MailQueries` accessor.)
+  to a `MailQueries` accessor: `page_after` would be `UID SORT` by `REVERSE ARRIVAL` within
+  `BEFORE`, which has a day's precision, so the tied date it reads whole is a day.)
 - A send that may have reached the server and then lost its answer (SMTP after the final
   `.`; a JMAP, Graph or Gmail submission once its request may have been received) must
   enter `NeedsConfirmation`; never blind-retry. A timeout there is the same case

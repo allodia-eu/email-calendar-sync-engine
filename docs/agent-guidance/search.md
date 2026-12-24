@@ -33,6 +33,24 @@ one `UID SORT` and refuses what IMAP cannot state (an attachment filter, a locat
 label term) rather than dropping it. The sorted, paged `MailQueries` that will put them behind one
 trait is `docs/design/query-and-engine-direct.md`.
 
+## A list paged alike by the store and a server
+
+`engine-search` also holds the unfiltered list of mail (`MailListQuery`), for which one contract
+binds every answerer:
+
+- **The order is total and the same everywhere**: arrival descending, then provider key bytes
+  descending, then source descending; undated mail last (`engine_core::mail::MailPosition`).
+- **`merge` is the only place a page is made.** An answerer gives each source's next rows
+  (`SourceRows`) and nothing else, so cutting, continuing, coverage and the flag for rows that
+  belong above earlier ones cannot differ between them.
+- **A `Continuation` holds the last row consumed from each source**, never how far a source was
+  fetched and never a server's anchor, cursor or offset. Rows fetched and not used are fetched
+  again. That is what lets another process, or the other answerer, go on from it.
+- **It is checked before any I/O** (`Walk::resume`): version, authority, expiry, then the sources
+  and order. It is not sealed. A changed form takes a new `VERSION`.
+- **A new answerer passes `engine_search::conformance`.** A new case states its pages by hand, from
+  the rule; one that computes them would agree with the bug.
+
 ## The DSL
 
 Per-domain operators (`north-star.md` Search Contract), parsed into the AST:

@@ -112,6 +112,15 @@ Order is `date_utc DESC` with undated mail last, ties broken on the row's own id
 so the window a `LIMIT` cuts is the same on every read of an unchanged store — a host
 reconciling by row id must not see movement a data change did not cause.
 
+`MailAfter::mail_after` reads one mailbox **from a place on**, for a list that is paged: the
+rows after a `(date, key)`, a range of the same `membership_mailbox_date`, so a page costs its own
+rows however far down it is. The undated rows at the end are a range of their own, because a row
+value with a `NULL` in it is no range in SQL. It gives only what a finished pass vouches for
+(`HeldDepth`): from the floor recorded with the scope's cursor on, or nothing for a scope with no
+cursor. Where a server cuts by its own calendar day (IMAP `SINCE`), that begins a day after the
+floor. ⚠️ An IMAP first pass records its cursor, stamped with the whole depth asked for, from its
+first page, so while that pass runs the answer claims a depth the store has not reached.
+
 **A row's date is the message's arrival, and the store sees to it that there is one.** The server
 gives it (`received_at`). Where it gave none, or none that can be read, the message arrived when
 this device first stored it. The `Date` header never stands in: it is the sender's word, and one
