@@ -203,17 +203,32 @@ each over its own `GraphClient` on the same token. The mail layers:
 - **An expired cursor restarts a pass once.** A snapshot that is itself answered `410` ends the
   pass as `NeedsResync`, for mail, contacts and calendars (`delta_link_tests.rs`, one test each).
 - **What Graph answers to a link it refuses depends on the token.** One it can read but not follow
-  (another listing's, for example) is `410 SyncStateInvalid`, and the listing starts over
-  (`tests/live_refused_cursor.rs`). One it cannot read (cut short, or a character changed) is
-  `400 BadRequest`, "Badly formed token.", and the listing starts over too, under the same limit
-  of one restart a pass. `delta_link::is_refused` matches the status, the code and that exact
-  message; mail, calendars and contacts answer alike, and the answer holds nothing narrower. The
-  status and code alone would be too wide: `BadRequest` is also what Graph says of a call an
-  account does not support, and a snapshot would hide that. Every other `400` to a stored link
-  stays `Permanent` (a link without its token is `ErrorInvalidParameter` for a calendar, which
-  then lacks its time window), and so does this one to a first listing or to its later pages:
-  Graph says the same of a `$skiptoken` it cannot read. Should Graph reword the message, such a
-  listing fails on every pass again; the live test sees it.
+  (another listing's, for example) is `410 SyncStateInvalid`, and the listing starts over. One it
+  cannot read (cut short, or a character changed) is `400 BadRequest`, "Badly formed token.", and
+  the listing starts over too, under the same limit of one restart a pass. Measured on a personal
+  Microsoft account, for its mail, calendars and own contacts, which answer alike
+  (`tests/live_refused_cursor.rs`).
+  - **What is matched** (`delta_link::is_refused`): the status, the code and that exact message; the
+    answer holds nothing narrower. The status and code alone would be too wide: `BadRequest` is also
+    what Graph says of a call an account does not support, and a snapshot would hide that. Should
+    Graph reword the message, such a listing fails on every pass; the live test sees it.
+  - **Every other `400` to a stored link stays `Permanent`**, and so does this one to a first
+    listing or to its later pages. Graph says the same of a `$skiptoken` it cannot read.
+  - **A refused later page of a delta**, `410` or this `400`, fails a mail or calendar pass: a
+    restart is only for the first page. Contacts are handed on whole at the end of their pass, so
+    theirs starts over until a page has held a changed card (`refused_page_tests.rs`).
+  - **Organisational contacts and directory users** read a `400` as a permission they lack. This
+    one, to a stored link, restarts them first; if the new listing is refused as well, the source is
+    unavailable. What Graph answers these two to such a token was not measured: another wording
+    still reads as a missing permission.
+  - **A link that lost its whole token is not recovered.** Mail and contacts answer it `200` with a
+    first listing, which is read as a delta, so what was deleted since the last pass stays stored. A
+    calendar answers `400 ErrorInvalidParameter`, since a first listing needs its time window, and
+    fails on every pass.
+  - **Nothing bounds restarts across passes**, after a `410` or this `400`. The refused cursor stays
+    stored until the new listing has ended, so where that fails on a later page, or where Graph
+    refuses each new link in turn, every pass lists the scope from its first page. A sync report
+    says that contacts started over (`cursor_recovered`), and nothing of a mail folder or calendar.
 - **Incremental delta: full objects, except lightweight changes.** Microsoft's
   [delta-query-messages](https://learn.microsoft.com/graph/delta-query-messages)
   guidance says a changed entry is a *full* object — and it is for substantive
