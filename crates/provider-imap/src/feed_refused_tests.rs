@@ -195,3 +195,6 @@ async fn a_folder_renumbered_behind_a_closed_session_ends_no_pass() {
 
 #[path = "feed_converges_tests.rs"]
 mod converges;
+
+#[path = "feed_refused_for_now_tests.rs"]
+mod for_now;

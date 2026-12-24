@@ -116,10 +116,19 @@ async fn end(
     from: Option<&str>,
     replies: &[String],
 ) -> Result<PassOutcome, PassFailure> {
+    end_within(SyncWindow::full(), capabilities, from, replies).await
+}
+
+async fn end_within(
+    window: SyncWindow,
+    capabilities: &[&str],
+    from: Option<&str>,
+    replies: &[String],
+) -> Result<PassOutcome, PassFailure> {
     let (provider, _) = provider(capabilities, replies).await;
     let from = from.map(checkpoint);
     let feed = provider.folder_feed(&account());
-    let (mut items, failure) = items(&feed, from.as_ref(), SyncWindow::full()).await;
+    let (mut items, failure) = items(&feed, from.as_ref(), window).await;
     match (items.pop(), failure) {
         (Some(FeedItem::End(outcome)), None) => Ok(outcome),
         (_, Some(failure)) => Err(failure),

@@ -33,6 +33,10 @@ pub(crate) struct Folder {
     pub(crate) states_exists: bool,
     /// Whether every message says it has parts, so that its structure is asked for.
     pub(crate) multipart: bool,
+    /// The messages another client flagged and those it expunged, each with the mod-sequence of
+    /// it.
+    pub(crate) flagged: BTreeMap<u32, u64>,
+    pub(crate) vanished: BTreeMap<u32, u64>,
     /// Each message's arrival date by UID.
     pub(crate) messages: BTreeMap<u32, &'static str>,
 }
@@ -51,6 +55,8 @@ impl Folder {
             uid_next: Some(count + 1),
             states_exists: true,
             multipart: false,
+            flagged: BTreeMap::new(),
+            vanished: BTreeMap::new(),
             messages: (1..=count).map(|uid| (uid, INSIDE)).collect(),
         }
     }
@@ -101,10 +107,27 @@ impl Folder {
         named_by(&self.messages, criteria).into_iter().collect()
     }
 
+    /// What another client did to `set` since `modseq`.
+    fn changed(&self, set: &str, modseq: u64) -> String {
+        let since = |changes: &BTreeMap<u32, u64>| {
+            let mut changes = changes.clone();
+            changes.retain(|_, at| *at > modseq);
+            in_set(&changes, set)
+        };
+        let mut out = String::new();
+        for uid in since(&self.vanished) {
+            write!(out, "* VANISHED (EARLIER) {uid}\r\n").unwrap();
+        }
+        for uid in since(&self.flagged) {
+            write!(out, "* {uid} FETCH (UID {uid} FLAGS (\\Flagged))\r\n").unwrap();
+        }
+        out
+    }
+
     pub(crate) fn fetch(&self, arguments: &str) -> String {
         let (set, items) = arguments.split_once(' ').unwrap();
-        if items.contains("CHANGEDSINCE") {
-            return String::new();
+        if let Some((_, since)) = items.split_once("(CHANGEDSINCE ") {
+            return self.changed(set, since.split_once(' ').unwrap().0.parse().unwrap());
         }
         let mut uids = self.in_set(set);
         if let Some((_, page)) = items.split_once("(PARTIAL 1:") {

@@ -212,7 +212,7 @@ async fn a_refusal_before_an_empty_answer_still_needs_a_witness() {
         let asked = [5, 6].into();
         let read = conn.uid_fetch_apart(&asked, "UID FLAGS", 500).await;
         match read {
-            Ok(rows) => assert!(passes_over && rows.is_empty(), "{rows:?}"),
+            Ok(rows) => assert!(passes_over && rows.rows.is_empty(), "{rows:?}"),
             Err(error) => assert!(!passes_over && matches!(error, ImapError::No(_)), "{error}"),
         }
     }

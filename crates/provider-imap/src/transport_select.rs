@@ -39,6 +39,9 @@ pub(crate) struct Selection {
     pub(crate) states_next: bool,
     /// `EXISTS` as the open reported it.
     pub(crate) exists: Option<u32>,
+    /// Whether messages were asked for since. An answer without a row may then be of a mailbox
+    /// made again under this name, which the session need not hear of.
+    pub(crate) was_read: bool,
 }
 
 impl Selection {
@@ -183,6 +186,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             uid_next: data.uid_next,
             states_next: data.uid_next.is_some(),
             exists: data.exists,
+            was_read: false,
         });
     }
 
@@ -199,6 +203,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             uid_next: data.uid_next,
             states_next: data.uid_next.is_some(),
             exists: data.exists,
+            was_read: false,
         });
         Ok(data)
     }
@@ -222,6 +227,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             return Err(ImapError::Renumbered);
         }
         Ok(())
+    }
+
+    /// Notes that messages of the open mailbox are asked for.
+    pub(crate) fn note_read(&mut self) {
+        if let Some(open) = &mut self.selected {
+            open.was_read = true;
+        }
     }
 
     /// [`known_uid_next`](Self::known_uid_next), for a caller that needs one.

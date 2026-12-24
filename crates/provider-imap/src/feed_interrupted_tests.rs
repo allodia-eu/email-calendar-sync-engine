@@ -220,15 +220,31 @@ async fn a_folder_renumbered_during_a_pass_ends_no_pass() {
         done("a3", ""),
         moved("a4"),
     ];
-    let cases = [
-        (QRESYNC, None, &first[..]),
-        (QRESYNC, Some("v1000;n5;g2;m7;r"), &delta[..]),
-        (QRESYNC, Some("v1000;n5;g2;m7"), &listing[..]),
-        (WITHOUT[0], Some("v1000;n5;g2;m7;r"), &flags[..]),
-        (WITHOUT[1], Some("v1000;n5;g2;m7;r"), &flags[..]),
+    // A window is counted before anything is read, so its count opens the folder too early to tell.
+    let window = [
+        opened_holding(2, "a1", 1000, 5, 7),
+        done("a2", "* SEARCH 3 4\r\n"),
+        done("a3", "* SEARCH\r\n"),
+        opened_holding(2, "a4", 1000, 5, 7),
+        messages("a5", &[3, 4]),
+        moved("a6"),
     ];
-    for (capabilities, from, replies) in cases {
-        let failure = end(capabilities, from, replies).await;
+    let (full, since) = (
+        SyncWindow::full(),
+        SyncWindow::since(CalendarDate::new(2026, 1, 1).unwrap()),
+    );
+    let cases = [
+        (full, QRESYNC, None, &first[..]),
+        (full, QRESYNC, Some("v1000;n5;g2;m7;r"), &delta[..]),
+        (full, QRESYNC, Some("v1000;n5;g2;m7"), &listing[..]),
+        (full, WITHOUT[0], Some("v1000;n5;g2;m7;r"), &flags[..]),
+        (full, WITHOUT[1], Some("v1000;n5;g2;m7;r"), &flags[..]),
+        (since, QRESYNC, None, &window[..]),
+        (since, WITHOUT[1], None, &window[..]),
+        (since, WITHOUT[1], Some("v1000;n3;g2;m7;r"), &window[..]),
+    ];
+    for (within, capabilities, from, replies) in cases {
+        let failure = end_within(within, capabilities, from, replies).await;
         let Err(PassFailure::Failed(error)) = failure else {
             panic!("{from:?}: {failure:?}");
         };

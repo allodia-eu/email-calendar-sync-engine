@@ -3,8 +3,13 @@
 
 use core::time::Duration;
 
-use engine_provider::Provider;
+use engine_core::{
+    sync::{SyncState, SyncWindow, Widening},
+    time::CalendarDate,
+};
+use engine_provider::{EmailChunk, EmailStream, Provider};
 use engine_store::{LeaseRequest, ManualClock, Store, WorkerId};
+use futures_util::StreamExt;
 use store_sqlite::SqliteStore;
 use tokio::io::DuplexStream;
 
@@ -99,5 +104,51 @@ async fn a_backfill_an_older_build_began_is_resumed() {
         assert!(!sent.lock().unwrap().contains("ENVELOPE"));
         assert_eq!(held(&provider, &store).await, [1, 3, 4, 5, 6, 8].into());
         assert_eq!(cursor(&provider, &store).await, "v1000;n9;g2;m7;r");
+    }
+}
+
+/// The last chunk, and how many messages the stream named as present.
+async fn last_of(stream: &mut EmailStream<'_>) -> (EmailChunk, usize) {
+    let (mut last, mut present) = (None, 0);
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.unwrap();
+        present += chunk.present.len();
+        last = Some(chunk);
+    }
+    (last.unwrap(), present)
+}
+
+/// A widening an older build was part way through: the delta before the band lists the folder, and
+/// the band goes on below where it was.
+#[tokio::test]
+async fn a_band_an_older_build_began_is_resumed_and_its_folder_listed() {
+    let floor = |year| SyncWindow::since(CalendarDate::new(year, 1, 1).unwrap()).into();
+    let widening = Widening::new(floor(2027), floor(2026)).unwrap().resuming();
+    let account = account();
+    for capabilities in KINDS {
+        let from = SyncState::new("v1000;n9;g1;m7;r;w5");
+        let mut now = Folder::of(8);
+        now.messages.remove(&2);
+
+        let (provider, sent) = session(capabilities, &now, usize::MAX).await;
+        let whole = SyncWindow::full().into();
+        let mut stream = provider.stream_email(&account, Some(&from), whole, 0, 0);
+        let (last, present) = last_of(&mut stream).await;
+        assert!(last.is_reconcile_final(), "{capabilities:?}: {last:?}");
+        assert_eq!(present, 7);
+        let after = last.advance_to.unwrap();
+        assert_eq!(after.as_str(), "v1000;n9;g2;m7;r;w5");
+        assert!(!sent.lock().unwrap().contains("ENVELOPE"));
+
+        // From either cursor, and only a count gives the end its `;r`.
+        for (state, end) in [(&after, "v1000;n9;g2;m7;r"), (&from, "v1000;n9;g2;m7")] {
+            let (provider, sent) = session(capabilities, &now, usize::MAX).await;
+            let mut stream = provider.widen_email(&account, state, &widening, 0, 0);
+            let (last, _) = last_of(&mut stream).await;
+            assert_eq!(last.advance_to.unwrap().as_str(), end);
+            let sent = sent.lock().unwrap().clone();
+            assert!(sent.contains("UID SEARCH UID 1:4 SINCE"), "{sent}");
+            assert!(sent.contains("UID FETCH 1,3:4 "), "{sent}");
+        }
     }
 }

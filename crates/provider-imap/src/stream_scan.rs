@@ -150,9 +150,9 @@ where
                         .await?;
                     scanned.passed.extend(piece.unread);
                 }
-                if conn.lent.has_redialled() && !apart.is_done() {
-                    // This pass may run out of sessions before the group ends. The next one goes on
-                    // from here.
+                if !apart.is_done() {
+                    // The server may stop answering before the group ends. The next pass goes on from
+                    // here.
                     let untold = held.untold(&scanned.read, piece.low, reached);
                     scanned.untold = untold.or(scanned.untold);
                     reached = piece.low;

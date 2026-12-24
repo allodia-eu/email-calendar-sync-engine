@@ -31,6 +31,9 @@
 {"scope_key":"{\"GraphOrgContacts\":{\"account\":\"graph\"}}","account":"graph","cursor":"https://graph.microsoft.com/v1.0/contacts/delta?$deltatoken=Y29u"}
 {"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Counted\"}}","account":"imap","cursor":"v1782900005;n4392;g2;m715194045007;r"}
 {"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Counted/Descending\"}}","account":"imap","cursor":"v1782900006;n900;g2;m715194045007;b450"}
+{"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Counted/No modseq\"}}","account":"imap","cursor":"v1782900011;n900;g2;r"}
+{"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Counted/Restarted\"}}","account":"imap","cursor":"v1782900010;n900;g2;m715194045007;x;b450"}
+{"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Counted/Widening\"}}","account":"imap","cursor":"v1782900009;n4392;g2;m715194045007;r;w120"}
 {"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"INBOX\"}}","account":"imap","cursor":"v1782900000;n4392;g1;m715194045007;r"}
 {"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Projets/Été \\\"2026\\\"\\\\Überblick\"}}","account":"imap","cursor":"v1782900001;n900;g1;b450"}
 {"scope_key":"{\"ImapMailbox\":{\"account\":\"imap\",\"mailbox\":\"Restarted\"}}","account":"imap","cursor":"v1782900002;n900;g1;m715194045007;x;b450"}

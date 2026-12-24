@@ -109,10 +109,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             .map(|row| row.uid)
             .collect();
         let per_set = self.negotiated.within_message_limit(STRUCTURE_BATCH);
-        for answer in self
+        let given = self
             .uid_fetch_apart(&open, STRUCTURE_ITEMS, per_set)
-            .await?
-        {
+            .await?;
+        for answer in given.rows {
             let Some(found) = answer.has_attachment else {
                 continue;
             };
@@ -205,7 +205,7 @@ where
         });
     let own_answer = conn.uid_fetch_apart(&own, STRUCTURE_ITEMS, per_set);
     let (own_answer, others) = join(own_answer, join_all(others)).await;
-    let mut answers = own_answer?;
+    let mut answers = own_answer?.rows;
     let mut retry: BTreeSet<u32> = BTreeSet::new();
     for (helper, share, answer) in others {
         if let Ok(rows) = answer {
@@ -217,7 +217,8 @@ where
     }
     answers.extend(
         conn.uid_fetch_apart(&retry, STRUCTURE_ITEMS, per_set)
-            .await?,
+            .await?
+            .rows,
     );
     Ok(answers
         .iter()

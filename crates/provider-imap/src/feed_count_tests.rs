@@ -415,17 +415,42 @@ async fn a_large_quiet_folder_of_an_older_build_is_counted_once() {
     }
 }
 
-/// The count opens the folder again, and the end rests on that open: the feed asks for no other.
+/// The end rests on an open after the last message was read. The count's own is that one, but for a
+/// window, which is counted before.
 #[tokio::test]
-async fn an_end_opens_the_folder_again_once() {
-    for (capabilities, from, window) in [
-        (WITHOUT[1], None, SyncWindow::full()),
-        (WITHOUT[1], Some("v1000;n9;g2;r"), this_year()),
-        (QRESYNC, Some("v1000;n9;g2;m6"), SyncWindow::full()),
-        (QRESYNC, Some("v1000;n9;g2;m6;r"), SyncWindow::full()),
+async fn an_end_opens_the_folder_again_after_the_last_message_it_read() {
+    for (capabilities, from, window, opens) in [
+        (WITHOUT[1], None, SyncWindow::full(), 1),
+        (WITHOUT[1], None, this_year(), 2),
+        (WITHOUT[1], Some("v1000;n9;g2;r"), this_year(), 2),
+        (QRESYNC, Some("v1000;n9;g2;m6"), SyncWindow::full(), 1),
+        (QRESYNC, Some("v1000;n9;g2;m6"), this_year(), 1),
+        (QRESYNC, Some("v1000;n9;g2;m6;r"), SyncWindow::full(), 1),
     ] {
         let read = read(capabilities, from, window, Folder::of(8), as_it_is()).await;
         assert!(!matches!(read.outcome(), PassOutcome::Listed { .. }));
-        assert_eq!(read.asked("EXAMINE"), 1, "{from:?}: {}", read.sent);
+        assert_eq!(read.asked("EXAMINE"), opens, "{from:?}: {}", read.sent);
+    }
+}
+
+/// A folder too large to be listed twice without need, counted and then made again unseen. The
+/// session holding the old one is told of no message, and that is no word on the new one.
+#[tokio::test]
+async fn a_large_folder_made_again_after_its_window_was_counted_ends_no_pass() {
+    let capabilities: &[&str] = &["MESSAGELIMIT=1000", "PARTIAL", "XYMHIGHESTMODSEQ"];
+    for from in [None, Some("v1000;n12001;g2;m6;r")] {
+        let quirk: Quirk = Box::new(|command, folder| {
+            if command.starts_with("UID FETCH ") && !command.contains("INTERNALDATE) (PARTIAL") {
+                folder.uid_validity = 2000;
+                return Some(String::new());
+            }
+            newest_but_one(command, folder, 1000)
+        });
+        let read = read(capabilities, from, this_year(), Folder::of(12_000), quirk).await;
+        assert!(
+            matches!(read.failure, Some(PassFailure::Failed(_))),
+            "{from:?}: {:?}",
+            read.items.last()
+        );
     }
 }

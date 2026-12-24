@@ -159,7 +159,7 @@ where
     let unflagged: BTreeSet<u32> = between(&present.uids, 1, synced_below)
         .filter(|uid| !flagged.contains(uid))
         .collect();
-    let state = ask_state_again(conn, unflagged, STATE_ITEMS).await?;
+    let state = ask_state_again(conn, unflagged, STATE_ITEMS, uid_next).await?;
     patched.extend(
         state
             .rows
@@ -175,7 +175,7 @@ where
     let again = ask_again(conn, missing, detail).await?;
     arrivals.extend(again.rows);
     unread.extend(again.unread);
-    let stopped = again.stopped;
+    let stopped = again.stopped.or(state.stopped);
     arrivals.sort_unstable_by_key(|row| Reverse(row.uid));
     let answered: BTreeSet<u32> = arrivals.iter().map(|row| row.uid).collect();
     let changed: Vec<Message> = arrivals

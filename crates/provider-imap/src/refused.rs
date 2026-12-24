@@ -13,14 +13,18 @@
 //! another.
 //!
 //! **Nor is it refused where the `NO` says that asking again may help**: something is in use or
-//! down, or there were too many requests. That fails the call too, for one message as for many.
+//! down, or there were too many requests. A group that is answered so is asked for in halves like
+//! any other, and the call fails at the one message, whoever else is answered. What was settled
+//! before it is kept, so a server that says so of one message for good holds back what is asked for
+//! after it and no more. What a message can be stored without ([`Connection::uid_fetch_apart`]) is
+//! left as it is instead.
 //!
 //! The cost is bounded: a group of `n` messages takes at most `2n` commands, one refused message
 //! about `2 log2(n)`, and a borrow of a connection dials at most [`MAX_REDIALS`] times. **A folder
 //! with more such messages than that is got through pass by pass**: content is asked for in an
 //! order its reader can keep a position in ([`Apart`]), so what one pass settled the next does not
 //! ask for. An attachment flag or a message's state is no part of a position, so a pass that has
-//! used half its sessions leaves the rest of those as they are.
+//! used about half its sessions leaves the rest of those as they are.
 
 use std::collections::BTreeSet;
 
@@ -38,8 +42,9 @@ use crate::{
 /// messages among five hundred.
 const MAX_REDIALS: u32 = 64;
 
-/// How many of them go to anything but asking for content apart, which takes fewer than the rest to
-/// settle its first messages.
+/// After how many of them nothing but content is asked for apart. A set that is being halved then
+/// is halved to its end, some ten sessions more. The rest are enough to settle the first messages
+/// of the content.
 const SPARED_REDIALS: u32 = MAX_REDIALS / 2;
 
 /// How many messages in a row are refused before a witness is asked for.
@@ -73,11 +78,6 @@ impl<S> Lent<S> {
         }
     }
 
-    /// Whether the server closed any session of this borrow.
-    pub(crate) fn has_redialled(&self) -> bool {
-        self.redials > 0
-    }
-
     fn has_spared(&self) -> bool {
         self.redials >= SPARED_REDIALS
     }
@@ -90,15 +90,15 @@ impl<S> Lent<S> {
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// Whether the session can go on after `refusal`, the end of a `UID FETCH`: as it is after a
-    /// `NO`, and after a `BYE` as a new one with the same mailbox open. `false` for a `NO` that
-    /// holds only for now, for any other failure, and where no session can be had.
+    /// `NO`, and after a `BYE` as a new one with the same mailbox open. `false` for any other
+    /// failure, and where no session can be had.
     ///
     /// # Errors
     ///
     /// [`ImapError::Renumbered`] when the mailbox has another `UIDVALIDITY` on the new session.
     pub(crate) async fn goes_on_after(&mut self, refusal: &ImapError) -> ImapResult<bool> {
         match refusal {
-            ImapError::No(reply) => return Ok(!holds_for_now(reply)),
+            ImapError::No(_) => return Ok(true),
             ImapError::Bye(_) => {}
             _ => return Ok(false),
         }
@@ -157,9 +157,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.uid_fetch_unless_refused(set, items).await
     }
 
-    /// The rows of `uids`, at most `per_set` a command, a refused set asked for in halves. A
-    /// message refused on its own has no row, and neither has any that is left once refusals have
-    /// taken [`SPARED_REDIALS`] sessions: this is for what a message can be stored without.
+    /// The rows of `uids`, at most `per_set` a command, a refused set asked for in halves. This is
+    /// for what a message can be stored without, so one refused on its own has no row, for now or
+    /// not, and neither has any that is left once refusals have taken about [`SPARED_REDIALS`]
+    /// sessions.
     ///
     /// # Errors
     ///
@@ -169,16 +170,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         uids: &BTreeSet<u32>,
         items: &str,
         per_set: usize,
-    ) -> ImapResult<Vec<FetchRow>> {
-        let mut apart = Apart::new(uids.clone(), per_set, Order::OldestFirst);
+    ) -> ImapResult<Given> {
+        let mut apart = Apart {
+            put_off: Some(PutOff::default()),
+            ..Apart::new(uids.clone(), per_set, Order::OldestFirst)
+        };
         let mut rows = Vec::new();
-        while let Some(settled) = apart.next(self, items).await? {
+        while !self.lent.has_spared()
+            && let Some(settled) = apart.next(self, items).await?
+        {
             rows.extend(settled.rows);
-            if self.lent.has_spared() {
-                break;
-            }
         }
-        Ok(rows)
+        let put_off = apart.put_off.unwrap_or_default();
+        Ok(Given { rows, put_off })
     }
 
     /// Whether the server answers `items` for a message now, one it answered for before or one that
@@ -227,6 +231,21 @@ fn holds_for_now(reply: &ServerReply) -> bool {
         .any(|code| reply.opens_with(code))
 }
 
+/// What [`uid_fetch_apart`](Connection::uid_fetch_apart) was given.
+#[derive(Debug)]
+pub(crate) struct Given {
+    pub(crate) rows: Vec<FetchRow>,
+    pub(crate) put_off: PutOff,
+}
+
+/// Messages refused on their own, but only for now, while others were answered.
+#[derive(Debug, Default)]
+pub(crate) struct PutOff {
+    pub(crate) uids: BTreeSet<u32>,
+    /// What the server said of the last of them.
+    pub(crate) refusal: Option<ServerReply>,
+}
+
 /// Which end of the messages is asked for first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Order {
@@ -256,6 +275,9 @@ pub(crate) struct Apart {
     rows: Vec<FetchRow>,
     refused: Option<ImapError>,
     in_a_row: usize,
+    /// Where a message refused for now is noted, for a reader that goes on without it. `None` for
+    /// one that does not.
+    put_off: Option<PutOff>,
 }
 
 impl Apart {
@@ -275,6 +297,7 @@ impl Apart {
             rows: Vec::new(),
             refused: None,
             in_a_row: 0,
+            put_off: None,
         }
     }
 
@@ -324,11 +347,18 @@ impl Apart {
                 });
                 continue;
             }
-            // Of one message it is no word on the size of the set.
-            if let ImapError::No(reply) = &refusal
-                && reply.opens_with("LIMIT")
-            {
-                return Err(ImapError::RateLimited(reply.clone()));
+            if let ImapError::No(reply) = &refusal {
+                // Of one message it is no word on the size of the set.
+                if reply.opens_with("LIMIT") {
+                    return Err(ImapError::RateLimited(reply.clone()));
+                }
+                if holds_for_now(reply) {
+                    let Some(put_off) = &mut self.put_off else {
+                        return Err(refusal);
+                    };
+                    put_off.uids.extend(set);
+                    put_off.refusal = Some(reply.clone());
+                }
             }
             self.in_a_row = if self.refused.is_some() {
                 self.in_a_row + 1

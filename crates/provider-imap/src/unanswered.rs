@@ -192,11 +192,11 @@ pub(crate) struct Again {
     pub(crate) stopped: Option<Stopped>,
 }
 
-/// Where the server stopped answering, part way through the messages asked for: more of them close
-/// the session than one pass opens sessions for, or it refuses for now ([`crate::refused`]).
+/// Where the server stopped answering: more messages close the session than one pass opens sessions
+/// for, or it refuses for now ([`crate::refused`]). The pass fails, and keeps what is below.
 #[derive(Debug)]
 pub(crate) struct Stopped {
-    /// The lowest message that is not settled. Every one below it is.
+    /// The lowest message whose content is not settled. Every one below it is.
     pub(crate) at: u32,
     pub(crate) refusal: ImapError,
 }
@@ -237,7 +237,7 @@ where
 ///
 /// # Errors
 ///
-/// Those of the commands. A refusal is one only where nothing was settled before it.
+/// Those of the commands, but for a refusal ([`Again::stopped`]).
 pub(crate) async fn ask_again<S>(
     conn: &mut Connection<S>,
     mut missing: BTreeSet<u32>,
@@ -249,7 +249,6 @@ where
     let mut again = Again::default();
     let per_set = conn.negotiated.within_message_limit(STRUCTURE_BATCH);
     let mut apart = Apart::new(missing.clone(), per_set, Order::OldestFirst);
-    let asked = missing.len();
     loop {
         match next_again(conn, &mut apart, detail).await {
             Ok(None) => return Ok(again),
@@ -261,9 +260,7 @@ where
                 again.rows.append(&mut piece.rows);
                 again.unread.append(&mut piece.unread);
             }
-            Err(refusal @ (ImapError::No(_) | ImapError::Bye(_) | ImapError::RateLimited(_)))
-                if missing.len() < asked =>
-            {
+            Err(refusal @ (ImapError::No(_) | ImapError::Bye(_) | ImapError::RateLimited(_))) => {
                 again.stopped = missing.first().map(|&at| Stopped { at, refusal });
                 return Ok(again);
             }
@@ -272,22 +269,31 @@ where
     }
 }
 
-/// [`ask_again`] for the flags of messages already stored.
+/// [`ask_again`] for the flags of messages already stored. One whose flags are refused for now is
+/// not `unread`: the pass goes on to the content of what arrived and stops at `past`, the end of
+/// that.
 pub(crate) async fn ask_state_again<S>(
     conn: &mut Connection<S>,
     mut missing: BTreeSet<u32>,
     items: &str,
+    past: u32,
 ) -> ImapResult<Again>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let mut again = Again::default();
     let per_set = conn.negotiated.within_message_limit(STRUCTURE_BATCH);
-    for row in conn.uid_fetch_apart(&missing, items, per_set).await? {
+    let given = conn.uid_fetch_apart(&missing, items, per_set).await?;
+    for row in given.rows {
         if missing.remove(&row.uid) {
             again.rows.push(row);
         }
     }
+    missing.retain(|uid| !given.put_off.uids.contains(uid));
+    again.stopped = given.put_off.refusal.map(|reply| Stopped {
+        at: past,
+        refusal: ImapError::No(reply),
+    });
     again.unread = missing;
     Ok(again)
 }

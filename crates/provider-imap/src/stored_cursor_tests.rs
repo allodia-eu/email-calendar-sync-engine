@@ -72,7 +72,15 @@ fn the_recorded_folder_cursors_are_continued() {
     for cursor in [descending, uncounted, missed] {
         assert!(!cursor.reconciled);
     }
+    let (widening, restarted) = (read("Counted/Widening"), read("Counted/Restarted"));
+    assert!(widening.reconciled && widening.band_low == Some(120));
+    assert!(!restarted.reconciled && restarted.lost && restarted.backfill_low == Some(450));
+    let no_modseq = read("Counted/No modseq");
+    assert!(no_modseq.reconciled && no_modseq.highest_modseq.is_none());
+    assert_eq!((no_modseq.uid_next, no_modseq.is_uncounted()), (900, false));
     for (cursor, next) in [
+        (widening, 4392),
+        (restarted, 900),
         (counted, 4392),
         (descending, 900),
         (uncounted, 4392),
@@ -85,8 +93,10 @@ fn the_recorded_folder_cursors_are_continued() {
 }
 
 /// A build of version 1 took any cursor of version 1 or later for one it could continue, `;r` and
-/// all, so it goes on from these. What it then writes is a version 1 cursor, whose `;r` this build
-/// does not take for a count.
+/// all, so it goes on from these. What a pass of it then writes is a version 1 cursor, whose `;r`
+/// this build does not take for a count. A widening of it hands back the cursor it was given,
+/// version and all: the `;r` there is the one this build counted, from the mod-sequence it was
+/// counted at.
 #[test]
 fn a_build_of_version_1_goes_on_from_a_cursor_of_version_2_and_is_checked_after() {
     for folder in [
@@ -94,6 +104,9 @@ fn a_build_of_version_1_goes_on_from_a_cursor_of_version_2_and_is_checked_after(
         "Counted/Descending",
         "Uncounted",
         "Uncounted/Missed",
+        "Counted/Widening",
+        "Counted/Restarted",
+        "Counted/No modseq",
     ] {
         let cursor = MailboxCursor::decode(&cursor_of(folder)).expect("every part of it is known");
         assert!(cursor.version >= 1, "{folder}");

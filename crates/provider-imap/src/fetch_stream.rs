@@ -49,6 +49,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         items: &str,
     ) -> ImapResult<()> {
         self.drain_pending().await?;
+        self.note_read();
         let tag = self.next_tag();
         // The item list must be parenthesized (RFC 9051 `fetch`); an unparenthesized
         // multi-item list makes a lenient server (Stalwart) parse only the first att.

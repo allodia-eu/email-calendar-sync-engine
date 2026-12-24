@@ -29,9 +29,10 @@
 //! **The numbering is checked again before an end a host may decide from.** A folder deleted and
 //! made again under one name keeps its name and changes its `UIDVALIDITY`, and a session that has
 //! the old one open need not hear of it: Stalwart answers its next `UID FETCH` with nothing and
-//! `OK`, which reads as nothing being there (Dovecot closes the session). So the folder is opened
-//! once more, with `EXAMINE`, before [`PassOutcome::Exhausted`] and [`PassOutcome::Complete`], and
-//! another value fails the pass ([`ImapError::Renumbered`]). The next pass starts the folder over.
+//! `OK`, which reads as nothing being there (Dovecot closes the session). So
+//! [`PassOutcome::Exhausted`] and [`PassOutcome::Complete`] rest on an `EXAMINE` after the last
+//! message was read, the count's own where that came last ([`crate::whole`]), and another value
+//! fails the pass ([`ImapError::Renumbered`]). The next pass starts the folder over.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -183,8 +184,11 @@ where
                     yield Ok(FeedItem::Checkpoint(at(state)));
                 }
             }
-            // A listing was counted against the folder as it is opened again, which is that check.
-            if let Ok(Some(End::Whole { listed_all: false, .. })) = ended
+            // A listing was counted against the folder as it is opened again, which is that check
+            // where nothing was read after it.
+            let was_read = connection.selected.as_ref().is_none_or(|open| open.was_read);
+            if let Ok(Some(End::Whole { listed_all, .. })) = ended
+                && (was_read || !listed_all)
                 && let Err(error) = numbered_as_opened(&mut connection, &provider.mailbox).await
             {
                 ended = Err(error.into());

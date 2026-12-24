@@ -317,6 +317,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// server says it read only part of `set` ([`crate::message_limit`]): `set` names no more than
     /// the limit it states.
     pub(crate) async fn uid_fetch(&mut self, set: &str, items: &str) -> ImapResult<Vec<FetchRow>> {
+        self.note_read();
         let response = self.command(&format!("UID FETCH {set} ({items})")).await?;
         self.check_numbering(&response.untagged)?;
         if says_cut_off(&response) {

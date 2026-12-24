@@ -249,14 +249,17 @@ where
         if let Some(Stopped { at, refusal }) = delta.stopped {
             unread.name(delta.unread, mailbox, uid_validity);
             // Below `at` nothing is left to fetch. Every change since the cursor is still to be told
-            // as a whole, so the baseline stays, and the next pass lists the folder.
+            // as a whole, so the baseline stays, and the next pass lists the folder. Where no
+            // arrival was settled the position is still the cursor's own.
             let reached = MailboxCursor {
                 uid_next: at,
                 reconciled: false,
                 lost: prior.lost || matches!(delta.end, End::Unproven { untold: true }),
                 ..prior
             };
-            yield EmailChunk::additive(Vec::new(), Vec::new(), delta.total, reached.encode());
+            if at > prior.uid_next {
+                yield EmailChunk::additive(Vec::new(), Vec::new(), delta.total, reached.encode());
+            }
             Err(refusal)?;
             return;
         }
