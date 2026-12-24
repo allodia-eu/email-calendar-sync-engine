@@ -13,7 +13,8 @@
 //! | From a backfill's checkpoint | `Listed` | `Listed` |
 //! | The pass after that one | `Complete`, fell back: the delta and one listing of keys | `Complete`, fell back |
 //! | From a cursor whose `UIDNEXT` is above the folder's | `Complete`, fell back, or `Listed` when resumed | the same |
-//! | From a cursor of another `UIDVALIDITY`, of an older sync, or without a mod-sequence | `Complete`, fell back | `Complete`, fell back (without a mod-sequence, as from any cursor) |
+//! | From a cursor of another `UIDVALIDITY`, of an older sync, or whose mod-sequence is above the folder's or missing | `Complete`, fell back | `Complete`, fell back (without a mod-sequence, as from any cursor) |
+//! | Any that lists the folder, where what it listed does not number it ([`crate::whole`]) | `Listed` | `Listed` |
 //!
 //! A pass that loses its connection, or whose folder is renumbered while it is read, fails, with
 //! what it had checkpointed left to resume from. It never ends as a shorter pass would, and nor

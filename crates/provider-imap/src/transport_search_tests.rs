@@ -102,6 +102,39 @@ async fn a_search_under_the_limit_that_counts_up_is_the_answer() {
     assert!(!sent.contains("FETCH"), "{sent}");
 }
 
+/// A search that would be cut is not sent: neither one for the mail outside a window that is as
+/// large as the limit, nor one with a UID bound in a mailbox that is, which one arrival more would
+/// have cut unseen.
+#[tokio::test]
+async fn a_search_that_would_reach_the_limit_is_not_asked() {
+    let july = " 1-Jul-2026 09:00:00 +0000";
+    let june = "15-Jun-2026 09:00:00 +0000";
+    let outside = dated("a3", &[(1, june), (2, june), (3, june), (5, july)]);
+    let (uids, sent) = searched(
+        &["MESSAGELIMIT=3", "PARTIAL"],
+        4,
+        &["* SEARCH 5\r\na2 OK done\r\n", &outside],
+    )
+    .await;
+    assert_eq!(uids, [5]);
+    assert!(!sent.contains("NOT ("), "{sent}");
+
+    let select = "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] v\r\n* OK [UIDNEXT 4] n\r\na1 OK done\r\n";
+    let rows = dated("a2", &[(1, june), (2, july), (3, july)]);
+    let (stream, recorded) = MockStream::recounting(script(&["* OK ready\r\n", select, &rows]));
+    let mut conn = Connection::open(stream).await.unwrap();
+    conn.negotiated = Negotiated::from_capabilities(&["MESSAGELIMIT=3".to_owned()]);
+    conn.select("INBOX").await.unwrap();
+    let below = DatedSearch {
+        highest: Some(2),
+        ..since("1-Jul-2026")
+    };
+    let found = conn.list_counted(below, Effort::Full).await.unwrap();
+    assert_eq!(found.uids, [2].into());
+    assert!(found.proof.is_some());
+    assert!(!written(&recorded).contains("SEARCH"));
+}
+
 #[tokio::test]
 async fn a_server_stating_no_limit_is_taken_at_its_count() {
     let (uids, sent) = searched(&["IMAP4rev1"], 5, &["* SEARCH 2 3 4 5\r\na2 OK done\r\n"]).await;

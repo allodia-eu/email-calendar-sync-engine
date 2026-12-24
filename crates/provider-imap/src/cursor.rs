@@ -59,9 +59,11 @@ pub(crate) struct MailboxCursor {
     /// band has ended, or when none ran. Whose band it is, is the caller's to know
     /// (`Widening::resumes`), so the watermark names no band of its own.
     pub band_low: Option<u32>,
-    /// Whether the backfill in progress replaced a cursor that could not be continued
-    /// ([`CURSOR_VERSION`]), so what was expunged since that one may be in no pass. Set only
-    /// beside [`backfill_low`](Self::backfill_low).
+    /// Beside [`backfill_low`](Self::backfill_low), whether the backfill in progress replaced a
+    /// cursor that could not be continued ([`CURSOR_VERSION`]), so what was expunged since that
+    /// one may be in no pass. Without it, that the folder may hold a message no pass delivered:
+    /// its last one could not count the folder ([`crate::whole`]). The first listing that is whole
+    /// then has the folder backfilled afresh ([`crate::stream`]).
     pub lost: bool,
 }
 

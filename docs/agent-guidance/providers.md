@@ -406,7 +406,7 @@ mark on an additive chunk ends the rest of a listing an earlier pass began the s
 | Adapter | `Account` | A delta's end | A snapshot's end | A guarded edit |
 |---|---|---|---|---|
 | JMAP | `JmapAccount` | `Exhausted`, or `CutShort` past the first page | `Complete` | `ifInState` |
-| IMAP | bridged; the feed of one folder is `ImapProvider::folder_feed` | `Progress`; the folder feed `Exhausted`, with QRESYNC. Without it every pass is a snapshot | `Complete`: everything below the `UIDNEXT` read in the pass, with its flags (`imap-smtp.md`, "What proves a pass whole"). A backfill that was interrupted and resumed is `Listed`: it saw only the rest of the keys | refused as unsupported |
+| IMAP | bridged; the feed of one folder is `ImapProvider::folder_feed` | `Progress`; the folder feed `Exhausted`, with QRESYNC. Without it every pass is a snapshot | `Complete`: everything below the `UIDNEXT` read in the pass, with its flags (`imap-smtp.md`, "What proves a pass whole"). `Listed` for a backfill that was interrupted and resumed, which saw only the rest of the keys, and for a pass whose keys do not number the folder | refused as unsupported |
 | Google over IMAP | bridged | `Progress` | `Complete`: every message in the window, or, where a count fell, the arrivals and changed states up to the pass's start and then the keys | refused as unsupported |
 | Google API | bridged | `Progress` | `Listed`: the reconcile lists keys and reads no history (`google.md`) | refused as unsupported |
 | Graph | bridged | `Progress` | `Listed`: the answer can be behind or capped (`graph.md`) | refused as unsupported |

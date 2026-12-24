@@ -158,3 +158,37 @@ async fn a_folder_of_one_refused_message_fails_for_now() {
     let mut stream = provider.stream_email(&account, None, SyncWindow::full().into(), 8, 0);
     assert!(stream.next().await.unwrap().is_err());
 }
+
+/// The folder is made again while the session is closed on a message. The new session's UIDs name
+/// other messages, so nothing is read or concluded from them.
+#[tokio::test]
+async fn a_folder_renumbered_behind_a_closed_session_ends_no_pass() {
+    let validity = Arc::new(Mutex::new(1000));
+    let dial: Dial<tokio::io::DuplexStream> = Arc::new(move || {
+        let validity = Arc::clone(&validity);
+        Box::pin(async move {
+            let mut folder = Folder::of(16);
+            folder.uid_validity = *validity.lock().unwrap();
+            let quirk: Quirk = Box::new(move |command, _| {
+                let mut validity = validity.lock().unwrap();
+                let first = *validity == 1000 && command.contains("ENVELOPE");
+                first.then(|| {
+                    *validity = 2000;
+                    CLOSED.to_owned()
+                })
+            });
+            Ok(serve(WITHOUT[1], folder, quirk).await.0)
+        })
+    });
+    let first = dial().await.unwrap();
+    let provider = crate::ImapAccount::offline_dialling(first, dial, None).provider(inbox());
+    let account = account();
+    let mut stream = provider.stream_email(&account, None, SyncWindow::full().into(), 8, 0);
+    let error = stream.next().await.unwrap().unwrap_err();
+    let source = core::error::Error::source(&error).and_then(|source| source.downcast_ref());
+    assert!(
+        matches!(source, Some(crate::error::ImapError::Renumbered)),
+        "{error:?}"
+    );
+    assert!(stream.next().await.is_none());
+}
