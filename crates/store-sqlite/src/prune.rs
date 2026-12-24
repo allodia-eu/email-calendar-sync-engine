@@ -1,11 +1,9 @@
 //! Local depth narrowing: drop an account's mail that falls outside a narrowed
 //! [`SyncWindow`], without a live provider.
 //!
-//! The reachable way to narrow sync depth is to clear the mail cursors and re-sync:
-//! the provider snapshot under the narrower window tombstones the out-of-window rows
-//! (`store-and-sync.md`). That path needs the provider. When the account cannot reach
-//! it, a host still wants the reduced depth to hold locally, so this prune removes offline
-//! what such a snapshot would.
+//! A sync under a narrower window drops nothing by itself, so this prune is how a host makes a
+//! reduced depth hold. It removes what a first sync under that window would not have stored, and
+//! the next sync goes on from the cursor it had (`store-and-sync.md`).
 //!
 //! It filters on the arrival the server gave, the date a provider window compares (IMAP `SINCE`,
 //! JMAP `after` on `receivedAt`, Graph `receivedDateTime ge`). Comparison is on the UTC **date**
@@ -28,14 +26,18 @@
 //! provider's own cursor is kept, so a later delta sync goes on from it.
 //!
 //! Like [`forget_account`](crate::SqliteStore::forget_account) it is not lease-gated: the store's
-//! single connection serializes it atomically against any in-flight sync. It takes each mail scope
-//! from a pass that holds it, as [`clear_scope_cursor`](crate::SqliteStore::clear_scope_cursor)
-//! does, since that pass would write its own depth back with its next commit. It reuses the
-//! scope tombstone ([`scope_ops::tombstone`]), so the derived search/thread/occurrence
-//! rows and the two lease-free content caches go with each object — the caches being the
-//! bulk of what the mail occupied. The blob each source row named is content-addressed and
-//! shared, so the files are reclaimed by [`SqliteStore::sweep_unreferenced_blobs`] and the
-//! freed database pages by [`SqliteStore::vacuum`], both of which a host runs after this.
+//! single connection serializes it atomically against any in-flight sync. Each mail scope it
+//! dropped mail from, or lowered, it takes from a pass that holds it, as
+//! [`clear_scope_cursor`](crate::SqliteStore::clear_scope_cursor) does: that pass would write its
+//! own depth back with its next commit. The record it leaves there is always another text than the
+//! pass left ([`StampedCursor::restamped`]), which is how the pass knows to end and not to begin
+//! again under its own window. A scope with nothing to drop or lower is left alone, and so is its
+//! pass. It reuses the scope tombstone ([`scope_ops::tombstone`]), so the derived
+//! search/thread/occurrence rows and the two lease-free content caches go with each object — the
+//! caches being the bulk of what the mail occupied. The blob each source row named is
+//! content-addressed and shared, so the files are reclaimed by
+//! [`SqliteStore::sweep_unreferenced_blobs`] and the freed database pages by
+//! [`SqliteStore::vacuum`], both of which a host runs after this.
 
 use engine_core::{
     ids::AccountId,
@@ -49,9 +51,8 @@ use crate::{SqliteStore, arrival::SERVER_ARRIVAL, convert, mail_ops, scope_ops};
 impl<C: Clock> SqliteStore<C> {
     /// Removes `account`'s locally-stored mail whose date falls **before** `window`'s
     /// floor, keeping in-window mail, mail the server gave no arrival for, non-mail objects,
-    /// account metadata, and every other account. This is the offline counterpart of a
-    /// sync-depth reduction: after the user narrows the window a host calls this so the new
-    /// depth holds even without a provider round trip.
+    /// account metadata, and every other account. After the user narrows the window a host calls
+    /// this, so that the new depth holds; it needs no provider.
     ///
     /// `window` is a plain [`SyncWindow`](engine_core::sync::SyncWindow) for the whole
     /// account, or [`MailboxWindows`] when some mailboxes are held further back: a message
@@ -65,8 +66,10 @@ impl<C: Clock> SqliteStore<C> {
     ///
     /// The depth recorded with each mail scope is lowered to `window` with it, so the store claims
     /// no mail it dropped, and a later sync under a wider window fetches that mail again. The next
-    /// sync under this one goes on from the cursor it had. A mail sync running meanwhile is
-    /// refused at its next commit ([`engine_store::StoreError::StaleLease`]) and is run again.
+    /// sync under this one goes on from the cursor it had, and so does a widening that was under
+    /// way, as far as `window` reaches. A mail sync running meanwhile is refused at its next commit
+    /// ([`engine_store::StoreError::StaleLease`]), unless there was nothing to drop or to lower in
+    /// its scope.
     ///
     /// # Errors
     ///
@@ -108,24 +111,28 @@ fn prune_account_mail(
             continue;
         }
         let scope_key = convert::scope_key(&scope);
+        let mut removed = 0;
         for key in out_of_window_keys(&tx, &scope_key, &floor, windows)? {
             if scope_ops::tombstone(&tx, &scope_key, &key)? {
-                messages_removed += 1;
+                removed += 1;
             }
         }
-        narrow_depth(&tx, &scope, &scope_key, windows)?;
+        narrow_depth(&tx, &scope, &scope_key, windows, removed > 0)?;
+        messages_removed += removed;
     }
     tx.commit().map_err(convert::backend)?;
     Ok(PruneReport { messages_removed })
 }
 
 /// Lowers the depth recorded with `scope`'s cursor to `windows`, and takes the scope from a pass
-/// that holds it. A scope of one folder records that folder's own window.
+/// that holds it. A scope of one folder records that folder's own window. Nothing is written where
+/// the record says no more than that already and no mail was `dropped`.
 fn narrow_depth(
     tx: &Transaction<'_>,
     scope: &SyncScope,
     scope_key: &str,
     windows: &MailboxWindows,
+    dropped: bool,
 ) -> Result<()> {
     let folder = scope.folder();
     let own = folder.map(|folder| MailboxWindows::new(windows.window_for(folder)));
@@ -136,11 +143,17 @@ fn narrow_depth(
             |row| row.get(0),
         )
         .map_err(convert::backend)?;
-    let narrowed = cursor.map(|cursor| {
-        StampedCursor::parse(SyncState::new(cursor))
-            .narrowed_to(own.as_ref().unwrap_or(windows))
-            .to_state()
-    });
+    let stored = cursor.map(SyncState::new);
+    let mut narrowed = stored
+        .clone()
+        .map(|stored| StampedCursor::parse(stored).narrowed_to(own.as_ref().unwrap_or(windows)));
+    if narrowed.as_ref().map(StampedCursor::to_state) == stored {
+        if !dropped {
+            return Ok(());
+        }
+        narrowed = narrowed.map(StampedCursor::restamped);
+    }
+    let narrowed = narrowed.map(|narrowed| narrowed.to_state());
     tx.execute(
         "UPDATE sync_scope SET cursor = ?2, token = token + 1, lease_expiry = NULL
           WHERE scope_key = ?1",

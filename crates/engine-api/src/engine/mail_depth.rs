@@ -16,12 +16,14 @@ impl Engine {
     /// account. A plain `sync_mail` delta already reconciles flag, move and expunge changes
     /// on every IMAP server: incrementally with QRESYNC, and without it by reading every
     /// held message's flags and the set still present (`imap-smtp.md`). This is for a host
-    /// that wants to force a full mail re-snapshot, or to enforce a narrower window on a
-    /// reachable account; a plain `sync_mail` after it reconciles, since the cleared scopes
-    /// snapshot. A **wider** window needs no clear: the next `sync_mail` under it fetches only
-    /// what it adds, and continues a widening a killed pass left (`store-and-sync.md`). A mail
-    /// sync running meanwhile is stopped at its next commit rather than writing its
-    /// cursor back, and the scope can be claimed at once.
+    /// that wants to force a full mail re-snapshot; a plain `sync_mail` after it reconciles, since
+    /// the cleared scopes snapshot. Another window needs no clear: under a **wider** one the next
+    /// `sync_mail` fetches only what it adds, and continues a widening a killed pass left, and for
+    /// a **narrower** one there is
+    /// [`prune_account_mail_outside_window`](Self::prune_account_mail_outside_window)
+    /// (`store-and-sync.md`). A mail sync running meanwhile is stopped at its next commit rather
+    /// than writing its cursor back, and the scope can be claimed at once; a first sync, which has
+    /// no cursor yet to be cleared, begins again.
     ///
     /// # Errors
     ///
@@ -33,13 +35,9 @@ impl Engine {
         Ok(())
     }
 
-    /// Prunes `account`'s locally-stored mail dated **before** `window`'s floor, so a
-    /// reduced sync depth holds even **offline** — with no provider round trip. When the
-    /// account is reachable, a host narrows depth by clearing the mail cursors and
-    /// re-syncing: the provider snapshot under the narrower `window` tombstones the
-    /// out-of-window rows. This is the counterpart for a disconnected account: it drops
-    /// that mail locally, so the app can enforce the new depth immediately and wait to
-    /// reconcile until the next sync.
+    /// Prunes `account`'s locally-stored mail dated **before** `window`'s floor. This is how a
+    /// host narrows sync depth, reachable or not: it needs no provider and no cursor cleared, and
+    /// a sync under the narrower window alone drops nothing.
     ///
     /// `window` is the account's [`SyncWindow`](crate::SyncWindow), or the
     /// [`MailboxWindows`] the account syncs under when a mailbox is held further back; a
@@ -58,8 +56,14 @@ impl Engine {
     /// The store claims no more than it kept: the depth recorded with each mail scope is lowered in
     /// the same step. So [`query_mail`](Self::query_mail) says the account's mail ends at `window`,
     /// and a later sync under a wider window fetches the pruned mail again, with no cursor to
-    /// clear. A sync under this one goes on from the cursor it had. A mail sync running meanwhile
-    /// is stopped at its next commit, as by [`clear_mail_cursors`](Self::clear_mail_cursors).
+    /// clear. A sync under this one goes on from the cursor it had, and so does a widening that was
+    /// under way, as far as `window` reaches.
+    ///
+    /// A mail sync running meanwhile is stopped at its next commit, and brings none of it back. Two
+    /// are not: where there is nothing to drop and nothing to lower, the sync goes on to the depth
+    /// it was asked for; and an account's first sync, which has no cursor yet, begins again under
+    /// the depth it was asked for. A host that lowers the depth during either prunes again after
+    /// it.
     ///
     /// # Errors
     ///

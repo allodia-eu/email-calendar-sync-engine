@@ -210,13 +210,59 @@ fn narrowing_lowers_each_depth_to_the_later_floor_and_never_deepens_one() {
     assert_eq!(narrowed.cursor().as_str(), "c1");
 }
 
-/// What a running widening fetched below the new floor is gone with it, so it begins afresh.
+/// The mail a widening fetched is kept down to the new floor, and so is its position. One that
+/// has nothing left to fetch above the floor ends.
 #[test]
-fn narrowing_ends_a_running_widening() {
-    let widening = StampedCursor::new(SyncState::new("c1"), account(since(4)))
-        .widening_to(MailboxWindows::default())
-        .band_begun();
-    let narrowed = widening.narrowed_to(&account(since(3)));
+fn narrowing_shortens_a_running_widening_and_keeps_its_position() {
+    let running = |to: MailboxWindows| {
+        StampedCursor::new(SyncState::new("c1"), account(since(4)))
+            .widening_to(to)
+            .band_begun()
+    };
+    let year = account(years_back(2025)).deepen(mailbox("sent"), years_back(2020));
+    // Pruned to the window it widens to, or a deeper one, it goes on as it was.
+    for windows in [year.clone(), account(years_back(2019))] {
+        let narrowed = running(year.clone()).narrowed_to(&windows);
+        assert_eq!(narrowed.to_state(), running(year.clone()).to_state());
+    }
+    // A floor that has moved on since, as one counted from today does every day.
+    let narrowed = running(year).narrowed_to(&account(since(2)));
     assert_eq!(narrowed.covered(), &account(since(4)));
-    assert_eq!((narrowed.target(), narrowed.is_band_begun()), (None, false));
+    assert_eq!(narrowed.target(), Some(&account(since(2))));
+    assert!(narrowed.is_band_begun());
+    assert_eq!(narrowed.cursor().as_str(), "c1");
+    // Pruned to what it covered before.
+    for windows in [account(since(4)), account(since(5))] {
+        let narrowed = running(MailboxWindows::default()).narrowed_to(&windows);
+        assert_eq!(narrowed.covered(), &windows);
+        assert_eq!((narrowed.target(), narrowed.is_band_begun()), (None, false));
+    }
+}
+
+/// A restamped record reads the same and is written differently each time, also with a widening
+/// running on it, and the next stamp has nothing of it.
+#[test]
+fn a_restamp_changes_the_text_and_not_what_it_says() {
+    let plain = StampedCursor::new(SyncState::new("c1"), account(since(4)));
+    let sent = account(years_back(2025)).deepen(mailbox("sent"), years_back(2020));
+    let widening = plain.clone().widening_to(sent);
+    for stamped in [plain, widening.clone(), widening.band_begun()] {
+        let mut texts = vec![stamped.to_state()];
+        for _ in 0..3 {
+            let restamped = StampedCursor::parse(texts.last().unwrap().clone()).restamped();
+            assert_eq!(restamped.covered(), stamped.covered());
+            assert_eq!(restamped.target(), stamped.target());
+            assert_eq!(restamped.is_band_begun(), stamped.is_band_begun());
+            assert_eq!(restamped.cursor(), stamped.cursor());
+            let text = restamped.to_state();
+            assert_eq!(StampedCursor::parse(text.clone()), restamped);
+            assert!(!texts.contains(&text), "{text:?}");
+            texts.push(text);
+        }
+    }
+    // What it is made of is what an engine that knows no restamp already passes over.
+    let text = StampedCursor::new(SyncState::new("c1"), account(since(4)))
+        .restamped()
+        .to_state();
+    assert_eq!(text.as_str(), "since=2026-04-01\ndeeper=* \\nbegun\nc1");
 }

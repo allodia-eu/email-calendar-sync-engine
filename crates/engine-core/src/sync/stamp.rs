@@ -39,6 +39,11 @@
 //! away with its next stamp. A line of its own, which it would hand the provider as part of the
 //! cursor, would break every pass on a provider that parses its cursor (a Graph `deltaLink`).
 //!
+//! A **restamp** ([`StampedCursor::restamped`]) writes the first of the widening's lines once more
+//! than it stands, or `\nbegun` where no widening runs. Neither says anything new, to this engine
+//! or to one that knows no restamp, but the text is another: whoever left the old one sees that the
+//! record was written meanwhile. The next stamp has none.
+//!
 //! A cursor covering the whole history is stored **bare**, so a bare cursor reads as covering the
 //! whole history, which is also how every cursor written before depths were recorded reads. A
 //! cursor that only looks stamped is the provider's own, kept whole.
@@ -67,6 +72,8 @@ pub struct StampedCursor {
     target: Option<MailboxWindows>,
     begun: bool,
     cursor: SyncState,
+    /// How many lines are written that say nothing ([`restamped`](Self::restamped)).
+    restamps: usize,
 }
 
 impl StampedCursor {
@@ -78,6 +85,7 @@ impl StampedCursor {
             target: None,
             begun: false,
             cursor,
+            restamps: 0,
         }
     }
 
@@ -102,27 +110,31 @@ impl StampedCursor {
     /// Records that the store dropped the mail `windows` does not admit: each mailbox is covered by
     /// the narrower of what it was and what `windows` holds it to, and never deeper than before.
     ///
-    /// A running widening is dropped, since what it had fetched may be among that mail: the next
-    /// one starts from the depth covered now.
+    /// A running widening is shortened alike and keeps its position: what it fetched is still held
+    /// down to `windows`. It ends where that leaves it nothing to widen to.
     #[must_use]
     pub fn narrowed_to(self, windows: &MailboxWindows) -> Self {
-        let later = |ours: SyncWindow, theirs: SyncWindow| {
-            if ours.covers(theirs) { theirs } else { ours }
+        let target = self.target.as_ref().map(|to| narrower(to, windows));
+        let narrowed = Self {
+            covered: narrower(&self.covered, windows),
+            target: None,
+            ..self
         };
-        let account = later(self.covered.account(), windows.account());
-        let deepened = self.covered.deepened().chain(windows.deepened());
-        let covered = deepened.fold(MailboxWindows::new(account), |narrowed, (mailbox, _)| {
-            let window = later(
-                self.covered.window_for(mailbox),
-                windows.window_for(mailbox),
-            );
-            if window == account {
-                narrowed
-            } else {
-                narrowed.deepen(mailbox.clone(), window)
-            }
-        });
-        Self::new(self.cursor, covered)
+        match target {
+            Some(target) => narrowed.widening_to(target),
+            None => narrowed,
+        }
+    }
+
+    /// The same record in a text it has not had since a pass last wrote it, for a store that has to
+    /// be seen to have written it. A record of the whole history has no such text, and stays as it
+    /// is.
+    #[must_use]
+    pub fn restamped(self) -> Self {
+        Self {
+            restamps: self.restamps + 1,
+            ..self
+        }
     }
 
     /// Reads a stored cursor. A bare cursor, or one that only looks stamped, covers the whole
@@ -144,6 +156,12 @@ impl StampedCursor {
         let mut stamped = format!("{SINCE}{floor}{END}");
         for (mailbox, window) in self.covered.deepened() {
             line(&mut stamped, window, mailbox.as_str());
+        }
+        for _ in 0..self.restamps {
+            match &self.target {
+                Some(target) => line(&mut stamped, target.account(), TARGET),
+                None => line(&mut stamped, SyncWindow::full(), BEGUN),
+            }
         }
         if let Some(target) = &self.target {
             line(&mut stamped, target.account(), TARGET);
@@ -193,6 +211,23 @@ impl StampedCursor {
     }
 }
 
+/// For each mailbox, the window of the two that begins later.
+fn narrower(ours: &MailboxWindows, theirs: &MailboxWindows) -> MailboxWindows {
+    let later = |ours: SyncWindow, theirs: SyncWindow| {
+        if ours.covers(theirs) { theirs } else { ours }
+    };
+    let account = later(ours.account(), theirs.account());
+    let deepened = ours.deepened().chain(theirs.deepened());
+    deepened.fold(MailboxWindows::new(account), |narrowed, (mailbox, _)| {
+        let window = later(ours.window_for(mailbox), theirs.window_for(mailbox));
+        if window == account {
+            narrowed
+        } else {
+            narrowed.deepen(mailbox.clone(), window)
+        }
+    })
+}
+
 /// One `deeper=` line naming `id` under `window`'s floor.
 fn line(out: &mut String, window: SyncWindow, id: &str) {
     out.push_str(DEEPER);
@@ -210,7 +245,7 @@ fn parse(raw: &str) -> Option<StampedCursor> {
     let (floor, mut rest) = raw.strip_prefix(SINCE)?.split_once(END)?;
     let mut covered = MailboxWindows::new(SyncWindow::since(floor.parse().ok()?));
     let mut target: Option<MailboxWindows> = None;
-    let mut begun = false;
+    let (mut begun, mut targets) = (0, 0);
     while let Some(line) = rest.strip_prefix(DEEPER) {
         let (entry, after) = line.split_once(END)?;
         let (floor, id) = entry.split_once(' ')?;
@@ -219,9 +254,10 @@ fn parse(raw: &str) -> Option<StampedCursor> {
         if !id.starts_with(RECORD) {
             covered = covered.deepen(MailboxId::try_from(id.as_str()).ok()?, window);
         } else if id == BEGUN {
-            begun = true;
+            begun += 1;
         } else if id == TARGET {
             target = Some(MailboxWindows::new(window));
+            targets += 1;
         } else {
             let mailbox = id.strip_prefix(TARGET)?.strip_prefix(' ')?;
             let mailbox = MailboxId::try_from(mailbox).ok()?;
@@ -229,8 +265,10 @@ fn parse(raw: &str) -> Option<StampedCursor> {
         }
         rest = after;
     }
+    let restamps = if target.is_some() { targets - 1 } else { begun };
     Some(StampedCursor {
-        begun: begun && target.is_some(),
+        begun: begun > 0 && target.is_some(),
+        restamps,
         covered,
         target,
         cursor: SyncState::new(rest),

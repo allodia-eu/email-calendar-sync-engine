@@ -40,7 +40,7 @@ fn provider() -> FakeProvider {
     }
 }
 
-async fn keys(engine: &Engine) -> Vec<String> {
+pub(crate) async fn keys(engine: &Engine) -> Vec<String> {
     let mut keys: Vec<String> = engine
         .messages(&account())
         .await
@@ -75,6 +75,17 @@ async fn a_depth_reduction_prune_keeps_what_a_deeper_mailbox_holds() {
     assert_eq!(keys(&engine).await, vec!["sent-new", "sent-old"]);
 }
 
+/// How many messages of `mailbox` the store lists, how far back it says it holds them, and
+/// whether the list goes on elsewhere.
+pub(crate) async fn listed(engine: &Engine, mailbox: MailboxId) -> (usize, SourceCoverage, bool) {
+    let query = MailListQuery::newest([MailSource::new(account(), mailbox)]);
+    let now = "2026-06-01T12:00:00Z".parse().unwrap();
+    let request = PageRequest::first(NonZeroU32::new(10).unwrap(), now);
+    let page = engine.query_mail(&query, &request).await.unwrap();
+    let coverage = *page.coverage.values().next().unwrap();
+    (page.rows.len(), coverage, page.next.is_some())
+}
+
 /// An account synced whole and then pruned says its mail ends where it was pruned to, so a host
 /// asks the server for the rest; and a sync asked for more again fetches it, no cursor cleared.
 #[tokio::test]
@@ -94,14 +105,7 @@ async fn a_pruned_account_is_not_listed_as_whole_and_can_be_widened_back() {
             )
             .await;
     };
-    let query = MailListQuery::newest([MailSource::new(account(), sent())]);
-    let list = async || {
-        let now = "2026-06-01T12:00:00Z".parse().unwrap();
-        let request = PageRequest::first(NonZeroU32::new(10).unwrap(), now);
-        let page = engine.query_mail(&query, &request).await.unwrap();
-        let coverage = *page.coverage.values().next().unwrap();
-        (page.rows.len(), coverage, page.next.is_some())
-    };
+    let list = async || listed(&engine, sent()).await;
     sync(MailboxWindows::default()).await;
     assert_eq!(list().await, (3, SourceCoverage::Whole, false));
 

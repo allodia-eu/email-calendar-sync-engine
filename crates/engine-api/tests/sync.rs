@@ -53,6 +53,8 @@ mod mailbox_counts;
 mod mailbox_window;
 #[path = "sync/mailbox_windows.rs"]
 mod mailbox_windows;
+#[path = "sync/pruned_meanwhile.rs"]
+mod pruned_meanwhile;
 #[path = "sync/reach.rs"]
 mod reach;
 #[path = "sync/reads.rs"]
