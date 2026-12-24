@@ -130,6 +130,7 @@ mod smtp_stream;
 mod store;
 mod store_message;
 mod stream;
+mod stream_completion;
 mod sync;
 mod target;
 mod tls_info;

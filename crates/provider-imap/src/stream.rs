@@ -36,8 +36,7 @@ use engine_core::{
     time::CalendarDate,
 };
 use engine_provider::{
-    EmailChunk, ListedAfter, MessageDetail, PassMode, ProviderError, ProviderResult, SyncKind,
-    split_page,
+    EmailChunk, MessageDetail, PassMode, ProviderError, ProviderResult, SyncKind, split_page,
 };
 use futures_util::Stream;
 use time::Month;
@@ -49,6 +48,7 @@ use crate::{
     metadata_fetch::{fetch_items, needs_structure, settle_across, spare_helpers},
     parse::FetchRow,
     pool::ImapPool,
+    stream_completion::Completion,
     sync::{effective_uid_next, sync_page_selected, uid_set_spec},
     transport::Connection,
     transport_command::format_imap_date,
@@ -302,78 +302,6 @@ where
                 let checkpoint = completion.checkpoint(group_low);
                 yield EmailChunk::additive(changed, Vec::new(), total, checkpoint);
             }
-        }
-    }
-}
-
-/// How a [`backfill_scan`] checkpoints its groups and what its last chunk advances to.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Completion {
-    /// A cold backfill: each group checkpoints `backfill_low`, and the last advances to the
-    /// `frontier`, reconciling when the pass started fresh.
-    Backfill {
-        /// The cursor the backfill completes on.
-        frontier: MailboxCursor,
-        /// Whether the pass saw the whole window this session, and so reconciles.
-        is_fresh: bool,
-    },
-    /// A widening's band: each group checkpoints the band watermark, and the last advances to
-    /// the delta cursor the band kept (`crate::band`).
-    Band {
-        /// The delta cursor, with no band in it.
-        kept: MailboxCursor,
-    },
-}
-
-impl Completion {
-    fn reconciles(self) -> bool {
-        matches!(self, Self::Backfill { is_fresh: true, .. })
-    }
-
-    fn checkpoint(self, low: u32) -> SyncState {
-        match self {
-            Self::Backfill { frontier, .. } => MailboxCursor {
-                backfill_low: Some(low),
-                reconciled: false,
-                ..frontier
-            },
-            Self::Band { kept } => MailboxCursor {
-                band_low: Some(low),
-                ..kept
-            },
-        }
-        .encode()
-    }
-
-    /// The chunk that ends the scan, `present` being every key it saw.
-    ///
-    /// A resumed backfill is the rest of a listing whose start an earlier pass read, so it cannot
-    /// say which messages are gone. The pass after it does ([`MailboxCursor::reconciled`]).
-    fn end(
-        self,
-        changed: Vec<Message>,
-        present: Vec<ProviderKey>,
-        total: Option<usize>,
-    ) -> EmailChunk {
-        let additive = |changed, cursor: MailboxCursor| {
-            EmailChunk::additive(changed, Vec::new(), total, cursor.encode())
-        };
-        match self {
-            Self::Backfill { frontier, is_fresh } => {
-                let last = MailboxCursor {
-                    lost: false,
-                    ..frontier
-                };
-                if is_fresh {
-                    return EmailChunk::reconcile_last(changed, present, total, last.encode());
-                }
-                additive(changed, last).with_unproven(if frontier.lost {
-                    ListedAfter::LostCheckpoint
-                } else {
-                    ListedAfter::NoCheckpoint
-                })
-            }
-            Self::Band { kept } => additive(changed, kept),
         }
     }
 }

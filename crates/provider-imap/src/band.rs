@@ -50,7 +50,8 @@ use crate::{
     cursor::MailboxCursor,
     pool::ImapPool,
     provider::ImapProvider,
-    stream::{Completion, backfill_scan, imap_date, list_groups},
+    stream::{backfill_scan, imap_date, list_groups},
+    stream_completion::Completion,
     transport::Connection,
     transport_search::DatedSearch,
 };
