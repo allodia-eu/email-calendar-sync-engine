@@ -153,7 +153,7 @@ async fn an_aged_out_delta_link_restarts_the_pass_as_a_full_snapshot() {
 #[tokio::test]
 async fn the_resync_restarts_the_whole_pass_so_every_page_feeds_the_present_set() {
     // Guards the *shape* of the recovery, not just that it recovers. Recovering only the one
-    // failing call — refetching it without the cursor while later pages still carried it —
+    // failing call (refetching it without the cursor while later pages still carried it)
     // would leave those later pages classed `Delta`, contributing nothing to `present`, while
     // the pass as a whole reconciles from page one. End-of-pass tombstoning would then delete
     // every message those pages returned: a sync stall turned into data loss. So after the
@@ -190,7 +190,7 @@ async fn the_resync_restarts_the_whole_pass_so_every_page_feeds_the_present_set(
     assert_eq!(
         chunks.iter().map(|c| c.present.len()).sum::<usize>(),
         2,
-        "page two feeds `present` too — otherwise the reconcile tombstones it"
+        "page two feeds `present` too, or the reconcile tombstones it"
     );
     assert!(chunks.last().unwrap().is_reconcile_final());
 }

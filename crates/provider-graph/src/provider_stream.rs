@@ -61,7 +61,7 @@ pub(super) fn email<'a>(
                 Ok(page) => page,
                 // Graph has expired the stored deltaLink (`410 SyncStateNotFound`): it cannot
                 // produce a delta from that cursor again, ever. Drop it and restart the pass
-                // as a full snapshot. Without this the folder is wedged for good — every pass
+                // as a full snapshot. Without this the folder is wedged for good: every pass
                 // replays the same dead cursor, upserts nothing, and no new mail is delivered
                 // again.
                 //
@@ -69,8 +69,8 @@ pub(super) fn email<'a>(
                 // load-bearing: `cursor` is what decides each page's `SyncKind`, and a
                 // reconciling pass tombstones against the `present` set that *every* page
                 // contributes. Re-fetching only this page without the cursor, while later
-                // pages still carried it, would leave those pages `Delta` — contributing
-                // nothing to `present` — and the reconcile would then tombstone every message
+                // pages still carried it, would leave those pages `Delta`, contributing
+                // nothing to `present`, and the reconcile would then tombstone every message
                 // they returned. Hence only before the first page is committed; after that
                 // the mode is already fixed and a restart would drop what was yielded.
                 Err(err)
@@ -85,7 +85,7 @@ pub(super) fn email<'a>(
             };
             total = total.or(page.total);
             // Decide the pass mode once, from the first page: a snapshot (first sync)
-            // reconciles — its present set tombstones absent rows; a delta is additive.
+            // reconciles, and its present set tombstones absent rows; a delta is additive.
             let pass_mode = *mode.get_or_insert(match page.kind {
                 SyncKind::Snapshot => PassMode::Reconcile,
                 SyncKind::Delta => PassMode::Additive,

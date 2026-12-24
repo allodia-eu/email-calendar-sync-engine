@@ -349,9 +349,11 @@ fn a_message_listed_again_after_a_destroy_is_held() {
     );
 }
 
+/// At this size a cost that grew with what is already held would take minutes, not the fraction of
+/// a second it takes. Nothing here asserts a bound: that shows as a run that does not end.
 #[test]
 fn a_pass_in_items_of_one_message_is_netted_in_order() {
-    let count = 1_000;
+    let count = 50_000;
     let mut net = NetChanges::default();
     for n in 0..count {
         net.absorb(FeedChanges {
