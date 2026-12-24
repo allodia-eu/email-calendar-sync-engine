@@ -384,28 +384,34 @@ async fn the_items_before_the_end_are_those_the_bridge_reads() {
     }
 }
 
-/// A provider built with a depth bounds a pass whose caller names none, and the end says so: a
-/// message from before that depth is not missing.
+/// The depth a provider is built with is `stream_email`'s default, not the feed's: asked for
+/// everything, the feed reads everything, so mail from before that depth is not missing.
 #[tokio::test]
-async fn a_pass_bounded_by_the_providers_own_depth_reports_that_window() {
-    let (mut provider, _) = provider(
+async fn a_provider_built_with_a_depth_reads_the_window_its_feed_is_asked_for() {
+    let (mut provider, recorded) = provider(
         QRESYNC,
         &[
             opened("a1", 1000, 5, 7),
-            done("a2", "* SEARCH 4\r\n"),
-            messages("a3", &[4]),
+            messages("a2", &[3, 4]),
+            messages("a3", &[1, 2]),
             opened("a4", 1000, 5, 7),
         ],
     )
     .await;
-    provider.since = Some(time::Date::from_calendar_date(2026, time::Month::January, 1).unwrap());
+    provider.since = Some(time::Date::from_calendar_date(2026, time::Month::July, 1).unwrap());
     let feed = provider.folder_feed(&account());
-    let (items, _) = items(&feed, None, SyncWindow::full()).await;
-    let Some(FeedItem::End(PassOutcome::Complete { window, .. })) = items.last() else {
-        panic!("{items:?}");
+    let scope = feed.scope();
+    let asked = MailboxWindows::new(SyncWindow::full());
+    let read = Collected::read(&feed, &scope, None, asked.clone(), TUNING).await;
+    let done = finished(read);
+    let Coverage::Everything { window, .. } = done.coverage() else {
+        panic!("{:?}", done.coverage());
     };
-    let floor = SyncWindow::since(CalendarDate::new(2026, 1, 1).unwrap());
-    assert_eq!(window, &MailboxWindows::new(floor));
+    assert_eq!(window, &asked);
+    // Mail of March, before the provider's own depth.
+    assert_eq!(done.changes().changed.len(), 4);
+    let sent = written(&recorded);
+    assert!(!sent.contains("SEARCH"), "{sent}");
 }
 
 #[path = "feed_interrupted_tests.rs"]

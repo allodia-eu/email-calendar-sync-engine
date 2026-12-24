@@ -148,6 +148,35 @@ async fn changes_between_the_parts_of_a_first_sync_all_arrive() {
     }
 }
 
+/// A reader may keep a pass that has ended, and the folder's next command needs its connection.
+#[tokio::test]
+async fn a_pass_that_ended_holds_no_connection() {
+    let rest = [opened("a1", 1000, 5, 7), messages("a2", &[1, 2])];
+    let delta = [
+        opened("a1", 1000, 5, 7),
+        done("a2", ""),
+        opened("a3", 1000, 5, 7),
+    ];
+    for (from, replies) in [
+        ("v1000;n5;g1;m7;b3", &rest[..]),
+        ("v1000;n5;g1;m7;r", &delta),
+    ] {
+        let (provider, _) = provider(QRESYNC, replies).await;
+        let feed = provider.folder_feed(&account());
+        let (scope, from) = (feed.scope(), checkpoint(from));
+        let window = MailboxWindows::new(SyncWindow::full());
+        let mut pass = feed.pass(&scope, Some(&from), window, TUNING);
+        while !matches!(pass.next().await.unwrap(), FeedItem::End(_)) {}
+        // The server cannot be dialled again, so only the pass's own connection can serve this.
+        let next = tokio::time::timeout(
+            core::time::Duration::from_secs(1),
+            provider.folder_session(),
+        );
+        assert!(matches!(next.await, Ok(Ok(_))), "{from:?}");
+        drop(pass);
+    }
+}
+
 #[tokio::test]
 async fn a_backfill_after_a_lost_checkpoint_says_so() {
     let rest = [opened("a1", 1000, 5, 7), messages("a2", &[1, 2])];

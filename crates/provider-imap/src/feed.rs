@@ -12,10 +12,15 @@
 //! | From a cursor of a reconciled folder | `Exhausted` | `Complete`, fell back: every flag and key is read. `Exhausted` where Yahoo's `XYMHIGHESTMODSEQ` says nothing changed |
 //! | From a backfill's checkpoint | `Listed` | `Listed` |
 //! | The pass after that one | `Complete`, fell back: the delta and one listing of keys | `Complete`, fell back |
+//! | From a cursor whose `UIDNEXT` is above the folder's | `Complete`, fell back, or `Listed` when resumed | the same |
 //! | From a cursor of another `UIDVALIDITY`, of an older sync, or without a mod-sequence | `Complete`, fell back | `Complete`, fell back (without a mod-sequence, as from any cursor) |
 //!
 //! A pass that loses its connection, or whose folder is renumbered while it is read, fails, with
 //! what it had checkpointed left to resume from. It never ends as a shorter pass would.
+//!
+//! **A pass reads under the window it is asked for**, and names that one. The depth the provider
+//! was built with is [`stream_email`](engine_provider::Provider::stream_email)'s default, not this
+//! feed's.
 //!
 //! **The numbering is checked again before an end a host may decide from.** A folder deleted and
 //! made again under one name keeps its name and changes its `UIDVALIDITY`, and a session that has
@@ -30,8 +35,8 @@ use engine_core::{
 };
 use engine_provider::{
     Checkpoint, EmailChunk, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope, FeedTuning,
-    MailFeed, PassFailure, PassMode, PassOutcome, Provider, ProviderError, RAW_STATE_FEED,
-    SyncKind, refuse_mismatch,
+    ListedAfter, MailFeed, PassFailure, PassMode, PassOutcome, Provider, ProviderError,
+    RAW_STATE_FEED, SyncKind, refuse_mismatch,
 };
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -119,10 +124,12 @@ where
                     return;
                 }
             };
-            let own = provider.own_window(&window);
+            // The window asked, and never the provider's own depth: a reader refuses a listing of
+            // any other, since it removes what the listing leaves out.
+            let own = window.window_for(&provider.mailbox);
             // Its borrow ends as `ImapProvider::folder_stream`'s does: before the error, and
             // parked only after a refusal.
-            let mut ended: Result<Option<(SyncState, bool)>, ProviderError> = Ok(None);
+            let mut ended: Result<Option<End>, ProviderError> = Ok(None);
             {
                 let chunks = crate::stream::stream_email(
                     &mut connection,
@@ -154,26 +161,30 @@ where
                     }
                     let Some(state) = advance_to else { continue };
                     if let Some(after) = unproven {
-                        yield Ok(FeedItem::End(PassOutcome::Listed { at: at(state), after }));
-                        return;
+                        ended = Ok(Some(End::Listed(state, after)));
+                        break;
                     }
                     if read_whole(&state) {
-                        ended = Ok(Some((state, listed_all)));
+                        ended = Ok(Some(End::Whole { state, listed_all }));
                         break;
                     }
                     yield Ok(FeedItem::Checkpoint(at(state)));
                 }
             }
-            if let Ok(Some(_)) = ended
+            if let Ok(Some(End::Whole { .. })) = ended
                 && let Err(error) = numbered_as_opened(&mut connection, &provider.mailbox).await
             {
                 ended = Err(error.into());
             }
             match ended {
-                Ok(Some((state, listed_all))) => {
-                    let to = at(state);
-                    // Parked before the end goes out, since a reader may keep the pass.
+                // Parked before an end goes out, since a reader may keep the pass.
+                Ok(Some(End::Listed(state, after))) => {
                     drop(connection);
+                    yield Ok(FeedItem::End(PassOutcome::Listed { at: at(state), after }));
+                }
+                Ok(Some(End::Whole { state, listed_all })) => {
+                    drop(connection);
+                    let to = at(state);
                     let outcome = match from {
                         Some(from) if !listed_all => {
                             yield Ok(FeedItem::Checkpoint(to.clone()));
@@ -181,11 +192,7 @@ where
                         }
                         _ => PassOutcome::Complete {
                             to,
-                            window: if own == window.window_for(&provider.mailbox) {
-                                window
-                            } else {
-                                own.into()
-                            },
+                            window,
                             fell_back: from.is_some(),
                         },
                     };
@@ -201,6 +208,14 @@ where
             }
         }))
     }
+}
+
+/// The end a pass's last chunk proves.
+enum End {
+    /// The rest of a backfill, which began before this pass.
+    Listed(SyncState, ListedAfter),
+    /// Everything there was to read: `listed_all` when every key was, and not a delta alone.
+    Whole { state: SyncState, listed_all: bool },
 }
 
 /// Whether a pass that advanced to `state` read everything: the cursor of a folder left
