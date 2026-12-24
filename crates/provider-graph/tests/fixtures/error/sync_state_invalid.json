@@ -1,0 +1,18 @@
+{
+  "error": {
+    "code": "SyncStateInvalid",
+    "innererror": {
+      "internalexception": {
+        "internalexception": {
+          "message": "Synchronization state data is corrupt or otherwise invalid.",
+          "type": "Microsoft.Exchange.Services.Core.Types.ErrorInvalidSyncStateDataException"
+        },
+        "message": "\"Exchange service returned error ErrorInvalidSyncStateData: Synchronization state data is corrupt or otherwise invalid.\".",
+        "type": "Microsoft.Exchange.Services.ExchangeService.ExchangeServiceErrorResponseException"
+      },
+      "message": "The sync state identified using the request token 'opaque-token-1' is no longer valid.",
+      "type": "Microsoft.Exchange.Services.OData.ODataResponseException"
+    },
+    "message": "The sync state identified using the request token 'opaque-token-1' is no longer valid."
+  }
+}
