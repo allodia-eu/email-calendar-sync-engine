@@ -339,9 +339,9 @@ fn refused_import(creation: &str, refusal: &Value) -> ProviderResult<ImportedMes
         kind @ ("invalidEmail" | "tooLarge" | "tooManyMailboxes" | "tooManyKeywords") => Err(
             ProviderError::item_unavailable(format!("the target refused the message ({kind})")),
         ),
-        "blobNotFound" => Err(ProviderError::retryable(
-            "not stored: the target no longer holds the uploaded message",
-        )),
+        "blobNotFound" => Err(blob_gone()),
+        // How RFC 8621 §4.8 has a blob id refused that names no blob the user can read.
+        "invalidProperties" if names_only(refusal, "blobId") => Err(blob_gone()),
         // The target's own state (`providers.md`, "Import"), which waiting does not change.
         "overQuota" => Err(ProviderError::refused_by_target(TargetRefusal::StorageFull)),
         "invalidProperties" if names_only(refusal, "mailboxIds") => Err(
@@ -352,6 +352,11 @@ fn refused_import(creation: &str, refusal: &Value) -> ProviderResult<ImportedMes
         )),
         _ => Err(JmapError::refused_create(creation, refusal).into()),
     }
+}
+
+/// The upload is no longer to be had, which a new one cures.
+fn blob_gone() -> ProviderError {
+    ProviderError::retryable("not stored: the target no longer holds the uploaded message")
 }
 
 /// What a refused inline blob means for its message.

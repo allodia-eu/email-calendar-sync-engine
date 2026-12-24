@@ -256,7 +256,8 @@ account with neither could send no message, so it imports nothing.
   `invalidEmail`, `tooLarge`, `tooManyMailboxes` and `tooManyKeywords` are `item_unavailable`;
   the target's own state is its named `TargetRefusal` (`overQuota`, as a `SetError` or a method
   error, is `StorageFull`; `invalidProperties` naming only `mailboxIds` is `NoSuchContainer`;
-  `forbidden` is `ReadOnlyContainer`); `blobNotFound` is retryable; a message named nowhere, or
+  `forbidden` is `ReadOnlyContainer`); `blobNotFound`, and an `invalidProperties` that
+  names only `blobId`, is retryable; a message named nowhere, or
   a `serverPartialFail`, may be stored (`requires_confirmation`).
 - **A refused blob is its message's cause.** RFC 9404 refuses a blob on its own (`notCreated`),
   and Stalwart then fails the whole `Email/import` with `invalidResultReference`. Only that

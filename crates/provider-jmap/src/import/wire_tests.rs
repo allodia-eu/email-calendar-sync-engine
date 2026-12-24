@@ -315,7 +315,7 @@ fn already_there_is_a_link_not_a_failure() {
 
 #[test]
 fn a_message_the_target_will_never_take_is_unavailable_and_an_expired_blob_retryable() {
-    let messages: Vec<_> = (0..5).map(|n| message(&n.to_string(), &["x"])).collect();
+    let messages: Vec<_> = (0..6).map(|n| message(&n.to_string(), &["x"])).collect();
     let entries: Vec<_> = messages
         .iter()
         .enumerate()
@@ -323,12 +323,13 @@ fn a_message_the_target_will_never_take_is_unavailable_and_an_expired_blob_retry
         .collect();
     let answers = read_answer(
         &json!([
-            uploaded(&["b0000000000", "b0000000001", "b0000000002", "b0000000003", "b0000000004"], &json!({})),
+            uploaded(&["b0000000000", "b0000000001", "b0000000002", "b0000000003", "b0000000004", "b0000000005"], &json!({})),
             ["Email/import", { "notCreated": {
                 "m0000000000": { "type": "invalidEmail" },
                 "m0000000001": { "type": "tooManyMailboxes" },
                 "m0000000002": { "type": "tooManyKeywords" },
                 "m0000000003": { "type": "blobNotFound" },
+                "m0000000004": { "type": "invalidProperties", "properties": ["blobId"] },
             } }, "1"]
         ]),
         &entries,
@@ -336,12 +337,10 @@ fn a_message_the_target_will_never_take_is_unavailable_and_an_expired_blob_retry
     for unavailable in &answers[..3] {
         assert!(unavailable.as_ref().unwrap_err().is_item_unavailable());
     }
-    assert_eq!(
-        answers[3].as_ref().unwrap_err().class(),
-        FailureClass::Retryable
-    );
+    let class = |n: usize| answers[n].as_ref().unwrap_err().class();
+    assert_eq!([class(3), class(4)], [FailureClass::Retryable; 2]);
     // Named in neither map: it may be stored.
-    assert!(answers[4].as_ref().unwrap_err().requires_confirmation());
+    assert!(answers[5].as_ref().unwrap_err().requires_confirmation());
 }
 
 #[test]
