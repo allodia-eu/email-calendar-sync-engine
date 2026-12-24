@@ -11,10 +11,14 @@ use std::{
     time::Duration,
 };
 
-use engine_http::test_server::{SilentServer, held_until, reply};
+use engine_http::test_server::{SilentServer, held_until, reply, user_agent};
+use engine_tls::{TlsClientConfig, TlsPolicy};
 
 use super::{Commit, Posted};
-use crate::test_support::{client, json, server};
+use crate::{
+    AddressPolicy, TokenClient,
+    test_support::{client, json, server},
+};
 
 fn url(base: &str) -> url::Url {
     url::Url::parse(&format!("{base}/token")).unwrap()
@@ -200,4 +204,105 @@ async fn an_endless_answer_is_read_to_a_limit() {
         panic!("{posted:?}");
     };
     assert!(reply.body.len() < 2 * super::BODY);
+}
+
+#[test]
+fn an_answer_hides_its_body() {
+    let reply = crate::test_support::reply(200, "the-token");
+    let raw = format!("{:?}", b"the-token");
+    let dump = format!("{:?}", Posted::Reply(reply));
+    assert!(!dump.contains("the-token") && !dump.contains(raw.trim_matches(['[', ']'])));
+}
+
+#[tokio::test]
+async fn a_token_goes_to_no_private_address_where_the_host_says_so() {
+    let (base, seen) = server(|_, _| json("200 OK", "{}"));
+    let client = TokenClient::new(
+        TlsClientConfig::bundled(),
+        user_agent(),
+        AddressPolicy::PublicOnly,
+    );
+    let count = Arc::new(AtomicU32::new(0));
+    let named = base.replace("127.0.0.1", "localhost");
+    for base in [base, named] {
+        let posted = client
+            .post(&url(&base), String::new(), counted(&count, true))
+            .await;
+        assert!(matches!(posted, Posted::Unreachable(_)), "{posted:?}");
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// A TLS server that speaks `protocol`, and what it has decrypted so far. It answers an HTTP/1.1
+/// request once that has come.
+async fn tls_server(protocol: &str) -> (TokenClient, url::Url, Arc<Mutex<Vec<u8>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+    let certificate = made.cert.der().clone();
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(made.key_pair.serialize_der());
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.clone()], key.into())
+        .unwrap();
+    config.alpn_protocols = vec![protocol.as_bytes().to_vec()];
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = url(&format!("https://{}", listener.local_addr().unwrap()));
+    let read = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&read);
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut stream = acceptor.accept(stream).await.unwrap();
+        let mut buffer = [0_u8; 1024];
+        while let Ok(count @ 1..) = stream.read(&mut buffer).await {
+            record.lock().unwrap().extend_from_slice(&buffer[..count]);
+            if record.lock().unwrap().ends_with(b"form") {
+                let answer = json("200 OK", "{}");
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        }
+    });
+    let tls = engine_tls::client_config(&TlsPolicy::pinned(vec![certificate])).unwrap();
+    let client = TokenClient::new(tls, user_agent(), AddressPolicy::Any);
+    (client, url, read)
+}
+
+/// Over TLS the connection is up when the handshake is over, and HTTP/2 greets first: neither its
+/// greeting nor a byte of the request may come before the commit.
+#[tokio::test]
+async fn the_commit_runs_after_the_handshake_and_before_any_protocol() {
+    for (protocol, first) in [("http/1.1", &b"POST "[..]), ("h2", b"PRI * HTTP/2.0")] {
+        for agrees in [true, false] {
+            let (client, url, read) = tls_server(protocol).await;
+            let early = Arc::new(Mutex::new(None));
+            let (look, slot) = (Arc::clone(&read), Arc::clone(&early));
+            let commit: Commit = Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                *slot.lock().unwrap() = Some(look.lock().unwrap().len());
+                agrees
+            });
+            let asking =
+                tokio::spawn(async move { client.post(&url, "form".to_owned(), commit).await });
+            if agrees {
+                while !read.lock().unwrap().starts_with(first) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                if protocol == "h2" {
+                    asking.abort();
+                } else {
+                    let posted = asking.await.unwrap();
+                    assert!(matches!(posted, Posted::Reply(_)), "{posted:?}");
+                }
+            } else {
+                assert!(matches!(asking.await.unwrap(), Posted::Withheld));
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                assert!(read.lock().unwrap().is_empty(), "{protocol}");
+            }
+            assert_eq!(*early.lock().unwrap(), Some(0), "{protocol}");
+        }
+    }
 }

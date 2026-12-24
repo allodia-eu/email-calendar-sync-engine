@@ -4,6 +4,8 @@
 //! hold them, since a loopback server would need the first of them switched off. The requests
 //! between them run against a server on loopback, which the HTTPS rule exempts.
 
+use engine_http::test_server::user_agent;
+
 use super::*;
 use crate::test_support::{discovery, json, path, server};
 
@@ -44,33 +46,82 @@ fn the_issuer_parameter_flag_is_carried_off_the_document() {
     assert!(!metadata.issuer_parameter_supported);
 }
 
+/// Every endpoint of a document is held to the rule in `hops.rs`.
 #[test]
-fn only_https_urls_are_followed() {
-    assert!(require_https("https://api.example.com/x").is_ok());
-    // A plaintext hop would put the authorization code (and the token it mints) in the
-    // clear. Refused, not warned about.
-    assert!(matches!(
-        require_https("http://api.example.com/x"),
-        Err(DiscoveryError::InsecureUrl(_))
-    ));
-    // Non-HTTP schemes are equally unacceptable as a discovery hop.
-    assert!(require_https("file:///etc/passwd").is_err());
-    assert!(require_https("not a url").is_err());
+fn no_endpoint_from_elsewhere_is_on_this_machine() {
+    let endpoints: [fn(&mut RawAuthServerMetadata) -> &mut Option<String>; 6] = [
+        |raw| &mut raw.authorization_endpoint,
+        |raw| &mut raw.token_endpoint,
+        |raw| &mut raw.registration_endpoint,
+        |raw| &mut raw.revocation_endpoint,
+        |raw| &mut raw.userinfo_endpoint,
+        |raw| &mut raw.end_session_endpoint,
+    ];
+    for endpoint in endpoints {
+        let mut document = raw("https://as.example.com", &["S256"]);
+        *endpoint(&mut document) = Some("https://localhost/x".to_owned());
+        let refused = validate(document, "https://as.example.com", "url");
+        assert!(matches!(refused, Err(DiscoveryError::AddressRefused(_))));
+    }
 }
 
-#[test]
-fn a_url_is_passed_on_as_the_server_wrote_it() {
-    // The resource a server publishes goes back to it as the RFC 8707 `resource`, and a server
-    // may compare that as a string: `https://mail.example.com/` is not the
-    // `https://mail.example.com` it published, and it answers `invalid_target`.
-    assert_eq!(
-        require_https("https://mail.example.com").unwrap(),
-        "https://mail.example.com"
-    );
-    assert_eq!(
-        require_https("http://localhost:28081").unwrap(),
-        "http://localhost:28081"
-    );
+#[tokio::test]
+async fn a_host_on_a_network_of_its_own_asks_public_addresses_only() {
+    let (base, seen) = server(|base, _| json("200 OK", &document(base)));
+    let tls = TlsClientConfig::bundled();
+    let discovery = Discovery::new(&tls, &user_agent(), AddressPolicy::PublicOnly).unwrap();
+    let refused = |result| matches!(result, Err(DiscoveryError::AddressRefused(_)));
+    assert!(refused(discovery.auth_server(&base).await.map(drop)));
+    assert!(refused(discovery.protected_resource(&base).await.map(drop)));
+    let private = discovery.auth_server("https://192.168.1.10").await;
+    assert!(refused(private.map(drop)));
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_document_without_end_is_not_read_to_it() {
+    let (base, _) = server(|_, _| json("200 OK", &" ".repeat(2 * 1024 * 1024)));
+    let refused = discovery().auth_server(&base).await.unwrap_err();
+    assert!(refused.to_string().contains("too large"), "{refused}");
+}
+
+/// RFC 9728 §3.3: a server cannot describe a resource that is not its own.
+#[tokio::test]
+async fn a_document_about_another_origin_is_not_used() {
+    for (claimed, used) in [
+        ("https://mail.example.com/jmap", false),
+        ("BASE/jmap/session", true),
+        ("BASE", true),
+    ] {
+        let (base, _) = server(move |base, _| {
+            let claimed = claimed.replace("BASE", base);
+            let body = format!(r#"{{"resource":"{claimed}","authorization_servers":["{base}"]}}"#);
+            json("200 OK", &body)
+        });
+        let found = discovery()
+            .protected_resource(&format!("{base}/jmap"))
+            .await;
+        match found {
+            Ok(found) => assert!(used && found.resource.is_some(), "{claimed}"),
+            Err(DiscoveryError::ResourceMismatch { claimed, .. }) => assert!(!used, "{claimed}"),
+            Err(other) => panic!("{other}"),
+        }
+    }
+}
+
+/// An issuer names itself with a trailing slash in one document and without it in another.
+#[tokio::test]
+async fn a_resource_that_names_its_issuer_with_a_slash_vouches_for_it() {
+    let (base, _) = server(|base, _| {
+        let body = format!(r#"{{"resource":"{base}","authorization_servers":["{base}/"]}}"#);
+        json("200 OK", &body)
+    });
+    let mut issuer = validate(raw(&base, &["S256"]), &base, "url").unwrap();
+    issuer.issuer.clone_from(&base);
+    let named = discovery()
+        .resource_for(&issuer, &format!("{base}/dav"))
+        .await;
+    assert_eq!(named.unwrap(), Some(base));
 }
 
 #[test]

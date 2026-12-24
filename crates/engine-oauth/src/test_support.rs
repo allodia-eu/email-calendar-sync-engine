@@ -9,14 +9,19 @@ use std::{
 use engine_http::test_server::{self, read_request_blocking, user_agent};
 use engine_tls::TlsClientConfig;
 
-use crate::{Discovery, TokenClient};
+use crate::{AddressPolicy, Discovery, TokenClient};
 
 pub(crate) fn client() -> TokenClient {
-    TokenClient::new(TlsClientConfig::bundled(), user_agent())
+    TokenClient::new(TlsClientConfig::bundled(), user_agent(), AddressPolicy::Any)
 }
 
 pub(crate) fn discovery() -> Discovery {
-    Discovery::new(&TlsClientConfig::bundled(), &user_agent()).expect("a client")
+    Discovery::new(
+        &TlsClientConfig::bundled(),
+        &user_agent(),
+        AddressPolicy::Any,
+    )
+    .expect("a client")
 }
 
 /// A JSON answer with `status`, such as `"200 OK"`.

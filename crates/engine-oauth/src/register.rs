@@ -12,7 +12,10 @@
 use engine_provider::Secret;
 use serde::{Deserialize, Serialize};
 
-use crate::{AuthServerMetadata, Discovery, DiscoveryError, discovery::transport, http::detail};
+use crate::{
+    AuthServerMetadata, Discovery, DiscoveryError, discovery::transport, hops::parse_https,
+    http::whole,
+};
 
 /// How a host describes itself to a server it registers with.
 ///
@@ -82,7 +85,8 @@ impl Discovery {
     /// # Errors
     ///
     /// [`DiscoveryError::Registration`] if the server offers no registration, refuses this one or
-    /// answers with no client id, or [`DiscoveryError::Transport`] on a network failure.
+    /// answers with no client id, [`DiscoveryError::AddressRefused`] if its address may not be
+    /// connected to, or [`DiscoveryError::Transport`] on a network failure.
     pub async fn register(
         &self,
         metadata: &AuthServerMetadata,
@@ -110,7 +114,7 @@ impl Discovery {
             scope: &scopes.join(" "),
         };
         let response = self
-            .http()
+            .http_for(&parse_https(endpoint)?)?
             .post(endpoint)
             .json(&request)
             .send()
@@ -120,10 +124,10 @@ impl Discovery {
         if !status.is_success() {
             return Err(refused(endpoint, format!("http {}", status.as_u16())));
         }
-        let issued: RegistrationResponse = response
-            .json()
-            .await
-            .map_err(|error| refused(endpoint, detail(error)))?;
+        let body = whole(response).await.map_err(transport)?;
+        let body = body.ok_or_else(|| refused(endpoint, "too large".to_owned()))?;
+        let issued: RegistrationResponse =
+            serde_json::from_slice(&body).map_err(|error| refused(endpoint, error.to_string()))?;
         Ok(RegisteredClient {
             client_id: issued.client_id,
             client_secret: issued.client_secret.map(Secret::new),

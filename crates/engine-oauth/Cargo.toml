@@ -23,8 +23,9 @@ async-trait = { workspace = true }
 # The sharing of one attempt between callers.
 futures-util = { workspace = true }
 # An attempt runs in a task of its own on the host's runtime, so a caller that gives up does not
-# abandon a request already sent; `time` bounds the wait for the guard.
-tokio = { workspace = true, features = ["time"] }
+# abandon a request already sent; `time` bounds the wait for the guard, and `net` looks up a name for
+# a host that connects to public addresses only.
+tokio = { workspace = true, features = ["time", "net"] }
 # `Retry-After` as an HTTP-date.
 httpdate = { workspace = true }
 url = { workspace = true }
@@ -43,6 +44,10 @@ tokio = { workspace = true, features = ["time", "net", "io-util", "sync", "test-
 engine-http = { workspace = true, features = ["test-server"] }
 # A `CredentialSource` over a grant, as a broker writes one.
 engine-core = { workspace = true }
+# A TLS server that sees whether anything arrives before the commit has run.
+rcgen = "0.13"
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
 
 [lints]
 workspace = true

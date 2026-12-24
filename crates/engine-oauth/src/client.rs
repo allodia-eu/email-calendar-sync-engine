@@ -23,11 +23,18 @@ pub struct SignIn {
 /// It answers one redirect. A host that keeps it outside its own memory (a web server between two
 /// requests) keeps the state and the verifier sealed, for a short while, bound to the browser that
 /// began, and deletes them when the redirect comes, whatever it says.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PendingSignIn {
     authorization_url: String,
     state: Secret,
     pkce: Pkce,
+}
+
+impl core::fmt::Debug for PendingSignIn {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // The URL carries the state, and an address where the host gave a hint.
+        f.write_str("PendingSignIn(..)")
+    }
 }
 
 impl PendingSignIn {

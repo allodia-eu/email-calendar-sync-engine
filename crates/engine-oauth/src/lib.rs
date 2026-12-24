@@ -32,12 +32,14 @@
 //! platform, where the record is kept, and every word shown to a person. An ID token is handed over
 //! unread ([`TokenSet::unverified_id_token`]): validating one is a maintained verifier's job.
 
+mod addresses;
 mod attempt;
 mod client;
 mod clock;
 mod discovery;
 mod error;
 mod grant;
+mod hops;
 mod http;
 mod pkce;
 mod ports;
@@ -50,10 +52,12 @@ mod resources;
 mod schedule;
 mod scopes;
 mod secure_url;
+mod settle;
 mod standing;
 mod strict_json;
 mod token;
 
+pub use addresses::AddressPolicy;
 pub use client::{PendingSignIn, SignIn};
 pub use clock::{Clock, SystemClock, Timestamp};
 pub use discovery::{AuthServerMetadata, Discovery, DiscoveryError, ProtectedResource};
@@ -62,8 +66,8 @@ pub use grant::Grant;
 pub use http::TokenClient;
 pub use pkce::{Pkce, random_state};
 pub use ports::{
-    AttemptResult, Change, Decide, GrantId, GrantStore, Held, NeverSuspended, PortError, Ports,
-    RefreshEvent, RefreshGuard, RefreshObserver, SuspensionHold,
+    AttemptResult, Awake, Change, Decide, GrantId, GrantStore, Held, LONGEST_HOLD, NeverSuspended,
+    PortError, Ports, RefreshEvent, RefreshGuard, RefreshObserver, SuspensionHold,
 };
 pub use record::{GrantRecord, RecordError};
 pub use redirect::{is_callback, parse_callback};

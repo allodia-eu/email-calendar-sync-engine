@@ -74,7 +74,7 @@ impl core::fmt::Debug for Pkce {
 }
 
 /// A fresh, unguessable `state` value (16 random bytes → base64url) binding one
-/// authorization request to its redirect, so a callback that doesn't echo it back is
+/// authorisation request to its redirect, so a callback that doesn't echo it back is
 /// rejected as forged (CSRF).
 #[must_use]
 pub fn random_state() -> String {

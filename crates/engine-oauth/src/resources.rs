@@ -13,7 +13,9 @@
 //! self-asserted: a hostile server can name any issuer. It is read only to find out where to
 //! look, never as evidence a host may receive a token.
 
-use crate::{AuthServerMetadata, Discovery, DiscoveryError};
+use crate::{
+    AuthServerMetadata, Discovery, DiscoveryError, redirect::same_issuer, secure_url::secure,
+};
 
 /// Whether `entry` (a `protected_resources` value or a resource identifier) covers `endpoint`,
 /// by §3.4's matching: for HTTP, identical scheme, host (case-insensitively) and port (the
@@ -49,11 +51,15 @@ pub fn covering_entry(entries: &[String], endpoint: &str) -> Option<String> {
 /// Whether a token from `issuer` may be sent to `endpoint` (§3.6): a request URL, or the bare host
 /// name of a non-HTTP endpoint (IMAP, SMTP). With `protected_resources`, an entry must match it
 /// by [`resource_covers`], so a URL is matched on scheme, host, port and path, and a bare entry
-/// admits only a bare host. Without, its host must have the issuer host's registrable domain. A
+/// admits only a bare host. A URL is HTTPS, or on this machine, whatever the list says. Without a
+/// list, its host must have the issuer host's registrable domain. A
 /// loopback issuer (a server on this machine) has no registrable domain, and reaches its own host
 /// only.
 #[must_use]
 pub fn token_may_reach(issuer: &str, protected_resources: &[String], endpoint: &str) -> bool {
+    if http_url(endpoint).is_some() && secure(endpoint).is_err() {
+        return false;
+    }
     if !protected_resources.is_empty() {
         // A bare host's trailing root label is not part of its name; a URL's last character is
         // its path's, and stays.
@@ -76,14 +82,15 @@ pub fn token_may_reach(issuer: &str, protected_resources: &[String], endpoint: &
 /// `scheme://host:port`: the DAV transport, for the configured server and every origin discovery
 /// moves to. With `protected_resources`, an HTTP entry must name the same scheme, host and port
 /// (the scheme's default applied); a bare entry names an IMAP or SMTP host and admits no HTTP
-/// request. Without, the host must have the issuer host's registrable domain.
+/// request. The origin is HTTPS, or on this machine, as there. Without, the host must have the
+/// issuer host's registrable domain.
 ///
 /// Looser than [`token_may_reach`] on a URL, since an origin has no path to compare: an entry
 /// naming a path admits its whole origin. The configured URL is held to the path before the first
 /// request, so this guards only the hops after it.
 #[must_use]
 pub fn token_may_reach_origin(issuer: &str, protected_resources: &[String], origin: &str) -> bool {
-    let Some(origin) = http_url(origin) else {
+    let Ok(origin) = secure(origin) else {
         return false;
     };
     let Some(host) = origin.host_str() else {
@@ -151,7 +158,7 @@ impl Discovery {
         let vouched = described
             .authorization_servers
             .iter()
-            .any(|server| server == &issuer.issuer);
+            .any(|server| same_issuer(server, &issuer.issuer));
         Ok(described
             .resource
             .filter(|resource| vouched && resource_covers(resource, endpoint)))

@@ -265,6 +265,21 @@ fn a_loopback_origin_is_judged_as_its_url_names_it() {
 }
 
 #[test]
+fn no_token_goes_over_plaintext_whoever_allows_it() {
+    let none: [String; 0] = [];
+    let listed = ["http://dav.example.com".to_owned()];
+    for list in [&none[..], &listed] {
+        let issuer = "https://login.example.com";
+        assert!(!token_may_reach(issuer, list, "http://dav.example.com/"));
+        assert!(!token_may_reach_origin(
+            issuer,
+            list,
+            "http://dav.example.com:80"
+        ));
+    }
+}
+
+#[test]
 fn a_loopback_issuer_reaches_its_own_host() {
     // The harness: an issuer on `localhost` has no registrable domain; the host itself stands in.
     let none: [String; 0] = [];

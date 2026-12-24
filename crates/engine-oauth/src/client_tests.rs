@@ -91,9 +91,16 @@ async fn a_failed_exchange_says_how_far_it_got() {
 
 #[test]
 fn a_pending_sign_in_hides_its_secrets() {
-    let dump = format!(
-        "{:?}",
-        PendingSignIn::from_stored("the-state", "the-verifier")
-    );
-    assert!(!dump.contains("the-state") && !dump.contains("the-verifier"));
+    let hint = ("login_hint", "alice@example.com");
+    let pending = sign_in("https://as.example.com").begin(&[hint]).unwrap();
+    let dump = format!("{pending:?}");
+    let hidden = [
+        pending.state().expose(),
+        pending.pkce().verifier(),
+        pending.pkce().challenge(),
+        "alice",
+    ];
+    for hidden in hidden {
+        assert!(!hidden.is_empty() && !dump.contains(hidden), "{dump}");
+    }
 }

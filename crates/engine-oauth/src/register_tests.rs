@@ -91,3 +91,26 @@ async fn no_registration_is_an_answer_a_host_can_act_on() {
         );
     }
 }
+
+#[tokio::test]
+async fn an_answer_without_end_is_not_read_to_it() {
+    let body: &'static str = " ".repeat(2 * 1024 * 1024).leak();
+    let answer: &'static str = json("201 Created", body).leak();
+    let (server, _) = metadata(true, answer).await;
+    let failed = register(&server).await.unwrap_err();
+    assert!(failed.to_string().contains("too large"), "{failed}");
+}
+
+#[tokio::test]
+async fn a_registration_endpoint_is_held_to_the_hosts_addresses() {
+    let (server, seen) = metadata(true, "").await;
+    let asked = seen.lock().unwrap().len();
+    let tls = engine_tls::TlsClientConfig::bundled();
+    let agent = engine_http::test_server::user_agent();
+    let discovery = crate::Discovery::new(&tls, &agent, crate::AddressPolicy::PublicOnly).unwrap();
+    let refused = discovery
+        .register(&server, &software(), "com.example.app://oauth", &[])
+        .await;
+    assert!(matches!(refused, Err(DiscoveryError::AddressRefused(_))));
+    assert_eq!(seen.lock().unwrap().len(), asked);
+}

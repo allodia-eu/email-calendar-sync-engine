@@ -25,7 +25,7 @@ use reqwest::{StatusCode, header::HeaderMap};
 use tower_layer::Layer;
 use tower_service::Service;
 
-use crate::{OAuthError, secure_url::is_loopback};
+use crate::{AddressPolicy, OAuthError, secure_url::is_loopback};
 
 /// How long one token request may take, connecting included.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -39,11 +39,12 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 /// What runs between the connection being up and the request being written. `false` sends nothing.
 pub(crate) type Commit = Pin<Box<dyn Future<Output = bool> + Send>>;
 
-/// The host's way to a token endpoint: its trust policy and its name.
+/// The host's way to a token endpoint: its trust policy, its name and where it lets a request go.
 #[derive(Debug, Clone)]
 pub struct TokenClient {
     tls: TlsClientConfig,
     user_agent: UserAgent,
+    addresses: AddressPolicy,
 }
 
 /// What became of one request.
@@ -60,7 +61,6 @@ pub(crate) enum Posted {
 }
 
 /// An answer as it arrived.
-#[derive(Debug)]
 pub(crate) struct Reply {
     pub(crate) status: StatusCode,
     pub(crate) headers: HeaderMap,
@@ -68,14 +68,31 @@ pub(crate) struct Reply {
     pub(crate) body: Vec<u8>,
 }
 
+impl core::fmt::Debug for Reply {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // The body holds tokens.
+        f.debug_struct("Reply")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
 impl TokenClient {
-    /// A client that trusts what `tls` trusts and names itself `user_agent`.
-    pub fn new(tls: TlsClientConfig, user_agent: UserAgent) -> Self {
-        Self { tls, user_agent }
+    /// A client that trusts what `tls` trusts, names itself `user_agent` and connects to
+    /// `addresses`: a token endpoint that was discovered is one a stranger named.
+    pub fn new(tls: TlsClientConfig, user_agent: UserAgent, addresses: AddressPolicy) -> Self {
+        Self {
+            tls,
+            user_agent,
+            addresses,
+        }
     }
 
     /// Posts `form` to `url`, running `commit` before its first byte.
     pub(crate) async fn post(&self, url: &url::Url, form: String, commit: Commit) -> Posted {
+        if !self.addresses.admits(url) {
+            return Posted::Unreachable("its address is not a public one".to_owned());
+        }
         let gate = Gate::new(commit);
         let client = match self.client_for(url, &gate) {
             Ok(client) => client,
@@ -108,6 +125,7 @@ impl TokenClient {
             .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())
             .timeout(LIMIT);
+        let builder = self.addresses.applied(builder);
         // A proxy from the environment would see a plaintext request to this machine, which is the
         // only plaintext one there is.
         if is_loopback(url) {
@@ -135,6 +153,20 @@ async fn read(mut response: reqwest::Response) -> Reply {
     }
 }
 
+/// The whole body of `response`, or `None` for one that is larger than any answer here.
+pub(crate) async fn whole(
+    mut response: reqwest::Response,
+) -> Result<Option<Vec<u8>>, reqwest::Error> {
+    let mut body = Vec::new();
+    while let Some(piece) = response.chunk().await? {
+        if body.len() + piece.len() > BODY {
+            return Ok(None);
+        }
+        body.extend_from_slice(&piece);
+    }
+    Ok(Some(body))
+}
+
 /// Why a request failed, down to the cause, without the URL it was for.
 pub(crate) fn detail(error: reqwest::Error) -> String {
     let error = error.without_url();
@@ -147,15 +179,18 @@ pub(crate) fn detail(error: reqwest::Error) -> String {
     said
 }
 
-/// A client for `tls` and `user_agent` that follows no redirect, for the requests that carry no
-/// token.
+/// A client for `tls`, `user_agent` and `addresses` that follows no redirect, for the requests that
+/// carry no token.
 pub(crate) fn plain_client(
     tls: &TlsClientConfig,
     user_agent: &UserAgent,
+    addresses: AddressPolicy,
 ) -> Result<reqwest::Client, OAuthError> {
-    engine_http::client(tls, user_agent)
+    let builder = engine_http::client(tls, user_agent)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(LIMIT)
+        .timeout(LIMIT);
+    addresses
+        .applied(builder)
         .build()
         .map_err(|error| OAuthError::Configuration(detail(error)))
 }

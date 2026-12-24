@@ -30,10 +30,10 @@ use engine_tls::TlsClientConfig;
 use serde::Deserialize;
 
 use crate::{
-    OAuthError,
-    http::{detail, plain_client},
+    AddressPolicy, OAuthError,
+    hops::{Named, parse_https},
+    http::{detail, plain_client, whole},
     redirect::same_issuer,
-    secure_url,
 };
 
 /// The PKCE method a server must advertise (RFC 7636 §4.2). `plain` protects nothing here.
@@ -60,6 +60,19 @@ pub enum DiscoveryError {
     /// are sent, so a plaintext hop is refused outright rather than warned about.
     #[error("oauth discovery: insecure or malformed URL: {0}")]
     InsecureUrl(String),
+    /// A document from elsewhere names this machine, or a URL has an address the host's
+    /// [`AddressPolicy`] refuses.
+    #[error("oauth discovery: {0} is not an address to follow")]
+    AddressRefused(String),
+    /// The metadata a resource leads to describes a resource on another origin (RFC 9728 §3.3), so
+    /// it says nothing about the one that was asked.
+    #[error("oauth discovery: asked about {asked}, the document describes {claimed}")]
+    ResourceMismatch {
+        /// The resource that was asked.
+        asked: String,
+        /// The resource the document describes.
+        claimed: String,
+    },
     /// The resource answered, but not with a `401` bearer challenge naming its metadata, and
     /// no metadata document was found at the well-known location either.
     #[error("oauth discovery: {0} advertises no authorisation server")]
@@ -202,18 +215,6 @@ pub struct ProtectedResource {
     pub authorization_servers: Vec<String>,
 }
 
-/// `url` as it was given, once it is one a credential may travel to.
-///
-/// As given, and not as the parser would write it: serialising adds `/` to an empty path, and a
-/// resource indicator that gains a character is a different string to a server comparing it.
-fn require_https(url: &str) -> Result<String, DiscoveryError> {
-    parse_https(url).map(|_| url.to_owned())
-}
-
-fn parse_https(url: &str) -> Result<url::Url, DiscoveryError> {
-    secure_url::secure(url).map_err(DiscoveryError::InsecureUrl)
-}
-
 /// Builds a well-known metadata URL for `issuer` per RFC 8414 §3.1: the path prefix is
 /// inserted **between** the issuer's host and its path, rather than appended, so
 /// `https://host/tenant` becomes `https://host/.well-known/…/tenant`, not
@@ -255,20 +256,32 @@ fn resource_metadata_url(header: &str) -> Option<String> {
 #[derive(Debug, Clone)]
 pub struct Discovery {
     http: reqwest::Client,
+    addresses: AddressPolicy,
 }
 
 impl Discovery {
-    /// Discovery that trusts what `tls` trusts and names itself `user_agent`.
+    /// Discovery that trusts what `tls` trusts, names itself `user_agent` and connects to
+    /// `addresses`.
     ///
     /// # Errors
     ///
     /// [`OAuthError::Configuration`] if no HTTP client can be built from them.
-    pub fn new(tls: &TlsClientConfig, user_agent: &UserAgent) -> Result<Self, OAuthError> {
-        plain_client(tls, user_agent).map(|http| Self { http })
+    pub fn new(
+        tls: &TlsClientConfig,
+        user_agent: &UserAgent,
+        addresses: AddressPolicy,
+    ) -> Result<Self, OAuthError> {
+        let http = plain_client(tls, user_agent, addresses)?;
+        Ok(Self { http, addresses })
     }
 
-    pub(crate) fn http(&self) -> &reqwest::Client {
-        &self.http
+    /// The client for a request to `url`, if its address is one to connect to.
+    pub(crate) fn http_for(&self, url: &url::Url) -> Result<&reqwest::Client, DiscoveryError> {
+        if self.addresses.admits(url) {
+            Ok(&self.http)
+        } else {
+            Err(DiscoveryError::AddressRefused(url.to_string()))
+        }
     }
 
     /// Finds the authorisation server protecting `resource_url`, and the resource's own canonical
@@ -282,13 +295,17 @@ impl Discovery {
     /// # Errors
     ///
     /// [`DiscoveryError::NoAuthorizationServer`] if neither route yields an issuer,
-    /// [`DiscoveryError::InsecureUrl`] for a hop that is not HTTPS, or a transport or parse error.
+    /// [`DiscoveryError::InsecureUrl`] for a hop that is not HTTPS,
+    /// [`DiscoveryError::AddressRefused`] for one that may not be followed,
+    /// [`DiscoveryError::ResourceMismatch`] for a document about another origin, or a transport or
+    /// parse error.
     pub async fn protected_resource(
         &self,
         resource_url: &str,
     ) -> Result<ProtectedResource, DiscoveryError> {
         let resource = parse_https(resource_url)?;
-        let response = crate::resource_probe::send(&self.http, &resource)
+        let named = Named::by(&resource);
+        let response = crate::resource_probe::send(self.http_for(&resource)?, &resource)
             .await
             .map_err(transport)?;
         let pointer = response
@@ -297,7 +314,7 @@ impl Discovery {
             .and_then(|value| value.to_str().ok())
             .and_then(resource_metadata_url);
         let metadata_url = match pointer {
-            Some(url) => require_https(&url)?,
+            Some(url) => named.follow(&url)?,
             None => well_known_url(response.url(), PROTECTED_RESOURCE_WELL_KNOWN),
         };
 
@@ -306,16 +323,23 @@ impl Discovery {
         let issuer = authorization_servers
             .first()
             .ok_or_else(|| DiscoveryError::NoAuthorizationServer(resource_url.to_owned()))
-            .and_then(|issuer| require_https(issuer))?;
+            .and_then(|issuer| named.follow(issuer))?;
         // The resource URI goes to the token endpoint and names where the token will be sent, so
         // it is held to the same rule as every other hop.
-        let resource = metadata
-            .resource
-            .as_deref()
-            .map(require_https)
-            .transpose()?;
+        let claimed = named.follow_any(metadata.resource.as_deref())?;
+        // RFC 9728 §3.3 wants the very URL that was asked. Servers answer for a session URL, or for
+        // their root, when a path under it is asked, so what is held to is the origin: nobody
+        // describes a resource that is not theirs.
+        if let Some(claimed) = &claimed
+            && parse_https(claimed)?.origin() != resource.origin()
+        {
+            return Err(DiscoveryError::ResourceMismatch {
+                asked: resource_url.to_owned(),
+                claimed: claimed.clone(),
+            });
+        }
         Ok(ProtectedResource {
-            resource,
+            resource: claimed,
             issuer,
             authorization_servers,
         })
@@ -331,7 +355,8 @@ impl Discovery {
     /// # Errors
     ///
     /// [`DiscoveryError::IssuerMismatch`], [`DiscoveryError::MalformedMetadata`],
-    /// [`DiscoveryError::NoPkce`], [`DiscoveryError::InsecureUrl`], or a transport error.
+    /// [`DiscoveryError::NoPkce`], [`DiscoveryError::InsecureUrl`],
+    /// [`DiscoveryError::AddressRefused`], or a transport error.
     pub async fn auth_server(&self, issuer: &str) -> Result<AuthServerMetadata, DiscoveryError> {
         let parsed = parse_https(issuer)?;
         let oauth_url = well_known_url(&parsed, AS_WELL_KNOWN);
@@ -354,14 +379,14 @@ impl Discovery {
         url: &str,
     ) -> Result<T, DiscoveryError> {
         let response = self
-            .http
+            .http_for(&parse_https(url)?)?
             .get(url)
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
             .map_err(transport)?;
         let status = response.status();
-        let body = response.text().await.map_err(transport)?;
+        let body = whole(response).await.map_err(transport)?;
         let malformed = |detail: String| DiscoveryError::MalformedMetadata {
             url: url.to_owned(),
             detail,
@@ -369,7 +394,8 @@ impl Discovery {
         if !status.is_success() {
             return Err(malformed(format!("http {}", status.as_u16())));
         }
-        serde_json::from_str(&body).map_err(|err| malformed(err.to_string()))
+        let body = body.ok_or_else(|| malformed("too large".to_owned()))?;
+        serde_json::from_slice(&body).map_err(|err| malformed(err.to_string()))
     }
 }
 
@@ -407,34 +433,19 @@ fn validate(
     {
         return Err(DiscoveryError::NoPkce(issuer.to_owned()));
     }
+    let named = Named::by(&parse_https(issuer)?);
     Ok(AuthServerMetadata {
         issuer: raw.issuer,
-        authorization_endpoint: require_https(&authorization_endpoint)?,
-        token_endpoint: require_https(&token_endpoint)?,
-        registration_endpoint: raw
-            .registration_endpoint
-            .as_deref()
-            .map(require_https)
-            .transpose()?,
-        revocation_endpoint: raw
-            .revocation_endpoint
-            .as_deref()
-            .map(require_https)
-            .transpose()?,
-        userinfo_endpoint: raw
-            .userinfo_endpoint
-            .as_deref()
-            .map(require_https)
-            .transpose()?,
+        authorization_endpoint: named.follow(&authorization_endpoint)?,
+        token_endpoint: named.follow(&token_endpoint)?,
+        registration_endpoint: named.follow_any(raw.registration_endpoint.as_deref())?,
+        revocation_endpoint: named.follow_any(raw.revocation_endpoint.as_deref())?,
+        userinfo_endpoint: named.follow_any(raw.userinfo_endpoint.as_deref())?,
         scopes_supported: raw.scopes_supported,
-        end_session_endpoint: raw
-            .end_session_endpoint
-            .as_deref()
-            .map(require_https)
-            .transpose()?,
+        end_session_endpoint: named.follow_any(raw.end_session_endpoint.as_deref())?,
         prompt_values_supported: raw.prompt_values_supported,
         issuer_parameter_supported: raw.authorization_response_iss_parameter_supported,
-        // Not run through `require_https`: a non-HTTP endpoint is listed by its bare host name.
+        // Not followed, and not always a URL: a non-HTTP endpoint is listed by its bare host name.
         protected_resources: raw.protected_resources,
     })
 }
