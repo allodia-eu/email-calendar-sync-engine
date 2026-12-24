@@ -3,7 +3,11 @@
 
 use engine_core::time::UtcDateTime;
 
-use super::*;
+use super::{unrecordable::Unrecordable, *};
+use crate::{
+    mail_report::SyncTiming,
+    stream::{FolderPass, stream_email},
+};
 
 /// The arrivals each commit reported, by message.
 type Arrivals = Mutex<Vec<(String, Option<UtcDateTime>)>>;
@@ -72,4 +76,34 @@ async fn a_commit_reports_the_arrival_the_store_keeps() {
             ("second".to_owned(), "2026-01-01T01:00:00Z".to_owned()),
         ]
     );
+}
+
+/// The rows and the cursor are in the store once a commit is applied, so its observer hears of it
+/// even where the store then fails to say what date it gave.
+#[tokio::test]
+async fn a_commit_is_reported_where_its_dates_cannot_be_read() {
+    let provider = FakeMail::new(
+        vec![mailbox("a", "Inbox", Some(MailboxRole::Inbox))],
+        vec![without_arrival("first")],
+    );
+    let store = Unrecordable(SqliteStore::open_in_memory(clock()).unwrap());
+    let seen: Arrivals = Mutex::default();
+    let observer = |commit: &SyncCommit<'_>| {
+        seen.lock().unwrap().extend(
+            commit
+                .upserted
+                .iter()
+                .map(|message| (message.id.as_str().to_owned(), message.received_at)),
+        );
+    };
+    let pass = FolderPass {
+        store: &store,
+        req: &LeaseRequest::new(worker(), Duration::from_mins(1)),
+        tuning: &StreamTuning::default(),
+        observer: &observer,
+        sent: &BTreeSet::new(),
+    };
+    let outcome = stream_email(&provider, &account(), &pass, &mut SyncTiming::default()).await;
+    assert!(outcome.is_ok(), "the pass goes on");
+    assert_eq!(seen.into_inner().unwrap(), [("first".to_owned(), None)]);
 }

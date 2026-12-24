@@ -6,21 +6,18 @@
 //! cursor is stamped with the depth the pass records, and the commit is reported. What differs
 //! between them is only how the cursor is stamped and whether the commits are a widening's.
 
-use std::{
-    collections::{BTreeSet, HashMap},
-    time::Instant,
-};
+use std::{collections::BTreeSet, time::Instant};
 
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
     mail::Message,
     search_index::project_state_change,
-    sync::{SyncScope, SyncState, SyncUpdate},
+    sync::{SyncScope, SyncState, SyncUpdate, Widening},
     time::UtcDateTime,
 };
 use engine_provider::EmailStream;
 use engine_store::{
-    ApplyBatch, LeaseRequest, MailSelector, Store, StoreError, StoreRead, SyncApplied, SyncLease,
+    ApplyBatch, LeaseRequest, Store, StoreError, StoreRead, SyncApplied, SyncLease,
 };
 use futures_util::StreamExt;
 
@@ -59,13 +56,14 @@ where
     S: Store + StoreRead,
     O: SyncObserver,
 {
-    /// Commits `stream` chunk by chunk, stamping each cursor with `stamp`. `widening` marks the
-    /// commits as a widening's for the observer. On an error the lease is still held.
+    /// Commits `stream` chunk by chunk, stamping each cursor with `stamp`. `widening` is the one
+    /// this stream is of, if it is one: it marks the commits for the observer, and dates the mail
+    /// it adds without a readable arrival. On an error the lease is still held.
     pub(crate) async fn drain(
         &mut self,
         mut stream: EmailStream<'_>,
         stamp: &(dyn Fn(SyncState) -> SyncState + Sync),
-        widening: bool,
+        widening: Option<&Widening>,
         timing: &mut SyncTiming,
     ) -> Result<Drained, SyncError> {
         let mut present: BTreeSet<ProviderKey> = BTreeSet::new();
@@ -82,7 +80,7 @@ where
             // now does it speak for the mail it did not report, unless changes were left unread; a
             // widening reads older mail alone, and speaks for none.
             let Some(item) = next else {
-                return if widening || cut_short {
+                return if widening.is_some() || cut_short {
                     Ok(Drained::Ended)
                 } else {
                     self.end_pass().await
@@ -104,6 +102,9 @@ where
             let (mut update, advance_to) = chunk.into_update(&self.tuning.window, &mut present);
             let advance_to = advance_to.map(stamp);
             let mut derived = derive_messages(changed_of(&update));
+            if let Some(widening) = widening {
+                derived.arrived_by = latest_arrivals(widening, changed_of(&update));
+            }
             for change in update.patched() {
                 derived.push_state_change(project_state_change(change));
             }
@@ -121,7 +122,7 @@ where
                     applied.upserted = applied.upserted.saturating_sub(repeats);
                     self.totals.add(applied);
                     fetched += count;
-                    self.fill_arrivals(changed_of_mut(&mut update)).await?;
+                    self.fill_arrivals(changed_of_mut(&mut update)).await;
                     self.observer.committed(&SyncCommit {
                         scope: self.scope,
                         fetched,
@@ -129,7 +130,7 @@ where
                         upserted: changed_of(&update),
                         removed: removed_of(&update),
                         tombstoned: applied.tombstoned,
-                        widening,
+                        widening: widening.is_some(),
                     });
                     // A reconcile ends on its final (tombstoning) chunk.
                     if is_reconcile_final {
@@ -144,33 +145,26 @@ where
 
     /// Gives each of the just-committed `messages` the server gave no arrival for the one its row
     /// is dated by, so a host that splices the commit places it where a read of the store does.
-    async fn fill_arrivals(&self, messages: &mut [Message]) -> Result<(), SyncError> {
+    ///
+    /// The commit is durable by now, so it is reported whatever this read answers: where it fails,
+    /// those messages are reported without an arrival.
+    async fn fill_arrivals(&self, messages: &mut [Message]) {
         let keys: Vec<ProviderKey> = messages
             .iter()
             .filter(|message| message.received_at.is_none())
             .map(|message| message.id.key().clone())
             .collect();
         if keys.is_empty() {
-            return Ok(());
+            return;
         }
-        let rows = self
-            .store
-            .list_mail(
-                core::slice::from_ref(self.account),
-                MailSelector::Keys(&keys),
-                usize::MAX,
-            )
-            .await?;
-        let arrived: HashMap<ProviderKey, Option<UtcDateTime>> = rows
-            .into_iter()
-            .map(|row| (row.mail.key, row.mail.date_utc))
-            .collect();
+        let Ok(arrived) = self.store.mail_arrivals(self.scope, &keys).await else {
+            return;
+        };
         for message in messages {
             if message.received_at.is_none() {
-                message.received_at = arrived.get(message.id.key()).copied().flatten();
+                message.received_at = arrived.get(message.id.key()).copied();
             }
         }
-        Ok(())
     }
 
     /// Says in a commit of its own that the pass has reported all there was, the cursor left where
@@ -252,6 +246,19 @@ fn changed_of(update: &SyncUpdate<Message>) -> &[Message] {
         SyncUpdate::Delta { changed, .. } => changed,
         SyncUpdate::Snapshot { objects, .. } => objects,
     }
+}
+
+/// The latest each of `messages` can have arrived, for those the server gave no arrival for:
+/// `widening` listed them as older than what the store covered.
+fn latest_arrivals(widening: &Widening, messages: &[Message]) -> Vec<(ProviderKey, UtcDateTime)> {
+    messages
+        .iter()
+        .filter(|message| message.received_at.is_none())
+        .filter_map(|message| {
+            let latest = widening.latest_arrival(message.mailboxes.iter())?;
+            Some((message.id.key().clone(), latest))
+        })
+        .collect()
 }
 
 /// [`changed_of`], to be filled in.

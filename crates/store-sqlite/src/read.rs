@@ -22,7 +22,7 @@ use engine_store::{
 use serde_json::Value;
 
 use crate::{
-    SqliteStore, convert::scope_key, derived_ops, label_ops, mail_ops, mail_ops::ordered,
+    SqliteStore, arrival, convert::scope_key, derived_ops, label_ops, mail_ops, mail_ops::ordered,
     object_ops, outbox_ops, scope_ops,
 };
 
@@ -79,6 +79,17 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
         let scope = scope_key(scope);
         let keys: Vec<String> = keys.iter().map(|key| key.as_str().to_owned()).collect();
         self.read(move |conn| object_ops::object_payloads(conn, &scope, &keys))
+            .await
+    }
+
+    async fn mail_arrivals(
+        &self,
+        scope: &SyncScope,
+        keys: &[ProviderKey],
+    ) -> Result<BTreeMap<ProviderKey, UtcDateTime>> {
+        let scope = scope_key(scope);
+        let keys: Vec<String> = keys.iter().map(|key| key.as_str().to_owned()).collect();
+        self.read(move |conn| arrival::of_keys(conn, &scope, &keys))
             .await
     }
 

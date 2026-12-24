@@ -344,14 +344,22 @@ fn a_reported_size_is_stored_and_a_silent_re_fetch_does_not_erase_it() {
         "acct",
         &sized_row("m1", Some(4_194_304)),
         first_stored(),
+        first_stored(),
     )
     .expect("insert");
     tx.commit().expect("commit");
     assert_eq!(stored_size(&conn), Some(4_194_304));
 
     let tx = conn.transaction().expect("tx");
-    mail::upsert_message(&tx, "s1", "acct", &sized_row("m1", None), first_stored())
-        .expect("re-fetch");
+    mail::upsert_message(
+        &tx,
+        "s1",
+        "acct",
+        &sized_row("m1", None),
+        first_stored(),
+        first_stored(),
+    )
+    .expect("re-fetch");
     tx.commit().expect("commit");
     assert_eq!(
         stored_size(&conn),
@@ -365,6 +373,7 @@ fn a_reported_size_is_stored_and_a_silent_re_fetch_does_not_erase_it() {
         "s1",
         "acct",
         &sized_row("m1", Some(512)),
+        first_stored(),
         first_stored(),
     )
     .expect("re-fetch");

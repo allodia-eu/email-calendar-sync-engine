@@ -52,6 +52,9 @@ pub(super) struct Banded {
     pub(super) widen_starts: Mutex<Vec<usize>>,
     /// Every key a band chunk carried.
     pub(super) band_fetched: Mutex<Vec<String>>,
+    /// The messages whose arrival this server knows, and searches by, but writes so that nobody
+    /// can read it.
+    pub(super) unreadable: BTreeSet<&'static str>,
     /// Fail the next band after this many chunks.
     pub(super) fail_after: Mutex<Option<usize>>,
     /// Wait this long before each band chunk.
@@ -72,9 +75,19 @@ impl Banded {
             ],
             widen_starts: Mutex::new(Vec::new()),
             band_fetched: Mutex::new(Vec::new()),
+            unreadable: BTreeSet::new(),
             fail_after: Mutex::new(None),
             pace: None,
         }
+    }
+
+    /// `message` as an adapter reads it from this server.
+    fn read(&self, message: &Message) -> Message {
+        let mut message = message.clone();
+        if self.unreadable.contains(message.id.as_str()) {
+            message.received_at = None;
+        }
+        message
     }
 }
 
@@ -144,7 +157,7 @@ impl Provider for Banded {
                     .iter()
                     .map(|(message, _)| message)
                     .filter(|m| window.admits(m.mailboxes.iter(), m.received_at))
-                    .cloned()
+                    .map(|m| self.read(m))
                     .collect();
                 let present = fetched.iter().map(|m| m.id.key().clone()).collect();
                 EmailChunk::reconcile_last(
@@ -159,7 +172,7 @@ impl Provider for Banded {
                     .messages
                     .iter()
                     .filter(|(_, version)| *version > since)
-                    .map(|(message, _)| message.clone())
+                    .map(|(message, _)| self.read(message))
                     .collect();
                 // An additive delta carries a band position through, as the adapters do.
                 let next = match band {
@@ -221,7 +234,7 @@ impl Provider for Banded {
                 position(version, &key, at + 1)
             };
             items.push(Ok(EmailChunk::additive(
-                vec![message],
+                vec![self.read(&message)],
                 Vec::new(),
                 Some(total),
                 next,

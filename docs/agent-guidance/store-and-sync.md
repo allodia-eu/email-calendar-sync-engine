@@ -120,22 +120,43 @@ years ahead would lead every list and pass for the newest mail a host has seen.
 - **The store stamps it, in the upsert**, from its own `Clock`, so every provider and every host
   gets one rule: `project_message` leaves `date_utc` empty, and the row takes the server's
   arrival, else the date it already has, else the stamp. A delta, a re-snapshot, a restart or a
-  state change therefore never moves it, and an arrival the server does give later replaces it.
+  state change therefore leaves it where it is, and an arrival the server does give later
+  replaces it.
 - **The stamp is when the pass began reading the server** (`ApplyBatch::observed_from`), not when
   the page was committed. Mail the server takes in while a pass runs is read by the next one, and a
   host that remembers the newest arrival it has seen must not find that mail older than the stamp.
-  The clocks still have to agree: a device clock that runs ahead dates the message ahead of the
-  server's mail by as much.
+  All the messages one pass dates get the same instant, and among them the list falls back on the
+  provider key as text, which is not the order they were filed in (an IMAP key ends in an unpadded
+  UID, so 10 sorts before 9).
+- **The clocks have to agree.** A device clock that runs ahead dates the message ahead of the
+  server's mail by as much; one that runs behind puts it below mail that came before it, and a host
+  that announces what is newer than the newest it has seen says nothing of it.
+- **A widening's mail is older than what was held.** The server listed it before the depth the store
+  covered, so a message a widening stores for the first time is dated the last second before that
+  depth (`Widening::latest_arrival`, `DerivedWrite::arrived_by`), for the mailbox held furthest back
+  among those it is filed in. As new mail, a band on a server whose arrivals nobody can read would
+  lead the list whole. The bound is the orchestrator's, for a band (IMAP, JMAP) and for the default
+  reopen (Graph, Gmail) alike; a reopen lists the held mail again, which keeps its date.
+- **No such date lies in the future for long.** What a pass read had arrived when it began, so a held
+  date after that comes back to it in the same upsert. A delta does not write an unchanged message
+  again, so opening a store does the same for every message the server gave no arrival for and whose
+  date lies after the clock (`store-sqlite/src/arrival.rs`): a `Date` header an older build let stand
+  in, or a stamp from a clock that ran ahead. The date index finds them, so a store without one pays
+  a seek and no write. It is neither a schema step, which has no clock, nor a normalizer bump, which
+  would fetch every account again. An arrival the **server** puts in the future stands.
 - **Whose date it is, the payload says.** `MailContent` keeps `received_at` as the server gave it,
   so it is `null` there. A `Message` read back carries the row's date
-  (`StoredState::arrived`), and a `SyncCommit` reports the same one, so an opened message, its list
-  row and a row spliced from a commit agree.
+  (`StoredState::arrived`), and a `SyncCommit` reports the same one (`StoreRead::mail_arrivals`,
+  asked of the commit's own scope), so an opened message, its list row and a row spliced from a
+  commit agree. The commit is durable before that read, so it is reported without those dates where
+  the read fails. `Message::metadata` is for a message a provider returned: on one read back from a
+  store it would hand this device's date to the target as the arrival.
 - **It is this device's.** Two devices date one message by their own first sight of it, and a store
   that is wiped, or a scope that is forgotten, dates it anew. So does a move that gives the message
   a new key or files it under another folder's scope: to the store that is another message.
-- A row can hold a `Date` header's instant, or none, where an older build stored it. Nothing tells
-  such a date from an arrival, so it stays until the server gives one; an absent one is filled when
-  the message is next written whole. Undated rows sort last until then.
+- A row an older build stored can hold a `Date` header's instant in the past, which stays until the
+  server gives an arrival: when the message was first stored is not recorded. One with no date gets
+  one when the message is next written whole, and sorts last until then.
 
 A list **sorted or narrowed by the person reading it** is the one other list read:
 `StoreRead::list_mail_ordered(scope, filter, order, limit)` and its count,

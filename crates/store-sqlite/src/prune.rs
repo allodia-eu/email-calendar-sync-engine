@@ -38,7 +38,7 @@ use engine_core::{
 use engine_store::{Clock, PruneReport, Result};
 use rusqlite::{Connection, Transaction};
 
-use crate::{SqliteStore, convert, mail_ops, scope_ops};
+use crate::{SqliteStore, arrival::SERVER_ARRIVAL, convert, mail_ops, scope_ops};
 
 impl<C: Clock> SqliteStore<C> {
     /// Removes `account`'s locally-stored mail whose date falls **before** `window`'s
@@ -120,7 +120,7 @@ fn out_of_window_keys(
     windows: &MailboxWindows,
 ) -> Result<Vec<String>> {
     let mut stmt = tx
-        .prepare(
+        .prepare(&format!(
             "SELECT m.provider_key, m.date_utc,
                     (SELECT group_concat(b.value, char(10)) FROM membership b
                       WHERE b.scope_key = m.scope_key AND b.provider_key = m.provider_key
@@ -130,8 +130,8 @@ fn out_of_window_keys(
                 AND substr(m.date_utc, 1, 10) < ?2
                 AND EXISTS (SELECT 1 FROM object o
                              WHERE o.scope_key = m.scope_key AND o.provider_key = m.provider_key
-                               AND json_extract(o.payload, '$.received_at') IS NOT NULL)",
-        )
+                               AND {SERVER_ARRIVAL} IS NOT NULL)",
+        ))
         .map_err(convert::backend)?;
     let rows = stmt
         .query_map((scope_key, floor), |r| {

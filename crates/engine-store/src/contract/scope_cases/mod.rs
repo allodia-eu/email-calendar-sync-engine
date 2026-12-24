@@ -26,8 +26,11 @@ pub(super) use self::{
         streaming_page_keeps_cursor,
     },
     arrival::{
+        a_date_ahead_of_the_pass_that_reads_it_comes_back,
+        a_latest_arrival_bounds_only_a_message_stored_anew,
         a_message_without_an_arrival_is_dated_by_the_start_of_its_pass,
         a_message_without_an_arrival_is_dated_once_by_the_device,
+        arrivals_are_read_from_the_scope_asked,
     },
     categories::categories_are_kept_until_a_change_carries_them,
     collection_tag::collection_tag_travels_with_the_cursor,

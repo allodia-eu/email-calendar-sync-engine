@@ -121,6 +121,21 @@ impl<C: Clock> StoreRead for MemStore<C> {
             .collect())
     }
 
+    async fn mail_arrivals(
+        &self,
+        scope: &SyncScope,
+        keys: &[ProviderKey],
+    ) -> Result<BTreeMap<ProviderKey, UtcDateTime>> {
+        let inner = self.lock();
+        let Some(cell) = inner.scopes.get(scope) else {
+            return Ok(BTreeMap::new());
+        };
+        Ok(keys
+            .iter()
+            .filter_map(|key| Some((key.clone(), cell.messages.get(key)?.date_utc?)))
+            .collect())
+    }
+
     async fn scope_objects(&self, scope: &SyncScope) -> Result<Vec<(ProviderKey, Value)>> {
         let inner = self.lock();
         let mut objects: Vec<(ProviderKey, Value)> = inner

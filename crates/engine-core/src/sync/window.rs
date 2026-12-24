@@ -133,8 +133,8 @@ impl SyncWindow {
 /// message is filed in exactly that folder, so the rule reduces to the folder's own window.
 ///
 /// What a pass fetches, what a delta may store and what a local prune keeps all read the depth
-/// from here, so the three hold a mailbox to one floor. Which date of a message is compared with
-/// it differs where the arrival is unknown ([`SyncWindow::admits`], `store-and-sync.md`).
+/// from here, so the three hold a mailbox to one floor, and all three compare the arrival the
+/// server gave ([`SyncWindow::admits`]).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MailboxWindows {
     account: SyncWindow,

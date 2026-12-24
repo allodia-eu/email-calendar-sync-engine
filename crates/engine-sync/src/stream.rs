@@ -263,7 +263,7 @@ where
         fetch_batch,
         chunk_size,
     );
-    if let Drained::Stale = run.drain(stream, &first_stamp, false, timing).await? {
+    if let Drained::Stale = run.drain(stream, &first_stamp, None, timing).await? {
         return Ok(Drained::Stale);
     }
     let Some(widening) = widening else {
@@ -278,7 +278,7 @@ where
     let cursor = window_cursor::provider_cursor(left);
     let band_stamp = |cursor| window_cursor::stamp(cursor, depth, Some(widening), Phase::Band);
     let band = provider.widen_email(run.account, &cursor, widening, fetch_batch, chunk_size);
-    if let Drained::Stale = run.drain(band, &band_stamp, true, timing).await? {
+    if let Drained::Stale = run.drain(band, &band_stamp, Some(widening), timing).await? {
         return Ok(Drained::Stale);
     }
     // Only now does the covered depth become the one asked: a pass killed before this commit
