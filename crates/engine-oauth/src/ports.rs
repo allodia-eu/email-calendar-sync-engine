@@ -182,7 +182,8 @@ pub trait Awake: Send + Sync {
 
     /// Returns when the time is about to be over (what iOS calls the expiration handler). The
     /// attempt under way is then dropped, the guard with it, and this last: the record says that a
-    /// request went out, and the next process to run repeats it. Never returns where there is no
+    /// request went out, and the next process to run repeats it. So is the write of an answer that
+    /// a store did not take before, which is made again later. Never returns where there is no
     /// limit.
     async fn ending(&self);
 }
@@ -250,6 +251,11 @@ pub enum AttemptResult {
     /// The issuer answered and the store did not take it. It is kept and stored later, and what it
     /// was is reported then.
     NotStored(PortError),
+    /// The issuer answered and nothing was stored, for the record is no longer the one the answer
+    /// is for: the person signed out or in again, or another process has presented the token or
+    /// stored an answer since. What it said, the scopes included, says nothing about the sign-in
+    /// there is.
+    Dropped,
 }
 
 /// Where a host hears of every attempt. The library has no logger of its own.

@@ -3,8 +3,9 @@
 //! Discovery follows URLs that a stranger's server wrote, and the token endpoint is one of them. On
 //! a person's own machine that is no more than any web page can do. On a server it is a way into
 //! the network the server stands in, so such a host sets [`AddressPolicy::PublicOnly`]. Whatever
-//! the policy, a document from elsewhere never leads to this machine
-//! ([`names_this_machine`], in `discovery.rs`).
+//! the policy, a document from elsewhere never leads to an address or a name that is this machine's
+//! as written ([`names_this_machine`], in `hops.rs`). A name that only resolves to this machine is
+//! refused by [`AddressPolicy::PublicOnly`] alone.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 

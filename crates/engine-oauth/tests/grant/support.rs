@@ -68,6 +68,10 @@ pub(crate) struct Disk {
     pub(crate) good_writes: AtomicU64,
     pub(crate) failing_writes: AtomicU64,
     pub(crate) reads_fail: AtomicBool,
+    /// Writes that hang once [`good_writes`](Self::good_writes) are used up, until
+    /// [`unhang`](Self::unhang).
+    pub(crate) hanging_writes: AtomicU64,
+    pub(crate) unhang: Notify,
 }
 
 fn take_one(count: &AtomicU64) -> bool {
@@ -145,6 +149,9 @@ impl GrantStore for Disk {
     }
 
     async fn replace(&self, _: &GrantId, decide: &Decide<'_>) -> Result<(), PortError> {
+        if self.good_writes.load(Ordering::SeqCst) == 0 && take_one(&self.hanging_writes) {
+            self.unhang.notified().await;
+        }
         let mut record = self.record.lock().unwrap();
         if let Some(meddle) = self.meddling.lock().unwrap().take() {
             meddle(&mut record);

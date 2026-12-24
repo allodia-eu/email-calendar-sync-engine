@@ -211,7 +211,8 @@ pub struct ProtectedResource {
     /// The issuer whose metadata describes how to get a token for this resource: the first of
     /// [`authorization_servers`](Self::authorization_servers).
     pub issuer: String,
-    /// Every authorisation server the document names.
+    /// Every authorisation server the document names and that may be followed, by the rule the
+    /// `issuer` is held to.
     pub authorization_servers: Vec<String>,
 }
 
@@ -319,11 +320,12 @@ impl Discovery {
         };
 
         let metadata: RawResourceMetadata = self.fetch_json(&metadata_url).await?;
-        let authorization_servers = metadata.authorization_servers;
+        let mut authorization_servers = metadata.authorization_servers;
         let issuer = authorization_servers
             .first()
             .ok_or_else(|| DiscoveryError::NoAuthorizationServer(resource_url.to_owned()))
             .and_then(|issuer| named.follow(issuer))?;
+        authorization_servers.retain(|server| named.follow(server).is_ok());
         // The resource URI goes to the token endpoint and names where the token will be sent, so
         // it is held to the same rule as every other hop.
         let claimed = named.follow_any(metadata.resource.as_deref())?;

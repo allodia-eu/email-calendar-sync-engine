@@ -50,6 +50,25 @@ impl Expected {
     pub(crate) fn refresh_token(&self) -> &Secret {
         &self.refresh_token
     }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// What is stored once an answer without an access token has been: `outcome` came at `now`,
+    /// with the next `refresh_token` if it brought one.
+    pub(crate) fn answered(
+        &self,
+        refresh_token: Option<&Secret>,
+        outcome: Outcome,
+        now: Timestamp,
+    ) -> Self {
+        Self {
+            generation: self.generation,
+            refresh_token: refresh_token.unwrap_or(&self.refresh_token).clone(),
+            state: self.state.answered(now, outcome),
+        }
+    }
 }
 
 impl GrantRecord {

@@ -109,6 +109,22 @@ async fn a_document_about_another_origin_is_not_used() {
     }
 }
 
+/// A host may go to any of them, so each is held to what the first is.
+#[tokio::test]
+async fn an_authorisation_server_that_may_not_be_followed_is_not_named() {
+    let (base, _) = server(|base, _| {
+        let servers = format!(r#"["{base}","http://as.example.com","https://as.example.com"]"#);
+        json(
+            "200 OK",
+            &format!(r#"{{"authorization_servers":{servers}}}"#),
+        )
+    });
+    let found = discovery().protected_resource(&base).await.unwrap();
+    assert_eq!(found.issuer, base);
+    let expected = [base, "https://as.example.com".to_owned()];
+    assert_eq!(found.authorization_servers, expected);
+}
+
 /// An issuer names itself with a trailing slash in one document and without it in another.
 #[tokio::test]
 async fn a_resource_that_names_its_issuer_with_a_slash_vouches_for_it() {

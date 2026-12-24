@@ -29,6 +29,7 @@ use futures_util::{
     FutureExt,
     future::{BoxFuture, Shared},
 };
+use tokio::task::JoinHandle;
 
 use crate::{
     AccessToken, GrantError, GrantRecord, IssuerError, Standing, Timestamp, TokenClient,
@@ -74,8 +75,6 @@ pub(crate) struct Inner {
     pub(crate) client: TokenClient,
     pub(crate) ports: Ports,
     memory: Mutex<Memory>,
-    /// Whether a task is storing an answer the store did not take.
-    pub(crate) saving: AtomicBool,
 }
 
 /// What need not outlive the process.
@@ -87,6 +86,8 @@ pub(crate) struct Memory {
     pub(crate) unreachable_at: Option<Timestamp>,
     /// An answer the store did not take.
     pub(crate) unsaved: Option<Arc<Unsaved>>,
+    /// The task that goes on storing it.
+    pub(crate) saver: Option<JoinHandle<()>>,
     /// The issuer's last error.
     pub(crate) said: Option<IssuerError>,
 }
@@ -117,7 +118,6 @@ impl Grant {
             client,
             ports,
             memory: Mutex::default(),
-            saving: AtomicBool::new(false),
         }))
     }
 
@@ -210,7 +210,8 @@ impl Grant {
     ///
     /// # Errors
     ///
-    /// [`GrantError::Store`] if an answer could still not be stored. It is lost with the process.
+    /// [`GrantError::Store`] if an answer could still not be stored, and [`GrantError::Suspending`]
+    /// if the system gave too little time to. It is lost with the process.
     pub async fn finish(&self) -> Result<(), GrantError> {
         loop {
             let flight = self.0.memory().under_way();
@@ -218,7 +219,11 @@ impl Grant {
             // Its own callers have its result.
             let _ = flight.await;
         }
-        self.0.save_what_was_not().await
+        if self.0.memory().unsaved.is_none() {
+            return Ok(());
+        }
+        let saved = self.0.while_awake(self.0.save_what_was_not()).await;
+        saved.unwrap_or(Err(GrantError::Suspending))
     }
 
     /// How the sign-in stands, from what is stored. Makes no request.
@@ -379,11 +384,11 @@ impl Inner {
         Ok(GrantRecord::read(&bytes.ok_or(GrantError::SignedOut)?)?)
     }
 
-    /// Drops what was known of a sign-in that is no longer there.
+    /// Drops what was known of a sign-in that is no longer there. An answer for it that still waits
+    /// is dropped when it finds the record gone or another's, and reported then.
     fn forget(&self) {
         let mut memory = self.memory();
         memory.unreachable_at = None;
-        memory.unsaved = None;
         memory.said = None;
     }
 }

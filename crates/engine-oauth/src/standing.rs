@@ -114,7 +114,9 @@ pub enum GrantError {
     Suspending,
     /// A new sign-in brought no refresh token, and one is stored that may be this person's or
     /// another's. Nothing was changed. The person signs in again with a request that makes the
-    /// issuer give one (`prompt=consent` at many), or signs out first.
+    /// issuer give one (`prompt=consent` at many). At an issuer that never gives one again, the
+    /// host calls [`sign_out`](crate::Grant::sign_out) and then `sign_in` with the same tokens, and
+    /// its own document, which signing out erases.
     #[error("the issuer gave no refresh token, and one is stored")]
     NoRefreshToken,
     /// The runtime ended the attempt. The record says how far it got.

@@ -26,19 +26,24 @@ bound to the browser, and rebuilds the request with `PendingSignIn::from_stored`
   repeated parameter is refused. An `iss` that names another issuer ends the sign-in (RFC 9207).
 - PKCE is `S256` always.
 - Endpoints are `https`, or `http` on loopback.
-- A document from elsewhere never leads to this machine: discovery follows a loopback URL only
-  when the URL the host gave was loopback itself.
+- A document from elsewhere never leads to a loopback address or `localhost` as written: discovery
+  follows such a URL only when the URL the host gave was one itself. A **name that resolves** to
+  this machine is not seen there, and only `PublicOnly` refuses it.
 - `AddressPolicy` says which addresses may be connected to, for discovery, registration and the
   token endpoint. An app on a person's device uses `Any`, since a mail server on the office network is
   a mail server. **A host on a server uses `PublicOnly`**: a stranger's metadata must not send it
   into its own network. It judges what a name resolves to, and does not use the environment's proxy.
+  A self-hosted server whose issuer is on a private network needs `Any`, and then trusts the
+  servers its users name.
 - A protected resource's document is used only when the resource it describes is on the origin
   that was asked. RFC 9728 §3.3 wants the exact URL; servers answer for their root or a session URL.
 - **A new sign-in without a refresh token does not replace a stored one**
   (`GrantError::NoRefreshToken`). Issuers leave it out for somebody who has consented before, and
   the crate cannot tell whether the same person signed in: throwing the stored one away loses a grant,
   and keeping it could join one person's refresh token to another's access token. The host asks again
-  with what makes this issuer give one (`prompt=consent` at many), or signs out first.
+  with what makes this issuer give one (`prompt=consent` at many). Where the issuer never gives one
+  again, it calls `sign_out` and then `sign_in` with the same `TokenSet`, which needs no second round
+  through the browser. That erases `host_data`, so the host passes its document again.
 - **The ID token is not validated.** `TokenSet::unverified_id_token` says so. A host that signs
   people in by it uses a maintained OpenID Connect verifier.
 
@@ -64,11 +69,17 @@ connect, commit `sending`, send, store the answer if the record is still the one
 and only then hand the token out. **A host that ends calls `Grant::finish` first**: a refresh begun
 behind a caller's back dies with the runtime.
 
-A store that refuses the answer (`settle.rs`) is asked again for 20 s with the guard still held, so
-that no other process presents the token this answer replaced. After that the guard goes, the caller
-gets `GrantError::Store`, and a task goes on trying, at last once a minute, whether or not anybody
-calls. An answer other than tokens is stored only over the very state its request left, so a write
-that landed and reported a failure does not count a refusal twice.
+A store that refuses the answer (`settle.rs`) is asked again for 20 s, at least once a second, with
+the guard still held, so that no other process presents the token this answer replaced. After that
+the guard goes, the caller gets `GrantError::Store`, and a task goes on trying, at last once a minute,
+whether or not anybody calls. Each of its writes has a suspension hold and at most 20 s, and so has
+`Grant::finish`, which says `Suspending` when the system gives no time.
+
+An answer with **another refresh token** is stored over whatever else happened to the one it
+replaces, since it exists nowhere else. Any other answer is stored only over the very state its
+request left: a write that landed and reported a failure does not count a refusal twice, and an old
+access token does not replace a newer one. An answer that finds the record gone, another's or
+overtaken is `AttemptResult::Dropped`: its scopes are not those of the sign-in there is.
 
 The schedule is `schedule.rs`, a pure function of the record and the clock:
 
@@ -98,6 +109,9 @@ issuer refuses a token it accepts an hour later often enough that one refusal pr
   a repeat. Nothing bounds how long a network keeps one.
 - The store of one process refuses the answer for over 20 s, and another process, whose store works,
   presents the old token before the first has stored it. Or the first process ends before then.
+- A machine sleeps between storing that the token goes out and the first byte of the request, for
+  longer than its claim lives. Another process may have refreshed by the time it wakes, and the old
+  token still goes out.
 - A guard that is not one: a claim shorter than `LONGEST_HOLD`, or a lock that lets a second holder of
   the same process in. Two requests can then be on their way at once.
 
@@ -142,8 +156,8 @@ move credentials it already has (`GrantRecord::new`).
   replaces it. Anything else outside the format, a name that occurs twice at any depth included, is
   **unreadable**, and a new sign-in may replace it.
 - Unknown members are kept while the refresh token is the same, and dropped with it.
-- Tokens are written only over a record with the generation **and** the refresh token they were asked
-  with. That fences a late answer off from a sign-out, a new sign-in and another process.
+- An answer is written only over a record with the generation **and** the refresh token it was asked
+  with. That fences a late one off from a sign-out, a new sign-in and another process.
 - The scopes a refresh answer names are not in the record. They reach the host with
   `AttemptResult::Refreshed`, and a host that needs them keeps them in `host_data`.
 
@@ -153,13 +167,14 @@ move credentials it already has (`GrantRecord::new`).
 |---|---|
 | `GrantStore` | `replace` is one atomic step against every thread and process that shares the store. After a kill at any point `read` gives the whole old or the whole new record. A failed read is an error and **never** "none". Bytes are never logged. A store whose entries are too small keeps two self-checking slots. One whose calls block reads on its own thread, decides on the caller's, and writes on the condition that the bytes are unchanged. |
 | `RefreshGuard` | one holder among everything that shares the store, **two holders in one process included** (a POSIX `fcntl` lock does not shut those out), released by the death of its process: a file lock, not a flag in a file. Machines that share only a database use a claim that the next one waits out, living at least `LONGEST_HOLD` (3 min). |
-| `SuspensionHold` | where the system suspends processes, time to work in, or a refusal. Its `Awake` says how much is left (nothing is presented with under 10 s) and when it ends. The attempt is then dropped, the guard let go of, and the time after it. |
+| `SuspensionHold` | where the system suspends processes, time to work in, or a refusal. Its `Awake` says how much is left (nothing is presented with under 10 s) and when it ends. The attempt, or the later write of an answer, is then dropped, the guard let go of, and the time after it. |
 | `Clock` | wall-clock time; `SystemClock` unless a test needs another. |
 | `RefreshObserver` | optional: one call per attempt, for the host's log. `unanswered_before` above 0 with its result is how a host learns whether an issuer forgives a repeat. |
 
 The library keeps itself to `LONGEST_HOLD` by a clock that may stand still while a machine sleeps. The
-conditions on both writes are for that case: whoever was overtaken presents nothing, and of two
-answers the first stored wins.
+conditions on both writes are for that case: whoever was overtaken before it stored that the token
+goes out presents nothing, and of two answers the first stored wins. A sleep after that write is what
+they do not cover.
 
 The guard is not taken for a sign-out, a new sign-in or a change of `host_data`; they never wait for
 a network.
