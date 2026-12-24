@@ -291,27 +291,35 @@ async fn stored(site: &Site, store: &SqliteStore<ManualClock>) -> BTreeSet<Strin
 }
 
 /// Mail expunged while a store had no cursor for its folder, whose new backfill was then cut and
-/// resumed: no delta names it, so the pass after the backfill lists the folder and removes it,
-/// and nothing besides.
+/// resumed, once and twice: no delta names it, so the pass after the backfill lists the folder and
+/// removes it, and nothing besides.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mail_expunged_before_a_resumed_backfill_leaves_the_store_and_nothing_else_does() {
+    for cuts in [1, 2] {
+        interrupted(cuts).await;
+    }
+}
+
+async fn interrupted(cuts: usize) {
     on_every_server("a resumed backfill", async |site: &mut Site| {
-        site.plant(4).await;
+        site.plant(6).await;
         let store = open_store();
         assert!(sync(site, &store, || ()).await.is_ok(), "{}", site.label);
-        assert_eq!(stored(site, &store).await.len(), 4, "{}", site.label);
+        assert_eq!(stored(site, &store).await.len(), 6, "{}", site.label);
 
         let scope = site.provider.email_scope(&account());
         store.clear_scope_cursor(&scope).await.unwrap();
         let gone = site.uid(2).await;
         site.expunge(gone).await;
 
-        let cut = sync(site, &store, || site.proxy.cut()).await;
-        assert!(!cut.is_ok(), "{}: the backfill was cut", site.label);
+        for _ in 0..cuts {
+            let cut = sync(site, &store, || site.proxy.cut()).await;
+            assert!(!cut.is_ok(), "{}: the backfill was cut", site.label);
+        }
         let resumed = sync(site, &store, || ()).await;
         assert!(resumed.is_ok(), "{}: {resumed:?}", site.label);
         assert_eq!(resumed.tombstoned(), 0, "{}", site.label);
-        assert_eq!(stored(site, &store).await.len(), 4, "{}", site.label);
+        assert_eq!(stored(site, &store).await.len(), 6, "{}", site.label);
 
         site.proxy.take_sent();
         let after = sync(site, &store, || ()).await;
@@ -319,7 +327,7 @@ async fn mail_expunged_before_a_resumed_backfill_leaves_the_store_and_nothing_el
         assert!(after.is_ok(), "{}: {after:?}", site.label);
         assert_eq!(after.tombstoned(), 1, "{}: {sent:?}", site.label);
         let held: BTreeSet<String> = site.held().await.into_keys().collect();
-        assert_eq!(held.len(), 3);
+        assert_eq!(held.len(), 5);
         assert_eq!(stored(site, &store).await, held, "{}", site.label);
         if site.hides == Hides::Nothing {
             for asked in ["CHANGEDSINCE", "UID SEARCH ALL"] {
