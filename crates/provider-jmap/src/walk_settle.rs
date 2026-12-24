@@ -67,13 +67,20 @@ impl Walk<'_, '_> {
             }
             // A resumed walk read everything up to where it resumed before it was interrupted:
             // only what the listing places after that is still to be fetched.
-            let after = listing
+            // A listing that names none of the ids it resumed after says so only when it is taken,
+            // for they may be gone; one listed again may have stopped before them.
+            let resumed_at = listing
                 .trail
                 .iter()
-                .rposition(|id| self.resumed.contains(id))
-                .map_or(0, |at| at + 1);
-            let unseen = listing.trail[after..].iter();
-            missed.extend(unseen.filter(|id| !self.seen.contains(*id)).cloned());
+                .rposition(|id| self.resumed.contains(id));
+            let unseen: Vec<ProviderKey> = listing.trail[resumed_at.map_or(0, |at| at + 1)..]
+                .iter()
+                .filter(|id| !self.seen.contains(*id))
+                .cloned()
+                .collect();
+            if self.resumed.is_empty() || resumed_at.is_some() {
+                missed.extend(unseen.iter().cloned());
+            }
             if short_walk && self.seen.is_empty() && !missed.is_empty() {
                 let counted = self.total.unwrap_or(0);
                 let why = format!("it counted {counted} and listed none, and then listed some");
@@ -107,6 +114,7 @@ impl Walk<'_, '_> {
                     continue;
                 }
             }
+            missed.extend(unseen);
             let missed: Vec<ProviderKey> = missed.into_iter().collect();
             let mut changed = Vec::new();
             for chunk in missed.chunks(self.limit) {

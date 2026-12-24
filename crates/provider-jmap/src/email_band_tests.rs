@@ -128,6 +128,22 @@ async fn an_empty_band_the_server_counts_one_too_many_of_ends() {
     assert_eq!(chunks.last().unwrap().advance_to, Some(kept));
 }
 
+/// A listing that stops before the place the band resumed from names only what was read before the
+/// interruption, so none of it is fetched again.
+#[tokio::test]
+async fn a_listing_that_stops_before_the_resumed_place_costs_no_message() {
+    let server = Arc::new(BoundedServer::new(LIMIT).with_query_cap(100));
+    server.seed("Email", (0..1203).map(email));
+    let provider = provider_over(&server);
+    let first = band(&provider, &SyncState::new("7"), 3).await;
+    let resume_from = first[2].advance_to.clone().unwrap();
+    // The rest of the band takes ten pages; the first listing after it stops at its second.
+    server.answer_no_ids(server.request_count() + 11);
+    let rest = resumed(&provider, &resume_from, usize::MAX).await;
+    assert_eq!(keys(&rest).len(), 903);
+    assert!(!keys(&rest).contains(&"x00000".to_owned()));
+}
+
 /// The band's mail was all deleted while the band was interrupted, and the server counts one: no
 /// answer named anything since, so that is the band.
 #[tokio::test]
