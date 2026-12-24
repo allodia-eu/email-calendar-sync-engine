@@ -170,7 +170,9 @@ impl ScopeCell {
     /// (idempotent on replay); occurrences append (the store keys them by instant,
     /// so a real backend is idempotent — the reference store's append is the known
     /// divergence noted in `store-and-sync.md`).
-    fn apply_derived(&mut self, derived: &DerivedWrite) {
+    ///
+    /// `arrived` dates a message stored for the first time that the server gave no arrival for.
+    fn apply_derived(&mut self, derived: &DerivedWrite, arrived: UtcDateTime) {
         for key in &derived.removed {
             self.remove_derived(key);
         }
@@ -190,13 +192,16 @@ impl ScopeCell {
             let mut row = row.clone();
             // `thread_id` and `preview` are the two columns no provider supplies: the first is
             // engine-derived wherever the provider assigns no thread ids, the second computed by
-            // the body sync wherever there is no server snippet. `None` from a whole object means
+            // the body sync wherever there is no server snippet. The date is the device's where
+            // the server gave no arrival. `None` from a whole object means
             // "nothing to say", so what is stored is kept rather than blanked (matches
             // `store-sqlite`'s `COALESCE`).
             if let Some(existing) = self.messages.get(&row.key) {
                 row.thread_id = row.thread_id.or_else(|| existing.thread_id.clone());
                 row.preview = row.preview.or_else(|| existing.preview.clone());
+                row.date_utc = row.date_utc.or(existing.date_utc);
             }
+            row.date_utc = row.date_utc.or(Some(arrived));
             self.messages.insert(row.key.clone(), row);
         }
         for row in &derived.state_changes {

@@ -129,7 +129,7 @@ pub struct StoredContent {
     pub blob_id: Option<BlobId>,
     /// The size of the raw message in octets, if known.
     pub size: Option<u64>,
-    /// The delivery/internal date.
+    /// The delivery/internal date, as the server gave it; `None` where it gave none.
     pub received_at: Option<UtcDateTime>,
     /// The instant from the `Date` header.
     pub sent_at: Option<UtcDateTime>,
@@ -158,7 +158,8 @@ impl Message {
     ///
     /// A provider-assigned thread comes back with the payload and wins; only when the provider
     /// assigned none does the engine's derived id apply. Relabelling a provider's thread as
-    /// derived would tell the derivation pass it may re-thread mail the provider threaded.
+    /// derived would tell the derivation pass it may re-thread mail the provider threaded. The
+    /// arrival follows the same rule: the server's, or the store's own where it gave none.
     #[must_use]
     pub fn from_parts(content: StoredContent, state: StoredState) -> Self {
         let StoredContent {
@@ -183,6 +184,7 @@ impl Message {
             thread: derived_thread,
             revisions,
             last_modified,
+            arrived,
         } = state;
         Self {
             id,
@@ -192,7 +194,7 @@ impl Message {
             keywords,
             categories,
             size,
-            received_at,
+            received_at: received_at.or(arrived),
             sent_at,
             last_modified,
             envelope,
@@ -209,11 +211,14 @@ impl Message {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::{
         ids::{MailboxId, ThreadId},
         mail::{Keyword, SystemKeyword},
         membership::Memberships,
+        version::RevisionTokens,
     };
 
     fn message(id: &str, mailbox: &str) -> Message {
@@ -341,8 +346,33 @@ mod tests {
                 thread: msg.thread.clone(),
                 revisions: msg.revisions.clone(),
                 last_modified: msg.last_modified,
+                arrived: None,
             },
         );
         assert_eq!(rebuilt, msg);
+    }
+
+    #[test]
+    fn the_stores_arrival_stands_in_only_where_the_server_gave_none() {
+        let given = "2021-01-01T12:00:00Z".parse().unwrap();
+        let stored = "2026-01-01T00:00:00Z".parse().unwrap();
+        for (received, expected) in [(Some(given), given), (None, stored)] {
+            let mut msg = message("m1", "inbox");
+            msg.received_at = received;
+            let payload = serde_json::to_value(MailContent::from(&msg)).unwrap();
+            let rebuilt = Message::from_parts(
+                serde_json::from_value(payload).unwrap(),
+                StoredState {
+                    mailboxes: msg.mailboxes.clone(),
+                    keywords: BTreeSet::new(),
+                    categories: BTreeSet::new(),
+                    thread: None,
+                    revisions: RevisionTokens::none(),
+                    last_modified: None,
+                    arrived: Some(stored),
+                },
+            );
+            assert_eq!(rebuilt.received_at, Some(expected));
+        }
     }
 }

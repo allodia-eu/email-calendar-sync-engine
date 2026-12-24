@@ -127,9 +127,8 @@ pub enum MailSortKey { Received, Sent, Size, From, Subject }
 ```
 
 `Received` is JMAP `receivedAt`, IMAP `ARRIVAL` (`INTERNALDATE`), Graph `receivedDateTime`, Gmail
-`internalDate`, and the store's `date_utc` (which falls back to `sent_at`; `search.md`). The DSL
-does not gain a `sort:` operator, nor operators for the three new filters: order, an unread
-toggle, a folder set and a spot check are host choices, not something typed into a search box.
+`internalDate`, and the store's `date_utc` (`search.md`). The DSL does not gain a `sort:`
+operator, nor operators for the three new filters: order, an unread toggle, a folder set and a spot check are host choices, not something typed into a search box.
 
 Every source has a way to express the three filters (decision 5); the two Graph forms marked
 "verify" are settled by the live tests below. Several values combine as JMAP's `AND` operator

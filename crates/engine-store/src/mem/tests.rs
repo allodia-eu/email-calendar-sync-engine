@@ -10,6 +10,10 @@ fn key(value: &str) -> ProviderKey {
     ProviderKey::new(value).unwrap()
 }
 
+fn now() -> UtcDateTime {
+    "2026-01-01T00:00:00Z".parse().unwrap()
+}
+
 #[test]
 fn expiry_after_advances_then_overflows_at_end_of_time() {
     let req = LeaseRequest::new(WorkerId::new("w"), core::time::Duration::from_secs(30));
@@ -39,14 +43,14 @@ fn apply_derived_upserts_then_removes_fts_and_occurrences() {
         recurrence_id: None,
         tzdata_version: TzdataVersion::new("2025b"),
     });
-    cell.apply_derived(&derived);
+    cell.apply_derived(&derived, now());
     assert!(cell.fts.contains_key(&key("e1")));
     assert_eq!(cell.occurrences.get(&key("e1")).map(Vec::len), Some(1));
 
     // A removal clears both the FTS and occurrence rows for the key.
     let mut removal = DerivedWrite::empty();
     removal.removed.push(key("e1"));
-    cell.apply_derived(&removal);
+    cell.apply_derived(&removal, now());
     assert!(!cell.fts.contains_key(&key("e1")));
     assert!(!cell.occurrences.contains_key(&key("e1")));
 }
@@ -65,7 +69,7 @@ fn re_expansion_batch_clears_then_writes_in_one_pass() {
         recurrence_id: None,
         tzdata_version: TzdataVersion::new("2025a"),
     });
-    cell.apply_derived(&stale);
+    cell.apply_derived(&stale, now());
 
     let mut re_expand = DerivedWrite::empty();
     re_expand.removed.push(key("e1"));
@@ -76,7 +80,7 @@ fn re_expansion_batch_clears_then_writes_in_one_pass() {
         recurrence_id: None,
         tzdata_version: TzdataVersion::new("2025b"),
     });
-    cell.apply_derived(&re_expand);
+    cell.apply_derived(&re_expand, now());
 
     let occ = cell.occurrences.get(&key("e1")).unwrap();
     assert_eq!(occ.len(), 1);

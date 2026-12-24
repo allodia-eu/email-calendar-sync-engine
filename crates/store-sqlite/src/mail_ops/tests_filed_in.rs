@@ -147,6 +147,7 @@ fn a_memberships_date_follows_its_message_in_either_write_order() {
         "scope-a",
         "a",
         &mail_row("m-first", "2026-01-01T00:00:00Z"),
+        at("2026-04-01T00:00:00Z"),
     )
     .unwrap();
     replace_kind(&tx, "scope-a", "m-first", MembershipKind::Mailbox, &mailbox).unwrap();
@@ -156,6 +157,7 @@ fn a_memberships_date_follows_its_message_in_either_write_order() {
         "scope-a",
         "a",
         &mail_row("m-late", "2026-02-01T00:00:00Z"),
+        at("2026-04-01T00:00:00Z"),
     )
     .unwrap();
     assert_eq!(
@@ -172,6 +174,7 @@ fn a_memberships_date_follows_its_message_in_either_write_order() {
         "scope-a",
         "a",
         &mail_row("m-first", "2026-03-01T00:00:00Z"),
+        at("2026-04-01T00:00:00Z"),
     )
     .unwrap();
     assert_eq!(

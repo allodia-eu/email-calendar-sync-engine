@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// One message to store: its key, whether it is read, and the mailboxes it is filed in. A key
-/// starting `undated` stores the message without a date, which the counts must still include.
+/// starting `undated` names no arrival for the message, which the counts must still include.
 type Filed = (&'static str, bool, &'static [&'static str]);
 
 async fn apply_in<S: Store + StoreRead>(

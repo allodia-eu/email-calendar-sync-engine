@@ -9,6 +9,7 @@
 use engine_core::{
     ids::{MessageIdHeader, ThreadId},
     search_index::{MailRow, MailStateRow, MailThreadRow, MembershipKind},
+    time::UtcDateTime,
     version::{ChangeKey, ETag},
 };
 use engine_store::Result;
@@ -30,6 +31,10 @@ use crate::{convert, sql};
 /// the row a user is looking at while a resync lands. A provider that *does* assign them sends
 /// them on every object, so `excluded` wins there and a re-thread still lands.
 ///
+/// **`date_utc` is the arrival, and every row has one.** Where the server gave none, the row keeps
+/// the date it has, and a message stored for the first time gets `arrived`. So the date this
+/// device gives is given once, and an arrival the server does give replaces it.
+///
 /// **`has_attachment` yields to the message's own source** once one has been read
 /// (`source_attachment`, written by `set_mail_has_attachment`). The provider's value is a guess
 /// made without the bytes, and a key's source never changes, so a re-snapshot or re-fetch must
@@ -40,13 +45,14 @@ pub(crate) fn upsert_message(
     scope_key: &str,
     account: &str,
     row: &MailRow,
+    arrived: UtcDateTime,
 ) -> Result<()> {
     sql::execute(
         tx,
         "INSERT INTO message (scope_key, provider_key, account, thread_id, message_id, date_utc,
                               flags, has_attachment, size_octets, from_name, from_addr, subject,
                               preview, last_modified, etag, change_key, mod_seq, importance)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+         VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, ?19), ?7,
                  COALESCE((SELECT has_attachment FROM source_attachment
                             WHERE account = ?3 AND provider_key = ?2), ?8),
                  ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
@@ -54,7 +60,7 @@ pub(crate) fn upsert_message(
              account = excluded.account,
              thread_id = COALESCE(excluded.thread_id, message.thread_id),
              message_id = excluded.message_id,
-             date_utc = excluded.date_utc,
+             date_utc = COALESCE(?6, message.date_utc, ?19),
              flags = excluded.flags,
              has_attachment = excluded.has_attachment,
              size_octets = COALESCE(excluded.size_octets, message.size_octets),
@@ -89,6 +95,7 @@ pub(crate) fn upsert_message(
                 .as_ref()
                 .and_then(|m| i64::try_from(m.get()).ok()),
             row.importance.as_str(),
+            convert::instant_to_text(arrived),
         ],
     )?;
     Ok(())

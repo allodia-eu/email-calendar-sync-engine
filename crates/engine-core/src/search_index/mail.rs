@@ -47,9 +47,11 @@ pub struct MailAddressRow {
 /// the mailbox. Opening a message still reads its normalized object; showing it in a list does
 /// not.
 ///
-/// `date_utc` is the message's `received_at`, falling back to `sent_at` (the JMAP `Email/query`
-/// convention), and `None` when neither is known — the executor excludes such a message from
-/// `before:`/`after:` filtering, and a list sinks it below every dated message.
+/// `date_utc` is when the message arrived: its `received_at`, never its `sent_at`, which is the
+/// sender's word. A projection has `None` where the server gave no arrival, or none that can be
+/// read; the store then dates the row by when it first stored the message, and a row read back
+/// carries that. A row that never went through a store has no such date, and a list sinks it below
+/// every dated message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailRow {
     /// The message.
@@ -58,7 +60,7 @@ pub struct MailRow {
     pub thread_id: Option<ThreadId>,
     /// The first `Message-ID` header value, which collapses one message's copies across folders.
     pub message_id: Option<MessageIdHeader>,
-    /// The date used for ordering and for `before:`/`after:`.
+    /// When the message arrived: the date used for ordering and for `before:`/`after:`.
     pub date_utc: Option<UtcDateTime>,
     /// The system keywords the row's appearance depends on.
     pub flags: MailFlags,
@@ -172,7 +174,7 @@ pub fn project_message(message: &Message) -> MailProjection {
             key: key.clone(),
             thread_id: message.thread_id().cloned(),
             message_id: message.envelope.message_id.first().cloned(),
-            date_utc: message.received_at.or(message.sent_at),
+            date_utc: message.received_at,
             flags: MailFlags::from_keywords(&message.keywords),
             has_attachment: message.has_attachment,
             importance: message.envelope.importance,
@@ -371,13 +373,10 @@ mod tests {
     }
 
     #[test]
-    fn date_prefers_received_then_falls_back_to_sent() {
+    fn the_date_is_the_arrival_and_never_the_date_header() {
         let mut msg = message();
         msg.sent_at = Some("2026-01-01T00:00:00Z".parse().unwrap());
-        assert_eq!(
-            project_message(&msg).row.date_utc,
-            Some("2026-01-01T00:00:00Z".parse().unwrap())
-        );
+        assert_eq!(project_message(&msg).row.date_utc, None);
         msg.received_at = Some("2026-02-02T00:00:00Z".parse().unwrap());
         assert_eq!(
             project_message(&msg).row.date_utc,

@@ -71,7 +71,12 @@ pub struct Message {
     pub categories: BTreeSet<Category>,
     /// The size of the raw message in octets, if known.
     pub size: Option<u64>,
-    /// The delivery/internal date (IMAP internal date, JMAP `receivedAt`).
+    /// The delivery/internal date (IMAP internal date, JMAP `receivedAt`): when the message
+    /// arrived.
+    ///
+    /// `None` from a provider means the server gave none, or none that can be read. A message read
+    /// back from a store then carries the instant this device first stored it
+    /// ([`StoredState::arrived`](super::StoredState::arrived)).
     pub received_at: Option<UtcDateTime>,
     /// The instant from the `Date` header (JMAP `sentAt`), normalized to UTC; `None` when the
     /// header is absent or does not parse. A message read over IMAP before `NORMALIZER_VERSION`

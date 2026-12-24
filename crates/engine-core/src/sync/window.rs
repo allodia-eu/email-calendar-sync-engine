@@ -89,11 +89,10 @@ impl SyncWindow {
 
     /// Whether a message dated `date` belongs inside this window.
     ///
-    /// Which date that is, is the caller's to say. A sync gives the message's `received_at` and
-    /// nothing in its place: the arrival is what each adapter's date filter compares, and a
-    /// message whose arrival is unknown is admitted whatever its `sent_at` says. A local prune
-    /// gives the one date the store holds (`MailRow::date_utc`, the `received_at` falling back to
-    /// `sent_at`), so it can remove such a message.
+    /// `date` is the arrival the **server** gave, and nothing in its place: that is what each
+    /// adapter's date filter compares. Neither a message's `sent_at` nor the instant this device
+    /// first stored it stands in, so a sync and a local prune answer alike: a message the server
+    /// gave no arrival for is inside every window.
     ///
     /// Two rules, both deliberate:
     ///

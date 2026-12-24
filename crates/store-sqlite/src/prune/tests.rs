@@ -73,8 +73,9 @@ fn seed_scope(conn: &Connection, scope: &SyncScope) -> String {
 /// verified to clear *every* derived kind and both caches, not just the object.
 fn seed_mail(conn: &Connection, scope_key: &str, key: &str, date: Option<&str>, subject: &str) {
     conn.execute(
-        "INSERT INTO object (scope_key, provider_key, payload) VALUES (?1, ?2, '{}')",
-        (scope_key, key),
+        "INSERT INTO object (scope_key, provider_key, payload)
+         VALUES (?1, ?2, json_object('received_at', ?3))",
+        (scope_key, key, date),
     )
     .unwrap();
     conn.execute(
@@ -102,6 +103,17 @@ fn seed_mail(conn: &Connection, scope_key: &str, key: &str, date: Option<&str>, 
     )
     .unwrap();
     seed_caches(conn, scope_key, key, subject);
+}
+
+/// Takes the arrival off a seeded message's object, as the server gave none; its row keeps the
+/// date this device gave it.
+fn without_arrival(conn: &Connection, scope_key: &str, key: &str) {
+    conn.execute(
+        "UPDATE object SET payload = '{\"received_at\":null}'
+          WHERE scope_key = ?1 AND provider_key = ?2",
+        (scope_key, key),
+    )
+    .unwrap();
 }
 
 /// Seeds the lease-free content caches for one message: the extracted body text (whose
@@ -428,4 +440,13 @@ fn a_deepened_mailbox_keeps_its_older_mail_and_no_other_mailbox_does() {
     for kept in ["sent-old", "both-old", "edge", "new", "undated"] {
         assert_eq!(count(&conn, "object", &a_mail, kept), 1, "{kept} dropped");
     }
+}
+
+#[test]
+fn a_message_the_server_gave_no_arrival_for_is_kept_however_old() {
+    let (mut conn, a_mail, ..) = seed();
+    without_arrival(&conn, &a_mail, "old");
+    let report = prune_account_mail(&mut conn, &account("a"), &windows()).unwrap();
+    assert_eq!(report.messages_removed, 0);
+    assert_eq!(count(&conn, "object", &a_mail, "old"), 1);
 }

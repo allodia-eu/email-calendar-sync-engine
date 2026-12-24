@@ -20,7 +20,7 @@ pub struct MailboxSpan {
     /// The mailbox's messages within the span, newest first.
     pub messages: Vec<Message>,
     /// The date of the oldest message the store holds in the mailbox, whatever span was asked
-    /// for: how far back the mailbox reaches on this device. `None` when it holds no dated mail.
+    /// for: how far back the mailbox reaches on this device. `None` when it holds no mail.
     ///
     /// A span that starts before this is not missing mail the device knows about; reaching
     /// further back needs a deeper sync of the mailbox

@@ -208,7 +208,7 @@ fn removed_derived_keys_clear_rows_but_keep_the_object() {
 
     let mut clear = DerivedWrite::empty();
     clear.removed.push(pk("e1"));
-    maintenance(&mut conn, &key, token, &clear).unwrap();
+    maintenance(&mut conn, &key, token, &clear, first_stored()).unwrap();
     assert_eq!(count(&conn, "SELECT count(*) FROM object"), 1);
     assert_eq!(count(&conn, "SELECT count(*) FROM fts_doc"), 0);
 }
@@ -283,7 +283,7 @@ fn re_expansion_updates_version_and_keeps_instants_byte_stable() {
         recurrence_id: None,
         tzdata_version: TzdataVersion::new("2025b"),
     });
-    maintenance(&mut conn, &key, token, &re_expand).unwrap();
+    maintenance(&mut conn, &key, token, &re_expand, first_stored()).unwrap();
 
     assert_eq!(count(&conn, "SELECT count(*) FROM event_occurrence"), 1);
     let (start, end, version): (String, String, String) = conn
@@ -319,6 +319,10 @@ fn sized_row(key: &str, size: Option<u64>) -> engine_core::search_index::MailRow
     }
 }
 
+fn first_stored() -> UtcDateTime {
+    "2026-01-01T00:00:00Z".parse().unwrap()
+}
+
 fn stored_size(conn: &Connection) -> Option<i64> {
     conn.query_row("SELECT size_octets FROM message", [], |r| r.get(0))
         .expect("one message row")
@@ -334,12 +338,20 @@ fn a_reported_size_is_stored_and_a_silent_re_fetch_does_not_erase_it() {
     crate::migrations::migrate(&mut conn).expect("schema");
 
     let tx = conn.transaction().expect("tx");
-    mail::upsert_message(&tx, "s1", "acct", &sized_row("m1", Some(4_194_304))).expect("insert");
+    mail::upsert_message(
+        &tx,
+        "s1",
+        "acct",
+        &sized_row("m1", Some(4_194_304)),
+        first_stored(),
+    )
+    .expect("insert");
     tx.commit().expect("commit");
     assert_eq!(stored_size(&conn), Some(4_194_304));
 
     let tx = conn.transaction().expect("tx");
-    mail::upsert_message(&tx, "s1", "acct", &sized_row("m1", None)).expect("re-fetch");
+    mail::upsert_message(&tx, "s1", "acct", &sized_row("m1", None), first_stored())
+        .expect("re-fetch");
     tx.commit().expect("commit");
     assert_eq!(
         stored_size(&conn),
@@ -348,7 +360,14 @@ fn a_reported_size_is_stored_and_a_silent_re_fetch_does_not_erase_it() {
     );
 
     let tx = conn.transaction().expect("tx");
-    mail::upsert_message(&tx, "s1", "acct", &sized_row("m1", Some(512))).expect("re-fetch");
+    mail::upsert_message(
+        &tx,
+        "s1",
+        "acct",
+        &sized_row("m1", Some(512)),
+        first_stored(),
+    )
+    .expect("re-fetch");
     tx.commit().expect("commit");
     assert_eq!(stored_size(&conn), Some(512), "a new number still wins");
 }

@@ -232,6 +232,7 @@ async fn live_smtp_sends_a_processable_imip_reply() {
             thread: None,
             revisions: RevisionTokens::none(),
             last_modified: None,
+            arrived: None,
         },
     );
     let raw = provider

@@ -2,6 +2,7 @@
 //! maintenance, and release.
 
 mod apply;
+mod arrival;
 mod categories;
 mod collection_tag;
 mod fetch_window;
@@ -23,6 +24,10 @@ pub(super) use self::{
         container_and_member_scopes_are_independent, reconciliation_resolves_matching_op,
         reconciliation_skips_regressed_op, replay_is_idempotent, snapshot_tombstones_only_absent,
         streaming_page_keeps_cursor,
+    },
+    arrival::{
+        a_message_without_an_arrival_is_dated_by_the_start_of_its_pass,
+        a_message_without_an_arrival_is_dated_once_by_the_device,
     },
     categories::categories_are_kept_until_a_change_carries_them,
     collection_tag::collection_tag_travels_with_the_cursor,

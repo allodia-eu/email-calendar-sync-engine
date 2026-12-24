@@ -115,6 +115,7 @@ impl FixtureMessage {
                 thread: None,
                 revisions: RevisionTokens::none(),
                 last_modified: None,
+                arrived: None,
             },
         )
     }

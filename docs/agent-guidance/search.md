@@ -79,8 +79,9 @@ into the V2 schema (`store-sqlite::schema::V2`). The mapping:
 
 Projection decisions (settled with the user):
 
-- **`message.date_utc` = `received_at` ?? `sent_at`** (JMAP `Email/query`
-  convention); `NULL` excludes a message from date filters.
+- **`message.date_utc` is when the message arrived**: `received_at`, or the instant
+  this device first stored it where the server gave none (`store-and-sync.md`), so
+  `before:`/`after:` and the order of the hits never follow the `Date` header.
 - **`label:` takes a label's id** (`LabelId`, `modeling.md`): `label:keyword:x`,
   `label:mailbox:x` or `label:category:x`, matching the `keyword`, `mailbox` or
   `category` membership row of that value. Any other value is a mailbox id, so
