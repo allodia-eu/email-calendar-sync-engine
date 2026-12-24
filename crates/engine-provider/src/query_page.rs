@@ -80,10 +80,16 @@ pub async fn ask_servers(
             }
             Some(queries) => {
                 let answers = queries.page_after(&places, request.limit, ties).await;
-                let answers = answers.into_iter();
-                answers
-                    .map(|answer| answer.unwrap_or_else(|error| failed(&error)))
-                    .collect()
+                if answers.len() == places.len() {
+                    let answers = answers.into_iter();
+                    answers
+                        .map(|answer| answer.unwrap_or_else(|error| failed(&error)))
+                        .collect()
+                } else {
+                    // Which place an answer is for cannot be told, so none of them is used.
+                    let error = "the adapter did not answer for each mailbox it was asked for";
+                    vec![failed(&ProviderError::permanent(error)); places.len()]
+                }
             }
         };
         let sources = places
@@ -166,3 +172,7 @@ impl MailQueries for NotConnected {
         places.iter().map(|_| Err(self.error())).collect()
     }
 }
+
+#[cfg(test)]
+#[path = "query_page_tests.rs"]
+mod tests;
