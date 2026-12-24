@@ -24,6 +24,7 @@ mod importance;
 mod keyword;
 mod label;
 mod label_list;
+mod list_row;
 mod mailbox;
 mod mailbox_name;
 mod message;
@@ -49,6 +50,7 @@ pub use label_list::{
     Label, LabelAxis, LabelColour, LabelColours, LabelRename, LabelSupport, Rgb, RgbError,
     keyword_for_label,
 };
+pub use list_row::{MailListRow, MailPosition};
 pub use mailbox::{Mailbox, MailboxKind};
 pub use mailbox_name::{MailboxNameError, validate_mailbox_name};
 pub use message::Message;
