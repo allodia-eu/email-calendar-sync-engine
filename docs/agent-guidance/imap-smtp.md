@@ -327,7 +327,8 @@ is authoritative for the `provider-caldav` calendar client.
   limit. A window search (`transport_search`) that returns `n` matches, or is refused with
   `NO [LIMIT]`, is read as cut off: the window (or a band, with its `BEFORE` and its UID bound
   too) is then decided from each message's own `INTERNALDATE`, compared by day as `SINCE` and
-  `BEFORE` compare, fetched `PARTIAL 1:<n>` at a time
+  `BEFORE` compare (a message whose date cannot be read is in the window and in no band, as the
+  engine admits one whose arrival is unknown), fetched `PARTIAL 1:<n>` at a time
   where `PARTIAL` is advertised and in UID spans of width `n` otherwise. Yahoo is why: it
   answers `UID SEARCH SINCE` with the newest `n` matches by date and a plain `OK`, in either
   mode, and cuts before any other criterion, so narrowing by UID finds nothing more; its

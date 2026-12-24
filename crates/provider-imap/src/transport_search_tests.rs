@@ -162,6 +162,27 @@ async fn a_search_refused_for_its_size_is_decided_by_each_messages_date() {
     assert_eq!(uids, [4]);
 }
 
+/// A delta stores a message whose arrival nobody can read, so a window must list it too, or the
+/// pass that lists the window would remove the copy held.
+#[tokio::test]
+async fn a_message_whose_date_cannot_be_read_is_in_the_window() {
+    let rows = dated(
+        "a3",
+        &[
+            (1, "30-Jun-2026 23:00:00 +0000"),
+            (2, "garbage"),
+            (4, "2-Sep-2026 09:00:00 +0000"),
+        ],
+    );
+    let undated = "* 5 FETCH (UID 5 FLAGS ())\r\na4 OK done\r\n";
+    let (uids, _) = searched(
+        &["MESSAGELIMIT=3", "PARTIAL"],
+        &["a2 NO [LIMIT] partial\r\n", &rows, undated],
+    )
+    .await;
+    assert_eq!(uids, [2, 4, 5]);
+}
+
 #[tokio::test]
 async fn an_empty_window_is_not_mistaken_for_a_cut_off_one() {
     let (uids, sent) = searched(
@@ -183,7 +204,18 @@ fn a_dated_search_names_only_the_bounds_it_has() {
         highest: Some(39),
     };
     assert_eq!(band.criteria(), "UID 1:39 BEFORE 2-Apr-2026");
-    assert!(!band.names(1, None), "a message with no date is in no band");
+    assert!(
+        !band.names(1, None),
+        "a message nobody can date is in the window before the band"
+    );
+    let window = DatedSearch {
+        since: Some("1-Jul-2026"),
+        ..DatedSearch::default()
+    };
+    for unreadable in [None, Some("garbage"), Some("31-Jun-2026 00:00:00 +0000")] {
+        assert!(window.names(1, unreadable), "{unreadable:?}");
+        assert!(!band.names(1, unreadable), "{unreadable:?}");
+    }
     assert!(band.names(39, Some("1-Apr-2026 23:00:00 +0000")));
     assert!(!band.names(40, Some("1-Apr-2026 23:00:00 +0000")));
 }
