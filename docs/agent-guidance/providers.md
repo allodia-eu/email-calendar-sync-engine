@@ -721,8 +721,9 @@ Run the first deterministic IMAP/SMTP/CalDAV tests against Stalwart. Add externa
   as a `SetError` and as a method error). Graph's `sendMail` and Gmail's `messages.send` answer
   with an HTTP status and nothing else, so a send through either never has it.
   The fact is on the error the sending call returns (`SyncError::Provider` through the outbox).
-  The outbox stores a failed send's class and detail and not this fact, so neither a row read back
-  later (`PendingOpRow`) nor a drain pass's report (`DrainOutcome`) has it.
+  The outbox stores a failed send's class, and neither this fact nor the provider's detail
+  (`PendingOutcome::Failed` has room for neither), so a row read back later (`PendingOpRow`) and a
+  drain pass's report (`DrainOutcome`) lack both.
 
   JMAP's `serverFail` is a refusal: RFC 8620 §3.6.2 says it made no changes. Each adapter
   classifies where the exchange happens, never earlier, so a validation, a read or an upload

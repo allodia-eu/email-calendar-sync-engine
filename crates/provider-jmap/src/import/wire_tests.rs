@@ -244,6 +244,26 @@ fn beside_a_refused_blob_only_a_reference_failure_means_not_stored() {
     }
 }
 
+/// A `notFound` is about something the entry names. A message to store has not moved on, and
+/// `Conflict` is what a guarded import answers when the account has.
+#[test]
+fn a_not_found_on_a_blob_or_an_import_is_permanent_and_no_conflict() {
+    let (a, b) = (message("1", &["x"]), message("2", &["x"]));
+    let not_found = json!({ "type": "notFound" });
+    let answers = read_answer(
+        &json!([
+            uploaded(&["b0000000001"], &json!({ "b0000000000": not_found })),
+            ["Email/import", { "notCreated": { "m0000000001": not_found } }, "1"]
+        ]),
+        &[inline(0, &a), inline(1, &b)],
+    );
+    for answer in &answers {
+        let error = answer.as_ref().unwrap_err();
+        assert_eq!(error.class(), FailureClass::Permanent, "{error}");
+        assert!(!error.requires_confirmation());
+    }
+}
+
 #[test]
 fn a_refused_blob_is_the_answer_where_the_import_refuses_its_entry_too() {
     let (a, b) = (message("1", &["x"]), message("2", &["x"]));

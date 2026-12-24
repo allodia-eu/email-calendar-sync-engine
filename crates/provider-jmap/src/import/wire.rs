@@ -350,7 +350,7 @@ fn refused_import(creation: &str, refusal: &Value) -> ProviderResult<ImportedMes
         "forbidden" => Err(ProviderError::refused_by_target(
             TargetRefusal::ReadOnlyContainer,
         )),
-        _ => Err(JmapError::refused(creation, refusal).into()),
+        _ => Err(JmapError::refused_create(creation, refusal).into()),
     }
 }
 
@@ -367,7 +367,7 @@ fn refused_blob(creation: &str, refusal: &Value) -> ProviderError {
         "overQuota" => {
             ProviderError::rate_limited("not stored: the target's upload quota is spent", None)
         }
-        _ => JmapError::refused(creation, refusal).into(),
+        _ => JmapError::refused_create(creation, refusal).into(),
     }
 }
 

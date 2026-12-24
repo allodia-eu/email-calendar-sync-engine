@@ -26,8 +26,9 @@ impl ProviderError {
     /// [requires confirmation](Self::requires_confirmation), which a refused message never does.
     ///
     /// It is a fact of this error value alone. A sync host has it where the call that sent the
-    /// message returns the error; the outbox stores the class and the detail of a failed send and
-    /// not this, so a queued send read back later, or sent by a drain pass, does not say it.
+    /// message returns the error. The outbox stores the class of a failed send, and neither this
+    /// nor the [detail](Self::detail), so a queued send read back later, or sent by a drain pass,
+    /// does not say it.
     ///
     /// # Examples
     ///

@@ -75,8 +75,9 @@ pub enum JmapError {
         /// empty when it named none. Property names only: a `SetError`'s `description` is
         /// the server's own prose and may quote the values it refused.
         properties: Vec<String>,
-        /// Whether the object was a message or submission to create. It is no target that can
-        /// have moved on, so a `notFound` is about something the request names, and permanent.
+        /// Whether the object was a message to create or import, its bytes, or a submission. It is
+        /// no target that can have moved on, so a `notFound` is about something the request names,
+        /// and permanent.
         created: bool,
     },
 
@@ -237,7 +238,7 @@ impl JmapError {
         }
     }
 
-    /// [`refused`](Self::refused) of a message or submission to create.
+    /// [`refused`](Self::refused) of a message to create or import, its bytes, or a submission.
     pub(crate) fn refused_create(creation: impl Into<String>, set_error: &Value) -> Self {
         let mut refused = Self::refused(creation, set_error);
         if let Self::Set { created, .. } = &mut refused {
