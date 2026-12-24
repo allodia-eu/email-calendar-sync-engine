@@ -34,8 +34,10 @@ impl Capabilities {
     /// ([`Widening::bands`](engine_core::sync::Widening::bands)), keeping its delta cursor, rather
     /// than the default's reopen over the whole wider window.
     ///
-    /// A fact for estimating what a widening will cost, never something a caller branches on to
-    /// stay correct: each chunk's [`PassMode`](crate::PassMode) already says how to apply it.
+    /// A fact for estimating what a widening will cost. How to apply a chunk its
+    /// [`PassMode`](crate::PassMode) says. What only this says is whose position the cursor of an
+    /// interrupted widening holds: without it, the reopen's own, so a pass from that cursor reads
+    /// the widening's older mail.
     #[must_use]
     pub const fn with_band_widening(mut self) -> Self {
         self.band_widening = true;

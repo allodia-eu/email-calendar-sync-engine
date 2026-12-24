@@ -263,7 +263,13 @@ where
         fetch_batch,
         chunk_size,
     );
-    if let Drained::Stale = run.drain(stream, &first_stamp, None, timing).await? {
+    // Where the adapter widens by reopening, the cursor of an interrupted widening is the reopen's
+    // own, so this stream goes on reading its older mail.
+    let continued = widening.filter(|widening| {
+        let capabilities = provider.connection_info().capabilities;
+        widening.resumes() && !capabilities.widens_mail_by_band()
+    });
+    if let Drained::Stale = run.drain(stream, &first_stamp, continued, timing).await? {
         return Ok(Drained::Stale);
     }
     let Some(widening) = widening else {

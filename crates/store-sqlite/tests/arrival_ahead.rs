@@ -1,5 +1,5 @@
 //! A message whose stored date lies ahead of the device's clock, in a store file an earlier build
-//! wrote or one written while the clock was wrong.
+//! wrote: opening the store leaves it, and writing the message again brings it back.
 
 use core::time::Duration;
 
@@ -91,7 +91,7 @@ async fn dates(store: &SqliteStore<ManualClock>) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
-async fn opening_a_store_brings_back_the_dates_no_server_gave() {
+async fn a_date_ahead_that_no_server_gave_comes_back_when_the_message_is_written_again() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("store.db");
     let mail = [
@@ -118,13 +118,21 @@ async fn opening_a_store_brings_back_the_dates_no_server_gave() {
     drop(raw);
 
     let entry = |id: &str, date: &str| (id.to_owned(), date.to_owned());
-    let expected = vec![
+    let store = open(&path, "2026-02-01T00:00:00Z");
+    let unchanged = [
+        entry("server-ahead", "2031-06-01T00:00:00Z"),
+        entry("header-ahead", "2031-01-01T00:00:00Z"),
+        entry("server", "2025-06-01T00:00:00Z"),
+        entry("header-behind", "2024-01-01T00:00:00Z"),
+    ];
+    assert_eq!(dates(&store).await, unchanged);
+
+    store_mail(&store, &mail).await;
+    let written_again = [
         entry("server-ahead", "2031-06-01T00:00:00Z"),
         entry("header-ahead", "2026-02-01T00:00:00Z"),
         entry("server", "2025-06-01T00:00:00Z"),
         entry("header-behind", "2024-01-01T00:00:00Z"),
     ];
-    assert_eq!(dates(&open(&path, "2026-02-01T00:00:00Z")).await, expected);
-    // Once is enough: a later open finds nothing ahead.
-    assert_eq!(dates(&open(&path, "2026-03-01T00:00:00Z")).await, expected);
+    assert_eq!(dates(&store).await, written_again);
 }
