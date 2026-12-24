@@ -107,6 +107,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             let text = String::from_utf8_lossy(&line);
             let text = text.trim_end();
             if let Some(completion) = text.strip_prefix(&tagged) {
+                self.mid_exchange = false;
                 // The status is an atom, so case does not matter, and its text may be empty
                 // (RFC 9051 `resp-text`).
                 let (status, detail) = completion.split_once(' ').unwrap_or((completion, ""));

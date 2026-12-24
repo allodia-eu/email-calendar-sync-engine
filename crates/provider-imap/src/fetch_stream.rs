@@ -53,7 +53,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         // multi-item list makes a lenient server (Stalwart) parse only the first att.
         let request = format!("{tag} UID FETCH {set} ({items})\r\n");
         self.send_raw(request.as_bytes()).await?;
+        // From here whatever is left unread between two rows is read to this tag, not lost.
         self.pending_tag = Some(tag);
+        self.mid_exchange = false;
         Ok(())
     }
 

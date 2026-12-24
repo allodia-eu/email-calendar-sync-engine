@@ -40,6 +40,13 @@ pub(crate) struct Connection<S> {
     /// [`Connection::command`] drains the leftover response to this tag before issuing
     /// its own, so the connection self-heals rather than desyncing.
     pub(crate) pending_tag: Option<String>,
+    /// Whether the server's bytes are, or may be, out of step with this client: a command went
+    /// out, whole or in part, and its tagged completion has not been read, or a read was dropped
+    /// inside a line. Only a future dropped part way leaves it set, and then nothing can say
+    /// where the next reply starts, so the pool closes the connection
+    /// ([`ImapPool`](crate::pool::ImapPool)). A streamed fetch dropped between two rows leaves
+    /// [`pending_tag`](Self::pending_tag) and not this.
+    pub(crate) mid_exchange: bool,
     /// The mailbox this session has open, if any ([`crate::transport_select`]).
     pub(crate) selected: Option<crate::transport_select::Selection>,
     /// The process-wide socket this connection stands for, held until it is dropped
@@ -79,6 +86,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             tag: 0,
             negotiated: Negotiated::default(),
             pending_tag: None,
+            mid_exchange: false,
             selected: None,
             socket: None,
         };
@@ -123,8 +131,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// issue `<tag> IDLE\r\n` and the bare `DONE\r\n` continuation
     /// ([`crate::idle`]), which fall outside [`command`](Self::command)'s tagged
     /// request/response shape. Every write here goes through it, a piece at a time
-    /// ([`deadline::write`]), so a server that stops reading cannot hold one.
+    /// ([`deadline::write`]), so a server that stops reading cannot hold one. From here to the
+    /// tagged completion the connection is [`mid_exchange`](Connection::mid_exchange).
     pub(crate) async fn send_raw(&mut self, bytes: &[u8]) -> ImapResult<()> {
+        self.mid_exchange = true;
         Ok(deadline::write(&mut self.inner, bytes).await?)
     }
 
@@ -179,6 +189,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                     crate::error_cause::echoed(text.trim())
                 )));
             };
+            self.mid_exchange = false;
             let mut parts = rest.trim_end().splitn(2, ' ');
             let status = parts.next().unwrap_or_default();
             let detail = parts.next().unwrap_or_default().to_owned();

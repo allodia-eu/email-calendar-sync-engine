@@ -47,7 +47,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             max_line: None,
             literal_needs_crlf: false,
         };
-        read_framed_line(&mut self.inner, stall, limits).await
+        // Dropped inside a line, this read loses the part it had, so until it is whole the
+        // connection is out of step.
+        let within_exchange = core::mem::replace(&mut self.mid_exchange, true);
+        let line = read_framed_line(&mut self.inner, stall, limits).await?;
+        self.mid_exchange = within_exchange;
+        Ok(line)
     }
 }
 

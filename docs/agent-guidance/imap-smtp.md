@@ -142,6 +142,13 @@ is authoritative for the `provider-caldav` calendar client.
   before offering the choice. A parked connection holds no permit, so the pool dials
   only with nothing parked, and a watch reuses a parked connection rather than dialling
   beside it — otherwise `parked + borrowed + watches` exceeds the ceiling.
+- **A dropped command closes its connection.** A future dropped between a command and its tagged
+  completion, or inside a line, leaves a reply the next borrower would take for its own. Every
+  command marks its connection from its first byte to its completion (`Connection::mid_exchange`),
+  and `ImapPool::park` closes a marked one, at the cost of one dial. A streamed fetch dropped
+  between two rows is the exception: nothing of it is lost, so its connection is parked and the
+  next command reads the rest to the abandoned tag (`pending_tag`). Offline:
+  `pool_cancel_tests.rs`.
 - **When a connection is proved alive.** A parked connection is checked with `NOOP`
   before reuse once it has rested `pool::VALIDATE_AFTER_REST` (30 s, on the **wall**
   clock — Linux's monotonic clock stops during suspend, so a laptop that slept an hour
@@ -222,7 +229,8 @@ is authoritative for the `provider-caldav` calendar client.
   the backfill began, and nothing before. Previews are **not** hydrated on this path (reading bodies
   would defeat fast metadata streaming); a host fetches bodies on demand. The
   connection **self-heals** a dropped mid-command streamed fetch: an abandoned tag is
-  recorded in `pending_tag` and drained by the next command (`drain_pending`). A
+  recorded in `pending_tag` and drained by the next command (`drain_pending`), unless the drop
+  fell inside a row, which closes the connection. A
   **delta** (new arrivals, or a QRESYNC flag/expunge reconcile) or a `UIDVALIDITY`-reset
   **re-snapshot** instead delegates to the tested `sync_page_selected` (reusing the one
   `SELECT`) and re-chunks each page with `split_page` — small (a delta) or rare (a

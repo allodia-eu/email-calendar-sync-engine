@@ -248,6 +248,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                     crate::error_cause::echoed(text.trim())
                 )));
             };
+            self.mid_exchange = false;
             let mut parts = rest.trim_end().splitn(2, ' ');
             let status = parts.next().unwrap_or_default().to_owned();
             let detail = parts.next().unwrap_or_default().to_owned();

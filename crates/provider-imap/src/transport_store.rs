@@ -102,6 +102,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                     )));
                 }
             }
+            self.mid_exchange = false;
         }
         Ok(mailboxes
             .iter()
