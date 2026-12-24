@@ -19,6 +19,9 @@ pub(crate) type Sent = Arc<Mutex<String>>;
 /// an `OK`.
 pub(crate) type Quirk = Box<dyn FnMut(&str, &mut Folder) -> Option<String> + Send>;
 
+/// What ends the answer of a server that closes the session on it.
+pub(crate) const CLOSED: &str = "* BYE FETCH failed\r\n";
+
 /// The mailbox. Mail of 2025 is outside the window the tests read.
 #[derive(Debug, Clone)]
 pub(crate) struct Folder {
@@ -27,6 +30,8 @@ pub(crate) struct Folder {
     /// `None` is left out of the answer to the open.
     pub(crate) uid_next: Option<u32>,
     pub(crate) states_exists: bool,
+    /// Whether every message says it has parts, so that its structure is asked for.
+    pub(crate) multipart: bool,
     /// Each message's arrival date by UID.
     pub(crate) messages: BTreeMap<u32, &'static str>,
 }
@@ -42,6 +47,7 @@ impl Folder {
             modseq: 7,
             uid_next: Some(count + 1),
             states_exists: true,
+            multipart: false,
             messages: (1..=count).map(|uid| (uid, INSIDE)).collect(),
         }
     }
@@ -50,12 +56,18 @@ impl Folder {
     pub(crate) fn whole(&self, uids: &[u32]) -> String {
         uids.iter().fold(String::new(), |mut out, uid| {
             let date = self.messages.get(uid).copied().unwrap_or(INSIDE);
+            let headers = if self.multipart {
+                "Content-Type: multipart/mixed; boundary=b\r\n\r\n"
+            } else {
+                ""
+            };
             write!(
                 out,
                 "* {uid} FETCH (UID {uid} FLAGS () INTERNALDATE \"{date} 10:00:00 +0000\" \
                  RFC822.SIZE 10 ENVELOPE (NIL \"s{uid}\" NIL NIL NIL NIL NIL NIL NIL \
                  \"<m{uid}@h>\") BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE \
-                 CONTENT-DISPOSITION)] \"\")\r\n"
+                 CONTENT-DISPOSITION)] {{{}}}\r\n{headers})\r\n",
+                headers.len()
             )
             .unwrap();
             out
@@ -135,6 +147,17 @@ impl Folder {
         if items.contains("ENVELOPE") {
             return self.whole(&uids);
         }
+        if items.contains("BODYSTRUCTURE") {
+            return uids.iter().fold(String::new(), |mut out, uid| {
+                write!(
+                    out,
+                    "* {uid} FETCH (UID {uid} BODYSTRUCTURE ((\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" \
+                     9 1) (\"APPLICATION\" \"PDF\" (\"NAME\" \"a.pdf\") NIL NIL \"BASE64\" 9) \"MIXED\"))\r\n"
+                )
+                .unwrap();
+                out
+            });
+        }
         uids.iter().fold(String::new(), |mut out, uid| {
             write!(
                 out,
@@ -147,7 +170,11 @@ impl Folder {
         })
     }
 
-    fn answer(&self, command: &str) -> String {
+    pub(crate) fn answer(&self, command: &str) -> String {
+        if let Some(criteria) = command.strip_prefix("UID SEARCH RETURN (COUNT) ") {
+            let count = self.search(criteria).len();
+            return format!("* ESEARCH (TAG \"t\") UID COUNT {count}\r\n");
+        }
         if let Some(criteria) = command.strip_prefix("UID SEARCH ") {
             let uids = self.search(criteria);
             return uids
@@ -160,6 +187,9 @@ impl Folder {
         }
         if command.starts_with("SELECT ") || command.starts_with("EXAMINE ") {
             return self.open();
+        }
+        if command == "NOOP" {
+            return String::new();
         }
         panic!("a command the mailbox does not know: {command}");
     }
@@ -182,12 +212,13 @@ pub(crate) async fn serve(
             record.lock().unwrap().extend([&line, "\r\n"]);
             let (tag, command) = line.split_once(' ').unwrap();
             let body = quirk(command, &mut folder).unwrap_or_else(|| folder.answer(command));
-            let answer = if body.contains("%tag ") {
+            let closes = body.ends_with(CLOSED);
+            let answer = if closes || body.contains("%tag ") {
                 body.replace("%tag ", &format!("{tag} "))
             } else {
                 format!("{body}{tag} OK done\r\n")
             };
-            if writer.write_all(answer.as_bytes()).await.is_err() {
+            if writer.write_all(answer.as_bytes()).await.is_err() || closes {
                 return;
             }
         }

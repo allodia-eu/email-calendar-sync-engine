@@ -32,6 +32,9 @@ const SESSIONS: [&[&str]; 2] = [&["QRESYNC", "LIST-STATUS"], &["LIST-STATUS"]];
 /// How the cursor went: cleared, written by an older sync, or by a sync before versions.
 const LOST: [Option<&str>; 3] = [None, Some("v1000;n7;g0;m7;r"), Some("v1000;n7;m7")];
 
+/// The account's one folder.
+const LISTED: &str = "* LIST () \"/\" \"INBOX\"\r\n* STATUS \"INBOX\" (UNSEEN 0)\r\n";
+
 fn account() -> AccountId {
     AccountId::try_from("imap-acct").unwrap()
 }
@@ -45,9 +48,7 @@ async fn session(
     let mut left = groups;
     let quirk: Quirk = Box::new(move |command, _| {
         if command.starts_with("LIST ") {
-            return Some(
-                "* LIST () \"/\" \"INBOX\"\r\n* STATUS \"INBOX\" (UNSEEN 0)\r\n".to_owned(),
-            );
+            return Some(LISTED.to_owned());
         }
         if !command.contains("ENVELOPE") {
             return None;
@@ -214,6 +215,74 @@ async fn a_backfill_called_again_from_its_own_checkpoint_is_reconciled_by_the_ca
             assert!(cursor.unwrap().as_str().ends_with(";r"), "{name}");
             let sent = sent.lock().unwrap().clone();
             assert!(sent.contains("UID SEARCH ALL"), "{name}: {sent}");
+        }
+    }
+}
+
+/// Everything the store holds of the folder, as `(UIDVALIDITY, UID)`.
+async fn numbered(provider: &ImapProvider<DuplexStream>, store: &Mirror) -> BTreeSet<(u32, u32)> {
+    let scope = provider.email_scope(&account());
+    let keys = store.object_keys(&scope).await.unwrap();
+    keys.iter()
+        .map(|key| {
+            let (validity, _) = key.as_str().split_once(":u").unwrap();
+            let validity = validity.strip_prefix("imap:v").unwrap();
+            (validity.parse().unwrap(), uid(key.as_str()))
+        })
+        .collect()
+}
+
+/// The folder is made again under its name. The rows of the old numbering go once every message of
+/// the new one is known, and not before: not while the pass is interrupted, nor after one whose
+/// server left a message out.
+#[tokio::test]
+async fn a_renumbered_folder_loses_its_old_rows_and_keeps_every_new_one() {
+    let mut again = Folder::of(5);
+    again.uid_validity = 2000;
+    let old: BTreeSet<_> = (1..=6).map(|uid| (1000, uid)).collect();
+    let new: BTreeSet<_> = (1..=5).map(|uid| (2000, uid)).collect();
+    for capabilities in SESSIONS {
+        for (interruptions, left_out) in [(0, None), (1, None), (2, None), (0, Some(2))] {
+            let name = format!("{capabilities:?}, {interruptions} times, {left_out:?}");
+            let clock = ManualClock::new("2026-06-08T00:00:00Z".parse().unwrap());
+            let store = SqliteStore::open_in_memory(clock).unwrap();
+            let (provider, _) = session(capabilities, &Folder::of(6), usize::MAX).await;
+            assert!(sync(&provider, &store).await.is_ok(), "{name}");
+            assert_eq!(numbered(&provider, &store).await, old, "{name}");
+
+            for _ in 0..interruptions {
+                let (provider, _) = session(capabilities, &again, 1).await;
+                assert!(!sync(&provider, &store).await.is_ok(), "{name}: cut");
+                assert!(
+                    numbered(&provider, &store).await.is_superset(&old),
+                    "{name}"
+                );
+            }
+            if let Some(uid) = left_out {
+                let quirk: Quirk = Box::new(move |command, folder| {
+                    if command.starts_with("LIST ") {
+                        return Some(LISTED.to_owned());
+                    }
+                    let mut without = folder.clone();
+                    without.messages.remove(&uid);
+                    command.starts_with("UID ").then(|| without.answer(command))
+                });
+                let (conn, _) = serve(capabilities, again.clone(), quirk).await;
+                let inbox = MailboxId::try_from("INBOX").unwrap();
+                let provider = ImapProvider::with_connection(conn, inbox);
+                assert!(sync(&provider, &store).await.is_ok(), "{name}");
+                let held = numbered(&provider, &store).await;
+                assert!(
+                    held.is_superset(&old) && !held.contains(&(2000, uid)),
+                    "{name}"
+                );
+            }
+            // The rest of an interrupted backfill concludes nothing, and the pass after it does.
+            for _ in 0..=interruptions.min(1) {
+                let (provider, _) = session(capabilities, &again, usize::MAX).await;
+                assert!(sync(&provider, &store).await.is_ok(), "{name}");
+            }
+            assert_eq!(numbered(&provider, &store).await, new, "{name}");
         }
     }
 }

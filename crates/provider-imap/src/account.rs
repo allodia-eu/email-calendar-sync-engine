@@ -199,6 +199,19 @@ impl<S> ImapAccount<S> {
                 )))
             })
         });
+        Self::offline_dialling(connection, dial, smtp)
+    }
+
+    /// [`offline`](Self::offline), with a server that `dial` reaches once `connection` is spent.
+    #[cfg(test)]
+    pub(crate) fn offline_dialling(
+        connection: Connection<S>,
+        dial: Dial<S>,
+        smtp: Option<SmtpSender>,
+    ) -> Self
+    where
+        S: 'static,
+    {
         // A subject of its own, as a fixed credential has.
         let fixed = engine_provider::FixedCredential::unique(engine_provider::Credential::bearer(
             "offline",

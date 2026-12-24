@@ -27,7 +27,7 @@ pub(crate) struct SelectData {
     pub uid_validity: u32,
     /// `UIDNEXT` — the UID the next delivered message will get, if advertised.
     pub uid_next: Option<u32>,
-    /// `EXISTS` — the number of messages in the mailbox. `None` when the answer lacked the line
+    /// `EXISTS`: the number of messages in the mailbox. `None` when the answer lacked the line
     /// every `SELECT` must have (RFC 9051 §6.3.2), which is not an empty mailbox.
     pub exists: Option<u32>,
     /// `HIGHESTMODSEQ` — the mailbox's current mod-sequence (RFC 7162 §3.1.2.1),
@@ -261,8 +261,8 @@ pub(crate) fn parse_fetch(lines: &[Vec<u8>]) -> ImapResult<Vec<FetchRow>> {
     Ok(rows)
 }
 
-/// Whether a `FETCH` line names its message by a `UID` that is no number, so that
-/// [`parse_fetch`] leaves it out: what it reported is lost, and nobody can say of which message.
+/// Whether a `FETCH` line has no `UID`, or one that is no number, so that [`parse_fetch`] leaves it
+/// out: what it reported is lost, and nobody can say of which message.
 pub(crate) fn names_no_uid(lines: &[Vec<u8>]) -> bool {
     lines.iter().any(|line| {
         let Ok(items) = items_of(line) else {
@@ -275,16 +275,14 @@ pub(crate) fn names_no_uid(lines: &[Vec<u8>]) -> bool {
             .as_atom()
             .is_some_and(|atom| atom.eq_ignore_ascii_case("FETCH"));
         let pairs = body.as_list().unwrap_or_default();
-        fetch
-            && pairs.chunks(2).any(|pair| {
-                pair[0]
-                    .as_atom()
-                    .is_some_and(|key| key.eq_ignore_ascii_case("UID"))
-                    && pair
-                        .get(1)
-                        .and_then(Item::as_atom)
-                        .is_none_or(|uid| uid.parse::<u32>().is_err())
+        let uid = pairs
+            .chunks(2)
+            .find(|pair| {
+                let key = pair[0].as_atom();
+                key.is_some_and(|key| key.eq_ignore_ascii_case("UID"))
             })
+            .and_then(|pair| pair.get(1)?.as_atom()?.parse::<u32>().ok());
+        fetch && uid.is_none()
     })
 }
 

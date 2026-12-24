@@ -20,10 +20,12 @@
 //!   a message arriving during the band has a higher UID and comes through the delta, judged by the
 //!   wider window.
 //! - A server that cuts a search off at its `MESSAGELIMIT` is answered from each message's own
-//!   `INTERNALDATE`, with both bounds ([`Connection::uid_search_dated`]).
+//!   `INTERNALDATE`, with both bounds ([`crate::transport_dates`]).
 //!
-//! What the server does not give or name is passed over, as in a stream ([`Unread::PassedOver`]):
-//! a band removes nothing, and one that failed at it would never end.
+//! What the server does not give is passed over, as in a stream ([`Unread::PassedOver`]): a band
+//! removes nothing, and one that failed at it would never end. Where the band could not be counted
+//! ([`crate::whole`]) the kept cursor says so, and the next pass lists the folder and fetches it
+//! again.
 //!
 //! The UIDs are fetched in the cold backfill's descending groups ([`backfill_scan`]), as
 //! [`PassMode::Additive`](engine_provider::PassMode::Additive) chunks that tombstone nothing.
@@ -33,7 +35,7 @@
 //! **The band continues below a watermark only when the caller says the widening resumes**
 //! ([`Widening::resumes`]): only the caller knows whether a pass under a narrower window ran in
 //! between and dropped mail the band had not reached. Otherwise the watermark is ignored and the
-//! band starts afresh. The watermark rides through every delta on the same UID space ([`carried`]),
+//! band starts afresh. The watermark rides through every delta on the same UID space,
 //! a reconciling one included: asked under the depth the band widens to, as the orchestrator asks
 //! it, the reconcile lists every message the band stored and tombstones none of them, so a band on
 //! a server without QRESYNC, which reconciles on every pass, still continues. A `UIDVALIDITY` that
@@ -53,29 +55,15 @@ use crate::{
     cursor::MailboxCursor,
     pool::ImapPool,
     provider::ImapProvider,
-    stream::{backfill_scan, imap_date},
+    stream::imap_date,
     stream_completion::Completion,
     stream_groups::list_groups,
+    stream_scan::backfill_scan,
     transport::Connection,
-    transport_search::{DatedSearch, Listing},
+    transport_search::DatedSearch,
     unanswered::{Held, Unread},
+    whole::{Effort, Listing},
 };
-
-/// `next`, the cursor a delta ends on, with `prior`'s band watermark carried when both name one
-/// UID space, so the band it records can still be continued.
-pub(crate) fn carried(next: SyncState, prior: Option<MailboxCursor>) -> SyncState {
-    let Some(prior) = prior.filter(|prior| prior.band_low.is_some()) else {
-        return next;
-    };
-    match MailboxCursor::decode(&next) {
-        Some(cursor) if cursor.uid_validity == prior.uid_validity => MailboxCursor {
-            band_low: prior.band_low,
-            ..cursor
-        }
-        .encode(),
-        _ => next,
-    }
-}
 
 /// Streams the bound folder's band of `widening`, keeping `cursor`. See the module docs.
 #[allow(clippy::too_many_arguments)] // the band's inputs are all distinct
@@ -133,16 +121,23 @@ where
             .map(|since| imap_date(since.checked_add_days(-1).unwrap_or(since)))
             .transpose()?;
         let before_text = imap_date(before.checked_add_days(1).unwrap_or(before))?;
+        let search = DatedSearch {
+            since: since_text.as_deref(),
+            before: Some(&before_text),
+            highest: Some(highest),
+            ..DatedSearch::default()
+        };
         let mut listed = if highest == 0 {
             Listing::default()
         } else {
-            conn.uid_search_dated(DatedSearch {
-                since: since_text.as_deref(),
-                before: Some(&before_text),
-                highest: Some(highest),
-                ..DatedSearch::default()
-            })
-            .await?
+            conn.list_counted(search, Effort::Full).await?
+        };
+        // A message of the band nobody named is one no delta will fetch either.
+        let untold = highest > 0 && listed.proof.is_none();
+        let kept = MailboxCursor {
+            reconciled: kept.reconciled && !untold,
+            lost: kept.lost || untold,
+            ..kept
         };
         listed.uids.retain(|&uid| uid <= highest);
         let uids: Vec<u32> = listed.uids.iter().rev().copied().collect();

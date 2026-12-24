@@ -7,7 +7,7 @@
 use engine_core::{ids::ProviderKey, mail::Message, sync::SyncState};
 use engine_provider::{EmailChunk, ListedAfter};
 
-use crate::cursor::MailboxCursor;
+use crate::{cursor::MailboxCursor, whole::Proof};
 
 /// How a [`backfill_scan`](crate::stream::backfill_scan) checkpoints its groups and what its last
 /// chunk advances to.
@@ -20,6 +20,8 @@ pub(crate) enum Completion {
         frontier: MailboxCursor,
         /// Whether the pass saw the whole window this session, and so reconciles.
         is_fresh: bool,
+        /// One past the highest UID this session reads.
+        until: u32,
     },
     /// A widening's band: each group checkpoints the band watermark, and the last advances to
     /// the delta cursor the band kept (`crate::band`).
@@ -34,11 +36,23 @@ impl Completion {
         matches!(self, Self::Backfill { is_fresh: true, .. })
     }
 
-    pub(crate) fn checkpoint(self, low: u32) -> SyncState {
+    /// One past the highest UID of the scan.
+    pub(crate) fn extent(self) -> u32 {
+        match self {
+            Self::Backfill { until, .. } => until,
+            Self::Band { kept } => kept.uid_next,
+        }
+    }
+
+    /// The position after everything from `low` up. `untold` is the lowest UID above it that gave
+    /// nothing and may be a message all the same
+    /// ([`Held::untold`](crate::unanswered::Held::untold)): the position is then not past it, so
+    /// the delta after the backfill fetches from there on.
+    pub(crate) fn checkpoint(self, low: u32, untold: Option<u32>) -> SyncState {
         match self {
             Self::Backfill { frontier, .. } => MailboxCursor {
                 backfill_low: Some(low),
-                reconciled: false,
+                uid_next: untold.map_or(frontier.uid_next, |uid| uid.min(frontier.uid_next)),
                 ..frontier
             },
             Self::Band { kept } => MailboxCursor {
@@ -49,32 +63,35 @@ impl Completion {
         .encode()
     }
 
-    /// The chunk that ends the scan, `present` being every message the folder holds, for a scan
-    /// that [`reconciles`](Self::reconciles) and could tell.
+    /// The chunk that ends the scan, `listed` being every message the folder holds, for a scan
+    /// that [`reconciles`](Self::reconciles).
     ///
     /// A resumed backfill is the rest of a listing whose start an earlier pass read, so it cannot
-    /// say which messages are gone. Nor can a backfill whose server did not say which it holds. The
-    /// pass after it does ([`MailboxCursor::reconciled`]).
+    /// say which messages are gone. Nor can a backfill whose listing has no proof. The pass after
+    /// it does ([`MailboxCursor::reconciled`]). A message may then have gone untold and unfetched,
+    /// which the cursor says ([`MailboxCursor::lost`]).
     pub(crate) fn end(
         self,
         changed: Vec<Message>,
-        present: Option<Vec<ProviderKey>>,
+        listed: Option<(Vec<ProviderKey>, Option<Proof>)>,
+        untold: Option<u32>,
         total: Option<usize>,
     ) -> EmailChunk {
         let additive = |changed, cursor: MailboxCursor| {
             EmailChunk::additive(changed, Vec::new(), total, cursor.encode())
         };
         match self {
-            Self::Backfill { frontier, is_fresh } => {
-                let present = present.filter(|_| is_fresh);
+            Self::Backfill {
+                frontier, is_fresh, ..
+            } => {
+                if let Some((present, Some(proof))) = listed.filter(|_| is_fresh) {
+                    let cursor = proof.settled(frontier).encode();
+                    return proof.last_chunk(changed, present, total, cursor);
+                }
                 let last = MailboxCursor {
-                    lost: false,
-                    reconciled: present.is_some(),
+                    lost: is_fresh || untold.is_some(),
                     ..frontier
                 };
-                if let Some(present) = present {
-                    return EmailChunk::reconcile_last(changed, present, total, last.encode());
-                }
                 additive(changed, last).with_unproven(if frontier.lost {
                     ListedAfter::LostCheckpoint
                 } else {

@@ -60,7 +60,7 @@ impl Read {
     fn outcome(&self) -> &PassOutcome {
         match self.items.last() {
             Some(FeedItem::End(outcome)) => outcome,
-            _ => panic!("{self:?}"),
+            _ => panic!("{:?} {self:?}", self.failure),
         }
     }
 
@@ -70,20 +70,20 @@ impl Read {
         assert_eq!(self.present(), present, "{}", self.sent);
     }
 
-    /// A failure that the next pass may get past, with no folder called whole before it.
+    /// An end that says it does not know which messages there are, so that no reader removes one.
     #[track_caller]
-    fn refuses_for_now(&self) {
-        for item in &self.items {
-            match item {
-                FeedItem::Checkpoint(at) => assert!(!at.state().as_str().ends_with(";r")),
-                FeedItem::End(outcome) => panic!("ended {outcome:?}\n{self:?}"),
-                FeedItem::Changes(..) => {}
-            }
-        }
-        let Some(PassFailure::Failed(error)) = &self.failure else {
+    fn ends_unproven(&self) {
+        let PassOutcome::Listed { at, .. } = self.outcome() else {
             panic!("{self:?}");
         };
-        assert_eq!(error.class(), FailureClass::Retryable, "{error:?}");
+        for item in &self.items {
+            if let FeedItem::Checkpoint(at) = item {
+                assert!(!at.state().as_str().ends_with(";r"), "{self:?}");
+            }
+        }
+        assert!(!at.state().as_str().ends_with(";r"), "{self:?}");
+        assert_eq!(self.present(), [] as [u32; 0], "{}", self.sent);
+        assert!(self.changes().all(|changes| changes.removed.is_empty()));
     }
 
     fn asked(&self, command: &str) -> usize {
@@ -159,13 +159,13 @@ async fn a_message_mentioned_beside_a_page_of_dates_does_not_move_the_next_page(
 
 /// The server holds UID 5 and never gives its date: which messages it holds is then unknown.
 #[tokio::test]
-async fn dates_that_stay_short_of_the_folder_end_no_pass() {
+async fn dates_that_stay_short_of_the_folder_prove_no_pass() {
     for capabilities in SHORT {
         for from in [None, Some(RECONCILED)] {
             let quirk: Quirk =
                 Box::new(move |command, folder| short(capabilities, command, folder));
             let read = read(capabilities, from, this_year(), Folder::of(9), quirk).await;
-            read.refuses_for_now();
+            read.ends_unproven();
         }
     }
 }
@@ -211,7 +211,7 @@ async fn a_folder_that_names_no_highest_message_is_not_an_empty_one() {
                 if searchable {
                     read.completes_with(&[1, 2, 3, 4]);
                 } else {
-                    read.refuses_for_now();
+                    read.ends_unproven();
                 }
             }
         }
@@ -231,7 +231,7 @@ async fn a_folder_that_names_no_highest_message_is_not_an_empty_one() {
     }
 }
 
-/// No `EXISTS` line is no word that the folder is empty.
+/// No `EXISTS` line is no word that the folder is empty, and nothing to count a listing against.
 #[tokio::test]
 async fn a_folder_that_states_no_count_is_not_an_empty_one() {
     let mut folder = Folder::of(4);
@@ -239,7 +239,7 @@ async fn a_folder_that_states_no_count_is_not_an_empty_one() {
     folder.states_exists = false;
     let quirk: Quirk = Box::new(|command, _| command.contains("SINCE").then(String::new));
     let read = read(WITHOUT[1], Some(RECONCILED), this_year(), folder, quirk).await;
-    read.completes_with(&[2, 3, 4]);
+    read.ends_unproven();
 }
 
 /// A folder with holes is asked once which messages it has, and one without never.
@@ -373,3 +373,9 @@ mod unread;
 
 #[path = "feed_stream_tests.rs"]
 mod stream;
+
+#[path = "feed_count_tests.rs"]
+mod count;
+
+#[path = "feed_refused_tests.rs"]
+mod refused;

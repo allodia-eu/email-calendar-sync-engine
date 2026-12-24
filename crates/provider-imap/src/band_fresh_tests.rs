@@ -5,7 +5,7 @@ use super::*;
 /// A fresh pass since 19 February over the one message `fetched` answers with.
 async fn fresh_since_19_february(fetched: &str) -> (Vec<EmailChunk>, String) {
     let select = select_resp("a2", 1000, 6);
-    let (stream, recorded) = MockStream::new(script(&[
+    let (stream, recorded) = MockStream::recounting(script(&[
         GREETING,
         LOGIN_OK,
         &select,

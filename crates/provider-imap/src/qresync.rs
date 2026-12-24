@@ -25,11 +25,11 @@
 //! whose pass did not leave the folder reconciled
 //! ([`MailboxCursor::reconciled`](crate::cursor::MailboxCursor::reconciled); a resumed backfill,
 //! which saw only its own part of the folder) may therefore stand over stored mail no delta will
-//! ever name. From such a cursor, or when a `VANISHED` could not be read whole, the delta also
-//! lists the folder's UIDs, one `UID SEARCH` within
-//! the window, and **reconciles** against them: a stored message the server no longer has is
-//! tombstoned, nothing is fetched again, and the cursor it ends on needs no second listing. Where
-//! that listing is not whole the pass removes what vanished and nothing else ([`Delta::short`]).
+//! ever name. From such a cursor, when a `VANISHED` could not be read whole, or when a new UID gave
+//! no message, the folder's UIDs are also listed, within the window, and the delta **reconciles**
+//! against them: a stored message the server no longer has is tombstoned, nothing is fetched again,
+//! and the cursor it ends on needs no second listing. Where that listing has no proof
+//! ([`crate::whole`]) the pass removes what vanished and nothing else ([`End::Unproven`]).
 //!
 //! A `CHANGEDSINCE` row that names no message is a change nothing would tell of again, so the pass
 //! reads the flags of every message instead ([`resync_page`]).
@@ -42,17 +42,15 @@
 //! state change for an out-of-window message applies as an `UPDATE` matching no row, and
 //! an arrival above `UIDNEXT` — which is what filing an old message into the folder mints,
 //! since IMAP has no in-place edit — is dropped on apply by `SyncWindow::admits`. The new baseline
-//! is the SELECT-time `HIGHESTMODSEQ`, already encoded into `next_cursor` by
-//! [`crate::sync::delta`] before this is called.
+//! is the SELECT-time `HIGHESTMODSEQ`, which [`crate::stream`] writes into the next cursor.
 
 use std::{cmp::Reverse, collections::BTreeSet};
 
 use engine_core::{
     ids::{MailboxId, ProviderKey},
     mail::MailStateChange,
-    sync::SyncState,
 };
-use engine_provider::{MessageDetail, SyncKind};
+use engine_provider::MessageDetail;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
@@ -62,10 +60,11 @@ use crate::{
     parse::FetchRow,
     parse_qresync::Vanished,
     resync::{range_sets, resync_page},
-    sync::Delta,
+    sync::{Delta, End},
     transport::Connection,
     transport_search::DatedSearch,
     unanswered::{answers_every_uid, ask_again},
+    whole::{Effort, Listing, Proof},
 };
 
 /// The `FETCH` items a state-only row needs: the identity and the whole flag set.
@@ -90,18 +89,18 @@ pub(crate) struct Baseline {
 /// for already-synced mail, full metadata for new arrivals, and the vanished UIDs
 /// (expunges) as `removed` keys.
 ///
-/// `uid_next` is the one this `SELECT` reported, and `next_cursor` already carries the new
-/// `HIGHESTMODSEQ` baseline; `uid_validity` keys the objects. `since` is the sync-depth floor the
-/// listing of an unreconciled folder keeps to; the delta itself takes no date.
+/// `uid_next` is the one this `SELECT` reported; `uid_validity` keys the objects. `listing` is the
+/// folder where the pass has listed it, and `search` the window a listing keeps to; the delta
+/// itself takes no date.
 #[allow(clippy::too_many_arguments)] // the listing inputs are all distinct
 pub(crate) async fn delta_page<S>(
     conn: &mut Connection<S>,
     mailbox: &MailboxId,
     uid_validity: u32,
-    next_cursor: SyncState,
     baseline: Baseline,
     uid_next: u32,
-    since: Option<&str>,
+    listing: Option<Listing>,
+    search: DatedSearch<'_>,
     detail: MessageDetail,
 ) -> ImapResult<Delta>
 where
@@ -121,10 +120,10 @@ where
             conn,
             mailbox,
             uid_validity,
-            next_cursor,
             synced_below,
             uid_next,
-            since,
+            listing,
+            search,
             limit,
             detail,
         )
@@ -137,9 +136,9 @@ where
     let arriving = range_sets(synced_below, uid_next, limit);
     let mut arrivals: Vec<FetchRow> = Vec::new();
     for set in arriving {
-        arrivals.extend(conn.uid_fetch_metadata(&set, detail).await?);
+        arrivals.extend(conn.uid_fetch_metadata_unless_refused(&set, detail).await?);
     }
-    let answered: BTreeSet<u32> = arrivals
+    let mut answered: BTreeSet<u32> = arrivals
         .iter()
         .filter(|row| row.is_message())
         .map(|row| row.uid)
@@ -150,45 +149,28 @@ where
         .iter()
         .map(|&uid| message_key(mailbox.as_str(), uid_validity, uid))
         .collect();
-    // Listed after the arrivals, so every message the pass stores is in it unless it went
-    // meanwhile.
-    let mut short = false;
-    let mut kind = SyncKind::Delta;
-    let mut present = if reconciled && vanished.whole {
-        BTreeSet::new()
+    let every_arrival = answers_every_uid(&answered, synced_below, uid_next);
+    let proof = Proof::of_changes(reconciled, vanished.whole, every_arrival);
+    let (end, unread) = if let Some(proof) = proof {
+        (End::Changes(proof), BTreeSet::new())
     } else {
-        let search = DatedSearch {
-            since,
-            ..DatedSearch::default()
+        // An arrival that gave nothing was expunged meanwhile, or not given.
+        let mut present = match listing {
+            Some(listed) => listed,
+            None => conn.list_counted(search, Effort::Full).await?,
         };
-        kind = SyncKind::Snapshot;
-        let listed = conn.uid_search_dated(search).await?;
-        short = !listed.whole;
-        listed.uids
+        let missing = present.uids.iter().copied();
+        let missing: BTreeSet<u32> = missing
+            .filter(|uid| (synced_below..uid_next).contains(uid) && !answered.contains(uid))
+            .collect();
+        let again = ask_again(conn, missing, detail).await?;
+        answered.extend(again.rows.iter().map(|row| row.uid));
+        arrivals.extend(again.rows);
+        // What was listed before the arrivals were read does not name those that came between.
+        present.uids.extend(&answered);
+        let end = End::of(present, &answered, synced_below, uid_next);
+        (end, again.unread)
     };
-    // An arrival that gave nothing was expunged meanwhile, or not given.
-    let mut missing: BTreeSet<u32> = if answers_every_uid(&answered, synced_below, uid_next) {
-        BTreeSet::new()
-    } else if kind == SyncKind::Snapshot {
-        present.clone()
-    } else {
-        let search = DatedSearch {
-            since,
-            lowest: Some(synced_below),
-            highest: Some(uid_next - 1),
-            ..DatedSearch::default()
-        };
-        let listed = conn.uid_search_dated(search).await?;
-        short = !listed.whole;
-        listed.uids
-    };
-    if short {
-        kind = SyncKind::Delta;
-        present.clear();
-    }
-    missing.retain(|uid| (synced_below..uid_next).contains(uid) && !answered.contains(uid));
-    let again = ask_again(conn, missing, detail).await?;
-    arrivals.extend(again.rows);
     // Newest UID first, so a streaming host renders the most recent arrivals first —
     // the same ordering the snapshot/new-arrivals paths use.
     arrivals.sort_unstable_by_key(|row| Reverse(row.uid));
@@ -219,15 +201,12 @@ where
     );
 
     Ok(Delta {
-        kind,
         changed,
         patched,
         removed,
-        present,
-        unread: again.unread,
-        short,
+        unread,
         total: None,
-        next_cursor,
+        end,
     })
 }
 

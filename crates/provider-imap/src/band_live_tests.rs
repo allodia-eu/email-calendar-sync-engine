@@ -1,5 +1,5 @@
 //! Gated live: the `MESSAGELIMIT` fallback with both bounds and a UID bound, through its own
-//! entry point ([`Connection::uid_search_dated`]), against every configured harness server.
+//! entry point ([`Connection::list_counted`]), against every configured harness server.
 //!
 //! No harness server advertises `MESSAGELIMIT`, so the session is told one of 2 after it
 //! connects, and the fallback's own requests (`UID FETCH <span> (UID INTERNALDATE)`, and the
@@ -29,6 +29,7 @@ use crate::{
     ImapAccount, ImapConfig,
     capability::{Extension, Negotiated},
     transport_search::DatedSearch,
+    whole::Effort,
 };
 
 const SERVERS: [(&str, &str, &str, &str); 3] = [
@@ -141,10 +142,13 @@ async fn compare(
         ..search
     };
     let own = session
-        .uid_search_dated(search)
+        .list_counted(search, Effort::Full)
         .await
         .expect("the server's search");
-    let own_all = session.uid_search_dated(unbounded).await.expect("search");
+    let own_all = session
+        .list_counted(unbounded, Effort::Full)
+        .await
+        .expect("search");
     assert_eq!(
         own_all.uids.len(),
         3,
@@ -163,11 +167,11 @@ async fn compare(
     }
     session.negotiated = Negotiated::from_capabilities(&told);
     let fallback = session
-        .uid_search_dated(search)
+        .list_counted(search, Effort::Full)
         .await
         .expect("the fallback");
     let fallback_all = session
-        .uid_search_dated(unbounded)
+        .list_counted(unbounded, Effort::Full)
         .await
         .expect("the fallback");
     eprintln!("{label}: own {own_all:?}, fallback {fallback_all:?}, PARTIAL {partial}");

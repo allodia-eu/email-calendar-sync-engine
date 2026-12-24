@@ -19,8 +19,10 @@ use crate::{
     message_limit::{cut_off, says_cut_off},
     parse::{self, FetchRow, ListRow},
     parse_qresync::{Changed, parse_enabled, parse_vanished},
+    refused::Lent,
     secret_line::{Part, secret_line},
     transport_command::{ListReturn, list_command},
+    transport_select::bye_in,
 };
 
 /// A connected IMAP session over a generic async byte stream.
@@ -57,6 +59,8 @@ pub(crate) struct Connection<S> {
     /// ([`crate::endpoint`]): a connection parked, borrowed or watching counts against the
     /// endpoint's ceiling for as long as it lives.
     pub(crate) socket: Option<tokio::sync::OwnedSemaphorePermit>,
+    /// What the borrow it is lent for brings along ([`crate::refused`]).
+    pub(crate) lent: Lent<S>,
 }
 
 impl<S> core::fmt::Debug for Connection<S> {
@@ -93,6 +97,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             mid_exchange: false,
             selected: None,
             socket: None,
+            lent: Lent::default(),
         };
         connection.read_greeting().await?;
         Ok(connection)
@@ -163,7 +168,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     }
 
     /// Reads untagged responses until this command's tagged completion, each line bounded by
-    /// [`Deadlines::reply`](engine_provider::Deadlines::reply).
+    /// [`Deadlines::reply`](engine_provider::Deadlines::reply). A failure after a `BYE` is the
+    /// server closing the session, whichever way it did.
     pub(crate) async fn read_response(&mut self, tag: &str) -> ImapResult<Response> {
         self.read_response_within(tag, BOUNDS.reply()).await
     }
@@ -174,6 +180,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         stall: Duration,
     ) -> ImapResult<Response> {
         let mut untagged = Vec::new();
+        let read = self.read_to_completion(tag, stall, &mut untagged).await;
+        match (read, bye_in(&untagged)) {
+            (Ok(detail), _) => Ok(Response { untagged, detail }),
+            (Err(_), Some(bye)) => Err(bye),
+            (Err(err), None) => Err(err),
+        }
+    }
+
+    async fn read_to_completion(
+        &mut self,
+        tag: &str,
+        stall: Duration,
+        untagged: &mut Vec<Vec<u8>>,
+    ) -> ImapResult<String> {
         loop {
             let line = self.read_line_within(Some(stall)).await?;
             if let Some(body) = strip_ascii_prefix(&line, b"* ") {
@@ -196,7 +216,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             let status = parts.next().unwrap_or_default();
             let detail = parts.next().unwrap_or_default().to_owned();
             return match status.to_ascii_uppercase().as_str() {
-                "OK" => Ok(Response { untagged, detail }),
+                "OK" => Ok(detail),
                 "NO" => Err(ImapError::no(&detail)),
                 "BAD" => Err(ImapError::bad(&detail)),
                 other => Err(ImapError::protocol(format!(

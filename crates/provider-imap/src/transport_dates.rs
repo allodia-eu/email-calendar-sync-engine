@@ -1,5 +1,5 @@
-//! Deciding a search from each message's own `INTERNALDATE`, where the server's search may not
-//! name every match ([`crate::transport_search`]).
+//! Deciding a search from each message's own `INTERNALDATE`, where the server's search was counted
+//! short or is known to be cut ([`Connection::list_counted`]).
 //!
 //! The dates are read in the way that bounds each answer:
 //!
@@ -9,14 +9,11 @@
 //!   UIDs run far past its message count costs a command per span.
 //! - Without a limit it is one command, each row dropped once its date is judged.
 //!
-//! **A row the server leaves out is not taken for a message that is gone.** The dates are all of
-//! them when they number what the mailbox held when it was opened
-//! ([`holds_no_other_than`](Connection::holds_no_other_than)). Short of that, a message was
-//! expunged meanwhile or the server left one out. Without a limit `UID SEARCH ALL` says which there
-//! are, and one it names that gave no date is in the window, as any message of an unknown date is
-//! ([`DatedSearch::names`]). Under a limit no search can say, so the mailbox is opened again and
-//! its dates read once more. Where that is short too, or no search answers whole, the
-//! [`Listing`] says that it is not whole.
+//! **A row the server leaves out is not taken for a message that is gone.** Where the dates number
+//! fewer than the mailbox held when it was opened, `UID SEARCH ALL` may name the rest, and one it
+//! names that gave no date is in the window, as any message of an unknown date is
+//! ([`DatedSearch::names`]). Under a limit no search can say. Whether they are all of them then is
+//! [`Connection::count`]'s to decide.
 
 use std::collections::BTreeSet;
 
@@ -28,19 +25,19 @@ use crate::{
     message_limit::{cut_off, says_cut_off},
     parse::{self, FetchRow},
     transport::Connection,
-    transport_search::{DatedSearch, Listing},
+    transport_search::DatedSearch,
 };
 
 /// What is read of each message: its date.
 const DATE_ITEMS: &str = "UID INTERNALDATE";
 
 /// The dates read so far, as what they decide.
-struct Dates<'a> {
+pub(crate) struct Dates<'a> {
     search: DatedSearch<'a>,
-    /// Every message that gave a date.
-    dated: BTreeSet<u32>,
+    /// Every message found, by its date or by `UID SEARCH ALL`.
+    pub(crate) dated: BTreeSet<u32>,
     /// Those of them the search names.
-    named: BTreeSet<u32>,
+    pub(crate) named: BTreeSet<u32>,
     /// Every message a row named without a date: another client changed it, or the server cannot
     /// say when it arrived.
     undated: BTreeSet<u32>,
@@ -78,67 +75,61 @@ impl<'a> Dates<'a> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
-    /// The messages of the open mailbox that `search` names, by each one's own date.
+    /// The messages of the open mailbox that `search` names, by each one's own date. `None` where
+    /// the server refuses to say.
     ///
     /// # Errors
     ///
-    /// Those of the commands.
-    pub(crate) async fn uid_search_by_date(
+    /// Those of the commands, but for a refusal.
+    pub(crate) async fn uid_search_by_date<'s>(
         &mut self,
-        search: DatedSearch<'_>,
-    ) -> ImapResult<Listing> {
-        let limit = self.negotiated.message_limit();
-        let mut uids = BTreeSet::new();
-        for again in [false, true] {
-            if again {
-                self.reopen().await?;
-            }
-            let mut dates = Dates::new(search);
-            match limit {
-                None => self.stream_dates(&mut dates).await?,
-                Some(limit) if self.negotiated.has(Extension::Partial) => {
-                    self.page_dates(&mut dates, limit).await?;
-                }
-                Some(limit) => {
-                    for span in uid_spans(self.open_uid_next().await?, limit) {
-                        if self.holds_no_other_than(&dates.dated) {
-                            break;
-                        }
-                        for row in self.uid_fetch(&span, DATE_ITEMS).await? {
-                            dates.take(&row);
-                        }
-                    }
-                }
-            }
-            let undated = core::mem::take(&mut dates.undated);
-            dates.without_date(undated);
-            let mut whole = self.holds_no_other_than(&dates.dated);
-            if !whole && limit.is_none() {
-                whole = self.name_undated(&mut dates).await?;
-            }
-            uids.append(&mut dates.named);
-            if whole || limit.is_none() {
-                return Ok(Listing { uids, whole });
+        search: DatedSearch<'s>,
+    ) -> ImapResult<Option<Dates<'s>>> {
+        let mut dates = Dates::new(search);
+        match self.read_dates(&mut dates).await {
+            Ok(()) => {}
+            Err(ImapError::No(_) | ImapError::Bad(_)) => return Ok(None),
+            Err(err) => return Err(err),
+        }
+        let undated = core::mem::take(&mut dates.undated);
+        dates.without_date(undated);
+        if self.negotiated.message_limit().is_none() && !self.holds_no_other_than(&dates.dated) {
+            match self.ask_search("ALL").await {
+                Ok(all) => dates.without_date(all.found.uids),
+                Err(ImapError::No(_) | ImapError::Bad(_)) => {}
+                Err(err) => return Err(err),
             }
         }
-        Ok(Listing { uids, whole: false })
+        Ok(Some(dates))
     }
 
-    /// Judges the messages that gave no date and that `UID SEARCH ALL` names, and answers whether
-    /// it named every one.
-    async fn name_undated(&mut self, dates: &mut Dates<'_>) -> ImapResult<bool> {
-        let all = match self.ask_search("ALL").await {
-            Ok(all) => all,
-            Err(ImapError::No(_) | ImapError::Bad(_)) => return Ok(false),
-            Err(err) => return Err(err),
+    async fn read_dates(&mut self, dates: &mut Dates<'_>) -> ImapResult<()> {
+        // Nothing to page through where the mailbox does not say how far it goes.
+        let Some(end) = self.known_uid_next().await? else {
+            return Ok(());
         };
-        dates.without_date(all.found.uids);
-        Ok(all.found.whole && !all.cut && (all.found.answered || self.none_meets("ALL").await?))
+        match self.negotiated.message_limit() {
+            None => self.stream_dates(dates, end).await,
+            Some(limit) if self.negotiated.has(Extension::Partial) => {
+                self.page_dates(dates, end, limit).await
+            }
+            Some(limit) => {
+                for span in uid_spans(end, limit) {
+                    if self.holds_no_other_than(&dates.dated) {
+                        break;
+                    }
+                    for row in self.uid_fetch(&span, DATE_ITEMS).await? {
+                        dates.take(&row);
+                    }
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Every message's date, in one command.
-    async fn stream_dates(&mut self, dates: &mut Dates<'_>) -> ImapResult<()> {
-        let newest = self.open_uid_next().await?.saturating_sub(1);
+    async fn stream_dates(&mut self, dates: &mut Dates<'_>, end: u32) -> ImapResult<()> {
+        let newest = end.saturating_sub(1);
         if newest == 0 {
             return Ok(());
         }
@@ -155,8 +146,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     ///
     /// A page is not the last for being short: a message expunged as it was read leaves one too
     /// few. Paging ends once every message has a date, at `UIDNEXT`, or with a page that has none.
-    async fn page_dates(&mut self, dates: &mut Dates<'_>, limit: usize) -> ImapResult<()> {
-        let end = self.open_uid_next().await?;
+    async fn page_dates(
+        &mut self,
+        dates: &mut Dates<'_>,
+        end: u32,
+        limit: usize,
+    ) -> ImapResult<()> {
         let mut low = 1u32;
         while low < end && !self.holds_no_other_than(&dates.dated) {
             let response = self

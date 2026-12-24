@@ -7,11 +7,10 @@
 //! writes to the state columns of the rows it holds and ignores for any it does not. The pass
 //! **reconciles** against every message the server holds: a stored one it no longer has (expunged,
 //! or moved by this or another client) is tombstoned at the end of the pass. Those are the ones
-//! the window's search names, and without a window the ones the two halves returned, where they
-//! number what the mailbox holds ([`Connection::holds_no_other_than`]); a `UID SEARCH ALL` says
-//! otherwise. A message of that set that gave no row is asked for again ([`crate::unanswered`]),
-//! its flags or its content. Where neither names them all the pass removes nothing
-//! ([`Delta::short`]).
+//! the window's listing names, and without a window the ones the two halves returned, where they
+//! number what the mailbox holds, and else the ones a listing names ([`crate::whole`]). A message
+//! of that set that gave no row is asked for again ([`crate::unanswered`]), its flags or its
+//! content. Without a proof that they are all, the pass removes nothing ([`End::Unproven`]).
 //! Yahoo takes this path because it advertises no QRESYNC, and its CONDSTORE could not stand in: it
 //! confirms `ENABLE CONDSTORE` unadvertised, then refuses `CHANGEDSINCE`
 //! (`docs/spec-deviations.md`, YAHOO-14).
@@ -32,9 +31,8 @@ use std::{cmp::Reverse, collections::BTreeSet};
 use engine_core::{
     ids::MailboxId,
     mail::{MailStateChange, Message},
-    sync::SyncState,
 };
-use engine_provider::{MessageDetail, SyncKind};
+use engine_provider::MessageDetail;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
@@ -44,10 +42,11 @@ use crate::{
     mail::message_from_fetch,
     parse::FetchRow,
     qresync::state_change,
-    sync::{Delta, uid_set_spec},
+    sync::{Delta, End, uid_set_spec},
     transport::Connection,
-    transport_search::{DatedSearch, Listing},
+    transport_search::DatedSearch,
     unanswered::{ask_again, ask_state_again},
+    whole::{Counted, Effort, Listing},
 };
 
 /// The `FETCH` items for a message already stored: its identity and its whole flag set.
@@ -70,34 +69,55 @@ pub(crate) fn unchanged(
         && prior.uid_next == uid_next
 }
 
+/// Whether the folder is as an unproven pass left it at `from`, on a session whose
+/// `HIGHESTMODSEQ` says so: reading it again would find what that pass found.
+pub(crate) fn quiet(
+    negotiated: &Negotiated,
+    qresync: bool,
+    from: &MailboxCursor,
+    uid_next: u32,
+    highest_modseq: Option<u64>,
+) -> bool {
+    (qresync || negotiated.has(Extension::XymHighestModseq))
+        && highest_modseq.is_some()
+        && from.highest_modseq == highest_modseq
+        && from.uid_next == uid_next
+}
+
 /// Builds the reconciling delta page for the bound mailbox. `synced_below` is the prior
-/// cursor's `UIDNEXT`, `uid_next` the one this `SELECT` reported, `since` the window floor if
-/// any, and `limit` the most UIDs one `FETCH` may name (`0` for no cap).
+/// cursor's `UIDNEXT`, `uid_next` the one this `SELECT` reported, `listing` the window's messages
+/// where the pass has listed them, `search` the window, and `limit` the most UIDs one `FETCH` may
+/// name (`0` for no cap).
 #[allow(clippy::too_many_arguments)] // the post-SELECT page inputs are all distinct
 pub(crate) async fn resync_page<S>(
     conn: &mut Connection<S>,
     mailbox: &MailboxId,
     uid_validity: u32,
-    next_cursor: SyncState,
     synced_below: u32,
     uid_next: u32,
-    since: Option<&str>,
+    listing: Option<Listing>,
+    search: DatedSearch<'_>,
     limit: usize,
     detail: MessageDetail,
 ) -> ImapResult<Delta>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    let in_window = match since {
-        Some(date) => Some(conn.uid_search_since(date).await?),
-        None => None,
+    let before = conn.extent().await?;
+    let listing = match listing {
+        None if !search.is_everything() => Some(conn.list_counted(search, Effort::Full).await?),
+        listing => listing,
     };
-    let held = match &in_window {
-        Some(listed) => listed_sets(&listed.uids, 1, synced_below, limit),
-        None => range_sets(1, synced_below, limit),
+    let held = match &listing {
+        Some(listed) if listed.proof.is_some() || !search.is_everything() => {
+            listed_sets(&listed.uids, 1, synced_below, limit)
+        }
+        _ => range_sets(1, synced_below, limit),
     };
-    let arriving = match &in_window {
-        Some(listed) if listed.whole => listed_sets(&listed.uids, synced_below, uid_next, limit),
+    let arriving = match &listing {
+        Some(listed) if listed.proof.is_some() => {
+            listed_sets(&listed.uids, synced_below, uid_next, limit)
+        }
         // An arrival nobody listed is asked for too, since no later pass would. One from before
         // the window is the caller's to drop.
         _ => range_sets(synced_below, uid_next, limit),
@@ -106,7 +126,7 @@ where
     let mut patched: Vec<MailStateChange> = Vec::new();
     let mut flagged: BTreeSet<u32> = BTreeSet::new();
     for set in &held {
-        for row in conn.uid_fetch(set, STATE_ITEMS).await? {
+        for row in conn.uid_fetch_unless_refused(set, STATE_ITEMS).await? {
             // A bounded set returns only what it names, but a server may interleave an
             // unsolicited row for a message another client changed; one above the
             // watermark is an arrival, fetched whole below.
@@ -119,7 +139,7 @@ where
 
     let mut arrivals: Vec<FetchRow> = Vec::new();
     for set in &arriving {
-        arrivals.extend(conn.uid_fetch_metadata(set, detail).await?);
+        arrivals.extend(conn.uid_fetch_metadata_unless_refused(set, detail).await?);
     }
     arrivals.retain(|row| row.uid >= synced_below);
     // Every message a row named.
@@ -127,19 +147,18 @@ where
     named.extend(&flagged);
     arrivals.retain(FetchRow::is_message);
 
-    let present = match in_window {
+    let mut present = match listing {
         Some(listed) => listed,
-        None if conn.holds_no_other_than(&named) => Listing {
-            uids: named,
-            whole: true,
+        None => match conn.count(before, &named, 0).await? {
+            Counted::Whole(proof) => Listing {
+                uids: BTreeSet::new(),
+                proof: Some(proof),
+            },
+            // A message expunged meanwhile answered nothing, or one the server left out.
+            Counted::Moved | Counted::Short => conn.list_counted(search, Effort::Full).await?,
         },
-        // A message expunged meanwhile answered nothing, or one the server left out.
-        None => {
-            let mut listed = conn.uid_search_dated(DatedSearch::default()).await?;
-            listed.uids.append(&mut named);
-            listed
-        }
     };
+    present.uids.append(&mut named);
     let unflagged: BTreeSet<u32> = between(&present.uids, 1, synced_below)
         .filter(|uid| !flagged.contains(uid))
         .collect();
@@ -160,26 +179,19 @@ where
     arrivals.extend(again.rows);
     unread.extend(again.unread);
     arrivals.sort_unstable_by_key(|row| Reverse(row.uid));
+    let answered: BTreeSet<u32> = arrivals.iter().map(|row| row.uid).collect();
     let changed: Vec<Message> = arrivals
         .iter()
         .map(|row| message_from_fetch(row, mailbox, uid_validity))
         .collect();
 
-    let (kind, short, present) = if present.whole {
-        (SyncKind::Snapshot, false, present.uids)
-    } else {
-        (SyncKind::Delta, true, BTreeSet::new())
-    };
     Ok(Delta {
-        kind,
-        short,
         total: Some(changed.len()),
         changed,
         patched,
         removed: Vec::new(),
-        present,
         unread,
-        next_cursor,
+        end: End::of(present, &answered, synced_below, uid_next),
     })
 }
 

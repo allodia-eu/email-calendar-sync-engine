@@ -34,7 +34,7 @@ fn account() -> AccountId {
 
 /// Builds a provider bound to INBOX over a mock that has greeted and accepted login.
 async fn connected_provider(server: Vec<u8>) -> ImapProvider<MockStream> {
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     ImapProvider::with_connection(conn, MailboxId::try_from("INBOX").unwrap())
@@ -234,7 +234,7 @@ async fn a_synced_message_is_sent_when_its_date_header_says() {
                  ENVELOPE (\"Thu, 29 Oct 2026 10:00:00 +0100\" \"Re: Planning\" NIL NIL NIL NIL \
                  NIL NIL NIL \"<reply-0001@test.local>\") BODY[HEADER.FIELDS (REFERENCES \
                  CONTENT-TYPE CONTENT-DISPOSITION)] \"\")\r\na3 OK FETCH done\r\n";
-    let (stream, recorded) = MockStream::new(script(&[GREETING, LOGIN_OK, select, fetch]));
+    let (stream, recorded) = MockStream::recounting(script(&[GREETING, LOGIN_OK, select, fetch]));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     let provider = ImapProvider::with_connection(conn, MailboxId::try_from("INBOX").unwrap());

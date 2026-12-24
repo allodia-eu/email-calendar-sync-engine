@@ -10,39 +10,64 @@ use std::collections::BTreeSet;
 use engine_core::{
     ids::{MailboxId, ProviderKey},
     mail::{MailStateChange, Message},
-    sync::SyncState,
 };
-use engine_provider::{MessageDetail, SyncKind};
+use engine_provider::MessageDetail;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    cursor::MailboxCursor, error::ImapResult, parse::SelectData, qresync::Baseline,
+    cursor::MailboxCursor,
+    error::ImapResult,
+    parse::SelectData,
+    qresync::Baseline,
     transport::Connection,
+    transport_search::DatedSearch,
+    unanswered::answers_every_uid,
+    whole::{Listing, Proof},
 };
 
 /// What one delta found.
 #[derive(Debug)]
 pub(crate) struct Delta {
-    /// Whether [`present`](Self::present) is every message there is, so what it lacks is gone, or
-    /// [`removed`](Self::removed) says what went.
-    pub(crate) kind: SyncKind,
     pub(crate) changed: Vec<Message>,
     pub(crate) patched: Vec<MailStateChange>,
     pub(crate) removed: Vec<ProviderKey>,
-    pub(crate) present: BTreeSet<u32>,
     /// Messages that gave nothing twice, held or gone ([`crate::unanswered`]): new ones no
     /// content, and stored ones no flags.
     pub(crate) unread: BTreeSet<u32>,
-    /// Whether the server held back which messages it has. `kind` is then [`SyncKind::Delta`]
-    /// whatever the pass set out to read, and says nothing of what is gone.
-    pub(crate) short: bool,
     pub(crate) total: Option<usize>,
-    pub(crate) next_cursor: SyncState,
+    pub(crate) end: End,
+}
+
+/// What a delta may conclude.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    /// These are every message there is, so what they lack is gone.
+    Listed(BTreeSet<u32>, Proof),
+    /// Everything that changed since a cursor of a folder that was known whole.
+    Changes(Proof),
+    /// The server states that nothing changed, so the cursor stands as it was.
+    Unchanged,
+    /// Nothing about what is gone. `untold` when a message may have arrived that gave nothing and
+    /// that nobody listed.
+    Unproven { untold: bool },
+}
+
+impl End {
+    /// The end of a delta that listed the folder, `present` being the listing and what the pass
+    /// read besides, and `answered` the arrivals from `low` to below `end` whose content came.
+    pub(crate) fn of(present: Listing, answered: &BTreeSet<u32>, low: u32, end: u32) -> Self {
+        match present.proof {
+            Some(proof) => Self::Listed(present.uids, proof),
+            None => Self::Unproven {
+                untold: !answers_every_uid(answered, low, end),
+            },
+        }
+    }
 }
 
 /// Reads what changed since `prior`, whose numbering and baseline are the open mailbox's own.
-/// `uid_next` is the open mailbox's ([`Connection::open_uid_next`]), `limit` the most UIDs one
-/// `FETCH` may name and `since` the window floor, an IMAP `dd-Mon-yyyy` date.
+/// `uid_next` is the open mailbox's ([`Connection::known_uid_next`]), `listing` the folder as the
+/// pass listed it already, `limit` the most UIDs one `FETCH` may name and `search` the window.
 #[allow(clippy::too_many_arguments)] // the post-SELECT inputs are all distinct
 pub(crate) async fn delta<S>(
     conn: &mut Connection<S>,
@@ -50,75 +75,57 @@ pub(crate) async fn delta<S>(
     select: &SelectData,
     uid_next: u32,
     prior: MailboxCursor,
+    listing: Option<Listing>,
     limit: usize,
-    since: Option<&str>,
+    search: DatedSearch<'_>,
     detail: MessageDetail,
 ) -> ImapResult<Delta>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    let qresync = conn.qresync_enabled();
     let uid_validity = select.uid_validity;
-    let next_cursor = MailboxCursor {
-        uid_validity,
-        uid_next,
-        highest_modseq: select.highest_modseq,
-        backfill_low: None,
-        version: crate::cursor::CURSOR_VERSION,
-        band_low: None,
-        lost: false,
-        // Every delta reconciles, or is a QRESYNC one that misses nothing, or skips a folder whose
-        // prior cursor already was.
-        reconciled: true,
-    }
-    .encode();
-
-    // A mailbox that states no HIGHESTMODSEQ (`NOMODSEQ`), or a lower one than the baseline, has
-    // changes no answer to a `CHANGEDSINCE` from it would hold, so it is read the long way.
-    if qresync
-        && let Some(modseq) = prior.highest_modseq
-        && select.highest_modseq.is_some_and(|now| now >= modseq)
-    {
-        let baseline = Baseline {
-            modseq,
-            synced_below: prior.uid_next,
-            reconciled: prior.reconciled,
-        };
-        return crate::qresync::delta_page(
-            conn,
-            mailbox,
-            uid_validity,
-            next_cursor,
-            baseline,
-            uid_next,
-            since,
-            detail,
-        )
-        .await;
-    }
-    if !qresync
-        && crate::resync::unchanged(&conn.negotiated, &prior, uid_next, select.highest_modseq)
-    {
+    if conn.qresync_enabled() {
+        // A mailbox that states no HIGHESTMODSEQ (`NOMODSEQ`) has changes no answer to a
+        // `CHANGEDSINCE` would hold, so it is read the long way.
+        if let Some(modseq) = prior
+            .highest_modseq
+            .filter(|_| select.highest_modseq.is_some())
+        {
+            let baseline = Baseline {
+                modseq,
+                synced_below: prior.uid_next,
+                reconciled: prior.reconciled,
+            };
+            return crate::qresync::delta_page(
+                conn,
+                mailbox,
+                uid_validity,
+                baseline,
+                uid_next,
+                listing,
+                search,
+                detail,
+            )
+            .await;
+        }
+    } else if crate::resync::unchanged(&conn.negotiated, &prior, uid_next, select.highest_modseq) {
         return Ok(Delta {
-            kind: SyncKind::Delta,
             changed: Vec::new(),
             patched: Vec::new(),
             removed: Vec::new(),
-            present: BTreeSet::new(),
             unread: BTreeSet::new(),
-            short: false,
             total: None,
-            next_cursor,
+            end: End::Unchanged,
         });
     }
     crate::resync::resync_page(
         conn,
         mailbox,
         uid_validity,
-        next_cursor,
         prior.uid_next,
         uid_next,
-        since,
+        listing,
+        search,
         limit,
         detail,
     )

@@ -4,8 +4,15 @@ use std::sync::{Arc, atomic::Ordering};
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use super::{ImapPool, refuses_sessions};
+use super::{Dial, ImapPool, refuses_sessions};
 use crate::pool_lease::PooledConnection;
+
+impl<S> ImapPool<S> {
+    /// How this pool opens a session, for a borrower whose own the server closed.
+    pub(crate) fn dialler(&self) -> Dial<S> {
+        Arc::clone(&self.dial)
+    }
+}
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> ImapPool<S> {
     /// A worker if the budget has one free right now, preferring a parked connection with

@@ -1,7 +1,10 @@
 //! Offline tests of whole passes over the bound mailbox, over a mock stream: a first sync, one that
 //! replaces a cursor nothing can continue, and a QRESYNC delta.
 
-use engine_core::{sync::SyncWindow, time::CalendarDate};
+use engine_core::{
+    sync::{SyncState, SyncWindow},
+    time::CalendarDate,
+};
 use engine_provider::SyncKind;
 
 use super::{test_support::sync_page, *};
@@ -14,7 +17,7 @@ fn since(month: u8) -> SyncWindow {
 
 /// Opens a connection over `server` and logs in (consuming the greeting + `a1`).
 async fn logged_in(server: Vec<u8>) -> Connection<MockStream> {
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn
@@ -66,7 +69,7 @@ async fn first_sync_snapshots_a_uid_window_newest_first() {
     ]
     .concat();
     let server = script(&[GREETING, LOGIN_OK, &select, &parts]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
@@ -112,12 +115,12 @@ async fn a_uidvalidity_reset_forces_a_snapshot() {
 #[tokio::test]
 async fn uid_next_is_derived_when_the_server_omits_it() {
     // SELECT advertises no UIDNEXT, so the client fetches the highest UID (`*`) to
-    // derive the watermark before paging.
+    // derive the watermark before paging, and again when the folder is counted.
     let select = "* 3 EXISTS\r\n* OK [UIDVALIDITY 100] v\r\na2 OK [READ-WRITE] done\r\n";
     let derive = "* 3 FETCH (UID 3 RFC822.SIZE 10)\r\na3 OK FETCH done\r\n";
     let fetch = fetch_resp("a4", &[1, 2, 3]);
-    let server = script(&[GREETING, LOGIN_OK, select, derive, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let server = script(&[GREETING, LOGIN_OK, select, derive, &fetch, derive]);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
@@ -157,7 +160,7 @@ async fn a_windowed_snapshot_starts_at_the_lowest_in_window_uid() {
     let search = "* SEARCH 5 6 7 8\r\na3 OK SEARCH done\r\n";
     let fetch = fetch_resp("a4", &[5, 6, 7, 8]);
     let server = script(&[GREETING, LOGIN_OK, &select, search, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
@@ -181,7 +184,7 @@ async fn a_windowed_snapshot_with_no_matches_fetches_nothing() {
     let select = select_resp("a2", 1000, 9, 8);
     let search = "* SEARCH\r\na3 OK SEARCH done\r\n";
     let server = script(&[GREETING, LOGIN_OK, &select, search]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
@@ -206,7 +209,7 @@ async fn a_windowed_snapshot_fetches_only_the_in_window_uids_not_the_range() {
     let search = "* SEARCH 2 50 51\r\na3 OK SEARCH done\r\n";
     let fetch = fetch_resp("a4", &[2, 50, 51]);
     let server = script(&[GREETING, LOGIN_OK, &select, search, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
@@ -246,15 +249,15 @@ async fn a_qresync_delta_reconciles_flag_changes_and_expunges() {
     // session opens CONDSTORE (modseq now 20, UIDNEXT 8). The prior UIDNEXT splits the
     // pass: `1:4` is already-synced mail, reconciled as state and carrying the expunged
     // UID 3, and `5:7` is the arrival UID 6, which needs whole-object metadata.
-    let select = select_condstore_resp("a2", 1000, 8, 7, 20);
+    let select = select_condstore_resp("a2", 1000, 8, 2, 20);
     let state = "* VANISHED (EARLIER) 3\r\n\
          * 1 FETCH (UID 1 FLAGS (\\Seen) MODSEQ (18))\r\n\
          a3 OK UID FETCH completed\r\n";
     let arrivals = fetch_resp("a4", &[6]);
-    // 5 and 7 gave nothing, so the server is asked which arrivals there are.
-    let listed = "* SEARCH 6\r\na5 OK SEARCH done\r\n";
+    // 5 and 7 gave nothing, so the server is asked which messages there are.
+    let listed = "* SEARCH 1 6\r\na5 OK SEARCH done\r\n";
     let server = script(&[GREETING, LOGIN_OK, &select, state, &arrivals, listed]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.force_enabled("QRESYNC");
@@ -263,7 +266,9 @@ async fn a_qresync_delta_reconciles_flag_changes_and_expunges() {
     let page = sync_page(&mut conn, &inbox(), Some(&cursor), 50, SyncWindow::full())
         .await
         .unwrap();
-    assert_eq!(page.kind, SyncKind::Delta);
+    // An arrival that gave nothing has the folder listed, which counts up, so it reconciles.
+    assert_eq!(page.kind, SyncKind::Snapshot);
+    assert_eq!(page.present.len(), 2);
     assert_eq!(page.changed.len(), 1);
     assert_eq!(page.changed[0].id.as_str(), "imap:v1000:u6@INBOX");
     assert_eq!(page.patched.len(), 1);
@@ -292,7 +297,7 @@ async fn a_qresync_snapshot_records_the_modseq_baseline() {
     let select = select_condstore_resp("a2", 1000, 4, 3, 12);
     let fetch = fetch_resp("a3", &[1, 2, 3]);
     let server = script(&[GREETING, LOGIN_OK, &select, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.force_enabled("QRESYNC");
@@ -311,12 +316,12 @@ async fn the_first_sync_after_upgrade_re_snapshots_to_establish_the_baseline() {
     // A QRESYNC session inherits a pre-QRESYNC cursor (no `;m`): there is no baseline
     // to run `CHANGEDSINCE` from, and a plain new-arrivals delta would silently skip
     // flag/expunge changes to already-synced mail (then record a modseq that hides the
-    // gap forever). So this one pass reads the folder afresh — reconciling the whole mailbox and
-    // recording the fresh modseq — and the *next* sync is an incremental delta.
+    // gap forever). So this one pass reads the folder afresh, reconciling the whole mailbox and
+    // recording the fresh modseq, and the *next* sync is an incremental delta.
     let select = select_condstore_resp("a2", 1000, 8, 7, 20);
     let fetch = fetch_resp("a3", &[1, 2, 3, 4, 5, 6, 7]);
     let server = script(&[GREETING, LOGIN_OK, &select, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.force_enabled("QRESYNC");

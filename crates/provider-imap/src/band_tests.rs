@@ -10,7 +10,7 @@ use engine_core::{
 use engine_provider::{EmailChunk, PassMode};
 use futures_util::StreamExt;
 
-use super::{carried, widen_email};
+use super::widen_email;
 use crate::{
     capability::Negotiated,
     cursor::{CURSOR_VERSION, MailboxCursor},
@@ -90,7 +90,7 @@ async fn band(
 ) -> (Vec<EmailChunk>, String) {
     let mut parts = vec![GREETING, LOGIN_OK];
     parts.extend_from_slice(server);
-    let (stream, recorded) = MockStream::new(script(&parts));
+    let (stream, recorded) = MockStream::recounting(script(&parts));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     if let Some(limit) = limit {
@@ -134,8 +134,9 @@ async fn a_band_searches_below_the_kept_uidnext_between_its_two_days() {
         sent.contains("a3 UID SEARCH UID 1:39 SINCE 31-Dec-2025 BEFORE 2-Apr-2026\r\n"),
         "{sent}"
     );
+    let newest = sent.find(" UID FETCH 9,12 ");
     assert!(
-        sent.contains("a4 UID FETCH 9,12 "),
+        newest.is_some() && newest < sent.find(" UID FETCH 5 "),
         "newest group first: {sent}"
     );
     assert_eq!(chunks.len(), 2);
@@ -289,7 +290,7 @@ async fn a_band_cut_off_at_the_message_limit_is_decided_by_each_messages_date_an
         !sent.contains("UID FETCH 5"),
         "read past the UID bound: {sent}"
     );
-    assert!(sent.contains("a5 UID FETCH 2:3 "), "{sent}");
+    assert!(sent.contains(" UID FETCH 2:3 "), "{sent}");
     assert_eq!(
         chunks[0].total,
         Some(3),
@@ -297,25 +298,11 @@ async fn a_band_cut_off_at_the_message_limit_is_decided_by_each_messages_date_an
     );
 }
 
-#[test]
-fn a_delta_carries_the_watermark_only_into_a_cursor_of_its_own() {
-    let next = kept(None).encode();
-    let prior = kept(Some(mark(9)));
-    assert_eq!(
-        MailboxCursor::decode(&carried(next.clone(), Some(prior))),
-        Some(prior)
-    );
-    assert_eq!(carried(next.clone(), Some(kept(None))), next);
-    assert_eq!(carried(next.clone(), None), next);
-    let foreign = SyncState::new("not-imap");
-    assert_eq!(carried(foreign.clone(), Some(prior)), foreign);
-}
-
 /// Drains a delta from `cursor` over `server`, through the stream that runs it.
 async fn delta(server: &[&str], cursor: &str, capabilities: &[&str]) -> Vec<EmailChunk> {
     let mut parts = vec![GREETING, LOGIN_OK];
     parts.extend_from_slice(server);
-    let (stream, _) = MockStream::new(script(&parts));
+    let (stream, _) = MockStream::recounting(script(&parts));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     let advertised: Vec<String> = capabilities.iter().map(|&c| c.to_owned()).collect();
@@ -402,7 +389,8 @@ async fn the_provider_widens_over_a_session_of_its_own() {
 
     let select = select_resp("a2", 1000, 41);
     let search = search_resp("a3", &[]);
-    let (stream, recorded) = MockStream::new(script(&[GREETING, LOGIN_OK, &select, &search]));
+    let (stream, recorded) =
+        MockStream::recounting(script(&[GREETING, LOGIN_OK, &select, &search]));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     let provider = ImapProvider::with_connection(conn, MailboxId::try_from("INBOX").unwrap());
@@ -422,7 +410,7 @@ async fn the_provider_widens_over_a_session_of_its_own() {
     );
 
     // A failed band hands its session back as unusable.
-    let (stream, _) = MockStream::new(script(&[
+    let (stream, _) = MockStream::recounting(script(&[
         GREETING,
         LOGIN_OK,
         "a2 NO [NONEXISTENT] gone\r\n",

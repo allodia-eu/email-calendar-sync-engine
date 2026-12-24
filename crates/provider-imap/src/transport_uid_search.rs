@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::{
     error::{ImapError, ImapResult},
     message_limit::{cut_off, says_cut_off},
-    parse_search::{Found, parse_search},
+    parse_search::{Found, parse_count, parse_search},
     transport::Connection,
 };
 
@@ -38,6 +38,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             found: parse_search(response.untagged()),
             cut: says_cut_off(&response),
         })
+    }
+
+    /// How many messages of the open mailbox meet `criteria`, by `UID SEARCH RETURN (COUNT)` (RFC
+    /// 4731 §3.1). `None` where the server refuses, or answers without the number.
+    ///
+    /// # Errors
+    ///
+    /// Those of the command, but for a refusal.
+    pub(crate) async fn count_matches(&mut self, criteria: &str) -> ImapResult<Option<usize>> {
+        let command = format!("UID SEARCH RETURN (COUNT) {criteria}");
+        match self.command(&command).await {
+            Ok(response) => {
+                self.check_numbering(response.untagged())?;
+                Ok(parse_count(response.untagged()).filter(|_| !says_cut_off(&response)))
+            }
+            Err(ImapError::No(_) | ImapError::Bad(_)) => Ok(None),
+            Err(err) => Err(err),
+        }
     }
 
     /// Every message of the open mailbox that meets `criteria`, already-formed search syntax: a

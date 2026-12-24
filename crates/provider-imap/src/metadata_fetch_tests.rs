@@ -39,7 +39,7 @@ fn response(tag: &str, rows: &[String]) -> String {
 }
 
 async fn logged_in(server: &[&str]) -> (Connection<MockStream>, crate::mock::Recorded) {
-    let (stream, recorded) = MockStream::new(script(server));
+    let (stream, recorded) = MockStream::recounting(script(server));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     (conn, recorded)

@@ -65,7 +65,7 @@ async fn provider(
 ) -> (ImapProvider<MockStream>, Recorded) {
     let mut server = vec!["* OK ready\r\n"];
     server.extend(replies.iter().map(String::as_str));
-    let (stream, recorded) = MockStream::new(script(&server));
+    let (stream, recorded) = MockStream::recounting(script(&server));
     let mut conn = Connection::open(stream).await.unwrap();
     let capabilities: Vec<String> = capabilities.iter().map(|&c| c.to_owned()).collect();
     conn.negotiated = Negotiated::from_capabilities(&capabilities);

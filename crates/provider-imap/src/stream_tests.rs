@@ -57,7 +57,7 @@ fn inbox() -> MailboxId {
 }
 
 async fn logged_in(server: Vec<u8>) -> (Connection<MockStream>, crate::mock::Recorded) {
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     (conn, recorded)
@@ -199,7 +199,7 @@ async fn a_windowed_backfill_fetches_only_the_in_window_uids() {
         &fetch_resp("a4", &[7, 8]), // group 7,8 (fetch_batch 2, newest first)
         &fetch_resp("a5", &[5]),
     ]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
@@ -367,7 +367,7 @@ async fn an_empty_mailbox_backfill_yields_only_a_completing_marker() {
 
 /// Opens a bare connection for the transport-level streamed-fetch tests.
 async fn open_conn(server: Vec<u8>) -> Connection<MockStream> {
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn

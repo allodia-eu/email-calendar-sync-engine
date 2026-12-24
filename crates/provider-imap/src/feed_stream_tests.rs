@@ -11,16 +11,16 @@ use super::{
 
 /// What a stream that ended without a failure handed over.
 #[derive(Debug, Default)]
-struct Streamed {
-    changed: Vec<u32>,
-    patched: Vec<u32>,
+pub(super) struct Streamed {
+    pub(super) changed: Vec<u32>,
+    pub(super) patched: Vec<u32>,
     /// The messages held, from a pass that removes the rest.
-    present: Option<Vec<u32>>,
-    cursor: String,
-    sent: String,
+    pub(super) present: Option<Vec<u32>>,
+    pub(super) cursor: String,
+    pub(super) sent: String,
 }
 
-async fn drain(mut stream: EmailStream<'_>) -> Streamed {
+pub(super) async fn drain(mut stream: EmailStream<'_>) -> Streamed {
     let mut read = Streamed::default();
     let mut present = Vec::new();
     while let Some(chunk) = stream.next().await {
@@ -49,7 +49,7 @@ async fn drain(mut stream: EmailStream<'_>) -> Streamed {
     read
 }
 
-async fn stream(
+pub(super) async fn stream(
     capabilities: &[&str],
     from: Option<&str>,
     window: SyncWindow,
@@ -77,8 +77,7 @@ async fn a_stream_passes_over_a_message_it_cannot_read() {
         assert!(!first.changed.contains(&3), "{name}");
         let listed = [1, 2, 3, 4, 5, 6, 7, 8];
         let resumed = from == Some("v1000;n5;g1;m7;b5");
-        let exhausted = from == Some("v1000;n3;g1;m6;r");
-        let present = (!resumed && !exhausted).then(|| listed.to_vec());
+        let present = (!resumed).then(|| listed.to_vec());
         assert_eq!(first.present, present, "{name}: {}", first.sent);
         assert!(!first.cursor.contains(";b"), "{name}: {}", first.cursor);
         assert_eq!(first.cursor.ends_with(";r"), !resumed, "{name}");
@@ -130,7 +129,8 @@ async fn a_stream_that_cannot_list_a_folder_reads_on_and_removes_nothing() {
             assert_eq!(read.changed, expected, "{name}: {}", read.sent);
             for _ in 0..2 {
                 assert_eq!(read.present, None, "{name}: {}", read.sent);
-                assert_eq!(read.cursor, "v1000;n10;g1;m7", "{name}");
+                let missed = if expected.contains(&5) { "" } else { ";x" };
+                assert_eq!(read.cursor, format!("v1000;n10;g1;m7{missed}"), "{name}");
                 let from = Some(read.cursor.as_str());
                 let next = stream(capabilities, from, this_year(), folder.clone(), quirk()).await;
                 assert_eq!(next.changed, [] as [u32; 0], "{name}: {}", next.sent);
@@ -140,6 +140,11 @@ async fn a_stream_that_cannot_list_a_folder_reads_on_and_removes_nothing() {
             let from = Some(read.cursor.as_str());
             let healed = stream(capabilities, from, this_year(), folder, as_it_is()).await;
             assert_eq!(healed.present, Some((1..=9).collect()), "{name}");
+            assert!(
+                healed.changed.contains(&5) || expected.contains(&5),
+                "{name}: {}",
+                healed.sent
+            );
             assert!(healed.cursor.ends_with(";r"), "{name}: {}", healed.cursor);
         }
     }
@@ -162,7 +167,7 @@ async fn a_window_that_only_seems_empty_removes_nothing() {
         });
         let read = stream(capabilities, None, this_year(), folder.clone(), quirk).await;
         assert_eq!(read.present, None, "{capabilities:?}: {}", read.sent);
-        assert_eq!(read.cursor, "v1000;n10;g1;m7", "{capabilities:?}");
+        assert_eq!(read.cursor, "v1000;n10;g1;m7;x", "{capabilities:?}");
     }
 }
 
@@ -181,7 +186,7 @@ async fn a_qresync_stream_without_a_whole_list_removes_nothing() {
         let read = stream(QRESYNC, Some(from), window, Folder::of(6), quirk).await;
         assert_eq!(read.changed, [4, 5, 6], "{from}: {}", read.sent);
         assert_eq!(read.present, None, "{from}");
-        assert_eq!(read.cursor, "v1000;n7;g1;m7", "{from}");
+        assert_eq!(read.cursor, "v1000;n7;g1;m7;x", "{from}");
     }
 }
 
@@ -214,7 +219,7 @@ async fn a_highest_message_named_by_a_cut_search_is_no_end_of_the_folder() {
     folder.uid_next = None;
     for (newest, present, changed, cursor) in [
         (true, Some((1..=9).collect()), 9, "v1000;n10;g1;m7;r"),
-        (false, None, 3, "v1000;n4;g1;m7"),
+        (false, None, 3, "v1000;n4;g1;m7;x"),
     ] {
         let quirk: Quirk = Box::new(move |command, folder| {
             if command.starts_with("UID FETCH * ") {
@@ -251,7 +256,8 @@ async fn an_answer_the_server_closed_on_passes_over_nothing() {
     }
 }
 
-/// A band ends on the cursor it keeps, whatever it could not read or list.
+/// A band ends on the cursor it keeps. Where it could not be listed whole, that cursor has the
+/// next pass list the folder and fetch what it was not told of.
 #[tokio::test]
 async fn a_band_passes_over_what_it_cannot_read() {
     let kept = "v1000;n10;g1;m7;r";
@@ -260,7 +266,8 @@ async fn a_band_passes_over_what_it_cannot_read() {
         this_year().into(),
     )
     .unwrap();
-    for (capabilities, missing) in [(WITHOUT[1], 3), (YAHOO, 5)] {
+    for (capabilities, missing, cursor) in [(WITHOUT[1], 3, kept), (YAHOO, 5, "v1000;n10;g1;m7;x")]
+    {
         let quirk: Quirk = Box::new(move |command, folder| {
             if missing == 3 {
                 without_content(command, folder, "")
@@ -274,6 +281,6 @@ async fn a_band_passes_over_what_it_cannot_read() {
         let read = drain(provider.widen_email(&account, &state, &widening, 2, 0)).await;
         let expected: Vec<u32> = (1..=9).filter(|uid| *uid != missing).collect();
         assert_eq!(read.changed, expected, "{}", sent.lock().unwrap());
-        assert_eq!(read.cursor, kept);
+        assert_eq!(read.cursor, cursor);
     }
 }

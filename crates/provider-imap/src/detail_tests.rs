@@ -15,6 +15,7 @@ use crate::{
     resync::resync_page,
     stream::stream_email,
     transport::Connection,
+    transport_search::DatedSearch,
 };
 
 const GREETING: &str = "* OK ready\r\n";
@@ -27,7 +28,7 @@ fn inbox() -> MailboxId {
 }
 
 async fn logged_in(parts: &[&str]) -> (Connection<MockStream>, Recorded) {
-    let (stream, recorded) = MockStream::new(script(parts));
+    let (stream, recorded) = MockStream::recounting(script(parts));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     (conn, recorded)
@@ -169,16 +170,25 @@ async fn a_resync_page_takes_identity_arrivals_and_drops_a_flag_only_row() {
         identity_resp("a3", &[3])
     );
     let listed = "* SEARCH 2 3\r\na4 OK SEARCH completed\r\n";
-    let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, flags, &arrivals, listed]).await;
+    let (mut conn, recorded) = logged_in(&[
+        GREETING,
+        LOGIN_OK,
+        &select_resp(4, 2),
+        flags,
+        &arrivals,
+        listed,
+    ])
+    .await;
+    conn.select("INBOX").await.unwrap();
 
     let page = resync_page(
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n4;g1"),
         3,
         4,
         None,
+        DatedSearch::default(),
         0,
         MessageDetail::Identity,
     )
@@ -198,13 +208,21 @@ async fn a_qresync_delta_takes_identity_arrivals_and_routes_a_flag_only_row_to_p
         identity_resp("a3", &[12])
     );
     let listed = "* SEARCH 12\r\na4 OK SEARCH completed\r\n";
-    let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, state, &arrivals, listed]).await;
+    let (mut conn, recorded) = logged_in(&[
+        GREETING,
+        LOGIN_OK,
+        &select_resp(13, 1),
+        state,
+        &arrivals,
+        listed,
+    ])
+    .await;
+    conn.select("INBOX").await.unwrap();
 
     let page = delta_page(
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n13;g1;m40"),
         Baseline {
             modseq: 40,
             synced_below: 10,
@@ -212,6 +230,7 @@ async fn a_qresync_delta_takes_identity_arrivals_and_routes_a_flag_only_row_to_p
         },
         13,
         None,
+        DatedSearch::default(),
         MessageDetail::Identity,
     )
     .await

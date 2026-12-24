@@ -63,7 +63,7 @@ async fn pass(
 ) -> (MailSyncReport, Recorded, Vec<String>) {
     let mut server = OPENING.to_vec();
     server.extend_from_slice(replies);
-    let (stream, recorded) = MockStream::new(script(&server));
+    let (stream, recorded) = MockStream::recounting(script(&server));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.negotiated = crate::capability::Negotiated::from_capabilities(&["LIST-STATUS".to_owned()]);
@@ -114,7 +114,7 @@ async fn mail_expunged_before_a_resumed_backfill_began_leaves_the_store() {
 
     // The cursor is lost and the rows stay; UID 2 is then expunged by another client.
     let scope = ImapProvider::with_connection(
-        Connection::open(MockStream::new(script(&["* OK ready\r\n"])).0)
+        Connection::open(MockStream::recounting(script(&["* OK ready\r\n"])).0)
             .await
             .unwrap(),
         inbox(),
@@ -140,8 +140,8 @@ async fn mail_expunged_before_a_resumed_backfill_began_leaves_the_store() {
         &store,
         &[
             &select(3, 20),
-            "a4 OK UID FETCH completed\r\n",
-            "* SEARCH 1 3 4\r\na5 OK UID SEARCH completed\r\n",
+            "* SEARCH 1 3 4\r\na4 OK UID SEARCH completed\r\n",
+            "a5 OK UID FETCH completed\r\n",
         ],
     )
     .await;
@@ -150,7 +150,7 @@ async fn mail_expunged_before_a_resumed_backfill_began_leaves_the_store() {
     assert_eq!(reconciled.tombstoned(), 1);
     assert_eq!(reconciled.upserted(), 0, "nothing is fetched again");
     let sent = written(&recorded);
-    assert!(sent.contains("a5 UID SEARCH ALL\r\n"), "{sent}");
+    assert!(sent.contains(" UID SEARCH ALL\r\n"), "{sent}");
 
     // The folder is reconciled, so the next pass is the delta alone.
     let (settled, recorded, held) =

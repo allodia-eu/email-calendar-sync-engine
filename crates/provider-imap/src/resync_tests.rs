@@ -4,7 +4,7 @@
 
 use engine_core::{
     mail::{Keyword, SystemKeyword},
-    sync::SyncWindow,
+    sync::{SyncState, SyncWindow},
     time::CalendarDate,
 };
 use engine_provider::SyncKind;
@@ -16,7 +16,7 @@ const GREETING: &str = "* OK ready\r\n";
 const LOGIN_OK: &str = "a1 OK LOGIN ok\r\n";
 
 async fn logged_in(server: Vec<u8>) -> (Connection<MockStream>, Recorded) {
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     (conn, recorded)

@@ -2,13 +2,22 @@
 //! Yahoo's: the newest matches by date, a plain `OK`, and nothing to say there were more.
 //! The limit is 3 here so the cut is visible in a few lines.
 
+use super::DatedSearch;
 use crate::{
     capability::Negotiated,
     error::ImapError,
     mock::{MockStream, script, written},
     transport::Connection,
     transport_command::imap_day,
+    whole::Effort,
 };
+
+fn since(day: &str) -> DatedSearch<'_> {
+    DatedSearch {
+        since: Some(day),
+        ..DatedSearch::default()
+    }
+}
 
 #[test]
 fn a_day_is_read_from_a_search_date_and_from_an_internaldate() {
@@ -26,13 +35,16 @@ async fn searched(capabilities: &[&str], exists: u32, replies: &[&str]) -> (Vec<
     );
     let mut server = vec!["* OK ready\r\n", select.as_str()];
     server.extend_from_slice(replies);
-    let (stream, recorded) = MockStream::new(script(&server));
+    let (stream, recorded) = MockStream::recounting(script(&server));
     let mut conn = Connection::open(stream).await.unwrap();
     let capabilities: Vec<String> = capabilities.iter().map(|&c| c.to_owned()).collect();
     conn.negotiated = Negotiated::from_capabilities(&capabilities);
     conn.select("INBOX").await.unwrap();
-    let found = conn.uid_search_since("1-Jul-2026").await.unwrap();
-    assert!(found.whole);
+    let found = conn
+        .list_counted(since("1-Jul-2026"), Effort::Full)
+        .await
+        .unwrap();
+    assert!(found.proof.is_some());
     let uids: Vec<u32> = found.uids.into_iter().collect();
     (uids, written(&recorded))
 }
@@ -84,14 +96,14 @@ async fn a_search_cut_off_at_the_limit_is_decided_by_each_messages_date() {
 }
 
 #[tokio::test]
-async fn a_search_under_the_limit_is_the_answer() {
-    let (uids, sent) = searched(&["MESSAGELIMIT=3"], 5, &["* SEARCH 4 5\r\na2 OK done\r\n"]).await;
+async fn a_search_under_the_limit_that_counts_up_is_the_answer() {
+    let (uids, sent) = searched(&["MESSAGELIMIT=4"], 5, &["* SEARCH 4 5\r\na2 OK done\r\n"]).await;
     assert_eq!(uids, [4, 5]);
     assert!(!sent.contains("FETCH"), "{sent}");
 }
 
 #[tokio::test]
-async fn a_server_stating_no_limit_is_taken_at_its_word() {
+async fn a_server_stating_no_limit_is_taken_at_its_count() {
     let (uids, sent) = searched(&["IMAP4rev1"], 5, &["* SEARCH 2 3 4 5\r\na2 OK done\r\n"]).await;
     assert_eq!(uids, [2, 3, 4, 5]);
     assert!(!sent.contains("FETCH"), "{sent}");
@@ -198,10 +210,14 @@ async fn a_search_that_says_it_was_cut_off_is_decided_by_each_messages_date() {
 async fn a_search_cut_off_at_a_limit_nobody_stated_is_refused_not_taken_for_the_whole() {
     let select = "* 5 EXISTS\r\n* OK [UIDVALIDITY 7] v\r\n* OK [UIDNEXT 6] n\r\na1 OK done\r\n";
     let cut = "* SEARCH 5\r\na2 OK [MESSAGELIMIT 3 3] partial results\r\n";
-    let (stream, _) = MockStream::new(script(&["* OK ready\r\n", select, cut]));
+    let (stream, _) = MockStream::recounting(script(&["* OK ready\r\n", select, cut]));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.select("INBOX").await.unwrap();
-    assert!(conn.uid_search_since("1-Jul-2026").await.is_err());
+    assert!(
+        conn.list_counted(since("1-Jul-2026"), Effort::Full)
+            .await
+            .is_err()
+    );
 }
 
 /// A delta stores a message whose arrival nobody can read, so a window must list it too, or the
@@ -229,7 +245,7 @@ async fn a_message_whose_date_cannot_be_read_is_in_the_window() {
 #[tokio::test]
 async fn an_empty_window_is_not_mistaken_for_a_cut_off_one() {
     let (uids, sent) = searched(
-        &["MESSAGELIMIT=3", "PARTIAL"],
+        &["MESSAGELIMIT=6", "PARTIAL"],
         5,
         &["* SEARCH\r\na2 OK done\r\n"],
     )
@@ -240,7 +256,6 @@ async fn an_empty_window_is_not_mistaken_for_a_cut_off_one() {
 
 #[test]
 fn a_dated_search_names_only_the_bounds_it_has() {
-    use super::DatedSearch;
     assert_eq!(DatedSearch::default().criteria(), "ALL");
     let band = DatedSearch {
         since: None,
@@ -276,12 +291,16 @@ async fn a_page_of_dates_that_is_not_the_folders_whole_page_is_refused() {
     ] {
         let page = [row, page].concat();
         let refused = "a2 NO [LIMIT] partial\r\n";
-        let (stream, _) = MockStream::new(script(&["* OK ready\r\n", select, refused, &page]));
+        let (stream, _) =
+            MockStream::recounting(script(&["* OK ready\r\n", select, refused, &page]));
         let mut conn = Connection::open(stream).await.unwrap();
         conn.negotiated =
             Negotiated::from_capabilities(&["MESSAGELIMIT=3".to_owned(), "PARTIAL".to_owned()]);
         conn.select("INBOX").await.unwrap();
-        let failed = conn.uid_search_since("1-Jul-2026").await.unwrap_err();
+        let failed = conn
+            .list_counted(since("1-Jul-2026"), Effort::Full)
+            .await
+            .unwrap_err();
         assert_eq!(
             matches!(failed, ImapError::Renumbered),
             renumbered,
@@ -304,11 +323,14 @@ async fn a_folder_the_server_refuses_to_list_is_known_in_part() {
     );
     for refusal in ["a4 NO not now\r\n", "a4 BAD what\r\n"] {
         let (stream, _) =
-            MockStream::new(script(&["* OK ready\r\n", select, garbled, &rows, refusal]));
+            MockStream::recounting(script(&["* OK ready\r\n", select, garbled, &rows, refusal]));
         let mut conn = Connection::open(stream).await.unwrap();
         conn.select("INBOX").await.unwrap();
-        let found = conn.uid_search_since("1-Jul-2026").await.unwrap();
-        assert!(!found.whole);
+        let found = conn
+            .list_counted(since("1-Jul-2026"), Effort::Full)
+            .await
+            .unwrap();
+        assert!(found.proof.is_none());
         assert_eq!(found.uids, [4].into());
     }
 }

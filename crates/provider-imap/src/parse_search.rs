@@ -54,6 +54,19 @@ pub(crate) fn parse_search(lines: &[Vec<u8>]) -> Found {
     found
 }
 
+/// The number an `ESEARCH … COUNT <n>` line states (RFC 4731 §3.1).
+pub(crate) fn parse_count(lines: &[Vec<u8>]) -> Option<usize> {
+    lines.iter().find_map(|line| {
+        let text = String::from_utf8_lossy(line);
+        let mut tokens = text.split_whitespace();
+        if !tokens.next()?.eq_ignore_ascii_case("ESEARCH") {
+            return None;
+        }
+        tokens.find(|token| token.eq_ignore_ascii_case("COUNT"))?;
+        tokens.next()?.parse().ok()
+    })
+}
+
 impl Found {
     /// Adds one UID or `a:b` range, its ends in either order.
     fn take(&mut self, range: &str) {
@@ -111,6 +124,19 @@ mod tests {
             ("ESEARCH (TAG \"a3\") UID ALL", &[]),
         ] {
             assert_eq!(found(&[line]), (uids.to_vec(), true, false), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_count_is_the_number_an_extended_result_states() {
+        for (line, count) in [
+            ("ESEARCH (TAG \"a3\") UID COUNT 12", Some(12)),
+            ("esearch (TAG \"a3\") UID MIN 2 COUNT 0", Some(0)),
+            ("ESEARCH (TAG \"a3\") UID COUNT x", None),
+            ("ESEARCH (TAG \"a3\") UID", None),
+            ("SEARCH 1 2", None),
+        ] {
+            assert_eq!(parse_count(&[line.as_bytes().to_vec()]), count, "{line}");
         }
     }
 

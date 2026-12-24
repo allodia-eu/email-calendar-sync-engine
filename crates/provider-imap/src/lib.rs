@@ -121,6 +121,7 @@ mod probe;
 mod provider;
 mod provider_stream;
 mod qresync;
+mod refused;
 mod registry;
 mod report;
 mod resync;
@@ -136,6 +137,7 @@ mod store_message;
 mod stream;
 mod stream_completion;
 mod stream_groups;
+mod stream_scan;
 mod sync;
 mod target;
 mod tls_info;
@@ -158,6 +160,7 @@ mod unanswered;
 mod unseen;
 mod utf7;
 mod watch;
+mod whole;
 
 #[cfg(test)]
 mod detail_tests;
@@ -173,6 +176,8 @@ mod mail_write_outcome_tests;
 mod mock;
 #[cfg(test)]
 mod mock_folder;
+#[cfg(test)]
+mod mock_recount;
 #[cfg(test)]
 mod partial_answer_tests;
 #[cfg(test)]

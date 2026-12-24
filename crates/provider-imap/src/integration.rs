@@ -106,7 +106,7 @@ async fn streamed_imap_sync_lands_in_the_store_with_progress() {
         &f6,
     ]);
 
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.negotiated = crate::capability::Negotiated::from_capabilities(&["LIST-STATUS".to_owned()]);
@@ -199,7 +199,7 @@ async fn a_cleared_cursor_resync_reconciles_expunged_mail() {
         &f7,
         s8,
     ]);
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.negotiated = crate::capability::Negotiated::from_capabilities(&["LIST-STATUS".to_owned()]);
@@ -264,7 +264,7 @@ async fn body_fetch_extracts_and_caches_through_the_engine() {
     );
     let server = script(&["* OK ready\r\n", "a1 OK LOGIN ok\r\n", &select, &fetch]);
 
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     let provider = ImapProvider::with_connection(conn, MailboxId::try_from("INBOX").unwrap());
@@ -330,7 +330,7 @@ async fn a_qresync_delta_reconciles_flags_and_expunges_in_the_store() {
         delta_changes,
     ]);
 
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.negotiated = crate::capability::Negotiated::from_capabilities(&["LIST-STATUS".to_owned()]);

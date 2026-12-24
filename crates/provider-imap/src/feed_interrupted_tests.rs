@@ -33,7 +33,10 @@ async fn a_connection_lost_after_the_first_of_two_parts_does_not_end_like_a_pass
     }
 
     // Lost inside a delta, or before the folder is opened again: a failure too, never an end.
-    let delta = [opened("a1", 1000, 5, 9), done("a2", "")];
+    let delta = [
+        opened("a1", 1000, 5, 9),
+        [&done("a2", ""), "* BYE closing\r\n"].concat(),
+    ];
     for given in [1, 2] {
         let failure = end(QRESYNC, Some("v1000;n5;g1;m7;r"), &delta[..given]).await;
         assert!(
@@ -86,14 +89,14 @@ async fn changes_between_the_parts_of_a_first_sync_all_arrive() {
         ),
         messages("a3", &[5]),
         done("a4", "* SEARCH 2 4 5\r\n"),
-        opened("a5", 1000, 6, 20),
+        opened_holding(3, "a5", 1000, 6, 20),
     ];
     let without = [
         opened_holding(3, "a1", 1000, 6, 20),
         done("a2", "* 1 FETCH (UID 2 FLAGS ())\r\n"),
         done("a3", "* 2 FETCH (UID 4 FLAGS (\\Flagged))\r\n"),
         messages("a4", &[5]),
-        opened("a5", 1000, 6, 20),
+        opened_holding(3, "a5", 1000, 6, 20),
     ];
     for (capabilities, last) in [
         (QRESYNC, &with),

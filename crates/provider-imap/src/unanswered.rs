@@ -14,27 +14,29 @@ use engine_provider::MessageDetail;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    error::{ImapError, ImapResult},
+    error::ImapResult,
     mail::message_key,
-    metadata_fetch::{STRUCTURE_BATCH, structure_sets},
+    metadata_fetch::{STRUCTURE_BATCH, fetch_items},
     parse::FetchRow,
     stream_groups::Group,
     transport::Connection,
-    transport_search::{DatedSearch, Listing},
+    transport_search::DatedSearch,
+    whole::{Counted, Effort, Extent, Listing},
 };
 
 /// The messages a scan of a folder should find.
 #[derive(Debug)]
 pub(crate) enum Held {
-    /// The ones a search named.
+    /// The ones a listing named.
     Listed(Listing),
     /// Not known yet, only that they are up to this UID. The folder is asked at the first range
     /// with a UID that answered nothing, since a range without one needs no list.
     UpTo {
         /// The highest UID of the scan.
         highest: u32,
-        /// Whether the scan is of the whole folder, so the list is too.
-        whole: bool,
+        /// What the folder stated before the scan, for one of the whole folder, whose list then is
+        /// of all of it too.
+        whole_from: Option<Extent>,
     },
 }
 
@@ -45,7 +47,6 @@ impl Held {
         conn: &mut Connection<S>,
         group: &Group,
         read: &BTreeSet<u32>,
-        unread: Unread<'_>,
     ) -> ImapResult<BTreeSet<u32>>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -55,7 +56,7 @@ impl Held {
         {
             return Ok(BTreeSet::new());
         }
-        let listed = self.listed(conn, unread).await?;
+        let listed = self.listed(conn).await?;
         Ok(listed
             .uids
             .range(group.low..=group.high)
@@ -64,41 +65,57 @@ impl Held {
             .collect())
     }
 
+    /// The lowest UID from `low` to below `end` that gave nothing and may be a message nobody
+    /// listed. `None` where each one is known to be read, or to be no message of the scan's.
+    pub(crate) fn untold(&self, read: &BTreeSet<u32>, low: u32, end: u32) -> Option<u32> {
+        match self {
+            Self::Listed(Listing { proof: None, .. }) => (low..end).find(|uid| !read.contains(uid)),
+            _ => None,
+        }
+    }
+
     /// Every message the folder holds, for a scan of the whole of it that found `read`: `read`
-    /// itself where that is shown to be all ([`Connection::holds_no_other_than`]), and with the
-    /// ones a search names otherwise. `None` when no search named them all.
+    /// itself where that is all by count, and with the ones a listing names otherwise.
     pub(crate) async fn present<S>(
         &mut self,
         conn: &mut Connection<S>,
         read: BTreeSet<u32>,
-        unread: Unread<'_>,
-    ) -> ImapResult<Option<BTreeSet<u32>>>
+    ) -> ImapResult<Listing>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send,
     {
-        if matches!(self, Self::UpTo { .. }) && conn.holds_no_other_than(&read) {
-            return Ok(Some(read));
+        if let Self::UpTo {
+            whole_from: Some(before),
+            ..
+        } = *self
+            && let Counted::Whole(proof) = conn.count(before, &read, 0).await?
+        {
+            return Ok(Listing {
+                uids: read,
+                proof: Some(proof),
+            });
         }
-        let listed = self.listed(conn, unread).await?;
-        Ok(listed.whole.then(|| &read | &listed.uids))
+        let listed = self.listed(conn).await?;
+        Ok(Listing {
+            uids: &read | &listed.uids,
+            proof: listed.proof,
+        })
     }
 
-    async fn listed<S>(
-        &mut self,
-        conn: &mut Connection<S>,
-        unread: Unread<'_>,
-    ) -> ImapResult<&Listing>
+    async fn listed<S>(&mut self, conn: &mut Connection<S>) -> ImapResult<&Listing>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send,
     {
-        if let Self::UpTo { highest, whole } = *self {
+        if let Self::UpTo {
+            highest,
+            whole_from,
+        } = *self
+        {
             let search = DatedSearch {
-                highest: (!whole).then_some(highest),
+                highest: whole_from.is_none().then_some(highest),
                 ..DatedSearch::default()
             };
-            let listing = conn.uid_search_dated(search).await?;
-            unread.goes_on_after(&listing)?;
-            *self = Self::Listed(listing);
+            *self = Self::Listed(conn.list_counted(search, Effort::Full).await?);
         }
         match self {
             Self::Listed(listing) => Ok(listing),
@@ -122,7 +139,8 @@ pub(crate) struct Again {
     pub(crate) unread: BTreeSet<u32>,
 }
 
-/// Asks once more for the content of `missing`.
+/// Asks once more for the content of `missing`, apart where the server refuses them together
+/// ([`crate::refused`]).
 pub(crate) async fn ask_again<S>(
     conn: &mut Connection<S>,
     mut missing: BTreeSet<u32>,
@@ -132,13 +150,16 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let mut again = Again::default();
-    for set in sets_of(conn, &missing) {
-        for row in conn.uid_fetch_metadata(&set, detail).await? {
-            if row.is_message() && missing.remove(&row.uid) {
-                again.rows.push(row);
-            }
+    let per_set = conn.negotiated.within_message_limit(STRUCTURE_BATCH);
+    for row in conn
+        .uid_fetch_apart(&missing, fetch_items(detail), per_set)
+        .await?
+    {
+        if row.is_message() && missing.remove(&row.uid) {
+            again.rows.push(row);
         }
     }
+    conn.settle_attachments(&mut again.rows, detail).await?;
     again.unread = missing;
     Ok(again)
 }
@@ -153,20 +174,14 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let mut again = Again::default();
-    for set in sets_of(conn, &missing) {
-        for row in conn.uid_fetch(&set, items).await? {
-            if missing.remove(&row.uid) {
-                again.rows.push(row);
-            }
+    let per_set = conn.negotiated.within_message_limit(STRUCTURE_BATCH);
+    for row in conn.uid_fetch_apart(&missing, items, per_set).await? {
+        if missing.remove(&row.uid) {
+            again.rows.push(row);
         }
     }
     again.unread = missing;
     Ok(again)
-}
-
-fn sets_of<S>(conn: &Connection<S>, uids: &BTreeSet<u32>) -> Vec<String> {
-    let per_set = conn.negotiated.within_message_limit(STRUCTURE_BATCH);
-    structure_sets(uids.iter().copied().collect(), per_set)
 }
 
 /// The keys of `uids` in `mailbox`.
@@ -180,53 +195,25 @@ pub(crate) fn keys_of(
         .collect()
 }
 
-/// What a pass does about what the server does not tell it, once it has asked twice.
+/// What a pass does about a message the server does not give, once it has asked twice. Either way
+/// it goes on, or one message that cannot be read would stop its folder, and never calls the
+/// message gone. The cursor moves past it, so no later delta asks for the content.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Unread<'a> {
-    /// Goes on: a chunk has no place to say so, and one message that cannot be read must not stop
-    /// its folder. A message without content stays unstored, one without flags keeps its state, and
-    /// neither is called gone. The cursor moves past them, so no later delta asks for the content.
-    /// Where the messages held could not be listed, the pass removes nothing and its cursor has the
-    /// next one list the folder.
+    /// Passes over it: a chunk has no place to say so. One without content stays unstored, and one
+    /// without flags keeps its state.
     PassedOver,
-    /// Names the messages here, before the chunk whose cursor covers them, and goes on. Where the
-    /// messages held could not be listed there may be some it cannot name, so the pass fails.
+    /// Names it here, before the chunk whose cursor covers it.
     NamedIn(&'a Mutex<Vec<ProviderKey>>),
 }
 
 impl Unread<'_> {
-    /// Whether the pass goes on knowing `listing` alone.
+    /// Reports those of `uids`, which gave nothing twice, that the server holds: all but the ones a
+    /// whole listing shows to be gone.
     ///
     /// # Errors
     ///
-    /// [`ImapError::Incomplete`] for [`Unread::NamedIn`] and a listing that is not whole.
-    pub(crate) fn goes_on_after(self, listing: &Listing) -> ImapResult<()> {
-        if listing.whole {
-            Ok(())
-        } else {
-            self.short_of_a_list()
-        }
-    }
-
-    /// Whether the pass goes on without a whole list of the messages held.
-    ///
-    /// # Errors
-    ///
-    /// [`ImapError::Incomplete`] for [`Unread::NamedIn`].
-    pub(crate) fn short_of_a_list(self) -> ImapResult<()> {
-        match self {
-            Self::PassedOver => Ok(()),
-            Self::NamedIn(_) => Err(ImapError::Incomplete(
-                "it named fewer messages than the mailbox has",
-            )),
-        }
-    }
-
-    /// Reports those of `uids`, which gave nothing twice, that the server holds.
-    ///
-    /// # Errors
-    ///
-    /// Those of the command, and of [`goes_on_after`](Self::goes_on_after).
+    /// Those of the listing.
     pub(crate) async fn report<S>(
         self,
         conn: &mut Connection<S>,
@@ -248,13 +235,15 @@ impl Unread<'_> {
             highest: Some(highest),
             ..DatedSearch::default()
         };
-        let held = conn.uid_search_dated(search).await?;
-        self.goes_on_after(&held)?;
-        let keys = keys_of(&held.uids & uids, mailbox, uid_validity);
+        let listing = conn.list_counted(search, Effort::Light).await?;
+        let held = match listing.proof {
+            Some(_) => &listing.uids & uids,
+            None => uids.clone(),
+        };
         named
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(keys);
+            .extend(keys_of(held, mailbox, uid_validity));
         Ok(())
     }
 }

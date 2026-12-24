@@ -113,10 +113,10 @@ async fn a_window_search_not_answered_whole_is_decided_by_each_messages_date() {
     let open = open(5);
     let content = [whole(3), whole(4)].concat();
     let paths = [
-        (QRESYNC, None, None, content.as_str()),
-        (QRESYNC, Some("v999;n5;g1;m7;r"), None, content.as_str()),
-        (WITHOUT[1], Some(RECONCILED), None, FLAGS),
-        (QRESYNC, Some("v1000;n5;g1;m7"), Some(""), ""),
+        (QRESYNC, None, content.as_str()),
+        (QRESYNC, Some("v999;n5;g1;m7;r"), content.as_str()),
+        (WITHOUT[1], Some(RECONCILED), FLAGS),
+        (QRESYNC, Some("v1000;n5;g1;m7"), ""),
     ];
     let answers = [
         ("missing", "", true),
@@ -141,15 +141,14 @@ async fn a_window_search_not_answered_whole_is_decided_by_each_messages_date() {
         ),
         ("with a mod-sequence", "* SEARCH 3 4 (MODSEQ 9)\r\n", false),
     ];
-    for (capabilities, from, before, after) in paths {
+    for (capabilities, from, after) in paths {
         for (name, answer, by_date) in answers {
             let mut bodies = vec![open.as_str()];
-            bodies.extend(before);
             bodies.push(answer);
-            // A result that did not come: the opposite search does not come either.
-            bodies.extend((!answer.contains("SEARCH")).then_some(""));
+            // What is outside the window is asked for where the answer has nothing unreadable.
+            bodies.extend((!by_date || !answer.contains("SEARCH")).then_some("* SEARCH 1 2\r\n"));
             bodies.extend(by_date.then_some(DATES));
-            bodies.extend((!after.is_empty()).then_some(after));
+            bodies.push(after);
             bodies.push(&open);
             let read = read(capabilities, from, this_year(), &bodies).await;
             assert!(
@@ -157,7 +156,12 @@ async fn a_window_search_not_answered_whole_is_decided_by_each_messages_date() {
                 "{name} from {from:?}: {:?}",
                 read.outcome()
             );
-            assert_eq!(read.present(), [3, 4], "{name} from {from:?}");
+            assert_eq!(
+                read.present(),
+                [3, 4],
+                "{name} from {from:?}: {}",
+                read.sent
+            );
             assert_eq!(
                 read.sent.contains("(UID INTERNALDATE)"),
                 by_date,
@@ -189,7 +193,8 @@ async fn an_unanswered_search_of_an_empty_folder_is_an_empty_one() {
 /// untagged `NO` where the completion has another code to carry.
 #[tokio::test]
 async fn a_fetch_the_server_cut_off_ends_no_pass() {
-    let open = open(5);
+    // UIDs 1 to 3 are long gone.
+    let open = open(5).replace("4 EXISTS", "1 EXISTS");
     let content = whole(4);
     let flags = "* 4 FETCH (UID 4 FLAGS ())\r\n";
     let listed = "* SEARCH 4\r\n";
@@ -242,6 +247,8 @@ async fn a_search_at_the_limit_is_doubted_without_a_uidnext_too() {
             dates[1],
             dates[2],
             dates[3],
+            &open,
+            "* 4 FETCH (UID 4 RFC822.SIZE 9)\r\n",
             &whole(4),
             &whole(3),
             &open,

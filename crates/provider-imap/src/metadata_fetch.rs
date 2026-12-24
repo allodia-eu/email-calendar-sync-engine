@@ -13,7 +13,7 @@
 //! sessions as over one. A spare connection is one nobody is waiting for, so the sharing never
 //! holds up another folder's pass.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use engine_provider::MessageDetail;
 use futures_util::future::{join, join_all};
@@ -80,30 +80,46 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         Ok(rows)
     }
 
+    /// [`uid_fetch_metadata`](Self::uid_fetch_metadata) for a caller that asks again for what
+    /// gives no row: none where the server refuses the set ([`crate::refused`]).
+    pub(crate) async fn uid_fetch_metadata_unless_refused(
+        &mut self,
+        set: &str,
+        detail: MessageDetail,
+    ) -> ImapResult<Vec<FetchRow>> {
+        let mut rows = self
+            .uid_fetch_unless_refused(set, fetch_items(detail))
+            .await?;
+        self.settle_attachments(&mut rows, detail).await?;
+        Ok(rows)
+    }
+
     /// Settles the attachment flag of each row that [`needs_structure`], with a
-    /// `UID FETCH` of [`STRUCTURE_ITEMS`] per [`structure_sets`] group of those rows. A row
-    /// the server returns no structure for (expunged meanwhile) keeps `None`.
+    /// `UID FETCH` of [`STRUCTURE_ITEMS`] per [`STRUCTURE_BATCH`] of those rows. A row
+    /// the server gives no structure for (expunged meanwhile, or refused) keeps `None`.
     pub(crate) async fn settle_attachments(
         &mut self,
         rows: &mut [FetchRow],
         detail: MessageDetail,
     ) -> ImapResult<()> {
-        let open: Vec<u32> = rows
+        let open: BTreeSet<u32> = rows
             .iter()
             .filter(|row| needs_structure(row, detail))
             .map(|row| row.uid)
             .collect();
-        for set in structure_sets(open, self.negotiated.within_message_limit(STRUCTURE_BATCH)) {
-            for answer in self.uid_fetch(&set, STRUCTURE_ITEMS).await? {
-                let Some(found) = answer.has_attachment else {
-                    continue;
-                };
-                if let Some(row) = rows
-                    .iter_mut()
-                    .find(|row| row.uid == answer.uid && needs_structure(row, detail))
-                {
-                    row.has_attachment = Some(found);
-                }
+        let per_set = self.negotiated.within_message_limit(STRUCTURE_BATCH);
+        for answer in self
+            .uid_fetch_apart(&open, STRUCTURE_ITEMS, per_set)
+            .await?
+        {
+            let Some(found) = answer.has_attachment else {
+                continue;
+            };
+            if let Some(row) = rows
+                .iter_mut()
+                .find(|row| row.uid == answer.uid && needs_structure(row, detail))
+            {
+                row.has_attachment = Some(found);
             }
         }
         Ok(())
@@ -173,13 +189,12 @@ pub(crate) async fn settle_across<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    let mut uids: Vec<u32> = open.iter().map(|row| row.uid).collect();
-    uids.sort_unstable();
-    uids.dedup();
+    let uids: BTreeSet<u32> = open.iter().map(|row| row.uid).collect();
+    let uids: Vec<u32> = uids.into_iter().collect();
     let per_set = conn.negotiated.within_message_limit(STRUCTURE_BATCH);
     let share = uids.len().div_ceil(helpers.len() + 1).max(1);
     let mut shares = uids.chunks(share);
-    let own = shares.next().unwrap_or_default();
+    let own: BTreeSet<u32> = shares.next().unwrap_or_default().iter().copied().collect();
     let others = helpers
         .into_iter()
         .zip(shares)
@@ -187,18 +202,22 @@ where
             let answer = fetch_structures(&mut helper, share, per_set).await;
             (helper, share, answer)
         });
-    let (own_answer, others) = join(fetch_structures(conn, own, per_set), join_all(others)).await;
+    let own_answer = conn.uid_fetch_apart(&own, STRUCTURE_ITEMS, per_set);
+    let (own_answer, others) = join(own_answer, join_all(others)).await;
     let mut answers = own_answer?;
-    let mut retry: Vec<u32> = Vec::new();
+    let mut retry: BTreeSet<u32> = BTreeSet::new();
     for (helper, share, answer) in others {
         if let Ok(rows) = answer {
             answers.extend(rows);
         } else {
             helper.discard();
-            retry.extend_from_slice(share);
+            retry.extend(share);
         }
     }
-    answers.extend(fetch_structures(conn, &retry, per_set).await?);
+    answers.extend(
+        conn.uid_fetch_apart(&retry, STRUCTURE_ITEMS, per_set)
+            .await?,
+    );
     Ok(answers
         .iter()
         .filter_map(|answer| take_settled(open, answer))

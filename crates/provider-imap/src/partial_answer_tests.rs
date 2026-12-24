@@ -48,7 +48,7 @@ fn answer(tag: &str, lines: &[&str]) -> String {
 async fn session(capabilities: &[&str], replies: &[&str]) -> (Connection<MockStream>, Recorded) {
     let mut server = vec!["* OK ready\r\n"];
     server.extend_from_slice(replies);
-    let (stream, recorded) = MockStream::new(script(&server));
+    let (stream, recorded) = MockStream::recounting(script(&server));
     let mut conn = Connection::open(stream).await.unwrap();
     let capabilities: Vec<String> = capabilities.iter().map(|&c| c.to_owned()).collect();
     conn.negotiated = Negotiated::from_capabilities(&capabilities);
@@ -105,15 +105,11 @@ const QRESYNC: &[&str] = &["QRESYNC"];
 
 #[tokio::test]
 async fn a_vanished_set_that_cannot_be_read_whole_is_replaced_by_a_listing() {
+    let select = select(5, "HIGHESTMODSEQ 9").replace("4 EXISTS", "2 EXISTS");
     for vanished in ["2,x:9", ""] {
         let state = answer("a2", &[&format!("* VANISHED (EARLIER) {vanished}\r\n")]);
         let listing = answer("a3", &["* SEARCH 1 4\r\n"]);
-        let (page, sent) = delta(
-            QRESYNC,
-            "v1000;n5;g1;m7;r",
-            &[&select(5, "HIGHESTMODSEQ 9"), &state, &listing],
-        )
-        .await;
+        let (page, sent) = delta(QRESYNC, "v1000;n5;g1;m7;r", &[&select, &state, &listing]).await;
         assert_eq!(page.kind, SyncKind::Snapshot);
         assert_eq!(
             present(&page),
@@ -178,23 +174,21 @@ async fn a_delta_under_a_message_limit_is_asked_in_parts_only_when_it_was_cut() 
     }
 }
 
-/// `CHANGEDSINCE` from a value the mailbox is no longer at, or has none of, answers nothing, and
-/// that would read as nothing having changed.
+/// `CHANGEDSINCE` in a mailbox that has no mod-sequences any more answers nothing, and that would
+/// read as nothing having changed.
 #[tokio::test]
-async fn a_mailbox_below_the_baseline_or_without_one_is_read_for_its_flags_and_keys() {
-    for code in ["HIGHESTMODSEQ 5", "NOMODSEQ"] {
-        let flags = answer(
-            "a2",
-            &["* 1 FETCH (UID 1 FLAGS (\\Seen))\r\n* 2 FETCH (UID 4 FLAGS ())\r\n"],
-        );
-        let select = select(5, code).replace("4 EXISTS", "2 EXISTS");
-        let (page, sent) = delta(QRESYNC, "v1000;n5;g1;m7;r", &[&select, &flags]).await;
-        assert_eq!(page.kind, SyncKind::Snapshot, "{code}");
-        assert_eq!(page.patched.len(), 2, "{code}");
-        assert_eq!(page.changed, [], "{code}");
-        assert_eq!(present(&page).len(), 2, "{code}");
-        assert!(!sent.contains("CHANGEDSINCE"), "{code}: {sent}");
-    }
+async fn a_mailbox_without_a_mod_sequence_is_read_for_its_flags_and_keys() {
+    let flags = answer(
+        "a2",
+        &["* 1 FETCH (UID 1 FLAGS (\\Seen))\r\n* 2 FETCH (UID 4 FLAGS ())\r\n"],
+    );
+    let select = select(5, "NOMODSEQ").replace("4 EXISTS", "2 EXISTS");
+    let (page, sent) = delta(QRESYNC, "v1000;n5;g1;m7;r", &[&select, &flags]).await;
+    assert_eq!(page.kind, SyncKind::Snapshot);
+    assert_eq!(page.patched.len(), 2);
+    assert_eq!(page.changed, []);
+    assert_eq!(present(&page).len(), 2);
+    assert!(!sent.contains("CHANGEDSINCE"), "{sent}");
 }
 
 #[tokio::test]
