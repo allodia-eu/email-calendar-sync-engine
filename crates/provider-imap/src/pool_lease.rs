@@ -7,9 +7,10 @@
 
 use std::sync::Arc;
 
+use engine_provider::ProviderError;
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::{pool::ImapPool, transport::Connection};
+use crate::{error::ImapError, pool::ImapPool, transport::Connection};
 
 /// Releases a watch's slot in the account's budget. Object-safe so a [`WatchLease`] can hold it
 /// without being generic over the stream type — a lease is handed to `ImapWatcher`, and making
@@ -101,12 +102,30 @@ impl<S> PooledConnection<S> {
     /// session, a dropped socket or a desynchronised response does not — and telling them apart
     /// at every call site is more fragile than paying one dial after the rare clean refusal.
     /// What must never happen is the next caller inheriting a dead socket that has not rested
-    /// long enough to be checked.
+    /// long enough to be checked. [`end_failed`](Self::end_failed) does tell them apart, for the
+    /// work a server refuses over and over.
     pub(crate) fn settle<T, E>(self, result: Result<T, E>) -> Result<T, E> {
         if result.is_err() {
             self.discard();
         }
         result
+    }
+
+    /// Ends the borrow of a folder pass that failed with `error`: a refusal read to its completion
+    /// parks the connection, anything else discards it.
+    ///
+    /// A server that refuses one folder after another (`[INUSE]`, a throttle, folders that are
+    /// gone) would otherwise be asked for a login after each. After a `NO` or a `BAD` the session
+    /// is as good as before, unless it is still [`mid_exchange`](Connection::mid_exchange), and
+    /// then the pool closes it. A failure with no IMAP error behind it is the
+    /// engine's own, about an answer it had read.
+    pub(crate) fn end_failed(self, error: &ProviderError) {
+        let refused = core::error::Error::source(error)
+            .and_then(|source| source.downcast_ref::<ImapError>())
+            .is_none_or(|source| matches!(source, ImapError::No(_) | ImapError::Bad(_)));
+        if !refused {
+            self.discard();
+        }
     }
 }
 

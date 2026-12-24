@@ -76,8 +76,11 @@ impl EmailChunk {
     }
 }
 
-/// The messages a window admits, by the mailboxes they are filed in and the date a store sorts
-/// and filters them on.
+/// The messages a window admits, by the mailboxes they are filed in and the day the server took
+/// them in, which is what a provider's own date filter compares.
+///
+/// A message whose arrival is unknown is admitted. Its `Date` header is no stand-in: it may be
+/// years older than the arrival, and what is dropped here is lost, since the cursor passes it.
 ///
 /// A message in a deepened mailbox is judged by that mailbox's window, so a pass that fetched a
 /// folder further back keeps what it fetched: a fresh IMAP backfill commits its groups as
@@ -88,12 +91,7 @@ fn admitted(changed: Vec<Message>, window: &MailboxWindows) -> Vec<Message> {
     }
     changed
         .into_iter()
-        .filter(|message| {
-            window.admits(
-                message.mailboxes.iter(),
-                message.received_at.or(message.sent_at),
-            )
-        })
+        .filter(|message| window.admits(message.mailboxes.iter(), message.received_at))
         .collect()
 }
 

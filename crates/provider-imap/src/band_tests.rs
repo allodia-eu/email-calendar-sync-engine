@@ -439,42 +439,5 @@ async fn the_provider_widens_over_a_session_of_its_own() {
     assert!(failed.last().unwrap().is_err());
 }
 
-#[tokio::test]
-async fn a_fresh_pass_searches_a_day_early_and_keeps_only_what_the_window_admits() {
-    // The window starts 19 February; the server's day for the message is the 18th, and so is the
-    // UTC day the engine judges by, so it is enumerated (its key is present) and not stored.
-    let select = select_resp("a2", 1000, 6);
-    let (stream, recorded) = MockStream::new(script(&[
-        GREETING,
-        LOGIN_OK,
-        &select,
-        &search_resp("a3", &[5]),
-        &fetch_resp("a4", &[5]),
-    ]));
-    let mut conn = Connection::open(stream).await.unwrap();
-    conn.login("alice", "pw").await.unwrap();
-    let mailbox = MailboxId::try_from("INBOX").unwrap();
-    let window = SyncWindow::since(CalendarDate::new(2026, 2, 19).unwrap());
-    let chunks: Vec<EmailChunk> = crate::stream::stream_email(
-        &mut conn,
-        None,
-        &mailbox,
-        None,
-        window,
-        50,
-        0,
-        engine_provider::MessageDetail::Full,
-    )
-    .map(Result::unwrap)
-    .collect()
-    .await;
-    assert!(written(&recorded).contains("a3 UID SEARCH SINCE 18-Feb-2026\r\n"));
-    let last = chunks.last().unwrap();
-    assert!(last.is_reconcile_final());
-    assert_eq!(last.changed, []);
-    assert_eq!(
-        last.present.len(),
-        1,
-        "enumerated, so nothing held is tombstoned for it"
-    );
-}
+#[path = "band_fresh_tests.rs"]
+mod fresh;

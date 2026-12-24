@@ -65,15 +65,20 @@ impl DatedSearch<'_> {
 
     /// Whether a message the fallback read is named: its UID within `highest`, its date's day
     /// within the two bounds. A bound this search cannot read the day of names nothing.
+    ///
+    /// A message whose own day cannot be read is in a window, which has no `before`: the engine
+    /// admits one whose arrival is unknown
+    /// ([`SyncWindow::admits`](engine_core::sync::SyncWindow::admits)), so a delta may have stored
+    /// it, and a pass that did not list it would remove it. It is in no band: the window the band
+    /// widens has it already.
     fn names(&self, uid: u32, internal_date: Option<&str>) -> bool {
+        let within = self.highest.is_none_or(|highest| uid <= highest);
         let Some(day) = internal_date.and_then(imap_day) else {
-            return false;
+            return within && self.before.is_none();
         };
         let on_or_after = |bound: &str| imap_day(bound).is_some_and(|bound| day >= bound);
         let before = |bound: &str| imap_day(bound).is_some_and(|bound| day < bound);
-        self.highest.is_none_or(|highest| uid <= highest)
-            && self.since.is_none_or(on_or_after)
-            && self.before.is_none_or(before)
+        within && self.since.is_none_or(on_or_after) && self.before.is_none_or(before)
     }
 }
 

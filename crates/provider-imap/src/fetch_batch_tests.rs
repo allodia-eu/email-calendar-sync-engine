@@ -320,3 +320,29 @@ async fn a_batch_without_a_credential_says_so_on_every_message_and_dials_once() 
     assert!(err.is_credential_failure(), "{err:?}");
     assert_eq!(dials.load(Ordering::SeqCst), 1);
 }
+
+/// A batch dropped between two bodies closes its connection: the rest of the bodies would be read
+/// for the next borrower's command, which costs more than a dial. After the last body only the
+/// completion is left, and the connection is kept.
+#[tokio::test]
+async fn a_batch_dropped_between_bodies_leaves_none_for_the_next_borrower() {
+    let messages = [message("imap:v7:u42@INBOX"), message("imap:v7:u43@INBOX")];
+    for (taken, dials) in [(1, 2), (2, 1)] {
+        let served = [
+            examine("a1", 7),
+            body(42, "first"),
+            body(43, "second"),
+            "a2 OK FETCH completed\r\na3 OK NOOP completed\r\n".to_owned(),
+        ]
+        .concat();
+        let (pool, recordings) = pool_over(vec![served, "a1 OK NOOP completed\r\n".to_owned()]);
+        let mut batch = fetch_batch(&pool, &messages);
+        for _ in 0..taken {
+            assert!(batch.next().await.unwrap().1.is_ok());
+        }
+        drop(batch);
+        let mut next = pool.acquire().await.unwrap();
+        next.command("NOOP").await.unwrap();
+        assert_eq!(recordings.lock().unwrap().len(), dials, "{taken}");
+    }
+}

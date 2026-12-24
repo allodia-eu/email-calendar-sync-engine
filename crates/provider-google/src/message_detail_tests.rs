@@ -98,6 +98,33 @@ async fn full_asks_for_the_whole_header_set() {
     );
 }
 
+/// A delta page fails whole and its cursor stays where it was, so a message that failed one would
+/// stop the account's sync at the same place every time.
+#[tokio::test]
+async fn a_message_with_an_unreadable_date_does_not_stop_the_delta() {
+    let history = serde_json::json!({
+        "history": [{ "messagesAdded": [{ "message": { "id": "message-1" } }] }],
+        "historyId": "99"
+    });
+    let mut message = json(META);
+    message["internalDate"] = serde_json::json!("not-a-number");
+    let (client, _) = recording_client(vec![
+        ("/history?", Ok(history)),
+        ("/messages/message-", Ok(message)),
+    ]);
+    let page = delta_page(
+        &client,
+        &SyncState::new("1"),
+        None,
+        &NamedLabels::default(),
+        MessageDetail::Full,
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.changed.len(), 1);
+    assert_eq!(page.next_cursor, SyncState::new("99"));
+}
+
 #[tokio::test]
 async fn a_delta_refetch_honours_the_detail() {
     let history = serde_json::json!({

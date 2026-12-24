@@ -15,10 +15,7 @@ use engine_core::{
 use engine_provider::{KeywordName, keyword_named};
 use serde_json::Value;
 
-use crate::{
-    error::GraphError,
-    json::{bool_field, datetime, opt_str},
-};
+use crate::json::{bool_field, instant, opt_str};
 
 /// The `$select` for a **state-only** read: the mutable half, plus the tokens and
 /// timestamp that move with it. What an etag-less delta entry costs to resolve, instead
@@ -109,20 +106,13 @@ pub(crate) fn categories_from_json(
 /// It carries the revision tokens deliberately: a state change replaces the row's, and a
 /// `MailState` that left them empty would blank the `changeKey` a later conditional write
 /// quotes.
-///
-/// # Errors
-///
-/// Returns [`GraphError::Protocol`] if `lastModifiedDateTime` is malformed.
-pub(crate) fn state_from_json(
-    value: &Value,
-    names: &[KeywordName],
-) -> Result<MailState, GraphError> {
+pub(crate) fn state_from_json(value: &Value, names: &[KeywordName]) -> MailState {
     let state = MailState::with_keywords(keywords_from_json(value, names))
-        .revised(revisions(value), datetime(value, "lastModifiedDateTime")?);
-    Ok(match categories_from_json(value, names) {
+        .revised(revisions(value), instant(value, "lastModifiedDateTime"));
+    match categories_from_json(value, names) {
         Some(categories) => state.with_categories(categories),
         None => state,
-    })
+    }
 }
 
 /// The revision tokens Graph supplies: the `@odata.etag` and the `changeKey` (both

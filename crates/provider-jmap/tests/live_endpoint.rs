@@ -19,10 +19,13 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+use engine_core::ids::SharedAccountId;
 use engine_provider::{
     ConnectObserver, ConnectStep, Credential, CredentialSource, CredentialSubject, FixedCredential,
 };
-use provider_jmap::{JmapClient, JmapEndpoint, JmapEndpointConfig, JmapError, Request, capability};
+use provider_jmap::{
+    JmapClient, JmapEndpoint, JmapEndpointConfig, JmapError, Request, SessionDocument, capability,
+};
 use serde_json::json;
 use stalwart_harness::Harness;
 
@@ -136,4 +139,45 @@ async fn live_two_accounts_on_one_endpoint_keep_their_own_sessions_and_credentia
         crossed.is_err(),
         "carol read bob's mailboxes with her own credential: {crossed:?}"
     );
+}
+
+/// A session the host read is taken for the endpoint's own: no session request, and the calls over
+/// it are answered. The control is the count, which the test above shows to move on a read.
+/// An account the server does not list is then asked for once, and is no such account.
+#[tokio::test]
+async fn live_a_session_the_host_read_is_not_read_again() {
+    let Some(harness) = Harness::from_env() else {
+        eprintln!("skipping live_endpoint: STALWART_HTTP_ADDR unset");
+        return;
+    };
+    harness
+        .wait_until_ready(std::time::Duration::from_secs(30))
+        .expect("harness ready");
+    let base = format!("http://{}", harness.http_addr);
+    let fetches = Arc::new(Fetches::default());
+    let config = JmapEndpointConfig::new(&base, engine_http::test_server::user_agent())
+        .with_connect_observer(Arc::clone(&fetches) as Arc<dyn ConnectObserver>);
+    let endpoint = JmapEndpoint::new(config).expect("an endpoint");
+    let bob = &harness.scratch[0];
+    let read = harness
+        .jmap_session_as((&bob.address, &bob.password))
+        .expect("the host's own read");
+    let held = SessionDocument::new(read, &format!("{base}/jmap/session")).expect("a document");
+    let bob_source = source("live-endpoint-held", &bob.address, &bob.password);
+
+    let binding = endpoint.bind(Arc::clone(&bob_source));
+    let client = binding.with_session(Arc::new(held)).connect().await;
+    let client = client.expect("bob connects");
+    let account = client.session().mail_account_id().expect("bob's account");
+    assert!(mailboxes(&client, account.as_str()).await.expect("bob's") > 0);
+    assert_eq!(fetches.0.load(Ordering::SeqCst), 0);
+
+    let gone = SharedAccountId::try_from("no-such-account").expect("an id");
+    let binding = endpoint.bind(bob_source).with_shared_account(gone);
+    let answer = binding.connect().await;
+    assert!(
+        matches!(answer, Err(JmapError::NoSuchAccount)),
+        "{answer:?}"
+    );
+    assert_eq!(fetches.0.load(Ordering::SeqCst), 1);
 }

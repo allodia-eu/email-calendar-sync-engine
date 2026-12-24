@@ -1,15 +1,18 @@
 //! Which passes may be decided from, and what an unfinished one hands on.
 
-use engine_core::{ids::MailboxId, sync::SyncWindow};
+use engine_core::{
+    ids::{MailboxId, ProviderKey},
+    sync::SyncWindow,
+};
 
 use super::*;
 use crate::{
-    FeedStream, RAW_STATE_FEED, SyncKind,
+    FeedStream, ListedAfter, RAW_STATE_FEED, SyncKind,
     feed_test_support::{at, flagged, folder, key, message, moved, read, scope},
 };
 
 /// A feed that replays `items` whatever it is asked, and lists the mail of one folder.
-struct Replayed {
+pub(super) struct Replayed {
     guarantee: FeedGuarantee,
     items: Vec<FeedItem>,
     /// What the stream fails with behind its items, if it fails.
@@ -17,7 +20,7 @@ struct Replayed {
 }
 
 impl Replayed {
-    fn explicit(items: Vec<FeedItem>) -> Self {
+    pub(super) fn explicit(items: Vec<FeedItem>) -> Self {
         Self {
             guarantee: FeedGuarantee::EndsExplicitly,
             items,
@@ -25,7 +28,7 @@ impl Replayed {
         }
     }
 
-    fn throttled_after(items: Vec<FeedItem>) -> Self {
+    pub(super) fn throttled_after(items: Vec<FeedItem>) -> Self {
         let failure = || PassFailure::Failed(ProviderError::rate_limited("429", None));
         Self {
             failure: Some(failure),
@@ -66,29 +69,29 @@ fn delta(changes: FeedChanges) -> FeedItem {
 }
 
 /// A first page: an arrival, a flag, a move, and a message destroyed.
-fn first_page() -> Vec<FeedItem> {
+pub(super) fn first_page() -> Vec<FeedItem> {
     let changes = FeedChanges {
         changed: vec![message("m1"), message("m2")],
         patched: vec![flagged("m3"), moved("m4", "archive")],
         removed: vec![key("m5")],
-        present: Vec::new(),
+        ..FeedChanges::default()
     };
     vec![delta(changes), FeedItem::Checkpoint(at("s2"))]
 }
 
 /// What happened between the pages: the first arrival is destroyed, the second flagged, the move
 /// undone, and another message arrives.
-fn second_page() -> Vec<FeedItem> {
+pub(super) fn second_page() -> Vec<FeedItem> {
     let changes = FeedChanges {
         changed: vec![message("m6")],
         patched: vec![flagged("m2"), moved("m4", "inbox")],
         removed: vec![key("m1")],
-        present: Vec::new(),
+        ..FeedChanges::default()
     };
     vec![delta(changes), FeedItem::Checkpoint(at("s3"))]
 }
 
-fn exhausted(from: &str, to: &str) -> FeedItem {
+pub(super) fn exhausted(from: &str, to: &str) -> FeedItem {
     FeedItem::End(PassOutcome::Exhausted {
         from: at(from),
         to: at(to),
@@ -263,7 +266,7 @@ async fn a_pass_that_fails_after_a_checkpoint_says_how_far_it_got() {
 #[tokio::test]
 async fn only_this_module_collects_a_stream() {
     let stream: FeedStream<'_> = Box::pin(futures_util::stream::iter([Ok(exhausted("s1", "s2"))]));
-    let collected = Collected::collect(FeedPass::new(stream), true).await;
+    let collected = Collected::collect(FeedPass::new(stream), true, |m| m).await;
     assert!(matches!(collected, Ok(Collected::Finished(_))));
 }
 
@@ -349,6 +352,50 @@ fn a_message_listed_again_after_a_destroy_is_held() {
     );
 }
 
+/// The server holds it, whatever this adapter makes of it: it is neither gone nor as it was.
+#[test]
+fn a_message_that_could_not_be_read_is_named_until_it_is() {
+    let named = |id: &str| FeedChanges {
+        unreadable: vec![key(id)],
+        ..FeedChanges::default()
+    };
+    let mut net = NetChanges::default();
+    net.absorb(FeedChanges {
+        changed: vec![message("m1")],
+        removed: vec![key("m2")],
+        ..FeedChanges::default()
+    });
+    for id in ["m1", "m2", "m3", "m4", "m4"] {
+        net.absorb(named(id));
+    }
+    net.absorb(FeedChanges {
+        changed: vec![message("m3")],
+        ..FeedChanges::default()
+    });
+    let held = net.into_changes();
+    assert_eq!(ids(&held.changed), ["m1", "m3"]);
+    assert_eq!(held.removed, []);
+    assert_eq!(held.unreadable, [key("m1"), key("m2"), key("m4")]);
+}
+
+/// The message a host looks for, by its `Message-ID` for example, may be the one nobody could
+/// read, so its absence proves nothing.
+#[tokio::test]
+async fn a_pass_with_an_unreadable_message_covers_none() {
+    let inbox = folder("inbox");
+    for (unreadable, covers) in [(vec![], true), (vec![key("m1")], false)] {
+        let changes = FeedChanges {
+            unreadable,
+            ..FeedChanges::default()
+        };
+        let feed = Replayed::explicit(vec![delta(changes), exhausted("s1", "s2")]);
+        let Ok(Collected::Finished(finished)) = read(&feed, &scope(), Some(&at("s1"))).await else {
+            panic!("the pass reached its end");
+        };
+        assert_eq!(finished.covers(&feed, &inbox, None), covers);
+    }
+}
+
 /// At this size a cost that grew with what is already held would take minutes, not the fraction of
 /// a second it takes. Nothing here asserts a bound: that shows as a run that does not end.
 #[test]
@@ -372,7 +419,7 @@ fn a_split_keeps_every_change_in_an_order_that_reads_back_whole() {
         changed: ["m1", "m2", "m3", "m4", "m5"].map(message).to_vec(),
         patched: vec![flagged("m5")],
         removed: vec![key("gone")],
-        present: Vec::new(),
+        ..FeedChanges::default()
     };
     assert_eq!(changes().split(0), [changes()]);
     let items = changes().split(2);

@@ -34,7 +34,7 @@ where
         if self.shared_account.is_some()
             && let Err(refusal) = self.check_in_store(&mut connection, &self.mailbox).await
         {
-            connection.discard();
+            connection.end_failed(&refusal);
             return Err(refusal);
         }
         Ok(connection)
@@ -57,11 +57,13 @@ where
                     return;
                 }
             };
-            // The stream holds its connection for as long as it lives, and hands it back
-            // healthy only if every item was: a pass that failed mid-way has left the session
-            // in a state no one should inherit. One abandoned mid-fetch parks normally — the
-            // connection drains the leftover response before its next command.
-            let mut failed = false;
+            // The stream holds its connection for as long as it lives. A pass that failed parks it
+            // only after a refusal, which leaves the session usable
+            // (`PooledConnection::end_failed`), and ends its borrow before it yields the error,
+            // since whoever reads the stream may drop it there. A stream dropped at an item parks
+            // its connection, and the next command reads what is left of the response first; one
+            // dropped inside a row closes it (`Connection::mid_exchange`).
+            let mut failed = None;
             {
                 let pass = crate::stream::stream_email(
                     &mut connection,
@@ -75,12 +77,18 @@ where
                 );
                 futures_util::pin_mut!(pass);
                 while let Some(item) = pass.next().await {
-                    failed = item.is_err();
-                    yield item;
+                    match item {
+                        Ok(chunk) => yield Ok(chunk),
+                        Err(err) => {
+                            failed = Some(err);
+                            break;
+                        }
+                    }
                 }
             }
-            if failed {
-                connection.discard();
+            if let Some(err) = failed {
+                connection.end_failed(&err);
+                yield Err(err);
             }
         })
     }

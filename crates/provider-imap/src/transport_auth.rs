@@ -230,7 +230,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// Reads to the next line that decides something, skipping the untagged responses
     /// a server may interleave at any point (RFC 9051 §7).
     async fn next_sasl_line(&mut self, tag: &str) -> ImapResult<SaslLine> {
-        let prefix = format!("{tag} ");
         loop {
             let line = self.read_line().await?;
             if strip_ascii_prefix(&line, b"* ").is_some() {
@@ -242,7 +241,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 ));
             }
             let text = String::from_utf8_lossy(&line);
-            let Some(rest) = text.strip_prefix(&prefix) else {
+            let Some(rest) = self.completion(&text, tag) else {
                 return Err(ImapError::protocol(format!(
                     "unexpected line during AUTHENTICATE: {}",
                     crate::error_cause::echoed(text.trim())

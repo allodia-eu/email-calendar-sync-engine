@@ -254,7 +254,9 @@ each over its own `GraphClient` on the same token. The mail layers:
   `flag.flagStatus == "flagged"`→`$flagged`; `internetMessageId` is preserved
   bracket-stripped as a threading hint (never identity); `conversationId`→thread
   provenance; `@odata.etag`→`ETag` and (full `GET` only) `changeKey`→`ChangeKey`
-  revision tokens; `bodyPreview`→the snippet.
+  revision tokens; `bodyPreview`→the snippet. A date, an `internetMessageId` or a `conversationId`
+  that cannot be read is left out (`modeling.md`): a message with no conversation is grouped by its
+  headers. Only an unusable `id` or `parentFolderId` fails the page.
 
 ## Submission (mail send)
 

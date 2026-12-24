@@ -183,8 +183,9 @@ where
                     return;
                 }
             };
-            // Handed back healthy only if every item was, as `stream_email`'s.
-            let mut failed = false;
+            // Its borrow ends as `folder_stream`'s does: before the error, and parked only after
+            // a refusal.
+            let mut failed = None;
             {
                 let band = widen_email(
                     &mut connection,
@@ -198,12 +199,18 @@ where
                 );
                 futures_util::pin_mut!(band);
                 while let Some(item) = band.next().await {
-                    failed = item.is_err();
-                    yield item;
+                    match item {
+                        Ok(chunk) => yield Ok(chunk),
+                        Err(err) => {
+                            failed = Some(err);
+                            break;
+                        }
+                    }
                 }
             }
-            if failed {
-                connection.discard();
+            if let Some(err) = failed {
+                connection.end_failed(&err);
+                yield Err(err);
             }
         })
     }

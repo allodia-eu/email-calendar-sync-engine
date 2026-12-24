@@ -181,7 +181,7 @@ async fn a_pass_that_fails_mid_stream_does_not_park_its_connection() {
     use futures_util::StreamExt;
 
     let (account, recorded) =
-        account_over(&["a3 NO SELECT refused\r\n", "a4 OK LIST done\r\n"]).await;
+        account_over(&["stray\r\na3 OK SELECT done\r\n", "a4 OK LIST done\r\n"]).await;
     let inbox = account.provider(mailbox("INBOX"));
 
     let items: Vec<_> = inbox
@@ -190,7 +190,7 @@ async fn a_pass_that_fails_mid_stream_does_not_park_its_connection() {
         .await;
     assert!(
         items.iter().any(Result::is_err),
-        "the refused SELECT surfaces"
+        "the unreadable answer surfaces"
     );
 
     // The stream held its connection for the whole pass; failing, it must not hand it back.

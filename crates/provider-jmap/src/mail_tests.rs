@@ -240,6 +240,42 @@ fn sent_at_offset_normalizes_and_bad_values_are_non_fatal() {
     assert!(absent.sent_at.is_none());
 }
 
+/// One property nobody can read is no reason to lose the message, or its other properties.
+#[test]
+fn what_cannot_be_read_of_a_message_degrades_alone() {
+    let email = |received: &str| {
+        serde_json::json!({
+            "id": "m1",
+            "mailboxIds": { "inbox": true },
+            "keywords": { "$seen": true, "not a keyword": true, "": true, "work": true },
+            "receivedAt": received,
+            "messageId": ["", "kept@example.com"],
+        })
+    };
+    let held = ["$seen", "work"].map(|keyword| Keyword::new(keyword).unwrap());
+    for (received, read) in [
+        ("2026-07-05T10:00:00Z", Some("2026-07-05T10:00:00Z")),
+        // An offset names the instant all the same; without one there is none to name.
+        ("2026-07-05T12:00:00+02:00", Some("2026-07-05T10:00:00Z")),
+        ("2026-07-05T10:00:00", None),
+        ("yesterday", None),
+    ] {
+        let message = message_from_json(&email(received)).unwrap();
+        let at = message.received_at.map(|at| at.to_string());
+        assert_eq!(at.as_deref(), read, "{received}");
+        assert_eq!(message.keywords, BTreeSet::from(held.clone()));
+        let ids: Vec<&str> = message
+            .envelope
+            .message_id
+            .iter()
+            .map(MessageIdHeader::as_str)
+            .collect();
+        assert_eq!(ids, ["kept@example.com"]);
+    }
+    let state = state_from_json(&email("")).unwrap().state;
+    assert_eq!(state.keywords, BTreeSet::from(held));
+}
+
 #[test]
 fn importance_is_read_from_its_header_properties() {
     let email = |headers: Value| {

@@ -32,8 +32,8 @@ pub(crate) fn true_keys<'a>(value: &'a Value, key: &str) -> impl Iterator<Item =
         })
 }
 
-/// Parses a `Z`-terminated `UTCDate` field (RFC 8620 §1.4 — `receivedAt`,
-/// `created`, `updated`), or `None` for an absent/null value.
+/// Parses a `Z`-terminated `UTCDate` field (RFC 8620 §1.4), a calendar object's `created` or
+/// `updated`, or `None` for an absent/null value.
 pub(crate) fn datetime(value: &Value, key: &str) -> Result<Option<UtcDateTime>, JmapError> {
     match value.get(key).and_then(Value::as_str) {
         None => Ok(None),
@@ -42,6 +42,12 @@ pub(crate) fn datetime(value: &Value, key: &str) -> Result<Option<UtcDateTime>, 
             .map(Some)
             .map_err(|e| JmapError::protocol(format!("bad {key} datetime: {e}"))),
     }
+}
+
+/// `receivedAt` (RFC 8621 §4.1.1), a `UTCDate`. One with an offset names the same instant; one that
+/// names none degrades to `None`, for the reason [`sent_at`] does.
+pub(crate) fn received_at(value: &Value) -> Option<UtcDateTime> {
+    opt_str(value, "receivedAt").and_then(|raw| UtcDateTime::parse_rfc3339(raw).ok())
 }
 
 /// Parses the JMAP `sentAt` field (the message `Date` header, RFC 8621 §4.1.1).

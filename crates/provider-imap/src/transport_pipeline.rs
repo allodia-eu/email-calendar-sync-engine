@@ -9,9 +9,9 @@
 //! still read. Anything else (the socket, a line that is no reply) leaves the stream in a state
 //! nobody can name, so it fails the whole read and the connection is dropped by the caller.
 //!
-//! Until the last tag is read, it is the connection's `pending_tag`, so a read abandoned half
-//! way is finished off by the next command ([`Connection::drain_pending`]) as a streamed
-//! `FETCH` is: every earlier completion comes before it, and is skipped on the way.
+//! A read abandoned half way closes its connection, as any command's does
+//! ([`Connection::mid_exchange`]): it stops only while it writes or inside a line, and what it had
+//! of either is lost.
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -44,20 +44,22 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             wire.extend_from_slice(format!("{tag} {command}\r\n").as_bytes());
             tags.push(tag);
         }
-        let Some(last) = tags.last() else {
+        if tags.is_empty() {
             return Ok(Vec::new());
-        };
-        self.pending_tag = Some(last.clone());
+        }
         self.send_raw(&wire).await?;
         let mut answers = Vec::with_capacity(tags.len());
         for tag in &tags {
             match self.read_response_within(tag, BOUNDS.reply()).await {
                 Ok(response) => answers.push(Ok(response)),
                 Err(err @ (ImapError::No(_) | ImapError::Bad(_))) => answers.push(Err(err)),
-                Err(err) => return Err(err),
+                Err(err) => {
+                    // Completions of the commands after this one may still be on their way.
+                    self.mid_exchange = true;
+                    return Err(err);
+                }
             }
         }
-        self.pending_tag = None;
         Ok(answers)
     }
 }

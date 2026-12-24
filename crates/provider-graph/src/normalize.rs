@@ -26,7 +26,7 @@ use serde_json::Value;
 
 use crate::{
     error::GraphError,
-    json::{bool_field, datetime, opt_str, req_str, wrap_id},
+    json::{bool_field, instant, opt_str, req_str, wrap_id},
     normalize_state::{categories_from_json, keywords_from_json, revisions},
 };
 
@@ -254,7 +254,8 @@ pub(crate) fn apply_roles(mailboxes: &mut [Mailbox], resolved: &[(MailboxId, Mai
 /// # Errors
 ///
 /// Returns [`GraphError::Protocol`] if `id` or `parentFolderId` is missing (Graph
-/// mail always carries its single-folder membership) or a value is malformed.
+/// mail always carries its single-folder membership) or unusable. A date, a `Message-ID` or a
+/// `conversationId` nobody can read is left out.
 pub(crate) fn message_from_json(
     value: &Value,
     names: &[KeywordName],
@@ -266,19 +267,16 @@ pub(crate) fn message_from_json(
     )?;
     let mut message = Message::new(id, Memberships::of_one(folder));
 
-    if let Some(thread) = opt_str(value, "conversationId") {
-        message.thread = Some(ThreadRef::provider_assigned(wrap_id(
-            ThreadId::try_from(thread),
-            "conversation id",
-        )?));
-    }
+    message.thread = opt_str(value, "conversationId")
+        .and_then(|thread| ThreadId::try_from(thread).ok())
+        .map(ThreadRef::provider_assigned);
     message.keywords = keywords_from_json(value, names);
     message.categories = categories_from_json(value, names).unwrap_or_default();
     message.has_attachment = bool_field(value, "hasAttachments");
     message.size = estimated_size(value);
-    message.received_at = datetime(value, "receivedDateTime")?;
-    message.sent_at = datetime(value, "sentDateTime")?;
-    message.last_modified = datetime(value, "lastModifiedDateTime")?;
+    message.received_at = instant(value, "receivedDateTime");
+    message.sent_at = instant(value, "sentDateTime");
+    message.last_modified = instant(value, "lastModifiedDateTime");
     message.preview = opt_str(value, "bodyPreview").map(snippet);
     message.revisions = revisions(value);
 
@@ -293,9 +291,7 @@ pub(crate) fn message_from_json(
     envelope.importance = opt_str(value, "importance")
         .and_then(Importance::parse)
         .unwrap_or_default();
-    if let Some(header) = message_id_header(value)? {
-        envelope.message_id = vec![header];
-    }
+    envelope.message_id = message_id_header(value).into_iter().collect();
     Ok(message)
 }
 
@@ -332,18 +328,11 @@ fn email_address(recipient: &Value) -> Option<EmailAddress> {
     })
 }
 
-/// The bracket-stripped `internetMessageId`, or `None` when absent/empty.
-pub(crate) fn message_id_header(value: &Value) -> Result<Option<MessageIdHeader>, GraphError> {
-    let Some(raw) = opt_str(value, "internetMessageId") else {
-        return Ok(None);
-    };
-    let trimmed = raw.trim().trim_start_matches('<').trim_end_matches('>');
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    MessageIdHeader::new(trimmed)
-        .map(Some)
-        .map_err(|e| GraphError::protocol(format!("bad internetMessageId: {e}")))
+/// The bracket-stripped `internetMessageId`, or `None` when it is absent, empty or too long to be
+/// one.
+pub(crate) fn message_id_header(value: &Value) -> Option<MessageIdHeader> {
+    let raw = opt_str(value, "internetMessageId")?;
+    MessageIdHeader::new(raw.trim().trim_start_matches('<').trim_end_matches('>')).ok()
 }
 
 #[cfg(test)]

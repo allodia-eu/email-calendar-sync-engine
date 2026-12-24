@@ -27,27 +27,58 @@ use crate::FeedChanges;
 /// net.absorb(gone.clone());
 /// assert_eq!(net.into_changes(), gone);
 /// ```
-#[derive(Debug, Default)]
-pub struct NetChanges {
-    changed: Latest<Message>,
+#[derive(Debug)]
+pub struct NetChanges<T = Message> {
+    changed: Latest<T>,
     patched: Latest<MailStateChange>,
     removed: Latest<ProviderKey>,
     present: Vec<ProviderKey>,
+    unreadable: Latest<ProviderKey>,
+}
+
+impl Default for NetChanges {
+    fn default() -> Self {
+        Self::nothing()
+    }
 }
 
 impl NetChanges {
     /// Adds what the next item of the pass said.
     pub fn absorb(&mut self, later: FeedChanges) {
+        self.absorb_reduced(later, |message| message);
+    }
+}
+
+impl<T> NetChanges<T> {
+    /// A pass that has said nothing yet.
+    pub(crate) fn nothing() -> Self {
+        Self {
+            changed: Latest::default(),
+            patched: Latest::default(),
+            removed: Latest::default(),
+            present: Vec::new(),
+            unreadable: Latest::default(),
+        }
+    }
+
+    /// Adds what the next item of the pass said, holding what `keep` makes of each message.
+    pub(crate) fn absorb_reduced(
+        &mut self,
+        later: FeedChanges,
+        mut keep: impl FnMut(Message) -> T,
+    ) {
         for key in later.changed.iter().map(|m| m.id.key()) {
             self.patched.forget(key);
             self.removed.forget(key);
+            self.unreadable.forget(key);
         }
         for key in &later.removed {
             self.changed.forget(key);
             self.patched.forget(key);
+            self.unreadable.forget(key);
         }
         for message in later.changed {
-            self.changed.put(message.id.key().clone(), message);
+            self.changed.put(message.id.key().clone(), keep(message));
         }
         for change in later.patched {
             self.patched.put(change.key.clone(), change);
@@ -55,17 +86,23 @@ impl NetChanges {
         for key in later.removed {
             self.removed.put(key.clone(), key);
         }
+        // One read earlier in the pass stays as it was read, and is named here as out of date.
+        for key in later.unreadable {
+            self.removed.forget(&key);
+            self.unreadable.put(key.clone(), key);
+        }
         self.present.extend(later.present);
     }
 
     /// The whole pass as one set of changes, each entry in the place it was last said.
     #[must_use]
-    pub fn into_changes(self) -> FeedChanges {
+    pub fn into_changes(self) -> FeedChanges<T> {
         FeedChanges {
             changed: self.changed.into_vec(),
             patched: self.patched.into_vec(),
             removed: self.removed.into_vec(),
             present: self.present,
+            unreadable: self.unreadable.into_vec(),
         }
     }
 }

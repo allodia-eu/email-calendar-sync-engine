@@ -375,7 +375,7 @@ pub(crate) fn parse_accounts(session: &Value) -> Option<Vec<SessionAccount>> {
 ///
 /// # Errors
 ///
-/// [`JmapError::Session`] when the session lists no such account — a handle from another
+/// [`JmapError::NoSuchAccount`] when the session does not list it: a handle from another
 /// server, or a share whose access has since been withdrawn. Failing here, at connect,
 /// is the point: the alternative is a client that connects and then fails every call.
 pub(crate) fn bound_account<'a>(
@@ -385,9 +385,7 @@ pub(crate) fn bound_account<'a>(
     accounts
         .iter()
         .find(|account| account.id == handle)
-        .ok_or_else(|| {
-            JmapError::session("the session lists no such account; the credential may have lost access to the shared mailbox")
-        })
+        .ok_or(JmapError::NoSuchAccount)
 }
 
 /// Whether `account`, the account addressed for `urn`, offers it: its `accountCapabilities`

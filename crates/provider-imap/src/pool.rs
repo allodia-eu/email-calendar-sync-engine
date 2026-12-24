@@ -55,10 +55,12 @@
 //! that has sat through a laptop suspend or a phone's radio change looks open and is not. A
 //! failed check discards that connection and tries the next. One handed back moments ago is not
 //! checked — a sync pass makes many calls in quick succession, and a `NOOP` before each would
-//! double their round trips to learn what the previous call just proved. The two ways a young
-//! connection can still be dead are covered elsewhere: a call that fails does not park its
-//! connection ([`PooledConnection::settle`]), and a host that sees the network change drops every
-//! resting connection at once ([`ImapPool::invalidate`]).
+//! double their round trips to learn what the previous call just proved. The ways a young
+//! connection can still be unusable are covered elsewhere: a call that fails does not park its
+//! connection ([`PooledConnection::settle`]; a folder pass does after a plain refusal,
+//! [`PooledConnection::end_failed`]), nor does one dropped before the server's reply was read
+//! ([`Connection::mid_exchange`]), and a host that sees the network change drops every resting
+//! connection at once ([`ImapPool::invalidate`]).
 //!
 //! # A dial refused beside connections that work
 //!
@@ -294,9 +296,10 @@ impl<S> ImapPool<S> {
                 .map_or(true, |rested| rested >= self.validate_after)
     }
 
-    /// Returns a connection to the pool, or drops it if the generation has moved on.
+    /// Returns a connection to the pool, or closes it if the generation has moved on or the next
+    /// borrower would read a reply that is not its own ([`Connection::mid_exchange`]).
     fn park(&self, connection: Connection<S>, generation: u64) {
-        if generation < self.generation.load(Ordering::SeqCst) {
+        if connection.mid_exchange || generation < self.generation.load(Ordering::SeqCst) {
             return;
         }
         self.parked
@@ -473,6 +476,10 @@ mod tests;
 #[cfg(test)]
 #[path = "pool_refusal_tests.rs"]
 mod refusal_tests;
+
+#[cfg(test)]
+#[path = "pool_cancel_tests.rs"]
+mod cancel_tests;
 
 #[path = "pool_spare.rs"]
 mod spare;

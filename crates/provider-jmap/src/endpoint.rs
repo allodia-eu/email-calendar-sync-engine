@@ -11,7 +11,9 @@
 //!
 //! A cached session is dropped for that subject alone when an answer carries another
 //! `sessionState` (RFC 8620 §2) or the server refuses the credential; the next connect fetches
-//! it again. Entries are also evicted by [`EndpointLimits`].
+//! it again. Entries are also evicted by [`EndpointLimits`]. A host with calls of its own to the
+//! same accounts shares what it holds: the session it read ([`JmapBinding::with_session`]) and
+//! one gate for its requests and the engine's ([`JmapBinding::with_gate`]).
 //!
 //! [`JmapClient::connect`](crate::JmapClient::connect) is this path too: a private endpoint,
 //! one bind, one connect.
@@ -26,11 +28,11 @@ use engine_provider::{
 };
 use engine_tls::TlsClientConfig;
 use reqwest::Url;
-use serde_json::Value;
 
 use crate::{
     JmapClient, JmapError, Session, SessionUrlPolicy, auth::NegotiatedScheme,
-    session_fetch::fetch_session, transport::Transport,
+    session_document::SessionDocument, session_fetch::fetch_session, session_urls::resolve_against,
+    transport::Transport,
 };
 
 /// How to reach one JMAP server, whoever signs in to it.
@@ -109,8 +111,8 @@ impl JmapEndpointConfig {
     /// Observes the connect phase of every client this endpoint connects: one
     /// [`ConnectStep::Redirected`] per well-known hop and
     /// [`ConnectStep::Authenticated`] when the server serves the session (neither when the
-    /// subject's session was cached), then [`ConnectStep::Discovered`] naming the `apiUrl`. No
-    /// TLS step: an HTTP adapter learns its TLS version from a response
+    /// subject's session was cached or handed over), then [`ConnectStep::Discovered`] naming the
+    /// `apiUrl`. No TLS step: an HTTP adapter learns its TLS version from a response
     /// (`docs/agent-guidance/tls.md`).
     #[must_use]
     pub fn with_connect_observer(mut self, observer: Arc<dyn ConnectObserver>) -> Self {
@@ -127,27 +129,21 @@ impl JmapEndpointConfig {
     }
 }
 
-/// The session resource a server served, as it was served.
-pub(crate) struct ServedSession {
-    pub(crate) document: Value,
-    pub(crate) served_by: Url,
-}
-
 /// What the endpoint keeps for one subject. A client holds its own copy of the `Arc`, so
 /// dropping the cache entry never disturbs a client already connected.
 #[derive(Default)]
 pub(crate) struct SubjectState {
     pub(crate) scheme: NegotiatedScheme,
     pub(crate) connection: ObservedConnection,
-    session: Mutex<Option<Arc<ServedSession>>>,
+    session: Mutex<Option<Arc<SessionDocument>>>,
 }
 
 impl SubjectState {
-    fn cached(&self) -> Option<Arc<ServedSession>> {
+    fn cached(&self) -> Option<Arc<SessionDocument>> {
         self.session.lock().expect("session lock").clone()
     }
 
-    fn keep(&self, served: Arc<ServedSession>) {
+    fn keep(&self, served: Arc<SessionDocument>) {
         *self.session.lock().expect("session lock") = Some(served);
     }
 }
@@ -159,6 +155,18 @@ struct Shared {
     http: HttpEndpoint,
     observer: Option<Arc<dyn ConnectObserver>>,
     subjects: SubjectCache<SubjectState>,
+}
+
+impl Shared {
+    /// Where discovery starts. The session path is configuration, not something a server said, so
+    /// an override pointing at a public hostname gets the same rebase every configured URL gets.
+    fn start(&self) -> Result<String, JmapError> {
+        resolve_against(&self.base, &self.session_path, self.session_urls)
+    }
+
+    fn observer(&self) -> &dyn ConnectObserver {
+        self.observer.as_deref().unwrap_or(&IgnoreConnectSteps)
+    }
 }
 
 /// One JMAP server, shared by every user of it in this process. Cheap to clone.
@@ -212,6 +220,7 @@ impl JmapEndpoint {
             endpoint: self.clone(),
             source,
             shared_account: None,
+            session: None,
             gate: None,
         }
     }
@@ -228,6 +237,7 @@ pub struct JmapBinding {
     endpoint: JmapEndpoint,
     source: Arc<dyn CredentialSource>,
     shared_account: Option<SharedAccountId>,
+    session: Option<Arc<SessionDocument>>,
     gate: Option<RequestGate>,
 }
 
@@ -248,68 +258,143 @@ impl JmapBinding {
         self
     }
 
-    /// Sends this user's requests through `gate` instead of the subject's own: for a host that
-    /// already shares one gate across the account's providers.
-    pub(crate) fn with_gate(mut self, gate: RequestGate) -> Self {
+    /// Sends this user's requests through `gate` instead of the subject's own: for a host with
+    /// calls of its own to the same account, held with the engine's to the one
+    /// `maxConcurrentRequests` the server applies to both (RFC 8620 §2).
+    ///
+    /// Give every binding of the account the same gate; a connect lowers it to what the session
+    /// allows. The host waits for a permit around each call it sends, and holds none while it
+    /// awaits the engine: at a ceiling of one the engine would wait for that permit for ever.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::sync::Arc;
+    ///
+    /// use engine_http::RequestGate;
+    /// use engine_provider::CredentialSource;
+    /// use provider_jmap::{JmapEndpoint, JmapError};
+    ///
+    /// # async fn call_of_the_hosts_own() {}
+    /// # async fn host(
+    /// #     endpoint: &JmapEndpoint,
+    /// #     source: Arc<dyn CredentialSource>,
+    /// # ) -> Result<(), JmapError> {
+    /// let gate = RequestGate::new();
+    /// let client = endpoint
+    ///     .bind(source)
+    ///     .with_gate(gate.clone())
+    ///     .connect()
+    ///     .await?;
+    /// {
+    ///     let _permit = gate.acquire().await;
+    ///     call_of_the_hosts_own().await;
+    /// }
+    /// # Ok(()) }
+    /// ```
+    #[must_use]
+    pub fn with_gate(mut self, gate: RequestGate) -> Self {
         self.gate = Some(gate);
         self
     }
 
-    /// Connects: the subject's cached session when there is one (no request), otherwise
-    /// discovers it as [`JmapClient::connect`](crate::JmapClient::connect) describes.
+    /// Connects over `session`, which the host read for this same user, where the endpoint has
+    /// none cached. No request is made for it.
+    ///
+    /// It is held to what a session read here is: [`connect`](Self::connect) fails on one it
+    /// cannot read, or whose server discovery could not have led to, and each request after it
+    /// goes only where the credential may. Once taken it is the subject's cached session.
+    ///
+    /// The host keeps its document current: a cached session is dropped when an answer names
+    /// another `sessionState`, and the next connect takes the host's again, as old as it is. The
+    /// client reports no HTTP or TLS version before its first request.
+    #[must_use]
+    pub fn with_session(mut self, session: Arc<SessionDocument>) -> Self {
+        self.session = Some(session);
+        self
+    }
+
+    /// Connects: the subject's cached session when there is one, or the one the host handed over
+    /// ([`with_session`](Self::with_session)), with no request; otherwise discovers it as
+    /// [`JmapClient::connect`](crate::JmapClient::connect) describes.
+    ///
+    /// Where a session it did not read just now does not list the shared account this binding
+    /// names, it reads the session before that is an answer: the account may have been shared
+    /// since.
     ///
     /// # Errors
     ///
-    /// [`JmapError`] on a transport/HTTP failure, a refused or unavailable credential, or a
-    /// malformed or incomplete session, or a shared-account handle the session does not list.
+    /// [`JmapError::NoSuchAccount`] when a session read for this connect does not list the shared
+    /// account; [`JmapError`] on a transport/HTTP failure, a refused or unavailable credential, or
+    /// a malformed or incomplete session.
     pub async fn connect(self) -> Result<JmapClient, JmapError> {
+        let subjects = &self.endpoint.0.subjects;
+        let subject = self.source.subject();
+        let kept = subjects.get_or_insert_with(subject, SubjectState::default);
+        let mut state = Arc::clone(&kept);
+        let held = match (state.cached(), self.session.clone()) {
+            (Some(cached), _) => Some(cached),
+            (None, Some(handed)) => Some(handed.reached_from(&self.endpoint.0.start()?)?),
+            (None, None) => None,
+        };
+        if let Some(held) = held {
+            match self.client(&held, &state) {
+                Ok(client) => {
+                    state.keep(held);
+                    return Ok(client);
+                }
+                // What is kept stays until the session has been read again: it serves the
+                // credential's other accounts, also where that read fails.
+                Err(JmapError::NoSuchAccount) => state = Arc::default(),
+                Err(error) => return Err(error),
+            }
+        }
+        let served = Arc::new(self.discover(&state).await?);
+        let client = self.client(&served, &state);
+        // One that lacks an account is still this subject's session; one that cannot be read is
+        // not kept.
+        if matches!(client, Ok(_) | Err(JmapError::NoSuchAccount)) {
+            state.keep(served);
+            // In place of what was kept, unless that was replaced or forgotten meanwhile. Where
+            // `state` is what was kept, this changes nothing.
+            subjects.replace_if_current(subject, &kept, || state);
+        }
+        client
+    }
+
+    /// The subject's requests, under the scheme and the gate kept for it.
+    fn transport(&self, state: &Arc<SubjectState>) -> Transport {
+        let (http, source) = (&self.endpoint.0.http, Arc::clone(&self.source));
+        let http = match &self.gate {
+            Some(gate) => http.bind_gated(source, gate.clone()),
+            None => http.bind(source),
+        };
+        Transport::from_parts(http, Arc::clone(state))
+    }
+
+    async fn discover(&self, state: &Arc<SubjectState>) -> Result<SessionDocument, JmapError> {
         let shared = &self.endpoint.0;
-        let subject = self.source.subject().clone();
-        let state = shared
-            .subjects
-            .get_or_insert_with(&subject, SubjectState::default);
-        let http = match self.gate {
-            Some(gate) => shared.http.bind_gated(Arc::clone(&self.source), gate),
-            None => shared.http.bind(Arc::clone(&self.source)),
-        };
-        let transport = Transport::from_parts(http, Arc::clone(&state));
-        let observer: &dyn ConnectObserver =
-            shared.observer.as_deref().unwrap_or(&IgnoreConnectSteps);
-        let served = if let Some(served) = state.cached() {
-            served
-        } else {
-            let (document, served_by) = fetch_session(
-                &transport,
-                &shared.base,
-                &shared.session_path,
-                shared.session_urls,
-                observer,
-            )
-            .await?;
-            let served = Arc::new(ServedSession {
-                document,
-                served_by,
-            });
-            state.keep(Arc::clone(&served));
-            served
-        };
+        fetch_session(&self.transport(state), shared.start()?, shared.observer()).await
+    }
+
+    /// The client over `served`. No I/O.
+    fn client(
+        &self,
+        served: &SessionDocument,
+        state: &Arc<SubjectState>,
+    ) -> Result<JmapClient, JmapError> {
+        let shared = &self.endpoint.0;
         // The session resolves against the URL that served it, not the URL discovery
         // started from. A chain that changed origin means the advertised `apiUrl`
         // belongs to the new one, and rebasing it onto the old one aims every method
         // call at a host that never had the session.
-        let session = match Session::parse(
+        let session = Session::parse(
             &served.document,
             &served.served_by,
             shared.session_urls,
             self.shared_account.as_ref(),
-        ) {
-            Ok(session) => session,
-            Err(error) => {
-                // A cached document that no longer fits (access withdrawn) is not kept.
-                shared.subjects.invalidate(&subject);
-                return Err(error);
-            }
-        };
+        )?;
+        let transport = self.transport(state);
         // What this server said it allows, stated once for the whole account. RFC 8620 §2
         // scopes `maxConcurrentRequests` to the API endpoint and defines no companion for
         // downloads, but a server may apply one number to both and Stalwart does, so it
@@ -319,11 +404,13 @@ impl JmapBinding {
             .narrow_to(session.limits().max_concurrent_requests);
         // The endpoint every method call will go to: the last thing connect resolves, and
         // (under `RebaseToConnection`) the one derived from the connection origin.
-        observer.step(&ConnectStep::discovered(session.api_url()));
+        shared
+            .observer()
+            .step(&ConnectStep::discovered(session.api_url()));
         let staleness = Staleness {
             endpoint: self.endpoint.clone(),
-            subject,
-            state,
+            subject: self.source.subject().clone(),
+            state: Arc::clone(state),
         };
         Ok(JmapClient::assemble(transport, session, staleness))
     }
@@ -350,6 +437,10 @@ impl Staleness {
 #[cfg(test)]
 #[path = "endpoint_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "endpoint_session_tests.rs"]
+mod session_tests;
 
 impl JmapError {
     /// Whether the server refused the credential (a `401` that survived the replacement), so a

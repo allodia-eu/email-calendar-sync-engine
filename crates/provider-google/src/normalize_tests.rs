@@ -274,13 +274,27 @@ fn malformed_messages_are_protocol_errors_not_panics() {
     assert!(message_from_json(&serde_json::json!({ "threadId": "t" })).is_err());
     // No threadId.
     assert!(message_from_json(&serde_json::json!({ "id": "m" })).is_err());
-    // A non-numeric internalDate surfaces as a protocol error.
-    assert!(
-        message_from_json(&serde_json::json!({
-            "id": "m", "threadId": "t", "labelIds": ["INBOX"], "internalDate": "not-a-number"
+}
+
+/// One property nobody can read degrades alone: not a number, and past the last instant there is.
+#[test]
+fn an_unreadable_date_or_message_id_is_left_out_and_the_rest_is_read() {
+    for internal_date in ["not-a-number", "9223372036854775807"] {
+        let message = message_from_json(&serde_json::json!({
+            "id": "m",
+            "threadId": "t",
+            "labelIds": ["INBOX"],
+            "internalDate": internal_date,
+            "payload": { "headers": [
+                { "name": "Subject", "value": "Hello" },
+                { "name": "Message-Id", "value": format!("<{}@example.com>", "x".repeat(2000)) },
+            ] },
         }))
-        .is_err()
-    );
+        .unwrap();
+        assert_eq!(message.received_at, None);
+        assert_eq!(message.envelope.message_id, []);
+        assert_eq!(message.envelope.subject.as_deref(), Some("Hello"));
+    }
 }
 
 #[test]

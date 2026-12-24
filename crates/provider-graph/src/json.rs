@@ -34,6 +34,12 @@ pub(crate) fn datetime(value: &Value, key: &str) -> Result<Option<UtcDateTime>, 
     }
 }
 
+/// An instant a message is described by, or `None` where it is absent or cannot be read: one date
+/// must not fail the page it came on, whose folder would then stop syncing at that message.
+pub(crate) fn instant(value: &Value, key: &str) -> Option<UtcDateTime> {
+    opt_str(value, key).and_then(|raw| UtcDateTime::parse_rfc3339(raw).ok())
+}
+
 /// Wraps an id-construction result, naming the field on failure.
 pub(crate) fn wrap_id<T>(result: Result<T, IdError>, what: &str) -> Result<T, GraphError> {
     result.map_err(|e| GraphError::protocol(format!("bad {what}: {e}")))

@@ -114,8 +114,9 @@ where
 /// connection **stays in IDLE** (informational lines are consumed and ignored). The one
 /// read in the crate with no bound of its own: a connection in `IDLE` is silent on
 /// purpose, and the caller bounds the wait with its keep-alive (`crate::watch`) instead.
-/// Because [`Connection::read_line`](crate::transport) is cancel-safe, a timeout that drops
-/// this future loses no buffered bytes.
+/// A timeout that drops this future loses at most the part of a line that had arrived, and
+/// [`idle_done`] reads past the rest of it to its tag. Where that line named a change, the watch
+/// does not report it: the next change does, or the host's next sync.
 ///
 /// # Errors
 ///
@@ -159,12 +160,11 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     conn.send_raw(b"DONE\r\n").await?;
-    let prefix = format!("{tag} ");
     let mut saw_change = false;
     loop {
         let line = conn.read_line().await?;
         let text = String::from_utf8_lossy(&line);
-        if let Some(rest) = text.strip_prefix(&prefix) {
+        if let Some(rest) = conn.completion(&text, tag) {
             let mut parts = rest.trim_end().splitn(2, ' ');
             let status = parts.next().unwrap_or_default();
             let detail = parts.next().unwrap_or_default().to_owned();

@@ -95,7 +95,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// untagged responses at any point), and it may refuse the command instead, answering the
     /// tagged `NO` or `BAD` before the literal is sent (RFC 7889's `TOOBIG`).
     async fn await_continuation(&mut self, tag: &str) -> ImapResult<()> {
-        let tagged = format!("{tag} ");
         loop {
             let line = self.read_line().await?;
             if strip_ascii_prefix(&line, b"* ").is_some() {
@@ -106,7 +105,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             }
             let text = String::from_utf8_lossy(&line);
             let text = text.trim_end();
-            if let Some(completion) = text.strip_prefix(&tagged) {
+            if let Some(completion) = self.completion(text, tag) {
                 // The status is an atom, so case does not matter, and its text may be empty
                 // (RFC 9051 `resp-text`).
                 let (status, detail) = completion.split_once(' ').unwrap_or((completion, ""));

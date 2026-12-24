@@ -182,9 +182,28 @@ so a host changes between the two without a new sync.
   back-reference, so a page holds at most `maxObjectsInGet` rows. The other members of its
   conversations are read after it, 5,000 a page shared evenly among them, each conversation's
   newest first in line. A mailbox count over one `/get` is refused alone (`requestTooLarge`), and the
-  mailboxes are then read by the pages of a sync.
+  mailboxes are then read by the pages of a sync. A row or member that cannot be read is named, not
+  the page's failure.
 - **`JmapProvider::from_client`** wraps a client the host connected, so a process that serves many
   users builds a provider per request over a `JmapEndpoint` binding, whose session is cached.
+- **"No such account" is an answer of its own**, `JmapError::NoSuchAccount` (`Permanent`), apart from
+  a session that cannot be read (`JmapError::Session`). It is given only from a session read for
+  that connect: a cached one that does not list the bound account is read once more first, because
+  the account may have been shared after it was cached. So an id that is not the credential's costs
+  one discovery each time (a request for every redirect hop and one for the session), and a host
+  that takes ids from its own callers bounds those. The session read again is the one kept; it still
+  serves the credential's other accounts. Until it has been read, the cached one stays: a server
+  that is away for that moment costs the other accounts nothing.
+- **A host with JMAP calls of its own shares two things with the engine.**
+  - Its session: `JmapBinding::with_session` takes the document and the URL that served it
+    (`SessionDocument`), and connects without a request where the endpoint has none cached. It is
+    checked as a session read here is: it must parse, its URL must be one a redirect of the
+    discovery could have led to (never off TLS), and every request over it meets the credential's
+    origin rules. A cached session wins over it, since the endpoint drops one the server has
+    moved on from. The host keeps its own current by the same sign, `Response::session_state`.
+  - Its concurrency: `JmapBinding::with_gate` sends the engine's requests through a gate the host
+    also takes its permits from, so both stay within one `maxConcurrentRequests`. The host holds
+    no permit while it awaits the engine.
 - **The evidence** comes from `JmapError::Unconfirmed` alone, which `executor::write` sets. The same
   failure of a delete's read is `NeverSent`: no write followed it.
 
@@ -805,14 +824,25 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   objects — `Message-ID` is a hint, never identity.
 - **Date-typed fields.** RFC 8620 §1.4 distinguishes `UTCDate` (Z-only) from
   `Date` (a full RFC 3339 `date-time` that may carry a numeric offset). Honor the
-  distinction per property: `receivedAt` (and JSCalendar `created`/`updated`) are
+  distinction per property: JSCalendar `created`/`updated` are
   `UTCDate` and parse strictly through `json::datetime`; **`sentAt`** is a `Date`
   (RFC 8621 §4.1.1 — the message `Date` header, which servers such as Fastmail
   emit in the sender's local offset), so `json::sent_at` parses it through
   `UtcDateTime::parse_rfc3339` (accepts `Z` **or** `±hh:mm`, normalizing to UTC).
-  Blast radius: a malformed **optional** per-message field degrades that one field
-  (`sentAt` → `None`) and never aborts the mailbox sync — do not re-tighten it to a
-  `?` that raises a `Permanent` error for the whole page (issue #38).
+  `receivedAt` is a `UTCDate` too, read by the same lenient rule (`json::received_at`).
+- **A message is read as far as it can be.** One property nobody can read degrades alone and never
+  fails the page it came on: `sentAt` and `receivedAt` become `None` (a date with an offset is
+  read, one without is not guessed at), a keyword outside RFC 8621 §4.1.1's grammar and an empty or
+  over-long `Message-ID` are skipped, and the other keywords and ids are kept. IMAP skips the same
+  flags and ids. An unusable `id`, `blobId`, `threadId` or mailbox id, or an empty `mailboxIds`
+  (which §4.1.1 forbids), leaves no message to hand on, and what then happens depends on whether
+  the reader can say so:
+  - `JmapAccount`'s feed and list pages normalize through `readable.rs` and name the id
+    (`FeedChanges::unreadable`, `ListPage::unreadable`), and read the rest. The id stays in a
+    snapshot's present set.
+  - `stream_email` and `widen_email` fail, `Permanent`. An `EmailChunk` cannot name it, and the
+    cursor would pass the message for good: a later `Email/changes` reports it as a state change
+    to a message the store never had.
 - **Drafts.** `put_draft` is the first half of submission and nothing else: the same
   `Email/set` create, into the mailbox carrying the Drafts **role**, with
   `keywords: { "$draft": true, "$seen": true }` plus the keywords `put_draft` is given —

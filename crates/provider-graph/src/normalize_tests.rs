@@ -235,6 +235,17 @@ fn full_message_get_carries_change_key_and_last_modified() {
     assert!(msg.last_modified.is_some());
 }
 
+/// One message nobody can group is still a message, and its page goes on.
+#[test]
+fn an_unusable_conversation_id_is_left_out() {
+    let entry = serde_json::json!({
+        "id": "m", "parentFolderId": "folder-inbox", "subject": "Hello", "conversationId": ""
+    });
+    let message = message_from_json(&entry, &[]).unwrap();
+    assert!(message.thread.is_none());
+    assert_eq!(message.envelope.subject.as_deref(), Some("Hello"));
+}
+
 #[test]
 fn internet_message_id_brackets_are_stripped_and_empty_is_dropped() {
     let with = serde_json::json!({
@@ -279,16 +290,33 @@ fn malformed_messages_are_protocol_errors_not_panics() {
     assert!(
         message_from_json(&serde_json::json!({ "id": "m", "parentFolderId": "" }), &[]).is_err()
     );
-    // A malformed timestamp surfaces as a protocol error, never a panic.
-    assert!(
-        message_from_json(
-            &serde_json::json!({
-                "id": "m", "parentFolderId": "folder-inbox", "receivedDateTime": "not-a-date"
-            }),
-            &[]
-        )
-        .is_err()
-    );
+}
+
+/// One property nobody can read degrades alone, in a whole message and in a state change.
+#[test]
+fn an_unreadable_date_or_message_id_is_left_out_and_the_rest_is_read() {
+    let message = message_from_json(
+        &serde_json::json!({
+            "id": "m",
+            "parentFolderId": "folder-inbox",
+            "subject": "Hello",
+            "receivedDateTime": "not-a-date",
+            "sentDateTime": "2026-02-30T10:00:00Z",
+            "lastModifiedDateTime": "",
+            "internetMessageId": format!("<{}@example.com>", "x".repeat(2000)),
+        }),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(message.received_at, None);
+    assert_eq!(message.sent_at, None);
+    assert_eq!(message.last_modified, None);
+    assert_eq!(message.envelope.message_id, []);
+    assert_eq!(message.envelope.subject.as_deref(), Some("Hello"));
+
+    let state = serde_json::json!({ "isRead": true, "lastModifiedDateTime": "not-a-date" });
+    let state = crate::normalize_state::state_from_json(&state, &[]);
+    assert_eq!(state.last_modified, None);
 }
 
 #[test]

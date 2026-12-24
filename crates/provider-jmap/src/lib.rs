@@ -82,12 +82,14 @@ mod participant_identity;
 mod principals;
 mod provider;
 mod provider_calendar;
+mod readable;
 mod report;
 mod request;
 mod response;
 mod rules;
 mod session;
 mod session_accounts;
+mod session_document;
 mod session_fetch;
 mod session_limits;
 mod session_sieve;
@@ -118,6 +120,7 @@ pub use request::{CallId, Request, ResultRef, capability};
 pub use response::Response;
 pub use session::{CoreLimits, Session, SessionUrlPolicy};
 pub use session_accounts::JmapAccountId;
+pub use session_document::SessionDocument;
 pub use watch::{DEFAULT_EVENT_SOURCE_PING, JmapWatcher};
 
 use crate::{blob::BlobDownload, endpoint::Staleness, transport::Transport};
@@ -219,8 +222,9 @@ impl JmapClient {
         &self.session
     }
 
-    /// The HTTP version this client's connection negotiated — always populated once
-    /// [`connect`](Self::connect) has fetched the session.
+    /// The HTTP version this client's connection negotiated, populated once
+    /// [`connect`](Self::connect) has fetched the session; `None` until the first request where
+    /// the host handed the session over ([`JmapBinding::with_session`]).
     pub(crate) fn http_version(&self) -> Option<engine_provider::HttpVersion> {
         self.transport.http_version()
     }

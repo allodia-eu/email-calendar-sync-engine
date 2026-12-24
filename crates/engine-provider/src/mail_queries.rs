@@ -3,7 +3,7 @@
 
 use async_trait::async_trait;
 use engine_core::{
-    ids::{MailboxId, ThreadId},
+    ids::{MailboxId, ProviderKey, ThreadId},
     mail::{MailboxRole, Message},
 };
 
@@ -78,6 +78,11 @@ pub struct ListPage {
     /// Read with every page, which costs an account with more mailboxes than one request lists
     /// some further requests each time.
     pub folders: Vec<ListFolder>,
+    /// Messages the server named for this page, as a row or in a conversation, whose answer could
+    /// not be read (one filed in no mailbox, for example). They are in neither
+    /// [`messages`](Self::messages) nor any [`members`](ListThread::members), and still counted in
+    /// [`total`](Self::total) and [`size`](ListThread::size).
+    pub unreadable: Vec<ProviderKey>,
 }
 
 /// A conversation behind one row.
@@ -88,7 +93,8 @@ pub struct ListThread {
     /// How many messages it holds, in every mailbox.
     pub size: usize,
     /// Its messages, oldest first, the listed one included. A very long conversation has only its
-    /// newest beside the listed one, so there may be fewer than `size`. Each carries its
+    /// newest beside the listed one, and one that cannot be read is absent
+    /// ([`ListPage::unreadable`]), so there may be fewer than `size`. Each carries its
     /// mailboxes, keywords, sender, preview, arrival and attachment flag.
     pub members: Vec<Message>,
 }

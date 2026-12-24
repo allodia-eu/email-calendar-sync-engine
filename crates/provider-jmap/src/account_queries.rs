@@ -23,7 +23,7 @@ use crate::{
     error::JmapError,
     fetch::{MemberFetch, get_ids},
     json::{opt_str, req_str, wrap_id},
-    mail::message_from_json,
+    readable::{read, readable_message},
     request::{CallId, Request, ResultRef, capability, with_back_reference},
     response::Response,
     sync_ops::{keys, objects},
@@ -98,14 +98,14 @@ impl MailQueries for JmapAccount {
         let response = executor.execute(&request).await?;
 
         let listed = response.result(&query)?;
-        let messages = in_order(
-            &keys(listed, "ids")?,
-            objects(response.result(&rows)?, message_from_json)?,
-        );
+        let mut unreadable = Vec::new();
+        let rows = objects(response.result(&rows)?, readable_message)?;
+        let messages = in_order(&keys(listed, "ids")?, read(rows, &mut unreadable));
         let threads = match threads {
             Some(call) => {
                 let found = objects(response.result(&call)?, thread_from_json)?;
-                self.conversations(&account, &messages, found).await?
+                self.conversations(&account, &messages, found, &mut unreadable)
+                    .await?
             }
             None => Vec::new(),
         };
@@ -120,6 +120,7 @@ impl MailQueries for JmapAccount {
             state: opt_str(listed, "queryState").map(ListState::new),
             threads,
             folders: self.folders(&response, &folders).await?,
+            unreadable,
         })
     }
 }
@@ -148,14 +149,16 @@ impl JmapAccount {
     }
 
     /// The conversation behind each of `rows`, in their order: the rows as read, the other
-    /// messages read now. A conversation past its share of [`MAX_MEMBERS`] reads its newest.
+    /// messages read now, those that cannot be read named in `unreadable`. A conversation past its
+    /// share of [`MAX_MEMBERS`] reads its newest.
     async fn conversations(
         &self,
         account: &str,
         rows: &[Message],
         threads: Vec<Thread>,
+        unreadable: &mut Vec<ProviderKey>,
     ) -> ProviderResult<Vec<ListThread>> {
-        let mut read: HashMap<ProviderKey, Message> = rows
+        let mut held: HashMap<ProviderKey, Message> = rows
             .iter()
             .map(|row| (row.id.key().clone(), row.clone()))
             .collect();
@@ -163,7 +166,7 @@ impl JmapAccount {
         let wanted: Vec<ProviderKey> = threads
             .iter()
             .flat_map(|thread| &thread.messages[thread.messages.len().saturating_sub(share)..])
-            .filter(|id| !read.contains_key(id))
+            .filter(|id| !held.contains_key(id) && !unreadable.contains(id))
             .cloned()
             .collect();
         let executor = self.provider.executor.as_ref();
@@ -176,8 +179,9 @@ impl JmapAccount {
         };
         let most = executor.session().limits().max_objects_in_get.max(1);
         for ids in wanted.chunks(most) {
-            for member in get_ids(&fetch, ids, message_from_json).await? {
-                read.insert(member.id.key().clone(), member);
+            let members = get_ids(&fetch, ids, readable_message).await?;
+            for member in read(members, unreadable) {
+                held.insert(member.id.key().clone(), member);
             }
         }
         let mut threads: HashMap<ThreadId, Vec<ProviderKey>> = threads
@@ -189,7 +193,7 @@ impl JmapAccount {
             Some(ListThread {
                 id,
                 size: messages.len(),
-                members: messages.iter().filter_map(|id| read.remove(id)).collect(),
+                members: messages.iter().filter_map(|id| held.remove(id)).collect(),
             })
         };
         Ok(rows.iter().filter_map(behind).collect())

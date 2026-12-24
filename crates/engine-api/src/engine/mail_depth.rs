@@ -38,8 +38,9 @@ impl Engine {
     /// account is reachable, a host narrows depth by clearing the mail cursors and
     /// re-syncing: the provider snapshot under the narrower `window` tombstones the
     /// out-of-window rows. This is the counterpart for a disconnected account: it drops
-    /// the same mail locally, producing the state that re-snapshot would, so the app can
-    /// enforce the new depth immediately and wait to reconcile until the next sync.
+    /// that mail locally, so the app can enforce the new depth immediately and wait to
+    /// reconcile until the next sync. A message whose arrival is unknown is judged by its
+    /// `sent_at`, where a re-snapshot would keep it.
     ///
     /// `window` is the account's [`SyncWindow`](crate::SyncWindow), or the
     /// [`MailboxWindows`] the account syncs under when a mailbox is held further back; a

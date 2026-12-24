@@ -26,7 +26,8 @@ use crate::{
     email_window::email_filter,
     error::JmapError,
     fetch::{MemberFetch, MemberPass, UpdatedAsState, delta_page},
-    mail::{EMAIL_STATE_PROPERTIES, email_properties, message_from_json, state_from_json},
+    mail::{EMAIL_STATE_PROPERTIES, email_properties},
+    readable::{read, readable_message, readable_state},
     request::capability,
     sync_ops::clamp_limit,
 };
@@ -124,7 +125,7 @@ impl MailFeed for JmapAccount {
             };
             let updated = UpdatedAsState {
                 properties: EMAIL_STATE_PROPERTIES,
-                normalize: state_from_json,
+                normalize: readable_state,
             };
             if let Some(baseline) = from {
                 let limit = clamp_limit(
@@ -136,7 +137,7 @@ impl MailFeed for JmapAccount {
                 let (mut since, band) = split(baseline.state());
                 let (mut first, mut walking_on) = (true, false);
                 loop {
-                    let page = match delta_page(&fetch, &since, limit, message_from_json, &updated)
+                    let page = match delta_page(&fetch, &since, limit, readable_message, &updated)
                         .await
                     {
                         Err(e) if e.failure_class() == FailureClass::NeedsResync => {
@@ -151,11 +152,13 @@ impl MailFeed for JmapAccount {
                         page => page.map_err(failed)?,
                     };
                     first = false;
+                    let mut unreadable = Vec::new();
                     let changes = FeedChanges {
-                        changed: page.changed,
-                        patched: page.patched,
+                        changed: read(page.changed, &mut unreadable),
+                        patched: read(page.patched, &mut unreadable),
                         removed: page.removed,
                         present: Vec::new(),
+                        unreadable,
                     };
                     for item in items(SyncKind::Delta, changes, tuning.chunk_size) {
                         yield item;
@@ -183,10 +186,12 @@ impl MailFeed for JmapAccount {
             let filter = email_filter(&window);
             let mut pass = MemberPass::new(&fetch, sort, filter, tuning.fetch_batch, None);
             loop {
-                let page = pass.next(message_from_json, &updated).await.map_err(failed)?;
+                let page = pass.next(readable_message, &updated).await.map_err(failed)?;
+                let mut unreadable = Vec::new();
                 let changes = FeedChanges {
-                    changed: page.changed,
+                    changed: read(page.changed, &mut unreadable),
                     present: page.present,
+                    unreadable,
                     ..FeedChanges::default()
                 };
                 for item in items(SyncKind::Snapshot, changes, tuning.chunk_size) {
@@ -221,3 +226,7 @@ fn failed(error: JmapError) -> PassFailure {
 #[cfg(test)]
 #[path = "account_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "account_unreadable_tests.rs"]
+mod unreadable_tests;

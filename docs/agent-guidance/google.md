@@ -179,7 +179,9 @@ lookup is case-insensitive) is preserved bracket-stripped as a threading **hint*
 identity — the Gmail message `id` is identity. `internalDate` (epoch-millis) →
 `received_at`; the `Date` header (RFC 5322) → `sent_at`, through `engine_mime::date`. The IMAP
 pass reads the same header off `ENVELOPE` with the same parser inside `provider-imap`, so a
-message says it was sent at one instant whichever pass read it (`modeling.md`).
+message says it was sent at one instant whichever pass read it (`modeling.md`). A date or a
+`Message-Id` that cannot be read is left out; only an unusable `id`, `threadId` or label id fails
+the read.
 
 ## Sync (backfill, reconcile, history delta)
 

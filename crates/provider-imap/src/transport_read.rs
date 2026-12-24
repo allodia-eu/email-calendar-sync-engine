@@ -47,7 +47,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             max_line: None,
             literal_needs_crlf: false,
         };
-        read_framed_line(&mut self.inner, stall, limits).await
+        // Dropped inside a line, this read loses the part it had, so until it is whole the
+        // connection is out of step.
+        let within_exchange = core::mem::replace(&mut self.mid_exchange, true);
+        let line = read_framed_line(&mut self.inner, stall, limits).await?;
+        self.mid_exchange = within_exchange;
+        Ok(line)
+    }
+
+    /// What follows `tag` on `line`, where `line` is that command's tagged completion.
+    ///
+    /// Every command that waits for one completion recognises it here, because this is also what
+    /// ends the exchange ([`Connection::mid_exchange`]): one read to its end any other way would
+    /// cost its connection. On a line that is not the completion the connection stays, or falls,
+    /// out of step.
+    pub(crate) fn completion<'l>(&mut self, line: &'l str, tag: &str) -> Option<&'l str> {
+        let rest = line
+            .strip_prefix(tag)
+            .and_then(|rest| rest.strip_prefix(' '));
+        self.mid_exchange = rest.is_none();
+        rest
     }
 }
 

@@ -205,7 +205,7 @@ pub struct SyncApplied {
 /// A prune drops an account's locally-stored mail whose date falls outside a
 /// narrowed [`SyncWindow`](engine_core::sync::SyncWindow) without a live provider —
 /// the offline counterpart of the reachable "clear cursors + re-snapshot under the
-/// narrower window" path, which tombstones the same out-of-window rows
+/// narrower window" path, which differs for mail whose arrival is unknown
 /// (`store-and-sync.md`). `messages_removed` counts the mail objects tombstoned.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PruneReport {
