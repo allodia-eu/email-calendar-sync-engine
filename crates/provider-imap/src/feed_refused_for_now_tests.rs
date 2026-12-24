@@ -151,16 +151,23 @@ async fn flags_refused_for_now_hold_back_no_new_mail() {
     assert_eq!(read.patched, [1, 2, 4, 5, 6, 7, 8]);
     assert_eq!(read.cursor.as_deref(), Some("v1000;n17;g2;m6"));
 
-    // Nothing arrived, so the position is the one it was given, and no end.
-    let from = checkpoint("v1000;n17;g2;m6;r");
-    let feed = one.folder_feed(&account());
-    let (items, failure) = items(&feed, Some(&from), SyncWindow::full()).await;
-    assert!(matches!(failure, Some(PassFailure::Failed(_))), "{items:?}");
-    for item in &items {
-        match item {
-            FeedItem::Changes(_, changes) => assert_eq!(changes.unreadable, []),
-            other => panic!("{other:?}"),
+    // The feed does not call them unreadable. Where nothing arrived the position is the one it was
+    // given, and no end.
+    for (from, checkpoints) in [("v1000;n9;g2;m6;r", 1), ("v1000;n17;g2;m6;r", 0)] {
+        let (one, _) = provider(WITHOUT[1], &Folder::of(16), refuses()).await;
+        let feed = one.folder_feed(&account());
+        let (items, failure) = items(&feed, Some(&checkpoint(from)), SyncWindow::full()).await;
+        let failed = matches!(failure, Some(PassFailure::Failed(_)));
+        assert!(failed, "{items:?}");
+        let mut reached = 0;
+        for item in &items {
+            match item {
+                FeedItem::Changes(_, changes) => assert_eq!(changes.unreadable, []),
+                FeedItem::Checkpoint(_) => reached += 1,
+                other => panic!("{other:?}"),
+            }
         }
+        assert_eq!(reached, checkpoints, "{from}");
     }
 }
 
