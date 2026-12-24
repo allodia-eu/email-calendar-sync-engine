@@ -221,7 +221,7 @@ where
                 ("m06", "2026-03-17T09:00:00Z"),
             ],
         );
-    let without = world.clone().with_away("b");
+    let without = world.clone().with_away("b", "inbox");
     let (page, next) = check(answer, &without, &query, &first(2), rows(&["m01", "m05"])).await;
     assert_eq!(page.coverage[&a], SourceCoverage::Whole);
     assert!(is_unavailable(page.coverage[&b]), "{:?}", page.coverage);
@@ -243,7 +243,7 @@ where
     assert_eq!(last.coverage[&b], SourceCoverage::Whole);
 
     // Nobody answers: no rows, nothing more from here now, and the list not at its end.
-    let nobody = world.with_away("a").with_away("b");
+    let nobody = world.with_away("a", "inbox").with_away("b", "inbox");
     let (page, next) = check(answer, &nobody, &query, &first(2), rows(&[])).await;
     assert!(!page.more && next.is_some());
 }
@@ -274,7 +274,7 @@ where
                 ("b18", "2026-03-18T09:00:00Z"),
             ],
         );
-    let without = world.clone().with_away("b");
+    let without = world.clone().with_away("b", "inbox");
     let (_, next) = check(answer, &without, &query, &first(2), rows(&["a10", "a09"])).await;
     walk(
         answer,

@@ -38,8 +38,9 @@
 //!
 //! The types that appear in the facade's own signatures are re-exported, so a sync host
 //! can depend on `engine-api` and its adapters alone and still name everything it needs to
-//! call it. The store-less `Account` contract (`engine_provider::Account`) appears in none of
-//! them and is not re-exported: a host that keeps no store depends on `engine-provider`.
+//! call it. [`query_page`] is here with them, and the [`Account`] it asks: it goes on at the server
+//! with a list [`Engine::query_mail`] ended at the edge of what the store holds. The rest of the
+//! store-less contract is not: a host that keeps no store depends on `engine-provider`.
 
 mod body;
 mod clock;
@@ -202,7 +203,7 @@ pub use engine_mime::html_to_text;
 /// both alike; the body is unsanitized, and a host sanitizes it as it does any message's.
 pub use engine_mime::{StandaloneMessage, extract_attachment, read_message};
 pub use engine_provider::{
-    AttachedConference, BusyUnknown, CalendarAddress, CalendarSync, CalendarUserAddresses,
+    Account, AttachedConference, BusyUnknown, CalendarAddress, CalendarSync, CalendarUserAddresses,
     CalendarWrites, Capabilities, ConferenceEdit, ContactDestination, ContactPhoto,
     ContactsProvider, ContentIdHeader, CreateRoleError, DeleteTarget, Draft, DraftAttachment,
     DraftAttachmentDisposition, DraftCalendar, DraftReceipt, DraftRecurrence, EventDeletion,
@@ -216,8 +217,8 @@ pub use engine_provider::{
     RecurrenceEdit, ReplyDelivery, ReportControls, ReportEvidence, ReportReceipt, ReportVerdict,
     ReportVerdicts, Room, RoomCoverage, RoomList, Rooms, RsvpControls, RsvpResponse,
     SchedulingIdentity, SenderIdentity, SenderIdentityId, SentCopy, SharedAccount, SharedAccounts,
-    SourceStream, StoreDomains, SubmissionReceipt, TextEdit, Vacation, VacationPrecondition,
-    WriteGuard, WritePrecondition,
+    SourceStream, StoreDomains, SubmissionReceipt, TextEdit, TieBound, Vacation,
+    VacationPrecondition, WriteGuard, WritePrecondition, query_page,
 };
 pub use engine_recurrence::{
     ExpandError, Horizon, available_zones, day_bounds_utc, is_supported_zone, primary_zone,

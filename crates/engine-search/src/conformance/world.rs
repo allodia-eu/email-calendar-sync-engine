@@ -7,7 +7,7 @@ use engine_core::{
     ids::{AccountId, MailboxId},
     mail::Message,
     membership::Memberships,
-    time::CalendarDate,
+    sync::{MailboxWindows, SyncWindow},
 };
 
 use crate::{MailListQuery, MailSource, PageRequest};
@@ -19,12 +19,12 @@ use crate::{MailListQuery, MailSource, PageRequest};
 #[derive(Debug, Clone, Default)]
 pub struct World {
     mail: Vec<Mail>,
-    away: BTreeSet<AccountId>,
-    /// Where a **copy** of the mail ends, and nothing about the mail itself: a store under test
-    /// holds each message from the start of this day on (UTC), and has recorded that depth.
-    /// Whoever answers from the server's own mail passes this by.
-    pub copy_since: Option<CalendarDate>,
+    away: BTreeSet<MailSource>,
+    held: BTreeMap<AccountId, MailboxWindows>,
 }
+
+/// The mailboxes every account has. A list may name another, which no account has.
+pub const MAILBOXES: [&str; 5] = ["inbox", "project", "archive", "sent", "elsewhere"];
 
 /// One message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,8 +35,8 @@ pub struct Mail {
     pub mailboxes: Vec<&'static str>,
     /// Its provider key.
     pub key: String,
-    /// When it arrived.
-    pub received_at: String,
+    /// When it arrived, where the server says.
+    pub received_at: Option<String>,
 }
 
 impl Mail {
@@ -52,7 +52,8 @@ impl Mail {
             self.key.as_str().try_into().expect("a message id"),
             Memberships::new(mailboxes).expect("a message is filed somewhere"),
         );
-        message.received_at = Some(self.received_at.parse().expect("an arrival"));
+        let received_at = self.received_at.as_ref();
+        message.received_at = received_at.map(|at| at.parse().expect("an arrival"));
         message
     }
 }
@@ -67,11 +68,28 @@ impl World {
         self.mail.iter().filter(of).cloned().collect()
     }
 
-    /// Whether `account` can be asked. One that cannot is a server that fails, or a store no pass
-    /// has filled.
+    /// Whether `source` can be read. One that cannot is a server that fails for it, or a mailbox
+    /// no pass has filled in a store.
     #[must_use]
-    pub fn answers(&self, account: &AccountId) -> bool {
-        !self.away.contains(account)
+    pub fn answers(&self, source: &MailSource) -> bool {
+        !self.away.contains(source)
+    }
+
+    /// How far back a **copy** of `account`'s mail goes, which says nothing about the mail itself:
+    /// a store under test holds what these windows admit and has recorded that depth. Whoever
+    /// answers from the server's own mail passes this by.
+    #[must_use]
+    pub fn held(&self, account: &AccountId) -> MailboxWindows {
+        self.held.get(account).cloned().unwrap_or_default()
+    }
+
+    /// The same mail with every copy of it whole.
+    #[must_use]
+    pub fn whole(&self) -> Self {
+        Self {
+            held: BTreeMap::new(),
+            ..self.clone()
+        }
     }
 
     pub(super) fn with(mut self, account: &'static str, mail: &[(&str, &str)]) -> Self {
@@ -79,9 +97,16 @@ impl World {
             account,
             mailboxes: vec!["inbox"],
             key: (*key).to_owned(),
-            received_at: (*received_at).to_owned(),
+            received_at: Some((*received_at).to_owned()),
         });
         self.mail.extend(mail);
+        self
+    }
+
+    /// Takes away what the server says of when `key` arrived.
+    pub(super) fn undated(mut self, key: &str) -> Self {
+        let mail = self.mail.iter_mut().find(|mail| mail.key == key);
+        mail.expect("the message is there").received_at = None;
         self
     }
 
@@ -98,8 +123,20 @@ impl World {
         self
     }
 
-    pub(super) fn with_away(mut self, account: &str) -> Self {
-        self.away.insert(self::account(account));
+    pub(super) fn with_away(mut self, account: &str, mailbox: &str) -> Self {
+        self.away.insert(source(account, mailbox));
+        self
+    }
+
+    /// Holds a copy of `account` back to `since`, and `deeper` mailboxes over their whole history.
+    pub(super) fn held_since(mut self, account: &str, since: &str, deeper: &[&str]) -> Self {
+        let account_window = SyncWindow::since(since.parse().expect("a date"));
+        let windows = deeper
+            .iter()
+            .fold(MailboxWindows::new(account_window), |windows, id| {
+                windows.deepen(mailbox(id), SyncWindow::full())
+            });
+        self.held.insert(self::account(account), windows);
         self
     }
 }
@@ -115,6 +152,11 @@ fn mailbox(id: &str) -> MailboxId {
 /// `mailbox` of `account`.
 pub(super) fn source(account: &str, mailbox: &str) -> MailSource {
     MailSource::new(self::account(account), self::mailbox(mailbox))
+}
+
+/// `mailboxes` of account `a`.
+pub(super) fn mailboxes_of_a(mailboxes: &[&str]) -> MailListQuery {
+    MailListQuery::newest(mailboxes.iter().map(|mailbox| source("a", mailbox)))
 }
 
 /// The inboxes of `accounts`.

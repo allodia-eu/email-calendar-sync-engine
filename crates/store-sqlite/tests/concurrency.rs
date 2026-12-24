@@ -19,10 +19,13 @@ use core::time::Duration;
 
 use engine_core::{
     ids::{AccountId, ProviderKey},
+    mail::Message,
+    membership::Memberships,
     sync::{JmapDataType, Keyed, NoPatch, SyncObject, SyncScope, SyncState, SyncUpdate},
 };
 use engine_store::{
-    ApplyBatch, DerivedWrite, LeaseRequest, ManualClock, Store, StoreRead, WorkerId,
+    ApplyBatch, DerivedWrite, HeldMail, LeaseRequest, MailAfter, MailPlace, ManualClock, Store,
+    StoreRead, WorkerId, contract::commit_mail,
 };
 use serde::{Deserialize, Serialize};
 use store_sqlite::SqliteStore;
@@ -193,4 +196,61 @@ async fn a_read_beside_an_uncommitted_write_sees_the_state_before_it_and_does_no
         Some("after"),
         "the commit is visible to the pool as soon as it returns"
     );
+}
+
+/// A sync moves a message back and forth between two mailboxes while both are read. Each read
+/// finds it in one of them: read one after the other in views of their own, the second could be
+/// of a time after the message left it and the first of one before it came.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_moved_between_two_mailboxes_is_in_one_of_them_in_every_read() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let clock = ManualClock::new("2026-06-01T12:00:00Z".parse().expect("valid instant"));
+    let store = SqliteStore::open(dir.path().join("store.db"), clock).expect("open file store");
+    let account = AccountId::try_from("acct").expect("valid account");
+    let filed_in = |mailbox: &str| {
+        let mailbox = mailbox.try_into().expect("a mailbox id");
+        let mut message = Message::new(
+            "m1".try_into().expect("a message id"),
+            Memberships::of_one(mailbox),
+        );
+        message.received_at = Some("2026-05-01T09:00:00Z".parse().expect("valid instant"));
+        vec![message]
+    };
+    let cursor = SyncState::new("s1");
+    commit_mail(&store, &scope_of(&account), filed_in("x"), Some(&cursor)).await;
+    let place = |mailbox: &str| MailPlace {
+        account: account.clone(),
+        mailbox: mailbox.try_into().expect("a mailbox id"),
+        after: None,
+    };
+    let places = [place("x"), place("y")];
+
+    let done = core::sync::atomic::AtomicBool::new(false);
+    let moves = async {
+        for turn in 0..200 {
+            let mailbox = if turn % 2 == 0 { "y" } else { "x" };
+            commit_mail(
+                &store,
+                &scope_of(&account),
+                filed_in(mailbox),
+                Some(&cursor),
+            )
+            .await;
+        }
+        done.store(true, core::sync::atomic::Ordering::Relaxed);
+    };
+    let reads = async {
+        while !done.load(core::sync::atomic::Ordering::Relaxed) {
+            let held = store.mail_after(&places, 10).await.expect("read");
+            let rows: usize = held
+                .iter()
+                .map(|held| match held {
+                    HeldMail::Held { rows, .. } => rows.len(),
+                    other => panic!("a pass has finished: {other:?}"),
+                })
+                .sum();
+            assert_eq!(rows, 1);
+        }
+    };
+    tokio::join!(moves, reads);
 }

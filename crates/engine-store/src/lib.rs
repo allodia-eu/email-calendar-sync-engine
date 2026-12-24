@@ -48,7 +48,7 @@ pub use list_order::{
     MailFilter, MailListScope, MailOrder, MailSortKey, Ranked, SortDirection, importance_rank,
     normalized_addresses, sender_sort_key, sort_text, subject_sort_key,
 };
-pub use mail_after::{HeldDepth, HeldMail, MailAfter};
+pub use mail_after::{HeldDepth, HeldMail, MailAfter, MailPlace};
 pub use order::{Standing, is_drained, will_run};
 pub use outbox::{
     ClaimRejection, Confirmation, LeasedPendingOp, MAX_ATTEMPTS, OpRejection, PendingOpClaim,

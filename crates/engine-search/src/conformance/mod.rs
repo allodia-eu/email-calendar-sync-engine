@@ -19,10 +19,11 @@ use crate::{
 
 mod cases;
 mod handover;
+mod mailboxes;
 mod world;
 
 pub use handover::{run_bounded, run_copy};
-pub use world::{Mail, World};
+pub use world::{MAILBOXES, Mail, World};
 
 /// What an answerer under test gives: a page, or a continuation it refused.
 pub type Answer = Result<QueryPage, ContinuationError>;
@@ -45,7 +46,13 @@ where
     cases::an_account_comes_back(&answer).await;
     cases::an_account_comes_back_with_pages_of_newer_mail(&answer).await;
     cases::a_continuation_of_something_else(&answer).await;
-    9
+    mailboxes::a_message_is_moved_between_two_pages(&answer).await;
+    mailboxes::a_message_is_moved_within_the_second_a_page_ended_in(&answer).await;
+    mailboxes::a_mailbox_comes_back_with_mail_already_given(&answer).await;
+    mailboxes::a_message_moved_to_a_mailbox_that_was_away_is_flagged(&answer).await;
+    mailboxes::a_mailbox_the_account_does_not_have(&answer).await;
+    mailboxes::a_message_without_an_arrival(&answer).await;
+    15
 }
 
 /// What a page is expected to be.

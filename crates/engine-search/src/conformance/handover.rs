@@ -2,12 +2,12 @@
 
 use super::{
     Answer, World, check, rows, walk,
-    world::{first, fortnight, inboxes, source},
+    world::{first, fortnight, inboxes, mailboxes_of_a, source},
 };
 use crate::{MailListQuery, PageRequest, SourceCoverage};
 
 /// Runs the cases of a copy that ends at a date: `copy` answers from one
-/// ([`World::copy_since`]), `whole` from the mail itself. Returns how many there were.
+/// ([`World::held`]), `whole` from the mail itself. Returns how many there were.
 ///
 /// # Panics
 ///
@@ -19,7 +19,9 @@ where
 {
     a_copy_ends_and_the_server_goes_on(&copy, &whole).await;
     pages_from_each_in_turn(&copy, &whole).await;
-    2
+    a_copy_that_ends_holds_back_the_rest_of_the_list(&copy, &whole).await;
+    one_message_in_two_mailboxes_held_to_different_depths(&copy, &whole).await;
+    4
 }
 
 /// Runs the cases of more messages in one second than an answerer reads: `bounded` reads at most
@@ -36,7 +38,8 @@ where
     as_many_as_the_bound(&bounded).await;
     more_than_the_bound(&bounded, &roomy).await;
     a_place_inside_a_crowded_second(&bounded, &roomy).await;
-    3
+    a_crowded_second_holds_back_the_rest_of_the_list(&bounded, &roomy).await;
+    4
 }
 
 async fn a_copy_ends_and_the_server_goes_on<C, W>(copy: &C, whole: &W)
@@ -44,8 +47,8 @@ where
     C: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
     W: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
 {
-    let (mut world, query) = (fortnight(), inboxes(&["a"]));
-    world.copy_since = Some("2026-03-15".parse().expect("a date"));
+    let query = inboxes(&["a"]);
+    let world = fortnight().held_since("a", "2026-03-15", &[]);
     let ends_at = |reached| SourceCoverage::EndsAt {
         since: "2026-03-15T00:00:00Z".parse().expect("an instant"),
         reached,
@@ -82,6 +85,97 @@ where
             rows(&["m11", "m12"]),
             rows(&["m14"]).last(),
         ],
+    )
+    .await;
+}
+
+/// One account is held back to a day and the other whole. The page stops at that day, short of its
+/// limit: what the first has below it is the server's to say, and belongs between the older mail
+/// of the other.
+async fn a_copy_that_ends_holds_back_the_rest_of_the_list<C, W>(copy: &C, whole: &W)
+where
+    C: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
+    W: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
+{
+    let query = inboxes(&["a", "b"]);
+    let world = World::default()
+        .with(
+            "a",
+            &[
+                ("a18", "2026-03-18T09:00:00Z"),
+                ("a12", "2026-03-12T09:00:00Z"),
+                ("a14", "2026-03-14T09:00:00Z"),
+            ],
+        )
+        .with(
+            "b",
+            &[
+                ("b11", "2026-03-11T09:00:00Z"),
+                ("b15", "2026-03-15T00:00:00Z"),
+                ("b13", "2026-03-13T09:00:00Z"),
+                ("b14", "2026-03-14T23:59:59Z"),
+                ("b19", "2026-03-19T09:00:00Z"),
+            ],
+        )
+        .held_since("a", "2026-03-15", &[]);
+    let (page, next) = check(
+        copy,
+        &world,
+        &query,
+        &first(50),
+        rows(&["b19", "a18", "b15"]),
+    )
+    .await;
+    assert!(!page.more, "asked again it can give no more");
+    assert_eq!(
+        page.coverage[&source("a", "inbox")],
+        SourceCoverage::EndsAt {
+            since: "2026-03-15T00:00:00Z".parse().expect("an instant"),
+            reached: true,
+        }
+    );
+    assert_eq!(page.coverage[&source("b", "inbox")], SourceCoverage::Whole);
+    let next = first(50).after(next.expect("the list goes on"));
+    let (page, _) = check(copy, &world, &query, &next, rows(&[])).await;
+    assert!(!page.more);
+    walk(
+        whole,
+        &world,
+        &query,
+        next,
+        [rows(&["b14", "a14", "b13", "a12", "b11"]).last()],
+    )
+    .await;
+}
+
+/// Sent is held over its whole history and the inbox is not, and one old message is in both.
+async fn one_message_in_two_mailboxes_held_to_different_depths<C, W>(copy: &C, whole: &W)
+where
+    C: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
+    W: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
+{
+    let query = mailboxes_of_a(&["inbox", "sent"]);
+    let world = World::default()
+        .with(
+            "a",
+            &[
+                ("old", "2026-03-10T09:00:00Z"),
+                ("sent", "2026-03-11T09:00:00Z"),
+                ("older", "2026-03-09T09:00:00Z"),
+                ("new", "2026-03-20T09:00:00Z"),
+            ],
+        )
+        .filed("old", &["inbox", "sent"])
+        .filed("sent", &["sent"])
+        .held_since("a", "2026-03-15", &["sent"]);
+    let (page, next) = check(copy, &world, &query, &first(50), rows(&["new"])).await;
+    assert!(!page.more);
+    walk(
+        whole,
+        &world,
+        &query,
+        first(2).after(next.expect("the list goes on")),
+        [rows(&["sent", "old"]), rows(&["older"]).last()],
     )
     .await;
 }
@@ -184,4 +278,39 @@ where
     let next = first(3).after(next.expect("more"));
     let (page, _) = check(bounded, &world, &query, &next, rows(&[])).await;
     assert_eq!(page.coverage[&source("a", "inbox")], stopped());
+}
+
+/// What another account has in or below a second one could not be read in waits for it.
+async fn a_crowded_second_holds_back_the_rest_of_the_list<B, R>(bounded: &B, roomy: &R)
+where
+    B: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
+    R: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
+{
+    let query = inboxes(&["a", "b"]);
+    let world = crowd(5).with(
+        "b",
+        &[
+            ("b-below", "2026-03-09T12:00:00Z"),
+            ("b-above", "2026-03-10T09:00:01Z"),
+            ("b-in", "2026-03-10T09:00:00Z"),
+        ],
+    );
+    let (page, next) = check(
+        bounded,
+        &world,
+        &query,
+        &first(4),
+        rows(&["new", "b-above"]),
+    )
+    .await;
+    assert_eq!(page.coverage[&source("a", "inbox")], stopped());
+    assert!(!page.more);
+    walk(
+        roomy,
+        &world,
+        &query,
+        first(9).after(next.expect("the list goes on")),
+        [rows(&["t5", "t4", "t3", "t2", "t1", "b-in", "b-below", "old"]).last()],
+    )
+    .await;
 }

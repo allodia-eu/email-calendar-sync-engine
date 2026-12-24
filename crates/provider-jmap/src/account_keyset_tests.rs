@@ -7,14 +7,17 @@ use engine_api::{ApiError, Engine};
 use engine_core::{
     error::FailureClass,
     ids::AccountId,
-    sync::{JmapDataType, MailboxWindows, StampedCursor, SyncScope, SyncState, SyncWindow},
+    sync::{JmapDataType, StampedCursor, SyncScope, SyncState},
 };
 use engine_provider::query_page;
 use engine_search::{
     ContinuationError, MailListQuery, MailSource, PageRequest, QueryPage, SourceCoverage,
-    conformance::{Mail, World, run_all, run_bounded, run_copy},
+    conformance::{MAILBOXES, Mail, World, run_all, run_bounded, run_copy},
 };
-use engine_store::{ManualClock, contract::commit_mail};
+use engine_store::{
+    ManualClock,
+    contract::{commit_mail, commit_mailboxes},
+};
 use serde_json::json;
 use store_sqlite::SqliteStore;
 
@@ -27,7 +30,7 @@ use server::ListServer;
 
 type Answer = Result<QueryPage, ContinuationError>;
 
-fn email(id: &str, received_at: &str, mailboxes: &[&str]) -> Value {
+fn email(id: &str, received_at: impl Into<Value>, mailboxes: &[&str]) -> Value {
     let filed: Map<String, Value> = mailboxes
         .iter()
         .map(|m| ((*m).to_owned(), true.into()))
@@ -38,7 +41,7 @@ fn email(id: &str, received_at: &str, mailboxes: &[&str]) -> Value {
         "mailboxIds": filed,
         "keywords": {},
         "size": 100,
-        "receivedAt": received_at,
+        "receivedAt": received_at.into(),
         "messageId": [format!("{id}@example.com")],
         "from": [{ "name": "Alice", "email": "alice@example.com" }],
         "subject": id,
@@ -52,9 +55,13 @@ fn server_of(world: &World, account: &AccountId) -> ListServer {
     let mail = world.mail(account);
     let mail = mail
         .iter()
-        .map(|m| email(&m.key, &m.received_at, &m.mailboxes));
+        .map(|m| email(&m.key, m.received_at.clone(), &m.mailboxes));
     let mut server = ListServer::new(mail.collect(), 500);
-    server.fails = !world.answers(account);
+    server.fails = MAILBOXES.to_vec();
+    server.fails.retain(|id| {
+        let mailbox = (*id).try_into().unwrap();
+        !world.answers(&MailSource::new(account.clone(), mailbox))
+    });
     server
 }
 
@@ -90,16 +97,16 @@ async fn from_store(world: &World, query: &MailListQuery, request: &PageRequest)
     let clock = ManualClock::new(request.now);
     let store = SqliteStore::open(&path, clock).unwrap();
     for source in &query.sources {
-        let scope = SyncScope::JmapType {
+        let scope = |data_type| SyncScope::JmapType {
             account: source.account.clone(),
-            data_type: JmapDataType::Email,
+            data_type,
         };
-        let window = world
-            .copy_since
-            .map_or_else(SyncWindow::full, SyncWindow::since);
-        let end = StampedCursor::new(SyncState::new("s"), MailboxWindows::new(window)).to_state();
+        commit_mailboxes(&store, &scope(JmapDataType::Mailbox), &MAILBOXES).await;
+        let held = world.held(&source.account);
+        let end = StampedCursor::new(SyncState::new("s"), held).to_state();
         let mail = world.mail(&source.account);
         let mail = mail.iter().map(Mail::message);
+        let scope = scope(JmapDataType::Email);
         commit_mail(&store, &scope, mail.collect(), Some(&end)).await;
     }
     drop(store);
@@ -119,13 +126,13 @@ fn three() -> TieBound {
 
 #[tokio::test]
 async fn a_jmap_server_answers_as_the_rule_says() {
-    assert_eq!(run_all(from_jmap).await, 9);
+    assert_eq!(run_all(from_jmap).await, 15);
 }
 
 #[tokio::test]
 async fn a_list_goes_from_the_store_to_the_server_and_back() {
-    assert_eq!(run_copy(from_store, from_jmap).await, 2);
-    assert_eq!(run_copy(from_store, from_store_without_an_end).await, 2);
+    assert_eq!(run_copy(from_store, from_jmap).await, 4);
+    assert_eq!(run_copy(from_store, from_store_without_an_end).await, 4);
 }
 
 async fn from_store_without_an_end(
@@ -133,9 +140,7 @@ async fn from_store_without_an_end(
     query: &MailListQuery,
     request: &PageRequest,
 ) -> Answer {
-    let mut world = world.clone();
-    world.copy_since = None;
-    from_store(&world, query, request).await
+    from_store(&world.whole(), query, request).await
 }
 
 #[tokio::test]
@@ -143,8 +148,8 @@ async fn more_mail_in_one_second_than_is_read_stops_the_list_above_it() {
     let bounded = async |world: &World, query: &MailListQuery, request: &PageRequest| {
         from_servers(world, query, request, three()).await
     };
-    assert_eq!(run_bounded(bounded, from_jmap).await, 3);
-    assert_eq!(run_bounded(bounded, from_store).await, 3);
+    assert_eq!(run_bounded(bounded, from_jmap).await, 4);
+    assert_eq!(run_bounded(bounded, from_store).await, 4);
 }
 
 fn id() -> AccountId {
@@ -184,7 +189,7 @@ fn a_message_a_day() -> Vec<Value> {
     (1..=9)
         .map(|day| {
             let at = format!("2026-03-{day:02}T09:00:00Z");
-            email(&format!("d{day:02}"), &at, &["inbox"])
+            email(&format!("d{day:02}"), at, &["inbox"])
         })
         .collect()
 }
@@ -362,7 +367,7 @@ async fn a_mailbox_the_account_does_not_have_is_an_answer_of_its_own() {
 #[tokio::test]
 async fn an_account_that_fails_or_is_not_given_says_which() {
     let mut server = ListServer::new(a_message_a_day(), 500);
-    server.fails = true;
+    server.fails = vec!["inbox"];
     let page = ask(&Arc::new(server), &inbox(), &first(2)).await;
     assert_eq!(
         coverage(&page),

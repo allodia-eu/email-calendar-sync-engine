@@ -1,7 +1,12 @@
 //! One mailbox held further back than its account, and read over a span of time, through the
 //! facade a host drives.
 
-use engine_api::{CalendarDate, Engine, MailboxWindows, UtcDateTime};
+use core::num::NonZeroU32;
+
+use engine_api::{
+    CalendarDate, Engine, MailListQuery, MailSource, MailboxWindows, PageRequest, SourceCoverage,
+    UtcDateTime,
+};
 
 use super::*;
 
@@ -68,6 +73,50 @@ async fn a_depth_reduction_prune_keeps_what_a_deeper_mailbox_holds() {
 
     assert_eq!(report.messages_removed, 2, "in-old and sent-older");
     assert_eq!(keys(&engine).await, vec!["sent-new", "sent-old"]);
+}
+
+/// An account synced whole and then pruned says its mail ends where it was pruned to, so a host
+/// asks the server for the rest; and a sync asked for more again fetches it, no cursor cleared.
+#[tokio::test]
+async fn a_pruned_account_is_not_listed_as_whole_and_can_be_widened_back() {
+    let engine = Engine::open_in_memory().unwrap();
+    let provider = FakeProvider {
+        windowed: true,
+        ..provider()
+    };
+    let sync = async |windows: MailboxWindows| {
+        engine
+            .sync_mail(
+                core::slice::from_ref(&provider),
+                &account(),
+                plain().within(windows),
+                &quiet(),
+            )
+            .await;
+    };
+    let query = MailListQuery::newest([MailSource::new(account(), sent())]);
+    let list = async || {
+        let now = "2026-06-01T12:00:00Z".parse().unwrap();
+        let request = PageRequest::first(NonZeroU32::new(10).unwrap(), now);
+        let page = engine.query_mail(&query, &request).await.unwrap();
+        let coverage = *page.coverage.values().next().unwrap();
+        (page.rows.len(), coverage, page.next.is_some())
+    };
+    sync(MailboxWindows::default()).await;
+    assert_eq!(list().await, (3, SourceCoverage::Whole, false));
+
+    engine
+        .prune_account_mail_outside_window(&account(), since(2026, 1, 1))
+        .await
+        .unwrap();
+    let ends = SourceCoverage::EndsAt {
+        since: "2026-01-01T00:00:00Z".parse().unwrap(),
+        reached: true,
+    };
+    assert_eq!(list().await, (1, ends, true));
+
+    sync(MailboxWindows::default()).await;
+    assert_eq!(list().await, (3, SourceCoverage::Whole, false));
 }
 
 #[tokio::test]

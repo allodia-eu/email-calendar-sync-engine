@@ -28,8 +28,8 @@ pub(super) struct ListServer {
     /// The most ids a query names, whatever was asked for.
     pub(super) query_cap: Option<usize>,
     max_objects_in_get: usize,
-    /// Whether every request fails as an overloaded server's does.
-    pub(super) fails: bool,
+    /// The mailboxes a request about fails, as an overloaded server's does.
+    pub(super) fails: Vec<&'static str>,
     pub(super) requests: Mutex<Vec<Value>>,
 }
 
@@ -52,10 +52,10 @@ impl ListServer {
         Self {
             session: Session::parse(&document, &base, trust, None).unwrap(),
             mail,
-            mailboxes: vec!["inbox", "project", "archive", "elsewhere"],
+            mailboxes: engine_search::conformance::MAILBOXES.to_vec(),
             query_cap: None,
             max_objects_in_get,
-            fails: false,
+            fails: Vec::new(),
             requests: Mutex::new(Vec::new()),
         }
     }
@@ -157,7 +157,15 @@ impl Executor for Arc<ListServer> {
     async fn execute(&self, request: &Request) -> Result<Response, JmapError> {
         let request = request.to_json();
         self.requests.lock().unwrap().push(request.clone());
-        if self.fails {
+        let about = |call: &Value| {
+            let fails = |id: &&str| {
+                let named = call[1]["ids"].as_array();
+                call[0] == "Mailbox/get" && named.is_some_and(|ids| ids.contains(&json!(id)))
+                    || call[1]["filter"]["inMailbox"] == **id
+            };
+            self.fails.iter().any(fails)
+        };
+        if request["methodCalls"].as_array().unwrap().iter().any(about) {
             return Err(JmapError::status(503, "away"));
         }
         let mut answers: Vec<Value> = Vec::new();

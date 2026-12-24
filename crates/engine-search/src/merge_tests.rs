@@ -175,6 +175,110 @@ fn a_stop_above_a_crowded_second_is_said_on_the_page_that_gets_there() {
     assert!(both.next.is_some());
 }
 
+/// The pages of `answers`, each asked for with the continuation of the one before. What a source
+/// answers is what `answers` has of it after its place.
+fn pages(limit: u32, answers: &[(MailSource, Vec<SourceEntry>)]) -> Vec<QueryPage> {
+    let query = MailListQuery::newest(answers.iter().map(|(source, _)| source.clone()));
+    let mut request = request(limit);
+    let mut pages = Vec::new();
+    loop {
+        let walk = Walk::resume(&query, &request).unwrap();
+        let after = answers.iter().map(|(source, entries)| {
+            let mut entries = entries.clone();
+            entries.retain(|entry| {
+                walk.after(source)
+                    .is_none_or(|place| entry.position() < *place)
+            });
+            (source.clone(), SourceAnswer::Rows(rows(entries, false)))
+        });
+        let page = merge(&query, &request, walk.clone(), after.collect());
+        request.continuation.clone_from(&page.next);
+        pages.push(page);
+        if request.continuation.is_none() {
+            return pages;
+        }
+    }
+}
+
+#[test]
+fn a_page_that_ends_between_two_accounts_with_one_key_gives_the_second_next() {
+    let two = |account: &str| vec![row(account, 9, "x"), row(account, 8, "y")];
+    let read = pages(
+        1,
+        &[
+            (source("a", "inbox"), two("a")),
+            (source("a", "starred"), two("a")),
+            (source("b", "inbox"), two("b")),
+        ],
+    );
+    let read: Vec<(&str, &str)> = read
+        .iter()
+        .flat_map(|page| &page.rows)
+        .map(|row| (row.account.as_str(), row.mail.key.as_str()))
+        .collect();
+    assert_eq!(read, [("b", "x"), ("a", "x"), ("b", "y"), ("a", "y")]);
+}
+
+/// The first page ends at a place where the other account still has a message, which is then moved
+/// to that account's other mailbox. Neither mailbox has been read past it.
+#[test]
+fn a_message_at_the_very_place_a_page_ended_can_still_be_moved() {
+    let (archive, inbox) = (source("a", "archive"), source("a", "inbox"));
+    let other = source("b", "inbox");
+    let query = MailListQuery::newest([archive.clone(), inbox.clone(), other.clone()]);
+    let x = |account: &str| SourceAnswer::Rows(rows(vec![row(account, 9, "x")], false));
+    let nothing = || SourceAnswer::Rows(rows(vec![], false));
+    let answers = [
+        (archive.clone(), nothing()),
+        (inbox.clone(), x("a")),
+        (other.clone(), x("b")),
+    ];
+    let walk = Walk::resume(&query, &request(1)).unwrap();
+    let page = merge(&query, &request(1), walk, answers.into());
+    assert_eq!(page.rows[0].account.as_str(), "b");
+
+    let walk = Walk::resume(&query, &request(1).after(page.next.unwrap())).unwrap();
+    assert_eq!(walk.after(&archive), None);
+    assert_eq!(walk.after(&inbox), None);
+    assert!(walk.after(&other).is_some());
+}
+
+/// Undated mail is at the end of the list, below the end of any copy, and goes on by key.
+#[test]
+fn undated_mail_of_several_mailboxes_comes_last_and_waits_for_a_copy_that_ends() {
+    let undated = |account: &str, key: &str| {
+        let SourceEntry::Row(mut undated) = row(account, 1, key) else {
+            unreachable!("a row");
+        };
+        undated.mail.date_utc = None;
+        SourceEntry::Row(undated)
+    };
+    let a = vec![row("a", 9, "a9"), undated("a", "u4"), undated("a", "u1")];
+    let b = vec![row("b", 8, "b8"), undated("b", "u3"), undated("b", "u2")];
+    let sources = (source("a", "inbox"), source("b", "inbox"));
+    let read = pages(
+        3,
+        &[
+            (sources.0.clone(), a.clone()),
+            (sources.1.clone(), b.clone()),
+        ],
+    );
+    let read: Vec<Vec<&str>> = read.iter().map(keys).collect();
+    assert_eq!(read, [["a9", "b8", "u4"], ["u3", "u2", "u1"]]);
+
+    let mut copy = rows(vec![row("b", 8, "b8")], false);
+    copy.reach = Reach::Since("2026-03-05T00:00:00Z".parse().unwrap());
+    let page = page(
+        5,
+        [
+            (sources.0, SourceAnswer::Rows(rows(a, false))),
+            (sources.1, SourceAnswer::Rows(copy)),
+        ],
+    );
+    assert_eq!(keys(&page), ["a9", "b8"]);
+    assert!(!page.more && page.next.is_some());
+}
+
 #[test]
 fn a_list_of_no_mailboxes_is_empty_and_ended() {
     let page = page(5, []);

@@ -14,15 +14,17 @@ use crate::error::Result;
 /// The read a paged list of mail is answered from.
 ///
 /// Apart from [`StoreRead`](crate::StoreRead), whose lists are windows cut from the top: this one
-/// starts anywhere, and says how much of the mailbox the store can speak for.
+/// starts anywhere, and says how much of a mailbox the store can speak for.
 #[async_trait]
 pub trait MailAfter: Send + Sync {
-    /// Up to `limit` rows of `account`'s `mailbox` that come after `after`, or from the top of the
-    /// list when it is `None`.
+    /// What the store holds from each of `places` on, in their order: up to `limit` rows each.
+    ///
+    /// **All of it is one view of the store.** A message a sync moves from one of the mailboxes to
+    /// another is in the answer for the one or the other, and never in neither.
     ///
     /// The order is [`MailPosition`]'s reversed: newest arrival first, equal dates by provider key
-    /// descending, undated mail last. `after` is a place, not a message: the row it was taken from
-    /// may be gone. A page costs its own rows, however far down the list it is.
+    /// descending, undated mail last. A place costs the rows given for it, however far down the
+    /// list it is.
     ///
     /// Only what a finished pass vouches for is given ([`HeldMail`]): in a copy that holds the
     /// mailbox back to a date, a row older than that is left out, although the store may have one.
@@ -31,18 +33,27 @@ pub trait MailAfter: Send + Sync {
     ///
     /// Returns [`StoreError::Backend`](crate::StoreError::Backend) on a backend failure or a
     /// corrupt stored value.
-    async fn mail_after(
-        &self,
-        account: &AccountId,
-        mailbox: &MailboxId,
-        after: Option<&MailPosition>,
-        limit: usize,
-    ) -> Result<HeldMail>;
+    async fn mail_after(&self, places: &[MailPlace], limit: usize) -> Result<Vec<HeldMail>>;
+}
+
+/// Where to read one mailbox from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailPlace {
+    /// The account.
+    pub account: AccountId,
+    /// Its mailbox.
+    pub mailbox: MailboxId,
+    /// The place the rows come after, or `None` for the top of the list. It is a place and not a
+    /// message: no row has to be at it.
+    pub after: Option<MailPosition>,
 }
 
 /// What a store holds of a mailbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeldMail {
+    /// The account has no such mailbox: a finished pass over its mailboxes does not name it, and
+    /// no stored message is filed in it.
+    NoSuchMailbox,
     /// No pass over the mail the mailbox is in has finished here. Some of it may be stored, and
     /// nothing says what is missing.
     NotHeld,
@@ -69,10 +80,9 @@ impl HeldDepth {
     /// `cursor`. `None` where the scope holds no mail of it, or no pass over the scope has
     /// recorded a cursor.
     ///
-    /// The depth is a date, and a server cuts its list at one in its own way. JMAP and Graph are
-    /// asked for the instant the day begins in UTC. IMAP's `SINCE` compares the day in whatever
-    /// zone the server keeps the date in (RFC 9051 §6.4.4), so a message of the first UTC day may
-    /// have been left out, and everything is held only from the next day on.
+    /// The depth is a date, and everything is held from the instant that day begins in UTC: that is
+    /// what every adapter fetches. One whose server compares days of its own (IMAP `SINCE`, RFC
+    /// 9051 §6.4.4) searches a day further, so that no zone leaves out mail of the first.
     #[must_use]
     pub fn of(scope: &SyncScope, cursor: Option<&SyncState>, mailbox: &MailboxId) -> Option<Self> {
         let holds_mail = scope.object_kind() == Some(engine_core::sync::ObjectKind::Message);
@@ -83,16 +93,7 @@ impl HeldDepth {
         let Some(floor) = covered.covered().window_for(mailbox).floor() else {
             return Some(Self { since: None });
         };
-        let on_the_instant = matches!(
-            scope,
-            SyncScope::JmapType { .. } | SyncScope::GraphFolder { .. }
-        );
-        let day = if on_the_instant {
-            floor
-        } else {
-            floor.checked_add_days(1)?
-        };
-        let since = UtcDateTime::new(day.year(), day.month(), day.day(), 0, 0, 0).ok()?;
+        let since = UtcDateTime::new(floor.year(), floor.month(), floor.day(), 0, 0, 0).ok()?;
         Some(Self { since: Some(since) })
     }
 
@@ -169,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn a_windowed_scope_is_whole_from_where_its_server_cuts() {
+    fn a_windowed_scope_is_whole_from_the_day_its_depth_names() {
         let jmap = SyncScope::JmapType {
             account: account(),
             data_type: engine_core::sync::JmapDataType::Email,
@@ -182,7 +183,7 @@ mod tests {
         assert_eq!(of(&jmap, "sent"), Some(held_from("2025-03-15T00:00:00Z")));
         assert_eq!(
             of(&imap("inbox"), "inbox"),
-            Some(held_from("2026-03-16T00:00:00Z"))
+            Some(held_from("2026-03-15T00:00:00Z"))
         );
         // While it widens, what it held before is what it can speak for.
         let widening = StampedCursor::new(SyncState::new("c"), windows)

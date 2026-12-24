@@ -28,7 +28,7 @@ fn open(cursor: &str) -> (Connection, String) {
     (conn, scope)
 }
 
-fn inbox() -> MailboxId {
+fn inbox() -> engine_core::ids::MailboxId {
     "inbox".try_into().unwrap()
 }
 
@@ -40,9 +40,14 @@ fn at(date: Option<&str>, key: &str) -> MailPosition {
 }
 
 fn page(conn: &Connection, after: Option<&MailPosition>, limit: usize) -> (Vec<String>, bool) {
-    match mail_after(conn, &account("a"), &inbox(), after, limit).unwrap() {
+    let place = MailPlace {
+        account: account("a"),
+        mailbox: inbox(),
+        after: after.cloned(),
+    };
+    match mail_after(conn, &[place], limit).unwrap().remove(0) {
         HeldMail::Held { rows, more, .. } => (keys(&rows), more),
-        HeldMail::NotHeld => panic!("a pass has finished"),
+        other => panic!("a pass has finished: {other:?}"),
     }
 }
 

@@ -5,12 +5,12 @@
 //! value compared with `NULL` in it is no range.
 
 use engine_core::{
-    ids::{AccountId, MailboxId},
+    ids::AccountId,
     mail::MailPosition,
-    sync::{SyncScope, SyncState},
+    sync::{ObjectKind, SyncScope, SyncState},
     time::UtcDateTime,
 };
-use engine_store::{HeldDepth, HeldMail, MailListRow, Result};
+use engine_store::{HeldDepth, HeldMail, MailListRow, MailPlace, Result};
 use rusqlite::{Connection, types::Value};
 
 use super::{mailbox::one_row_sql, read_row, sql_limit};
@@ -61,8 +61,8 @@ struct Found {
     scope: String,
 }
 
-/// Up to `limit` rows of `account`'s `mailbox` after `after`, in the list's order, with how much
-/// of the mailbox the store can speak for. All of it is one view of the database.
+/// Up to `limit` rows after each of `places`, in the list's order, with how much of its mailbox
+/// the store can speak for. All of it is one view of the database.
 ///
 /// # Errors
 ///
@@ -70,20 +70,37 @@ struct Found {
 /// corrupt stored value.
 pub(crate) fn mail_after(
     conn: &Connection,
-    account: &AccountId,
-    mailbox: &MailboxId,
-    after: Option<&MailPosition>,
+    places: &[MailPlace],
     limit: usize,
-) -> Result<HeldMail> {
+) -> Result<Vec<HeldMail>> {
     let view = conn.unchecked_transaction().map_err(backend)?;
+    places
+        .iter()
+        .map(|place| one_mailbox(&view, place, limit))
+        .collect()
+}
+
+fn one_mailbox(view: &Connection, place: &MailPlace, limit: usize) -> Result<HeldMail> {
+    let MailPlace {
+        account,
+        mailbox,
+        after,
+    } = place;
+    let after = after.as_ref();
     let mut depth: Option<HeldDepth> = None;
     let mut scopes = Vec::new();
-    for (key, cursor) in recorded_scopes(&view, account)? {
+    let mut lists = Vec::new();
+    for (key, cursor) in recorded_scopes(view, account)? {
         let scope: SyncScope = serde_json::from_str(&key).map_err(backend)?;
-        if let Some(own) = HeldDepth::of(&scope, Some(&SyncState::new(cursor)), mailbox) {
+        if scope.object_kind() == Some(ObjectKind::Mailbox) {
+            lists.push(key);
+        } else if let Some(own) = HeldDepth::of(&scope, Some(&SyncState::new(cursor)), mailbox) {
             depth = Some(depth.map_or(own, |held| held.and(own)));
             scopes.push(key);
         }
+    }
+    if !lists.is_empty() && !is_known(view, account, mailbox.as_str(), &lists)? {
+        return Ok(HeldMail::NoSuchMailbox);
     }
     let Some(depth) = depth else {
         return Ok(HeldMail::NotHeld);
@@ -93,7 +110,7 @@ pub(crate) fn mail_after(
     for scope in scopes {
         // One more than asked for, which says whether there are more.
         walk(
-            &view,
+            view,
             (mailbox.as_str(), &scope),
             depth.since,
             after,
@@ -109,7 +126,7 @@ pub(crate) fn mail_after(
     let sql = one_row_sql();
     let mut rows = Vec::with_capacity(found.len());
     for Found { key, scope, .. } in found {
-        for row in sql::query_all(&view, &sql, (scope, key), read_row)? {
+        for row in sql::query_all(view, &sql, (scope, key), read_row)? {
             rows.push(MailListRow::try_from(row)?);
         }
     }
@@ -128,6 +145,27 @@ fn recorded_scopes(conn: &Connection, account: &AccountId) -> Result<Vec<(String
         [account.as_str()],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
+}
+
+/// Whether `account` has `mailbox`: one of its `lists` of mailboxes names it, or a message is filed
+/// in it.
+fn is_known(
+    conn: &Connection,
+    account: &AccountId,
+    mailbox: &str,
+    lists: &[String],
+) -> Result<bool> {
+    for list in lists {
+        let named = "SELECT 1 FROM object WHERE scope_key = ?1 AND provider_key = ?2";
+        if !sql::query_all(conn, named, (list, mailbox), |_| Ok(()))?.is_empty() {
+            return Ok(true);
+        }
+    }
+    let filed = "SELECT 1 FROM sync_scope s WHERE s.account = ?1 AND EXISTS (
+                     SELECT 1 FROM membership m INDEXED BY membership_mailbox_date
+                      WHERE m.kind = 'mailbox' AND m.value = ?2 AND m.scope_key = s.scope_key)
+                 LIMIT 1";
+    Ok(!sql::query_all(conn, filed, (account.as_str(), mailbox), |_| Ok(()))?.is_empty())
 }
 
 /// The first `limit` messages of a mailbox in one scope after `after`: dated ones back to `since`,

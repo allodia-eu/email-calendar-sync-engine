@@ -36,7 +36,7 @@ mod outbox_cases;
 mod recipient_cases;
 mod scope_cases;
 
-pub use mail_pass::commit_mail;
+pub use mail_pass::{commit_mail, commit_mailboxes};
 
 /// A trivial storable object the suite applies and reads back. Real domain types
 /// (`Message`, `CalendarEvent`, …) implement [`Keyed`] the same way.
@@ -388,4 +388,8 @@ where
     mail_after_cases::mail_is_read_from_a_place(&store).await;
     let (store, _) = make();
     mail_after_cases::a_store_says_what_it_can_speak_for(&store).await;
+    let (store, _) = make();
+    mail_after_cases::several_places_are_read_at_once(&store).await;
+    let (store, _) = make();
+    mail_after_cases::a_mailbox_nobody_has_is_told_from_an_empty_one(&store).await;
 }

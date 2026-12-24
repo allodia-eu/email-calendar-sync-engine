@@ -19,6 +19,9 @@ use crate::{Account, ProviderError, TieBound};
 /// is a mailbox of an account not in `accounts`, or of one that answers no lists. A list of one
 /// account that failed is therefore an empty page that says why.
 ///
+/// The page is not one view of the servers: a message moved between two of the mailboxes while they
+/// are being read may be found in neither, and is then in no later page.
+///
 /// # Errors
 ///
 /// Returns a [`ContinuationError`] when the request's continuation does not belong to it. No

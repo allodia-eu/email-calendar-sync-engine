@@ -156,6 +156,10 @@ impl PageRequest {
 }
 
 /// One page of a list.
+///
+/// The pages of a list are one sorted list with every message in it once, for as long as none of
+/// them has [`reaches_above`](Self::reaches_above) set. Mail that arrives or is filed above the
+/// place reached while the list is read is not in it: a list begun anew has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct QueryPage {
@@ -165,15 +169,29 @@ pub struct QueryPage {
     /// give, from this answerer or another: also when a source did not answer, or is a copy that
     /// ends at a date. `None` once every source has been read to its end.
     ///
-    /// Whether to ask **this** answerer again at once is [`more`](Self::more), not this.
+    /// Whether to ask **this** answerer again at once is [`more`](Self::more), not this. With
+    /// `more` false, one that reaches further goes on from here: a server after a store, a larger
+    /// bound after a smaller.
     pub next: Option<Continuation>,
-    /// Whether this answerer already knows it has further rows. A page may hold fewer rows than
-    /// asked for, or none, and still have more after it.
+    /// Whether this answerer can give the next page. A page may hold fewer rows than asked for, or
+    /// none, and still have more after it.
+    ///
+    /// False as well where a source ends or stops ([`SourceCoverage`]) and the others go on below
+    /// that: their older rows wait for the rest of it, so that they come in their place.
     pub more: bool,
-    /// Whether this page has a row that belongs above one an earlier page gave: a source that did
-    /// not answer then has answered now, or a message was filed since in the part of its source
-    /// not yet read. The rows of this page are in order among themselves, and
-    /// no row is missing or given twice, but the pages together are not one sorted list.
+    /// Whether this page read a part of the list that earlier pages had gone past: a source that
+    /// could not be read then has answered now. Its rows are in order among themselves, and may
+    /// belong above some given before.
+    ///
+    /// A message also filed in a mailbox of the account that was read is left out, having been
+    /// given there. But the continuation holds places and no messages, so where one was moved or
+    /// filed anew since, two things cannot be told, on such a page only:
+    ///
+    /// - one moved from a mailbox that was read to this one is given **again**. A reader knows it
+    ///   by its account and key;
+    /// - one filed since in a mailbox that was read past where it stands is **left out**.
+    ///
+    /// A reader that can have neither begins the list anew.
     pub reaches_above: bool,
     /// What each source of the query answered.
     pub coverage: BTreeMap<MailSource, SourceCoverage>,
@@ -198,7 +216,8 @@ pub enum SourceCoverage {
         /// The oldest instant it holds everything from.
         since: UtcDateTime,
         /// Whether this page has read the copy to that end. The rows after it are the server's to
-        /// give: the page's [`next`](QueryPage::next) asks for them.
+        /// give, and the whole list waits for them there: the page's [`next`](QueryPage::next)
+        /// asks for them.
         reached: bool,
     },
     /// More messages arrived in one second than the answerer reads to put them in order, so it
@@ -226,7 +245,7 @@ pub enum Unavailable {
         /// How long the server asked to be left alone, where it said.
         retry_after: Option<engine_core::time::Duration>,
     },
-    /// The account has no such mailbox.
+    /// The account has no such mailbox. A store says so once it has a finished list of them.
     NoSuchMailbox,
     /// The local copy has no finished pass over the mailbox, so nothing says what it lacks.
     NotHeld,

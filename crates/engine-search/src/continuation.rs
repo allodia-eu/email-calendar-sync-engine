@@ -1,8 +1,8 @@
 //! What asks for the next page: where the list left off in each of its sources.
 //!
-//! It records the last row **consumed** from each source, never how far a source was fetched or an
-//! anchor or offset of a server's. So it means the same in another process, to another answerer,
-//! and after the row it names has gone.
+//! It records a place in each source that the list has read down to, by date and key: never how far
+//! a source was fetched, or an anchor or offset of a server's. So it means the same in another
+//! process, to another answerer, and after the row at that place has gone.
 
 use core::fmt;
 use std::collections::BTreeMap;
@@ -21,6 +21,14 @@ use crate::{
 
 /// The form written by this build. Another is refused, never guessed at.
 const VERSION: u32 = 1;
+
+/// The most bytes a continuation is read of, beside [`MAX_PER_SOURCE`] for each source and
+/// whatever the host's own authority takes.
+const MAX: usize = 4 * 1024;
+/// Room for a source's ids and its place. The ids servers give are well under a tenth of it.
+const MAX_PER_SOURCE: usize = 8 * 1024;
+/// The latest instant there is.
+const END_OF_TIME: &str = "9999-12-31T23:59:59.999999999Z";
 
 /// Asks for the page after the one it came with. Opaque: a host stores or sends it as it is, and
 /// reads nothing in it.
@@ -75,7 +83,7 @@ pub enum ContinuationError {
     Expired,
 }
 
-/// Where a list stands before a page: the last row consumed from each source.
+/// Where a list stands before a page: the place each source has been read down to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Walk {
     pub(crate) after: BTreeMap<MailSource, Option<MailPosition>>,
@@ -101,7 +109,8 @@ impl Walk {
         }
     }
 
-    /// The last row consumed from `source`, which its next rows come after. `None` when none was.
+    /// The place `source` has been read down to, which its next rows come after: where the last row
+    /// of a page stood, from this source or another. `None` when it has not been read.
     #[must_use]
     pub fn after(&self, source: &MailSource) -> Option<&MailPosition> {
         self.after.get(source)?.as_ref()
@@ -113,10 +122,11 @@ impl Walk {
             v: VERSION,
             order,
             authority: request.authority.as_str().to_owned(),
+            // A time past the end of the calendar is no limit.
             expires: request
                 .now
                 .checked_add(request.valid_for)
-                .unwrap_or(request.now),
+                .unwrap_or_else(|| END_OF_TIME.parse().expect("an instant")),
             sources: self
                 .after
                 .iter()
@@ -142,6 +152,12 @@ fn read(
     request: &PageRequest,
 ) -> Result<Walk, ContinuationError> {
     let malformed = |_| ContinuationError::Malformed;
+    // Refused by its length alone, before anything is allocated for it. Base64 writes three bytes
+    // as four, and JSON a control character as six.
+    let room = MAX + query.sources.len() * MAX_PER_SOURCE + request.authority.as_str().len() * 8;
+    if continuation.as_str().len() > room {
+        return Err(ContinuationError::Malformed);
+    }
     let json = base64url::decode(continuation.as_str()).ok_or(ContinuationError::Malformed)?;
     let Version { v } = serde_json::from_slice(&json).map_err(malformed)?;
     if v != VERSION {

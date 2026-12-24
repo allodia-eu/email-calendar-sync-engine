@@ -1,5 +1,6 @@
 //! One page out of what each source answered.
 
+use core::time::Duration;
 use std::{
     collections::{BTreeMap, BTreeSet},
     vec::IntoIter,
@@ -15,6 +16,8 @@ use crate::{
     continuation::Walk,
     page::{MailListQuery, MailSource, PageRequest, QueryPage, SourceCoverage, Unavailable},
 };
+
+const SECOND: Duration = Duration::from_secs(1);
 
 /// What one source answered for a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,8 +89,14 @@ pub enum Reach {
 /// place in `walk`.
 ///
 /// Pure, and the only place a page is made, so every answerer orders, cuts and continues a list
-/// alike. The page stops short of the limit where a source ran out of entries but has more: what
-/// it has next may belong before the rows the others still have.
+/// alike. The page stops short of the limit
+///
+/// - where a source ran out of entries but has more, and
+/// - at the end of a source the answerer can go no further in ([`Reach`]),
+///
+/// since what that source has next may belong before the rows the others still have. After the page
+/// every source that answered stands at the last row of it, whichever source gave that: the merge
+/// has seen that none of them has anything unread above it.
 ///
 /// A source with no answer counts as [`Unavailable::NotServed`].
 #[must_use]
@@ -95,47 +104,20 @@ pub fn merge(
     query: &MailListQuery,
     request: &PageRequest,
     mut walk: Walk,
-    mut answers: BTreeMap<MailSource, SourceAnswer>,
+    answers: BTreeMap<MailSource, SourceAnswer>,
 ) -> QueryPage {
     let limit = usize::try_from(request.limit.get()).unwrap_or(usize::MAX);
     let mut unreadable = Vec::new();
     let mut coverage = BTreeMap::new();
-    let mut open: Vec<Open> = Vec::new();
-    for source in &query.sources {
-        match answers.remove(source) {
-            Some(SourceAnswer::Rows(rows)) => {
-                let unplaced = rows.unplaced.into_iter();
-                unreadable.extend(unplaced.map(|key| (source.clone(), key)));
-                open.push(Open {
-                    source: source.clone(),
-                    head: None,
-                    rest: rows.entries.into_iter(),
-                    more: rows.more,
-                    reach: rows.reach,
-                    total: rows.total,
-                });
-            }
-            Some(SourceAnswer::Unavailable(why)) => {
-                coverage.insert(source.clone(), SourceCoverage::Unavailable(why));
-            }
-            None => {
-                let why = SourceCoverage::Unavailable(Unavailable::NotServed);
-                coverage.insert(source.clone(), why);
-            }
-        }
-    }
+    let mut open = opened(query, answers, &mut coverage, &mut unreadable);
     let total = total(&open, query);
-    for source in &mut open {
-        source.advance();
-    }
 
     let mut rows = Vec::new();
     let mut given: Vec<(MailPosition, MailSource)> = Vec::new();
+    // Every place the page went through, newest first.
+    let mut passed: Vec<MailPosition> = Vec::new();
     while rows.len() < limit && !open.iter().any(Open::ran_out) {
-        let Some(at) = (0..open.len())
-            .filter(|&at| open[at].head.is_some())
-            .max_by(|&a, &b| open[a].standing().cmp(&open[b].standing()))
-        else {
+        let Some(at) = next(&open) else {
             break;
         };
         let source = open[at].source.clone();
@@ -145,27 +127,25 @@ pub fn merge(
         for other in &mut open {
             let same = matches!(&other.head, Some((head, _)) if *head == position);
             if same && other.source.account == source.account {
-                walk.after
-                    .insert(other.source.clone(), Some(position.clone()));
                 other.take();
             }
         }
-        walk.after.insert(source.clone(), Some(position.clone()));
         match entry {
+            SourceEntry::Row(row) if walk.has_given(&source, &row) => {}
             SourceEntry::Row(row) => {
                 rows.push(*row);
-                given.push((position, source));
+                given.push((position.clone(), source));
             }
-            SourceEntry::Unreadable(_) => unreadable.push((source, position.key)),
+            SourceEntry::Unreadable(_) => unreadable.push((source, position.key.clone())),
         }
+        passed.push(position);
     }
 
-    let reaches_above = match (&walk.lowest, given.iter().max()) {
-        (Some(lowest), Some(highest)) => highest > lowest,
-        _ => false,
-    };
+    let above = |lowest| given.iter().any(|row| row > lowest);
+    let reaches_above = walk.is_behind(&open) || walk.lowest.as_ref().is_some_and(above);
     walk.lowest = walk.lowest.into_iter().chain(given).min();
-    let more = open.iter().any(Open::has_more);
+    walk.pass(&open, &passed);
+    let more = open.iter().any(Open::ran_out) || next(&open).is_some();
     for source in open {
         coverage.insert(source.source.clone(), source.coverage());
     }
@@ -181,6 +161,103 @@ pub fn merge(
         coverage,
         total,
         unreadable,
+    }
+}
+
+/// The sources that answered, each at its first entry. Why another did not goes to `coverage`.
+fn opened(
+    query: &MailListQuery,
+    mut answers: BTreeMap<MailSource, SourceAnswer>,
+    coverage: &mut BTreeMap<MailSource, SourceCoverage>,
+    unreadable: &mut Vec<(MailSource, ProviderKey)>,
+) -> Vec<Open> {
+    let mut open = Vec::new();
+    for source in &query.sources {
+        let answer = answers.remove(source);
+        match answer.unwrap_or(SourceAnswer::Unavailable(Unavailable::NotServed)) {
+            SourceAnswer::Rows(rows) => {
+                let unplaced = rows.unplaced.into_iter();
+                unreadable.extend(unplaced.map(|key| (source.clone(), key)));
+                let mut source = Open {
+                    source: source.clone(),
+                    head: None,
+                    rest: rows.entries.into_iter(),
+                    more: rows.more,
+                    reach: rows.reach,
+                    total: rows.total,
+                };
+                source.advance();
+                open.push(source);
+            }
+            SourceAnswer::Unavailable(why) => {
+                coverage.insert(source.clone(), SourceCoverage::Unavailable(why));
+            }
+        }
+    }
+    open
+}
+
+/// Which source has the list's next entry. `None` when none has one, or when it is older than the
+/// end of a source the answerer can go no further in.
+fn next(open: &[Open]) -> Option<usize> {
+    let at = (0..open.len())
+        .filter(|&at| open[at].head.is_some())
+        .max_by(|&a, &b| open[a].standing().cmp(&open[b].standing()))?;
+    let (position, _) = open[at].standing()?;
+    let end = open.iter().filter_map(Open::end).max();
+    // Undated mail is older than any end.
+    (position.date >= end).then_some(at)
+}
+
+impl Walk {
+    /// Whether one of `open` is to be read from above where the list has read another mailbox of
+    /// its account to. A message may have been moved between the two since, and then the page can
+    /// give it again or not at all, whatever rows it has.
+    fn is_behind(&self, open: &[Open]) -> bool {
+        open.iter().any(|Open { source, .. }| {
+            let place = self.after(source);
+            let account = self
+                .after
+                .iter()
+                .filter(|(other, _)| other.account == source.account);
+            account
+                .filter_map(|(_, other)| other.as_ref())
+                .any(|other| place.is_none_or(|place| place > other))
+        })
+    }
+
+    /// Whether an earlier page gave `row`, now read from `source`, through another mailbox of the
+    /// account it is filed in: one the list has read past where the row stands. That happens only
+    /// where `source` is behind, because it could not be read for a page.
+    fn has_given(&self, source: &MailSource, row: &MailListRow) -> bool {
+        let position = row.position();
+        let elsewhere = row.mailboxes.iter().filter(|id| **id != source.mailbox);
+        elsewhere
+            .map(|mailbox| MailSource::new(source.account.clone(), mailbox.clone()))
+            .any(|other| self.after(&other).is_some_and(|place| position >= *place))
+    }
+
+    /// Moves each source of `open` on to the last place in `passed`, never back.
+    ///
+    /// Another account may have an entry at that very place, still to be given: an account with
+    /// one moves to the place before it. All mailboxes of an account move together, so a message
+    /// moved between them is above the place of each or below that of each.
+    fn pass(&mut self, open: &[Open], passed: &[MailPosition]) {
+        for source in open {
+            let of_account = open
+                .iter()
+                .filter(|other| other.source.account == source.source.account);
+            let unread = of_account
+                .filter_map(|other| Some(&other.head.as_ref()?.0))
+                .max();
+            let place = passed.iter().rev().find(|place| Some(*place) > unread);
+            let held = self.after.entry(source.source.clone()).or_default();
+            if let Some(place) = place
+                && held.as_ref().is_none_or(|held| place < held)
+            {
+                *held = Some(place.clone());
+            }
+        }
     }
 }
 
@@ -228,6 +305,19 @@ impl Open {
         self.head.is_none() && self.more
     }
 
+    /// The oldest instant the source is known down to, once everything the answerer can give of it
+    /// has been read and it is not all there is.
+    fn end(&self) -> Option<UtcDateTime> {
+        if self.has_more() {
+            return None;
+        }
+        match self.reach {
+            Reach::Whole => None,
+            Reach::Since(since) => Some(since),
+            Reach::Above { at, .. } => Some(at.checked_add(SECOND).unwrap_or(at)),
+        }
+    }
+
     fn has_more(&self) -> bool {
         self.head.is_some() || self.more
     }
@@ -249,3 +339,7 @@ impl Open {
 #[cfg(test)]
 #[path = "merge_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "merge_promise_tests.rs"]
+mod promise_tests;

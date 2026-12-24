@@ -2,14 +2,18 @@
 
 use engine_core::{
     ids::AccountId,
-    sync::{JmapDataType, MailboxWindows, StampedCursor, SyncScope, SyncState, SyncWindow},
+    sync::{JmapDataType, MailboxWindows, StampedCursor, SyncScope, SyncState},
     time::UtcDateTime,
 };
 use engine_search::{
-    ContinuationError, MailListQuery, PageRequest, QueryPage,
-    conformance::{Mail, World, run_all, run_copy},
+    ContinuationError, MailListQuery, MailSource, PageRequest, QueryPage,
+    conformance::{MAILBOXES, Mail, World, run_all, run_copy},
 };
-use engine_store::{ManualClock, Store, contract::commit_mail, mem::MemStore};
+use engine_store::{
+    ManualClock, Store,
+    contract::{commit_mail, commit_mailboxes},
+    mem::MemStore,
+};
 use store_sqlite::SqliteStore;
 
 use super::page;
@@ -19,22 +23,40 @@ fn clock() -> ManualClock {
     ManualClock::new("2026-04-01T12:00:00Z".parse::<UtcDateTime>().unwrap())
 }
 
-/// Puts `world`'s mail in `store`, as finished passes over the accounts that answer.
+/// Puts `world`'s mail in `store`, as finished passes over what answers. An account that answers
+/// for all of its mailboxes has one scope for its mail, and any other one for each mailbox.
 async fn fill<S: Store>(store: &S, world: &World, query: &MailListQuery) {
     let mut accounts: Vec<&AccountId> = query.sources.iter().map(|s| &s.account).collect();
     accounts.dedup();
     for account in accounts {
-        let scope = SyncScope::JmapType {
+        let jmap = |data_type| SyncScope::JmapType {
             account: account.clone(),
-            data_type: JmapDataType::Email,
+            data_type,
         };
-        let window = world
-            .copy_since
-            .map_or_else(SyncWindow::full, SyncWindow::since);
-        let end = StampedCursor::new(SyncState::new("s1"), MailboxWindows::new(window));
-        let end = world.answers(account).then(|| end.to_state());
-        let mail = world.mail(account).iter().map(Mail::message).collect();
-        commit_mail(store, &scope, mail, end.as_ref()).await;
+        commit_mailboxes(store, &jmap(JmapDataType::Mailbox), &MAILBOXES).await;
+        let windows = world.held(account);
+        let end = |windows| StampedCursor::new(SyncState::new("s1"), windows).to_state();
+        let mail = world.mail(account);
+        let own = MAILBOXES.map(|id| MailSource::new(account.clone(), id.try_into().unwrap()));
+        if own.iter().all(|source| world.answers(source)) {
+            let mail = mail.iter().map(Mail::message).collect();
+            commit_mail(store, &jmap(JmapDataType::Email), mail, Some(&end(windows))).await;
+            continue;
+        }
+        for source in own {
+            let id = source.mailbox.key().as_str();
+            let filed = mail.iter().filter(|mail| mail.mailboxes.contains(&id));
+            let window = windows.window_for(&source.mailbox);
+            let end = world
+                .answers(&source)
+                .then(|| end(MailboxWindows::new(window)));
+            let scope = SyncScope::GraphFolder {
+                account: account.clone(),
+                folder: source.mailbox.clone(),
+            };
+            let filed = filed.map(Mail::message).collect();
+            commit_mail(store, &scope, filed, end.as_ref()).await;
+        }
     }
 }
 
@@ -76,28 +98,23 @@ async fn from_sqlite(
 
 #[tokio::test]
 async fn the_memory_store_answers_as_the_rule_says() {
-    assert_eq!(run_all(from_memory).await, 9);
+    assert_eq!(run_all(from_memory).await, 15);
 }
 
 #[tokio::test]
 async fn the_sqlite_store_answers_as_the_rule_says() {
-    assert_eq!(run_all(from_sqlite).await, 9);
+    assert_eq!(run_all(from_sqlite).await, 15);
 }
 
 /// Each store hands a list on to the other, which has the same mail without the end.
 #[tokio::test]
 async fn a_copy_that_ends_is_continued_by_another_store() {
-    let whole = |world: &World| {
-        let mut world = world.clone();
-        world.copy_since = None;
-        world
-    };
     let memory = async |world: &World, query: &MailListQuery, request: &PageRequest| {
-        from_memory(&whole(world), query, request).await
+        from_memory(&world.whole(), query, request).await
     };
     let sqlite = async |world: &World, query: &MailListQuery, request: &PageRequest| {
-        from_sqlite(&whole(world), query, request).await
+        from_sqlite(&world.whole(), query, request).await
     };
-    assert_eq!(run_copy(from_sqlite, memory).await, 2);
-    assert_eq!(run_copy(from_memory, sqlite).await, 2);
+    assert_eq!(run_copy(from_sqlite, memory).await, 4);
+    assert_eq!(run_copy(from_memory, sqlite).await, 4);
 }

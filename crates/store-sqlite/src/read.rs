@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use async_trait::async_trait;
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
-    mail::{Label, LabelId, MailPosition},
+    mail::{Label, LabelId},
     sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
     version::CollectionTag,
@@ -17,8 +17,8 @@ use engine_core::{
 };
 use engine_store::{
     Clock, HeldMail, IndexRowCounts, MailAfter, MailFilter, MailListRow, MailListScope, MailOrder,
-    MailSelector, MailboxCounts, OccurrenceRow, PendingOpRow, PendingOpState, Result, SchemaStatus,
-    StoreRead,
+    MailPlace, MailSelector, MailboxCounts, OccurrenceRow, PendingOpRow, PendingOpState, Result,
+    SchemaStatus, StoreRead,
 };
 use serde_json::Value;
 
@@ -245,17 +245,9 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
 
 #[async_trait]
 impl<C: Clock> MailAfter for SqliteStore<C> {
-    async fn mail_after(
-        &self,
-        account: &AccountId,
-        mailbox: &MailboxId,
-        after: Option<&MailPosition>,
-        limit: usize,
-    ) -> Result<HeldMail> {
-        let (account, mailbox, after) = (account.clone(), mailbox.clone(), after.cloned());
-        self.read(move |conn| {
-            mail_ops::keyset::mail_after(conn, &account, &mailbox, after.as_ref(), limit)
-        })
-        .await
+    async fn mail_after(&self, places: &[MailPlace], limit: usize) -> Result<Vec<HeldMail>> {
+        let places = places.to_vec();
+        self.read(move |conn| mail_ops::keyset::mail_after(conn, &places, limit))
+            .await
     }
 }

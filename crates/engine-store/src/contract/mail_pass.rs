@@ -1,9 +1,10 @@
 //! Mail put in a store the way a pass leaves it, for the suites that read a store back.
 
 use engine_core::{
-    mail::Message,
+    ids::MailboxId,
+    mail::{Mailbox, Message},
     search_index::project_message,
-    sync::{SyncScope, SyncState, SyncUpdate},
+    sync::{SyncObject, SyncScope, SyncState, SyncUpdate},
 };
 
 use super::lease_request;
@@ -24,17 +25,39 @@ pub async fn commit_mail<S: Store>(
     messages: Vec<Message>,
     cursor: Option<&SyncState>,
 ) {
-    let claim = store
-        .claim_sync_scope(scope.account().clone(), scope, lease_request("worker", 300))
-        .await
-        .expect("the scope is free");
     let mut derived = DerivedWrite::empty();
     for message in &messages {
         derived.push_mail(project_message(message));
     }
-    let update = SyncUpdate::delta(messages, vec![]);
+    commit(store, scope, messages, &derived, cursor).await;
+}
+
+/// Commits `mailboxes` to `scope`, an account's list of them, as one finished pass.
+///
+/// # Panics
+///
+/// When the store refuses, which fails the test that asked.
+pub async fn commit_mailboxes<S: Store>(store: &S, scope: &SyncScope, mailboxes: &[&str]) {
+    let named = |id: &&str| Mailbox::new(MailboxId::try_from(*id).expect("a mailbox id"), *id);
+    let mailboxes = mailboxes.iter().map(named).collect();
+    let end = SyncState::new("listed");
+    commit(store, scope, mailboxes, &DerivedWrite::empty(), Some(&end)).await;
+}
+
+async fn commit<S: Store, T: SyncObject + Send + Sync>(
+    store: &S,
+    scope: &SyncScope,
+    objects: Vec<T>,
+    derived: &DerivedWrite,
+    cursor: Option<&SyncState>,
+) {
+    let claim = store
+        .claim_sync_scope(scope.account().clone(), scope, lease_request("worker", 300))
+        .await
+        .expect("the scope is free");
+    let update = SyncUpdate::delta(objects, vec![]);
     let unused = SyncState::new("");
-    let mut batch = ApplyBatch::new(&update, &derived, &[], cursor.unwrap_or(&unused));
+    let mut batch = ApplyBatch::new(&update, derived, &[], cursor.unwrap_or(&unused));
     batch.next_state = cursor;
     batch.ends_pass = cursor.is_some();
     store

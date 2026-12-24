@@ -119,6 +119,45 @@ fn a_continuation_is_accepted_until_its_time_and_not_at_it() {
     );
 }
 
+#[test]
+fn a_continuation_valid_for_longer_than_there_is_time_does_not_expire() {
+    let made = request().valid_for(Duration::MAX).now_continuation();
+    for now in [NOW, "9999-01-01T00:00:00Z"] {
+        let mut request = request().after(made.clone());
+        request.now = now.parse().unwrap();
+        assert_eq!(Walk::resume(&query(), &request), Ok(walk()));
+    }
+}
+
+#[test]
+fn a_continuation_longer_than_one_can_be_is_refused_unread() {
+    let padded = |spaces: usize| {
+        let good = r#"{"v":1,"order":"newest_first","authority":"g1","expires":"2026-04-02T12:00:00Z","sources":[{"account":"a","mailbox":"inbox","after":null},{"account":"b","mailbox":"inbox","after":null}],"lowest":null}"#;
+        written(&format!("{good}{}", " ".repeat(spaces)))
+    };
+    assert!(Walk::resume(&query(), &padded(10_000)).is_ok());
+    assert_eq!(
+        Walk::resume(&query(), &padded(20_000)),
+        Err(ContinuationError::Malformed)
+    );
+    // The longest ids a server gives, and a long authority, are within it.
+    let long = |byte: &str| byte.repeat(1_000);
+    let source = MailSource::new(
+        long("a").as_str().try_into().unwrap(),
+        long("\"").as_str().try_into().unwrap(),
+    );
+    let query = MailListQuery::newest([source.clone()]);
+    let request = request().under(Authority::new(long("\u{1}")));
+    let place = at(Some(NOW), &long("k"));
+    let walk = Walk {
+        after: BTreeMap::from([(source.clone(), Some(place.clone()))]),
+        lowest: Some((place, source)),
+    };
+    let next = walk.continuation(ListOrder::NewestFirst, &request);
+    let request = request.after(next);
+    assert_eq!(Walk::resume(&query, &request), Ok(walk));
+}
+
 impl PageRequest {
     fn now_continuation(&self) -> Continuation {
         walk().continuation(ListOrder::NewestFirst, self)
