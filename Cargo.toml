@@ -180,6 +180,19 @@ encodify = "1.0.2"
 # copies of one message and giving filesystem-safe, fixed-length names. Pure Rust,
 # no C surface.
 sha2 = { version = "0.11.0", default-features = false }
+# The random bytes and SHA-256 of a PKCE pair and a `state` (`engine-oauth`): the provider rustls
+# already runs on here, so it adds no crate.
+ring = "0.17.14"
+# base64url without padding, the form RFC 7636 gives a PKCE verifier and challenge.
+base64 = "0.23.1"
+# The public suffix list, for the registrable domain a token may travel within when an issuer
+# lists no resources (`engine-oauth`). The list is compiled in; the crate has no I/O.
+psl = "2.1.268"
+# The two traits reqwest's connector layers are written against. `engine-oauth` stores a grant's
+# state between a connection being up and the first byte sent on it. Leaf crates reqwest already
+# resolves, on the same majors, or its connector would not accept the layer.
+tower-layer = "0.3.3"
+tower-service = "0.3.3"
 # Reads the names and validity window out of a refused certificate, for the summary
 # `engine-tls` hands a host to show (`docs/agent-guidance/tls.md`). `std` only: none of the
 # crate's builder or signature halves.
@@ -228,6 +241,7 @@ provider-zoom = { path = "crates/provider-zoom" }
 engine-sync = { path = "crates/engine-sync" }
 store-sqlite = { path = "crates/store-sqlite" }
 engine-api = { path = "crates/engine-api" }
+engine-oauth = { path = "crates/engine-oauth" }
 
 # Strict, workspace-wide lint policy (AGENTS.md / rust.md). Member crates inherit
 # via `[lints] workspace = true`. Verification runs clippy with `-D warnings`, so
