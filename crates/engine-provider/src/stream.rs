@@ -109,7 +109,7 @@ pub struct EmailChunk {
     pub advance_to: Option<SyncState>,
     /// See [`is_cut_short`](EmailChunk::is_cut_short).
     cut_short: bool,
-    /// See [`is_unproven`](EmailChunk::is_unproven).
+    /// See [`unproven`](EmailChunk::unproven).
     unproven: Option<ListedAfter>,
 }
 

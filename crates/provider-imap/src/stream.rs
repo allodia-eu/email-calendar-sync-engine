@@ -13,7 +13,8 @@
 //!   prior watermark) sees the whole in-window set in one run, so its completing chunk
 //!   **reconciles** against the accumulated present set — tombstoning local rows the server no
 //!   longer has (the `reset`/`clear`/normalizer contract); a *resumed* pass completes additively
-//!   (its present set is partial), deferring the reconcile to the next uninterrupted pass.
+//!   (its present set is partial). Without QRESYNC the next pass reconciles; with it no later delta
+//!   names what was expunged before the backfill began, so the last chunk is marked unproven.
 //! - A **delta** (new arrivals, or a QRESYNC flag/expunge reconcile) or a **`UIDVALIDITY`-reset
 //!   re-snapshot** is delegated to the battle-tested [`crate::sync::sync_page`] and re-chunked with
 //!   [`split_page`]. These are small (a delta) or rare (a reset), so fetching a page whole before
