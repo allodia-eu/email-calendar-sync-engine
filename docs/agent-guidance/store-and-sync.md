@@ -112,6 +112,31 @@ Order is `date_utc DESC` with undated mail last, ties broken on the row's own id
 so the window a `LIMIT` cuts is the same on every read of an unchanged store — a host
 reconciling by row id must not see movement a data change did not cause.
 
+**A row's date is the message's arrival, and the store sees to it that there is one.** The server
+gives it (`received_at`). Where it gave none, or none that can be read, the message arrived when
+this device first stored it. The `Date` header never stands in: it is the sender's word, and one
+years ahead would lead every list and pass for the newest mail a host has seen.
+
+- **The store stamps it, in the upsert**, from its own `Clock`, so every provider and every host
+  gets one rule: `project_message` leaves `date_utc` empty, and the row takes the server's
+  arrival, else the date it already has, else the stamp. A delta, a re-snapshot, a restart or a
+  state change therefore never moves it, and an arrival the server does give later replaces it.
+- **The stamp is when the pass began reading the server** (`ApplyBatch::observed_from`), not when
+  the page was committed. Mail the server takes in while a pass runs is read by the next one, and a
+  host that remembers the newest arrival it has seen must not find that mail older than the stamp.
+  The clocks still have to agree: a device clock that runs ahead dates the message ahead of the
+  server's mail by as much.
+- **Whose date it is, the payload says.** `MailContent` keeps `received_at` as the server gave it,
+  so it is `null` there. A `Message` read back carries the row's date
+  (`StoredState::arrived`), and a `SyncCommit` reports the same one, so an opened message, its list
+  row and a row spliced from a commit agree.
+- **It is this device's.** Two devices date one message by their own first sight of it, and a store
+  that is wiped, or a scope that is forgotten, dates it anew. So does a move that gives the message
+  a new key or files it under another folder's scope: to the store that is another message.
+- A row can hold a `Date` header's instant, or none, where an older build stored it. Nothing tells
+  such a date from an arrival, so it stays until the server gives one; an absent one is filled when
+  the message is next written whole. Undated rows sort last until then.
+
 A list **sorted or narrowed by the person reading it** is the one other list read:
 `StoreRead::list_mail_ordered(scope, filter, order, limit)` and its count,
 `StoreRead::count_mail(scope, filter)` (`list_order.rs`). The scope is a set of accounts or of
@@ -542,10 +567,10 @@ and never tombstoned either. Depth on the snapshot path is the adapter's job, an
 `prune_account_mail_outside_window` is the backstop when a host wants it enforced locally.
 
 `admits` compares **dates**, inclusively, against `received_at`, which is what a provider's own
-date filter compares, and admits a message without one: it is not provably outside the window.
-`sent_at` does not stand in for it, although `MailRow::date_utc` falls back to it for the order of a
-list: a `Date` header may be years older than the arrival, and the cursor passes what is dropped
-here for good.
+date filter compares, and admits a message without one. `sent_at` does not stand in for it: a
+`Date` header may be years older than the arrival, and the cursor passes what is dropped here for
+good. A message new to this device arrives now, which every window holds; one it already has keeps
+its place, and the prune below keeps it too.
 
 **No host does date arithmetic of its own.** `SyncWindow::months_back(n, today)` is the one rule
 for "N months back" (whole calendar months, the day clamped to the month it lands in: 31 March
@@ -919,24 +944,22 @@ cursors and re-syncing (until the prune lowers the recorded depth itself, slice 
 prune would widen back to nothing): the snapshot under the narrower window carries only
 in-window ids, so its reconciliation **tombstones the out-of-window rows**. That path needs the
 provider. When the account cannot reach it, the app can store the new depth but cannot force
-that re-snapshot, so the engine owns a local cleanup that reaches that state offline, but for the
-differences below: `SqliteStore::prune_account_mail_outside_window` (`Engine::prune_account_mail_outside_window`),
+that re-snapshot, so the engine owns a local cleanup that reaches that state offline:
+`SqliteStore::prune_account_mail_outside_window` (`Engine::prune_account_mail_outside_window`),
 returning a `PruneReport { messages_removed }` (`engine-store`).
 
-- It filters `message.date_utc`: the message's `received_at`, falling back to `sent_at`. A
-  provider's window compares the arrival (IMAP `SINCE`, JMAP `after` on `receivedAt`, Graph
-  `receivedDateTime ge`), so for a message whose arrival is known the prune removes what a
+- It filters the arrival the server gave, which is what a provider's window compares (IMAP
+  `SINCE`, JMAP `after` on `receivedAt`, Graph `receivedDateTime ge`), so the prune removes what a
   narrower-window snapshot would. On IMAP that snapshot leaves held mail of the day before the
   floor in place too, because it searches a day further (`imap-smtp.md`). Comparison is on the UTC
   **date** prefix against the window's **inclusive** floor date, so mail *on* the floor is kept and
   only strictly-earlier mail drops.
-- **A message whose arrival is unknown is the exception.** The prune judges it by its `sent_at`,
-  because the row holds one date and what a host prunes is what its list shows as older. A sync
-  admits such a message whatever its `sent_at` says, so the prune can remove one that a delta
-  stored.
-- **Undated mail is kept.** A message with no `date_utc` is not provably out of window, and a
-  prune must never over-delete; a `NULL` date is left in place (an unbounded window is likewise
-  a no-op — nothing is outside it).
+- **A message the server gave no arrival for is kept, however long ago this device stored it.** Its
+  row's date is the device's, and no window is about that: a sync admits the message under every
+  window, and an IMAP listing decided from each message's own date holds it in every one. Removed
+  here, it would be stored anew by the next pass that lists it and arrive again, at the top of the
+  list and as new mail. It leaves when the server stops listing it. The payload, which holds only
+  what the server gave, tells it from a dated one.
 - A **deepened mailbox keeps its older mail**: pass the same `MailboxWindows` the account
   syncs under, and a message filed in a deepened mailbox stays while that mailbox's window
   admits it (above).

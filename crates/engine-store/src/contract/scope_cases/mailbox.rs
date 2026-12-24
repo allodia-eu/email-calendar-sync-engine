@@ -23,7 +23,7 @@ fn at(text: &str) -> UtcDateTime {
     text.parse().unwrap()
 }
 
-/// `list_mail` with a mailbox span selects only that mailbox's dated mail within
+/// `list_mail` with a mailbox span selects only that mailbox's mail within
 /// `[since, until)`, newest first and capped; `oldest_in_mailbox` reports the oldest date the
 /// mailbox holds, whatever span was asked for.
 pub(in crate::contract) async fn a_mailbox_span_reads_one_mailbox_between_two_instants<
@@ -35,12 +35,11 @@ pub(in crate::contract) async fn a_mailbox_span_reads_one_mailbox_between_two_in
     let account = acct("acct-mailbox-span");
     let scope = email_scope(&account);
     // (key, date, mailboxes)
-    let mail: [(&str, Option<&str>, &[&str]); 6] = [
+    let mail: [(&str, Option<&str>, &[&str]); 5] = [
         ("s-new", Some("2026-05-01T09:00:00Z"), &["sent"]),
         ("s-mid", Some("2025-06-01T09:00:00Z"), &["sent"]),
         ("s-both", Some("2025-03-01T09:00:00Z"), &["inbox", "sent"]),
         ("s-old", Some("2024-01-01T00:00:00Z"), &["sent"]),
-        ("s-undated", None, &["sent"]),
         ("i-mid", Some("2025-06-02T09:00:00Z"), &["inbox"]),
     ];
     let mut derived = DerivedWrite::empty();
@@ -92,8 +91,8 @@ pub(in crate::contract) async fn a_mailbox_span_reads_one_mailbox_between_two_in
     assert_eq!(
         keys(&rows),
         vec![pk("s-mid"), pk("s-both"), pk("s-old")],
-        "newest first; `since` is inclusive and `until` exclusive; undated mail and another \
-         mailbox's mail are not selected"
+        "newest first; `since` is inclusive and `until` exclusive; another mailbox's \
+         mail is not selected"
     );
     let page = store
         .list_mail(

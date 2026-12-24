@@ -6,17 +6,21 @@
 //! cursor is stamped with the depth the pass records, and the commit is reported. What differs
 //! between them is only how the cursor is stamped and whether the commits are a widening's.
 
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Instant,
+};
 
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
     mail::Message,
     search_index::project_state_change,
     sync::{SyncScope, SyncState, SyncUpdate},
+    time::UtcDateTime,
 };
 use engine_provider::EmailStream;
 use engine_store::{
-    ApplyBatch, LeaseRequest, Store, StoreError, StoreRead, SyncApplied, SyncLease,
+    ApplyBatch, LeaseRequest, MailSelector, Store, StoreError, StoreRead, SyncApplied, SyncLease,
 };
 use futures_util::StreamExt;
 
@@ -97,7 +101,7 @@ where
             let projected = Instant::now();
             // The shared window and patch rules (`EmailChunk::into_update`). On the snapshot path
             // depth is the adapter's, and `prune_account_mail_outside_window` is the backstop.
-            let (update, advance_to) = chunk.into_update(&self.tuning.window, &mut present);
+            let (mut update, advance_to) = chunk.into_update(&self.tuning.window, &mut present);
             let advance_to = advance_to.map(stamp);
             let mut derived = derive_messages(changed_of(&update));
             for change in update.patched() {
@@ -117,6 +121,7 @@ where
                     applied.upserted = applied.upserted.saturating_sub(repeats);
                     self.totals.add(applied);
                     fetched += count;
+                    self.fill_arrivals(changed_of_mut(&mut update)).await?;
                     self.observer.committed(&SyncCommit {
                         scope: self.scope,
                         fetched,
@@ -135,6 +140,37 @@ where
                 Err(other) => return Err(other),
             }
         }
+    }
+
+    /// Gives each of the just-committed `messages` the server gave no arrival for the one its row
+    /// is dated by, so a host that splices the commit places it where a read of the store does.
+    async fn fill_arrivals(&self, messages: &mut [Message]) -> Result<(), SyncError> {
+        let keys: Vec<ProviderKey> = messages
+            .iter()
+            .filter(|message| message.received_at.is_none())
+            .map(|message| message.id.key().clone())
+            .collect();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let rows = self
+            .store
+            .list_mail(
+                core::slice::from_ref(self.account),
+                MailSelector::Keys(&keys),
+                usize::MAX,
+            )
+            .await?;
+        let arrived: HashMap<ProviderKey, Option<UtcDateTime>> = rows
+            .into_iter()
+            .map(|row| (row.mail.key, row.mail.date_utc))
+            .collect();
+        for message in messages {
+            if message.received_at.is_none() {
+                message.received_at = arrived.get(message.id.key()).copied().flatten();
+            }
+        }
+        Ok(())
     }
 
     /// Says in a commit of its own that the pass has reported all there was, the cursor left where
@@ -212,6 +248,14 @@ impl RunningApplied {
 
 /// The upserted objects of an update (a delta's `changed` or a snapshot's `objects`).
 fn changed_of(update: &SyncUpdate<Message>) -> &[Message] {
+    match update {
+        SyncUpdate::Delta { changed, .. } => changed,
+        SyncUpdate::Snapshot { objects, .. } => objects,
+    }
+}
+
+/// [`changed_of`], to be filled in.
+fn changed_of_mut(update: &mut SyncUpdate<Message>) -> &mut [Message] {
     match update {
         SyncUpdate::Delta { changed, .. } => changed,
         SyncUpdate::Snapshot { objects, .. } => objects,

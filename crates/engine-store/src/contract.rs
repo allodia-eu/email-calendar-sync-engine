@@ -198,6 +198,11 @@ where
     let (store, clock) = make();
     scope_cases::a_resent_object_keeps_the_columns_no_provider_supplies(&store, &clock).await;
     let (store, clock) = make();
+    scope_cases::a_message_without_an_arrival_is_dated_once_by_the_device(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::a_message_without_an_arrival_is_dated_by_the_start_of_its_pass(&store, &clock)
+        .await;
+    let (store, clock) = make();
     scope_cases::a_reply_joins_its_original_across_scopes(&store, &clock).await;
     scope_cases::a_smaller_owned_id_rekeys_every_member(&store, &clock).await;
     scope_cases::one_page_that_shares_an_id_is_one_thread(&store, &clock).await;

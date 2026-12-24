@@ -68,7 +68,7 @@ fn id(name: &str) -> MailboxId {
 
 /// `MailSelector::FiledIn` selects the newest mail filed in any named `(account, mailbox)` pair,
 /// each mailbox matched within its own account only, ordered like `Newest`, a message filed in
-/// several of the named mailboxes once, undated mail last, and nothing for an empty list.
+/// several of the named mailboxes once, and nothing for an empty list.
 pub(in crate::contract) async fn the_newest_mail_filed_in_chosen_mailboxes_is_one_ordered_window<
     S: Store + StoreRead,
 >(
@@ -83,7 +83,7 @@ pub(in crate::contract) async fn the_newest_mail_filed_in_chosen_mailboxes_is_on
         &[
             ("a-inbox-new", Some("2026-05-01T09:00:00Z"), &["inbox"]),
             ("a-inbox-old", Some("2024-01-01T00:00:00Z"), &["inbox"]),
-            ("a-inbox-undated", None, &["inbox"]),
+            ("a-inbox-oldest", Some("2023-01-01T00:00:00Z"), &["inbox"]),
             ("a-both", Some("2025-06-01T09:00:00Z"), &["inbox", "work"]),
             ("a-work", Some("2025-07-01T09:00:00Z"), &["work"]),
             ("a-archive", Some("2026-06-01T09:00:00Z"), &["archive"]),
@@ -117,9 +117,9 @@ pub(in crate::contract) async fn the_newest_mail_filed_in_chosen_mailboxes_is_on
             pk("a-inbox-new"),
             pk("a-both"),
             pk("a-inbox-old"),
-            pk("a-inbox-undated")
+            pk("a-inbox-oldest")
         ],
-        "one mailbox, newest first, undated last; the same key on account b is not selected"
+        "one mailbox, newest first; the same key on account b is not selected"
     );
     assert_eq!(
         read(
@@ -132,7 +132,7 @@ pub(in crate::contract) async fn the_newest_mail_filed_in_chosen_mailboxes_is_on
             pk("b-inbox"),
             pk("a-both"),
             pk("a-inbox-old"),
-            pk("a-inbox-undated")
+            pk("a-inbox-oldest")
         ],
         "a unified inbox is one ordered answer across accounts"
     );
@@ -147,7 +147,7 @@ pub(in crate::contract) async fn the_newest_mail_filed_in_chosen_mailboxes_is_on
             pk("a-work"),
             pk("a-both"),
             pk("a-inbox-old"),
-            pk("a-inbox-undated")
+            pk("a-inbox-oldest")
         ],
         "a message filed in two named mailboxes appears once"
     );
@@ -216,7 +216,7 @@ pub(in crate::contract) async fn filed_in_orders_ties_and_scopes_exactly_like_ne
         &[
             ("y1", tie, &["inbox"]),
             ("dup", newer, &["inbox"]),
-            ("undated", None, &["inbox"]),
+            ("oldest", Some("2023-01-01T00:00:00Z"), &["inbox"]),
         ],
     )
     .await;
@@ -236,7 +236,7 @@ pub(in crate::contract) async fn filed_in_orders_ties_and_scopes_exactly_like_ne
         .collect();
     assert_eq!(
         expected,
-        ["dup", "dup", "y1", "x2", "x1", "undated"].map(pk),
+        ["dup", "dup", "y1", "x2", "x1", "oldest"].map(pk),
         "ties break on scope then key, descending; dup is held in both scopes"
     );
     for limit in [usize::MAX, 6, 4, 1] {

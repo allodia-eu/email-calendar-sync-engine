@@ -205,8 +205,8 @@ pub struct SyncApplied {
 /// A prune drops an account's locally-stored mail whose date falls outside a
 /// narrowed [`SyncWindow`](engine_core::sync::SyncWindow) without a live provider —
 /// the offline counterpart of the reachable "clear cursors + re-snapshot under the
-/// narrower window" path, which differs for mail whose arrival is unknown
-/// (`store-and-sync.md`). `messages_removed` counts the mail objects tombstoned.
+/// narrower window" path (`store-and-sync.md`). `messages_removed` counts the mail objects
+/// tombstoned.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PruneReport {
     /// Mail objects removed (each with its derived search/thread/occurrence rows).
@@ -311,6 +311,10 @@ pub struct ApplyBatch<'a, T: SyncObject> {
     /// the pass read, so the store keeps showing it over the page
     /// ([`StateEdit`](engine_core::write::StateEdit)). Without it, a pass that read a message
     /// just before the change landed would undo it on screen until the next pass.
+    ///
+    /// It is also the arrival of a message first stored by this pass that the server gave none
+    /// for ([`MailRow::date_utc`]). Mail the server takes in while the pass runs is read by the
+    /// next one, and must not be older than what this one dated.
     pub observed_from: Option<UtcDateTime>,
     /// The collection's [`CollectionTag`] as the listing read it **before** this pass fetched
     /// its members, recorded with `next_state` and only with it: a streaming page leaves the

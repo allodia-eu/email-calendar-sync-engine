@@ -33,6 +33,8 @@ use tokio::sync::oneshot;
 mod fixtures;
 use fixtures::*;
 
+#[path = "sync/arrival.rs"]
+mod arrival;
 #[path = "sync/drafts.rs"]
 mod drafts;
 #[path = "sync/expansion.rs"]

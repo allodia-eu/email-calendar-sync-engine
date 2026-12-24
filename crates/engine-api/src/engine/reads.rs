@@ -182,6 +182,7 @@ impl Engine {
                     thread: row.mail.thread_id.map(ThreadRef::derived),
                     revisions: row.mail.revisions,
                     last_modified: row.mail.last_modified,
+                    arrived: row.mail.date_utc,
                 },
             );
             // The payload carries the provider's guess; the row carries the answer a read of the
@@ -203,11 +204,10 @@ impl Engine {
     /// to the object, on demand, for the one message being opened.
     ///
     /// Several accounts in one call is the point: a unified inbox is one ordered answer, not one
-    /// answer per account merged by the host. Messages with no known date sort last, entering the
-    /// window only if dated ones do not fill it. Pair with [`Engine::mail_on_threads`] to pull a
-    /// shown conversation's older members and [`Engine::mail_by_keys`] to resolve a specific
-    /// message the window omits. **Not a folder's list** (a quiet folder can be absent from it):
-    /// read one folder, or a unified inbox, with [`Engine::mailbox_window`].
+    /// answer per account merged by the host. Pair with [`Engine::mail_on_threads`] to pull a shown
+    /// conversation's older members and [`Engine::mail_by_keys`] to resolve a specific message the
+    /// window omits. **Not a folder's list** (a quiet folder can be absent from it): read one
+    /// folder, or a unified inbox, with [`Engine::mailbox_window`].
     ///
     /// # Errors
     ///

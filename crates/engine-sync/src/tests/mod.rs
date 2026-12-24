@@ -48,6 +48,7 @@ use super::{
 #[macro_use]
 mod reads_through;
 
+mod arrival;
 pub(super) mod before_claim;
 mod calendar_expansion_wait;
 mod calendar_fanout;

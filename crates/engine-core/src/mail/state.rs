@@ -136,6 +136,9 @@ pub struct StoredState {
     pub revisions: RevisionTokens,
     /// When the provider last changed the object.
     pub last_modified: Option<UtcDateTime>,
+    /// When the message arrived, as its row says: what the server gave, or the instant this device
+    /// first stored it where the server gave none. The payload holds only the server's.
+    pub arrived: Option<UtcDateTime>,
 }
 
 /// A message whose provider reported a change to its [`MailState`] and nothing else.

@@ -116,7 +116,7 @@ impl<C: Clock> Store for MemStore<C> {
             }
         }
 
-        cell.apply_derived(batch.derived);
+        cell.apply_derived(batch.derived, batch.observed_from.unwrap_or(now));
 
         for rec in batch.reconcile {
             let Some(op) = ops.get_mut(&rec.op) else {
@@ -203,6 +203,7 @@ impl<C: Clock> Store for MemStore<C> {
     }
 
     async fn apply_maintenance(&self, lease: &SyncLease, derived: &DerivedWrite) -> Result<()> {
+        let now = self.clock.now();
         let mut inner = self.lock();
         let cell = inner
             .scopes
@@ -211,7 +212,7 @@ impl<C: Clock> Store for MemStore<C> {
         if lease.token() != cell.token {
             return Err(StoreError::StaleLease);
         }
-        cell.apply_derived(derived);
+        cell.apply_derived(derived, now);
         Ok(())
     }
 

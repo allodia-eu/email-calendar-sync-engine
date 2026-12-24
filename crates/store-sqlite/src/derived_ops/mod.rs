@@ -13,7 +13,7 @@ use engine_core::{
     calendar::ParticipationStatus,
     ids::ProviderKey,
     search_index::{EventParticipantRow, FtsField, MailAddressRow, MembershipRow},
-    time::Horizon,
+    time::{Horizon, UtcDateTime},
 };
 use engine_store::{
     DerivedWrite, IndexRowCounts, OccurrenceRow, Result, StoreError, TzdataVersion,
@@ -28,10 +28,13 @@ use crate::{convert, sql};
 /// `removed` is cleared **first**, then the upserts, so a single re-expansion batch
 /// (`{removed: [event], occurrences: [fresh]}`) clears the stale occurrences and
 /// writes the fresh ones in one transaction without the clear wiping the new rows.
+///
+/// `arrived` dates a message stored for the first time that the server gave no arrival for.
 pub(crate) fn apply_derived(
     tx: &Transaction<'_>,
     scope_key: &str,
     derived: &DerivedWrite,
+    arrived: UtcDateTime,
 ) -> Result<()> {
     for key in &derived.removed {
         delete_derived_rows(tx, scope_key, key.as_str())?;
@@ -77,7 +80,7 @@ pub(crate) fn apply_derived(
         // the scope is lease-held for the whole apply.
         let account = scope_account(tx, scope_key)?;
         for row in &derived.messages {
-            upsert_message(tx, scope_key, &account, row)?;
+            upsert_message(tx, scope_key, &account, row, arrived)?;
         }
         // The graph rows first, then the assignment that reads them: an incoming message has to
         // be *in* the graph before the component it joins is looked up, or it cannot find the

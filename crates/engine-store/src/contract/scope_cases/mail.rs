@@ -80,8 +80,8 @@ pub(super) fn keys(rows: &[crate::read::MailListRow]) -> Vec<ProviderKey> {
     rows.iter().map(|row| row.mail.key.clone()).collect()
 }
 
-/// `list_mail` orders newest first with undated messages last, caps at `limit`, carries each
-/// row's mailbox membership, and drops a message the moment it is tombstoned.
+/// `list_mail` orders newest first, caps at `limit`, carries each row's mailbox membership, and
+/// drops a message the moment it is tombstoned.
 pub(in crate::contract) async fn list_mail_orders_by_date_and_excludes_tombstones<
     S: Store + StoreRead,
 >(
@@ -97,7 +97,7 @@ pub(in crate::contract) async fn list_mail_orders_by_date_and_excludes_tombstone
         vec![
             row("m1", Some("2026-01-03T00:00:00Z"), None),
             row("m2", Some("2026-01-01T00:00:00Z"), None),
-            row("m3", None, None),
+            row("m3", Some("2025-01-01T00:00:00Z"), None),
         ],
     )
     .await;
@@ -110,7 +110,7 @@ pub(in crate::contract) async fn list_mail_orders_by_date_and_excludes_tombstone
     assert_eq!(
         keys(&rows),
         vec![pk("m1"), pk("m2"), pk("m3")],
-        "newest first, and an undated message sorts below every dated one"
+        "newest first"
     );
     assert_eq!(
         rows[0].mailboxes,

@@ -73,14 +73,15 @@ fn open() -> Connection {
 fn every_write_path_leaves_the_dates_in_agreement() {
     let mut conn = open();
     let tx = conn.transaction().unwrap();
+    let now = "2026-04-01T00:00:00Z".parse().unwrap();
     let inbox = [String::from("inbox")];
     let both = [String::from("inbox"), String::from("work")];
 
     // A sync upsert, memberships after the message and before it.
-    upsert_message(&tx, "s", "a", &mail("m1", "2026-01-01T00:00:00Z")).unwrap();
+    upsert_message(&tx, "s", "a", &mail("m1", "2026-01-01T00:00:00Z"), now).unwrap();
     replace_kind(&tx, "s", "m1", MembershipKind::Mailbox, &inbox).unwrap();
     replace_kind(&tx, "s", "m2", MembershipKind::Mailbox, &inbox).unwrap();
-    upsert_message(&tx, "s", "a", &mail("m2", "2026-01-02T00:00:00Z")).unwrap();
+    upsert_message(&tx, "s", "a", &mail("m2", "2026-01-02T00:00:00Z"), now).unwrap();
     assert_eq!(disagreeing(&tx), 0);
     assert_eq!(dated(&tx), 2);
 
@@ -101,12 +102,16 @@ fn every_write_path_leaves_the_dates_in_agreement() {
     assert_eq!(disagreeing(&tx), 0);
 
     // A date change.
-    upsert_message(&tx, "s", "a", &mail("m1", "2026-03-01T00:00:00Z")).unwrap();
+    upsert_message(&tx, "s", "a", &mail("m1", "2026-03-01T00:00:00Z"), now).unwrap();
     assert_eq!(disagreeing(&tx), 0);
-    // A date that goes away.
+    // A message read again without its date, and one stored without one.
     let mut undated = mail("m2", "2026-01-02T00:00:00Z");
     undated.date_utc = None;
-    upsert_message(&tx, "s", "a", &undated).unwrap();
+    upsert_message(&tx, "s", "a", &undated, now).unwrap();
+    assert_eq!(disagreeing(&tx), 0);
+    undated.key = ProviderKey::new("m3").unwrap();
+    upsert_message(&tx, "s", "a", &undated, now).unwrap();
+    replace_kind(&tx, "s", "m3", MembershipKind::Mailbox, &inbox).unwrap();
     assert_eq!(disagreeing(&tx), 0);
 
     // An outbox keyword edit shown at once.

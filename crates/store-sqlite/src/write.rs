@@ -99,7 +99,8 @@ impl<C: Clock> Store for SqliteStore<C> {
         let key = scope_key(lease.scope());
         let token = lease.token().get();
         let derived = derived.clone();
-        self.call(move |conn| scope_ops::maintenance(conn, &key, token, &derived))
+        let now = self.clock.now();
+        self.call(move |conn| scope_ops::maintenance(conn, &key, token, &derived, now))
             .await
     }
 
