@@ -295,6 +295,14 @@ async fn a_message_whose_date_cannot_be_read_is_in_the_window() {
     )
     .await;
     assert_eq!(uids, [2, 4, 5]);
+
+    // A search that was not cut leaves it out as well. It is before no day either, so the count is
+    // short by it, and the dates are read.
+    let rows = rows.replace("* 4 ", "* 3 ");
+    let search = "* SEARCH 4\r\na2 OK done\r\n";
+    let (uids, sent) = searched(&["IMAP4rev1"], 3, &[search, &rows]).await;
+    assert_eq!(uids, [2, 4], "{sent}");
+    assert!(sent.contains("UID SEARCH BEFORE 1-Jul-2026\r\n"), "{sent}");
 }
 
 #[tokio::test]
