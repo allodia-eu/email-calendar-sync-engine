@@ -1,5 +1,5 @@
-//! One attempt to refresh a grant, from the guard to the stored answer. `grant.rs` has the order of
-//! its steps and why each is where it is.
+//! One attempt to refresh a grant, from the guard to the answer. `grant.rs` has the order of its
+//! steps and why each is where it is; `settle.rs` stores what comes of it.
 
 use std::{
     sync::{Arc, Mutex},
@@ -7,24 +7,29 @@ use std::{
 };
 
 use engine_provider::Secret;
+use tokio::time::Instant;
 
 use crate::{
-    GrantError, GrantRecord, IssuerError, Timestamp,
+    GrantError, GrantRecord,
     grant::{Inner, Outcome as Token, lock},
     http::{Commit, Posted},
-    ports::{AttemptResult, Change, PortError, RefreshEvent},
+    ports::{AttemptResult, Awake, Change, LONGEST_HOLD, PortError},
     record::Expected,
-    schedule::Outcome,
+    settle::Unsaved,
     standing::Verdict,
     token::Answer,
 };
 
-/// How long an attempt waits for the guard: longer than its holder needs for two requests that
-/// both run into their limit.
-const GUARD: Duration = Duration::from_secs(150);
+/// How long an attempt waits for the guard: past the longest its holder may keep it.
+const GUARD: Duration = Duration::from_secs(LONGEST_HOLD.as_secs() + 20);
+/// How long after it was given the guard an attempt may still present the token. A request ends
+/// within a minute, and storing its answer has the rest of [`LONGEST_HOLD`].
+const LATEST_START: Duration = Duration::from_secs(LONGEST_HOLD.as_secs() / 2);
 /// How long an issuer that could not be reached is left alone. Nothing was presented, so nothing
 /// is stored and nothing is at stake: this only keeps many callers from dialling at once.
 const UNREACHABLE: Duration = Duration::from_secs(10);
+/// The least time left before a suspension in which the token is still presented.
+const TIME_TO_ANSWER: Duration = Duration::from_secs(10);
 
 /// What an attempt is for.
 #[derive(Debug, Clone)]
@@ -37,33 +42,46 @@ pub(crate) enum Why {
     Refused(Secret),
 }
 
-/// An answer the store did not take, and what it was the answer to.
-///
-/// It may hold the only copy of the next refresh token, so it is kept until the store takes it or
-/// the record is another's.
+/// The time an attempt has: what the system gives the process, and what the guard allows.
 #[derive(Clone)]
-pub(crate) struct Unsaved {
-    expected: Expected,
-    answer: Answer,
-    came_at: Timestamp,
+struct Allowed {
+    awake: Arc<dyn Awake>,
+    guarded_at: Instant,
+}
+
+impl Allowed {
+    /// Why the token may not go out any more, if it may not.
+    fn refuses(&self) -> Option<GrantError> {
+        if self
+            .awake
+            .remaining()
+            .is_some_and(|left| left < TIME_TO_ANSWER)
+        {
+            return Some(GrantError::Suspending);
+        }
+        (self.guarded_at.elapsed() > LATEST_START).then(|| {
+            GrantError::Guard(PortError::new("held too long to present anything under it"))
+        })
+    }
 }
 
 impl Inner {
     /// Refreshes the grant if it is still time to, and says what may be presented now.
     pub(crate) async fn refresh(self: &Arc<Self>, why: Why) -> Token {
-        let _hold = self.ports.suspension.hold();
-        let guard = tokio::time::timeout(GUARD, self.ports.guard.acquire(&self.id)).await;
-        let result = match guard {
-            Ok(Ok(guard)) => {
-                let result = self.under_guard(&why).await;
-                drop(guard);
-                result
-            }
-            Ok(Err(error)) => Err(GrantError::Guard(error)),
-            Err(_) => Err(GrantError::Guard(PortError::new(
-                "another refresh holds the guard",
-            ))),
+        let Some(awake) = self.ports.suspension.hold() else {
+            return Err(GrantError::Suspending);
         };
+        // The attempt is dropped at the end of the statement, and the guard with it, before the
+        // hold is.
+        let result = tokio::select! {
+            biased;
+            result = self.guarded(&why, &awake) => result,
+            () = awake.ending() => Err(GrantError::Suspending),
+        };
+        self.save_later();
+        if matches!(result, Err(GrantError::Suspending)) {
+            return result;
+        }
         match result {
             Err(
                 error @ (GrantError::Guard(_)
@@ -75,7 +93,21 @@ impl Inner {
         }
     }
 
-    async fn under_guard(self: &Arc<Self>, why: &Why) -> Token {
+    async fn guarded(self: &Arc<Self>, why: &Why, awake: &Arc<dyn Awake>) -> Token {
+        let guard = tokio::time::timeout(GUARD, self.ports.guard.acquire(&self.id)).await;
+        let guard = guard
+            .unwrap_or_else(|_| Err(PortError::new("another refresh holds the guard")))
+            .map_err(GrantError::Guard)?;
+        let allowed = Allowed {
+            awake: Arc::clone(awake),
+            guarded_at: Instant::now(),
+        };
+        let result = self.under_guard(why, &allowed).await;
+        drop(guard);
+        result
+    }
+
+    async fn under_guard(self: &Arc<Self>, why: &Why, allowed: &Allowed) -> Token {
         self.save_what_was_not().await?;
         let mut record = self.stored().await?;
         if let Why::Refused(refused) = why
@@ -110,7 +142,7 @@ impl Inner {
                     "not reached a moment ago".to_owned(),
                 ));
             }
-            let answered = self.present(&record).await?;
+            let answered = self.present(&record, allowed).await?;
             record = match self.stored().await? {
                 next if answered || repeated => return self.as_judged(&next),
                 next => next,
@@ -121,146 +153,116 @@ impl Inner {
 
     /// Presents the refresh token of `record` once and stores what comes of it. Whether the issuer
     /// answered.
-    async fn present(self: &Arc<Self>, record: &GrantRecord) -> Result<bool, GrantError> {
-        let expected = record.expected().ok_or(GrantError::NotRenewable)?;
+    async fn present(
+        self: &Arc<Self>,
+        record: &GrantRecord,
+        allowed: &Allowed,
+    ) -> Result<bool, GrantError> {
+        let judged = record.expected().ok_or(GrantError::NotRenewable)?;
+        if let Some(error) = allowed.refuses() {
+            return Err(error);
+        }
         let before = record.state().sending.map_or(0, |sending| sending.tries);
-        let withheld = Arc::new(Mutex::new(None));
-        let form = self.endpoint.refresh_form(expected.refresh_token());
-        let commit = self.commit(expected.clone(), Arc::clone(&withheld));
+        let form = self.endpoint.refresh_form(judged.refresh_token());
+        let committed = Arc::new(Mutex::new(None));
+        let commit = self.commit(judged, allowed.clone(), Arc::clone(&committed));
         let posted = self.client.post(self.endpoint.url(), form, commit).await;
         let came_at = self.now();
         let reached = !matches!(posted, Posted::Unreachable(_));
         self.memory().unreachable_at = (!reached).then_some(came_at);
-        let (answer, result) = match posted {
+        let committed = lock(&committed).take().unwrap_or_else(|| {
+            Err(GrantError::Store(PortError::new(
+                "the store did not answer in time",
+            )))
+        });
+        let reply = match posted {
             Posted::Unreachable(why) => {
                 self.report(before, AttemptResult::Unreachable(why.clone()), false);
                 return Err(GrantError::Unreachable(why));
             }
-            Posted::Withheld => {
-                let error = lock(&withheld).take().unwrap_or_else(|| {
-                    GrantError::Store(PortError::new("the store did not answer in time"))
-                });
-                return Err(error);
+            Posted::Withheld => Err("withheld".to_owned()),
+            Posted::NoAnswer(why) => Err(why),
+            Posted::Reply(reply) => Ok(reply),
+        };
+        let committed = committed.inspect_err(|error| {
+            self.report(before, AttemptResult::Withheld(error.to_string()), false);
+        })?;
+        let silent = |why: String| {
+            let asks = record.state().notice;
+            self.report(before, AttemptResult::NoAnswer(why), asks);
+            Ok(false)
+        };
+        match reply.map(|reply| Answer::read(&reply, came_at)) {
+            Err(why) | Ok(Answer::Unreadable(why)) => silent(why),
+            Ok(answer) => {
+                self.settle(Unsaved::new(committed, answer, came_at, before))
+                    .await?;
+                Ok(true)
             }
-            Posted::NoAnswer(why) => (None, AttemptResult::NoAnswer(why)),
-            Posted::Reply(reply) => match Answer::read(&reply, came_at) {
-                Answer::Unreadable(why) => (None, AttemptResult::NoAnswer(why)),
-                answer => {
-                    let result = result_of(&answer);
-                    (Some(answer), result)
-                }
-            },
-        };
-        let said = match &result {
-            AttemptResult::Refused(error) | AttemptResult::Declined(error) => Some(error.clone()),
-            _ => None,
-        };
-        if said.is_some() || result == AttemptResult::Refreshed {
-            self.memory().said = said;
         }
-        let answered = answer.is_some();
-        let asks = match answer {
-            Some(answer) => {
-                self.settle(Unsaved {
-                    expected,
-                    answer,
-                    came_at,
-                })
-                .await?
-            }
-            None => record.state().notice,
-        };
-        self.report(before, result, asks);
-        Ok(answered)
     }
 
-    /// What runs on the connection before the first byte: the record says that `expected`'s refresh
-    /// token is about to go out, or nothing goes out. The reason for that is left in `withheld`.
+    /// What runs on the connection before the first byte: the record says that the refresh token
+    /// is about to go out, or nothing goes out. `committed` is left with the record's new state, or
+    /// with the reason.
+    ///
+    /// It is written only over the record as it was `judged` under the guard. If another process
+    /// has presented the token since, or stored an answer, the guard was not one: what was judged
+    /// no longer holds, and a second presentation could end the grant.
     fn commit(
         self: &Arc<Self>,
-        expected: Expected,
-        withheld: Arc<Mutex<Option<GrantError>>>,
+        judged: Expected,
+        allowed: Allowed,
+        committed: Arc<Mutex<Option<Result<Expected, GrantError>>>>,
     ) -> Commit {
         let inner = Arc::clone(self);
         Box::pin(async move {
-            let now = inner.now();
-            let stored = inner
-                .rewrite(&expected, &|record| record.presenting(now))
-                .await;
-            let error = match stored {
-                Ok(Some(_)) => return true,
-                Ok(None) => GrantError::Replaced,
-                Err(error) => GrantError::Store(error),
-            };
-            *lock(&withheld) = Some(error);
-            false
+            let result = inner.record_presenting(&judged, &allowed).await;
+            let agreed = result.is_ok();
+            *lock(&committed) = Some(result);
+            agreed
         })
     }
 
-    /// Stores an answer over the record it is the answer for. Whether a person is now asked.
-    ///
-    /// An answer the store does not take is kept in memory: a refresh token that was replaced is
-    /// gone at the issuer, whether or not its successor could be written down.
-    async fn settle(&self, unsaved: Unsaved) -> Result<bool, GrantError> {
-        let now = unsaved.came_at;
-        let settled = self
-            .rewrite(&unsaved.expected, &|record| match &unsaved.answer {
-                Answer::Tokens(tokens) => record.refreshed(tokens, now),
-                Answer::RefreshTokenOnly(token) => record.rotated(token, now),
-                Answer::Refused(_) => record.answered(Outcome::Refused, now),
-                Answer::Throttled(wait) => record.answered(Outcome::Throttled(*wait), now),
-                Answer::Temporary(_) => record.answered(Outcome::Temporary, now),
-                Answer::Declined(_) => record.answered(Outcome::Declined, now),
-                Answer::Unreadable(_) => record.clone(),
-            })
-            .await;
-        match settled {
-            Ok(Some(record)) => Ok(record.state().notice),
-            // Signed out, signed in again, or an earlier write that did land after all.
-            Ok(None) => Ok(false),
-            Err(error) => {
-                self.memory().unsaved = Some(unsaved);
-                Err(GrantError::Store(error))
-            }
+    async fn record_presenting(
+        &self,
+        judged: &Expected,
+        allowed: &Allowed,
+    ) -> Result<Expected, GrantError> {
+        if let Some(error) = allowed.refuses() {
+            return Err(error);
         }
-    }
-
-    /// Stores the answer an earlier attempt could not. Until that works nothing is presented: the
-    /// token in the record is the one that answer replaced.
-    async fn save_what_was_not(&self) -> Result<(), GrantError> {
-        let unsaved = self.memory().unsaved.take();
-        match unsaved {
-            Some(unsaved) => self.settle(unsaved).await.map(drop),
-            None => Ok(()),
-        }
+        let now = self.now();
+        let next = |record: &GrantRecord| record.is_still(judged).then(|| record.presenting(now));
+        let written = self.rewrite(&next).await.map_err(GrantError::Store)?;
+        written
+            .and_then(|record| record.expected())
+            .ok_or(GrantError::Replaced)
     }
 
     /// Stores that a server refused the access token `refused`, if it is still the one stored.
     async fn mark_refused(&self, refused: &Secret) -> Result<GrantRecord, GrantError> {
-        let decide = |stored: Option<&[u8]>| match stored.map(GrantRecord::read) {
-            Some(Ok(record)) if record.access_token().is_some_and(|token| token.is(refused)) => {
-                Change::Write(record.access_refused().to_bytes())
-            }
-            _ => Change::Keep,
+        let next = |record: &GrantRecord| {
+            let stored = record.access_token();
+            stored
+                .is_some_and(|token| token.is(refused))
+                .then(|| record.access_refused())
         };
-        let marked = self.ports.store.replace(&self.id, &decide).await;
-        marked.map_err(GrantError::Store)?;
+        self.rewrite(&next).await.map_err(GrantError::Store)?;
         self.stored().await
     }
 
-    /// Replaces the record with what `next` makes of it, if it is still the one `expected` names.
-    /// The new record, or `None` when it is not.
-    async fn rewrite(
+    /// Replaces the record with what `next` makes of it, if that is anything. The new record, or
+    /// `None` when the stored one stays.
+    pub(crate) async fn rewrite(
         &self,
-        expected: &Expected,
-        next: &(dyn Fn(&GrantRecord) -> GrantRecord + Send + Sync),
+        next: &(dyn Fn(&GrantRecord) -> Option<GrantRecord> + Send + Sync),
     ) -> Result<Option<GrantRecord>, PortError> {
         let written = Mutex::new(None);
         let decide = |stored: Option<&[u8]>| {
             let record = stored
                 .and_then(|bytes| GrantRecord::read(bytes).ok())
-                .filter(|record| record.is(expected))
-                .map(|record| next(&record));
+                .and_then(|record| next(&record));
             let change = record
                 .as_ref()
                 .map_or(Change::Keep, |record| Change::Write(record.to_bytes()));
@@ -286,37 +288,14 @@ impl Inner {
     /// `error`. A record that is gone or not to be used is the better reason.
     async fn or_what_is_stored(&self, error: GrantError, why: &Why) -> Token {
         let record = self.stored().await?;
-        let Verdict::Present { token, .. } = self.judge(&record, self.now()) else {
-            return Err(error);
-        };
-        match why {
-            Why::Refused(refused) if token.is(refused) => Err(error),
-            _ => Ok(token),
+        match (self.judge(&record, self.now()), why) {
+            (Verdict::Present { token, .. }, Why::Refused(refused)) if token.is(refused) => {
+                Err(error)
+            }
+            (Verdict::Present { token, .. }, _) => Ok(token),
+            // What another process stored meanwhile says when to come back.
+            (Verdict::Nothing(better), _) if matches!(error, GrantError::Replaced) => Err(better),
+            _ => Err(error),
         }
-    }
-
-    fn report(&self, unanswered_before: u64, result: AttemptResult, asks_to_sign_in: bool) {
-        if let Some(observer) = &self.ports.observer {
-            observer.observed(&RefreshEvent {
-                grant: self.id.clone(),
-                unanswered_before,
-                result,
-                asks_to_sign_in,
-            });
-        }
-    }
-}
-
-fn result_of(answer: &Answer) -> AttemptResult {
-    let declined = |error: &IssuerError| AttemptResult::Declined(error.clone());
-    match answer {
-        Answer::Tokens(_) => AttemptResult::Refreshed,
-        Answer::RefreshTokenOnly(_) => {
-            AttemptResult::NoAnswer("a success without an access token".to_owned())
-        }
-        Answer::Refused(error) => AttemptResult::Refused(error.clone()),
-        Answer::Throttled(_) => AttemptResult::Throttled,
-        Answer::Temporary(error) | Answer::Declined(error) => declined(error),
-        Answer::Unreadable(why) => AttemptResult::NoAnswer(why.clone()),
     }
 }

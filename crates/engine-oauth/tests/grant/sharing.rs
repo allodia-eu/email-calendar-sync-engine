@@ -2,7 +2,7 @@
 
 use std::{sync::atomic::Ordering, time::Duration};
 
-use engine_oauth::{Grant, GrantError};
+use engine_oauth::{Grant, GrantError, LONGEST_HOLD};
 use engine_provider::Secret;
 use futures_util::future::join_all;
 
@@ -116,7 +116,7 @@ async fn a_guard_that_never_comes_free_is_not_waited_for_for_ever() {
     let began = tokio::time::Instant::now();
     let error = grant.access_token().await.unwrap_err();
     assert!(matches!(error, GrantError::Guard(_)), "{error:?}");
-    assert_eq!(began.elapsed(), Duration::from_secs(150));
+    assert_eq!(began.elapsed(), LONGEST_HOLD + Duration::from_secs(20));
     tokio::time::resume();
     drop(elsewhere);
     assert_eq!(given(grant.access_token().await), "at-2");

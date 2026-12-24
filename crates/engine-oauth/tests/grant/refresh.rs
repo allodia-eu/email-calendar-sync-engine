@@ -29,7 +29,7 @@ async fn a_refresh_stores_what_it_got_before_anyone_has_it() {
     assert!(!world.guard.is_held());
     let events = world.events();
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].result, AttemptResult::Refreshed);
+    assert_eq!(events[0].result, AttemptResult::Refreshed { granted: None });
     assert_eq!(events[0].unanswered_before, 0);
     assert_eq!(events[0].grant.as_str(), "alice@test.local");
     assert!(!format!("{:?}", events[0]).contains("alice"));
@@ -125,25 +125,6 @@ async fn nothing_is_sent_that_could_not_be_written_down_first() {
     // The next connection is answered after the last was read to its end.
     assert_eq!(given(grant.access_token().await), "at-2");
     assert_eq!(world.issuer.presented(), ["rt-1"]);
-}
-
-/// The successor of a spent refresh token exists once. It is not lost to a full disk, and nobody
-/// has the access token until it is safe.
-#[tokio::test]
-async fn an_answer_the_store_does_not_take_is_stored_first_thing_next_time() {
-    let world = World::new(Reuse::Revokes);
-    // Three earlier requests went unanswered, so the next one after this would be a while.
-    world
-        .disk
-        .edit("sending", json!({"tries": 3, "last": T0 - 60}));
-    world.disk.fail_a_write_after(1);
-    let grant = world.process();
-    let error = grant.access_token().await.unwrap_err();
-    assert!(matches!(error, GrantError::Store(_)), "{error:?}");
-    assert_eq!(world.disk.json()["refresh_token"], "rt-1");
-    assert_eq!(given(grant.access_token().await), "at-2");
-    assert_eq!(world.disk.json()["refresh_token"], "rt-2");
-    assert_eq!(world.issuer.requests(), 1);
 }
 
 #[tokio::test]

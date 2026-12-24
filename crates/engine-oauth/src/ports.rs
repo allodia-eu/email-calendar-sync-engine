@@ -4,11 +4,11 @@
 //! The promises here are what the library's own rest on. A record that can be half written, or a
 //! guard that outlives its process, loses a sign-in no code in this crate can save.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 
-use crate::{Clock, IssuerError, SystemClock};
+use crate::{Clock, GrantedScopes, IssuerError, SystemClock};
 
 /// Which stored sign-in: the host's own name for it.
 ///
@@ -35,7 +35,7 @@ impl core::fmt::Debug for GrantId {
 }
 
 /// Something a host's port failed at. The message goes to logs, so it holds nothing of a record.
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct PortError(Arc<str>);
 
@@ -91,6 +91,11 @@ pub trait GrantStore: Send + Sync + core::fmt::Debug {
     /// on the condition that what it read is still there; the last answer is the one that counts.
     /// Nothing waits for a network while the store is locked for this.
     ///
+    /// `decide` is borrowed, so a store whose calls block cannot take it to another thread. It
+    /// reads there, asks `decide` here, and writes there on the condition that the bytes are still
+    /// the ones it read, from the start again if they are not. The future may be dropped at any
+    /// point, which must do no more than a kill would.
+    ///
     /// # Errors
     ///
     /// The record is the whole old one or the whole new one; the caller reads before it decides
@@ -126,6 +131,13 @@ impl core::fmt::Debug for Held {
     }
 }
 
+/// How long a [`RefreshGuard`] may be held, and so the shortest life a host may give a claim that
+/// ends by itself.
+///
+/// The library holds itself to it by its own clock: it starts no request later than half of this
+/// after it was given the guard, and stops storing an answer before the rest is over.
+pub const LONGEST_HOLD: Duration = Duration::from_secs(180);
+
 /// The right to refresh a sign-in, one holder at a time among everything that shares the store.
 ///
 /// It is held from before the refresh token is presented until the answer is stored, so a
@@ -135,9 +147,16 @@ impl core::fmt::Debug for Held {
 pub trait RefreshGuard: Send + Sync + core::fmt::Debug {
     /// Waits for the guard of `id`. Dropping the future gives up the place in the queue.
     ///
-    /// The guard **dies with its process**: a file lock the kernel releases, or for machines that
-    /// share only a database a claim the next one waits out. A process that is the only one to
-    /// use a store may hold a lock of its own.
+    /// It shuts out every other holder, **in this process as well**: two [`Grant`](crate::Grant)s
+    /// over one record are two holders. A POSIX record lock (`fcntl`) does not do that, since a
+    /// process never conflicts with itself, and closing any descriptor of the file lets go of it;
+    /// `flock`, an open file description lock, or a lock of the process beside the file's does.
+    ///
+    /// It **dies with its process**: a file lock the kernel releases, not a flag in a file.
+    /// Machines that share only a database use a claim that the next one waits out, with a life of
+    /// at least [`LONGEST_HOLD`]. A claim that ends too soon (a machine that slept) does not lead
+    /// to a second presenter by itself: what is about to be presented is recorded only over the
+    /// record as it was judged under the guard.
     ///
     /// # Errors
     ///
@@ -145,11 +164,27 @@ pub trait RefreshGuard: Send + Sync + core::fmt::Debug {
     async fn acquire(&self, id: &GrantId) -> Result<Held, PortError>;
 }
 
-/// Keeps the operating system from suspending the process while something is held.
+/// Asks the operating system not to suspend the process for a while.
 pub trait SuspensionHold: Send + Sync + core::fmt::Debug {
-    /// Asks for time until the answer is dropped. Best effort: a process suspended anyway is one
-    /// that was killed, as far as the record is concerned.
-    fn hold(&self) -> Held;
+    /// Time to work in, or `None` when the system gives none: nothing is then begun.
+    ///
+    /// It is let go of by dropping it, always after the refresh guard: a system may kill a process
+    /// it suspends with a file lock in its hands.
+    fn hold(&self) -> Option<Arc<dyn Awake>>;
+}
+
+/// Time the operating system has given the process.
+#[async_trait]
+pub trait Awake: Send + Sync {
+    /// How much of it is left, or `None` where there is no limit. No refresh token is presented
+    /// with less than ten seconds.
+    fn remaining(&self) -> Option<Duration>;
+
+    /// Returns when the time is about to be over (what iOS calls the expiration handler). The
+    /// attempt under way is then dropped, the guard with it, and this last: the record says that a
+    /// request went out, and the next process to run repeats it. Never returns where there is no
+    /// limit.
+    async fn ending(&self);
 }
 
 /// [`SuspensionHold`] on a system that suspends nothing.
@@ -157,8 +192,19 @@ pub trait SuspensionHold: Send + Sync + core::fmt::Debug {
 pub struct NeverSuspended;
 
 impl SuspensionHold for NeverSuspended {
-    fn hold(&self) -> Held {
-        Held::nothing()
+    fn hold(&self) -> Option<Arc<dyn Awake>> {
+        Some(Arc::new(Self))
+    }
+}
+
+#[async_trait]
+impl Awake for NeverSuspended {
+    fn remaining(&self) -> Option<Duration> {
+        None
+    }
+
+    async fn ending(&self) {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -182,7 +228,12 @@ pub struct RefreshEvent {
 #[non_exhaustive]
 pub enum AttemptResult {
     /// The grant works: a new access token is stored.
-    Refreshed,
+    Refreshed {
+        /// The scopes the issuer says the grant carries now; `None` when it named none, which
+        /// means "unchanged". The record has no place for them: a host that shows or acts on them
+        /// keeps them in its own document.
+        granted: Option<GrantedScopes>,
+    },
     /// The issuer refused the grant.
     Refused(IssuerError),
     /// The issuer takes no requests for now (`429`, `503`).
@@ -193,11 +244,17 @@ pub enum AttemptResult {
     NoAnswer(String),
     /// The connection did not come up, so nothing was presented.
     Unreachable(String),
+    /// The connection came up and nothing was presented on it: the record could not be written, had
+    /// changed, or the time to do it in was over.
+    Withheld(String),
+    /// The issuer answered and the store did not take it. It is kept and stored later, and what it
+    /// was is reported then.
+    NotStored(PortError),
 }
 
 /// Where a host hears of every attempt. The library has no logger of its own.
 pub trait RefreshObserver: Send + Sync + core::fmt::Debug {
-    /// Called once per attempt, after its result is stored.
+    /// Called after an attempt's result is stored, and when it could not be. It must not wait.
     fn observed(&self, event: &RefreshEvent);
 }
 

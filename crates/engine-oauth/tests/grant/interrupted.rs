@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use engine_http::test_server::user_agent;
 use engine_oauth::{
-    Grant, GrantError, GrantId, Ports, RefreshEvent, RefreshObserver, Standing, TokenClient,
+    AddressPolicy, Grant, GrantError, GrantId, Ports, RefreshEvent, RefreshObserver, Standing,
+    TokenClient,
 };
 use engine_tls::TlsClientConfig;
 
 use crate::{
     issuer::Reuse,
-    support::{T0, World, a_new_sign_in, eventually, given},
+    support::{T0, World, a_new_sign_in, eventually, given, the_tokens_of},
 };
 
 #[tokio::test]
@@ -57,6 +58,25 @@ async fn a_new_sign_in_wins_over_a_refresh_of_the_last() {
     assert_eq!(record["refresh_token"], "rt-9");
     assert_eq!(record["host_data"], "the host's own");
     assert_eq!(record.get("sending"), None);
+}
+
+/// Nobody can say here whether the same person signed in, so their refresh token is neither lost
+/// nor joined to another's access token.
+#[tokio::test]
+async fn a_new_sign_in_without_a_refresh_token_does_not_replace_one() {
+    let world = World::new(Reuse::Refuses);
+    let before = world.disk.json();
+    let grant = world.process();
+    let body = r#"{"access_token":"at-9","expires_in":3600}"#;
+    let tokens = the_tokens_of(body, T0).await;
+    let refused = grant.sign_in(&tokens, Some("new")).await;
+    assert!(matches!(refused, Err(GrantError::NoRefreshToken)));
+    assert_eq!(world.disk.json(), before);
+
+    grant.sign_out().await.unwrap();
+    grant.sign_in(&tokens, Some("new")).await.unwrap();
+    assert_eq!(given(grant.access_token().await), "at-9");
+    grant.sign_in(&tokens, None).await.expect("nothing to lose");
 }
 
 #[tokio::test]
@@ -111,7 +131,7 @@ async fn a_panic_in_a_port_ends_one_attempt_and_not_the_grant() {
     let ports = Ports::new(world.disk.clone(), world.guard.clone())
         .with_clock(world.clock.clone())
         .with_observer(Arc::new(Panics));
-    let client = TokenClient::new(TlsClientConfig::bundled(), user_agent());
+    let client = TokenClient::new(TlsClientConfig::bundled(), user_agent(), AddressPolicy::Any);
     let id = GrantId::new("bob@test.local");
     let grant = Grant::new(id, world.issuer.endpoint(), client, ports);
     let error = grant.access_token().await.unwrap_err();

@@ -38,12 +38,12 @@ pub enum RecordError {
     Unreadable,
 }
 
-/// Which stored sign-in, holding which refresh token, a request was made for. An answer is written
-/// only over the record that still says both.
+/// Which stored sign-in a request is for, holding which refresh token, in which state.
 #[derive(Clone)]
 pub(crate) struct Expected {
     generation: u64,
     refresh_token: Secret,
+    state: State,
 }
 
 impl Expected {
@@ -110,8 +110,7 @@ impl GrantRecord {
 
     /// The record of a new sign-in over this one: its tokens, the next generation, and nothing
     /// that described the last. `host_data` stays where the new sign-in brings none.
-    #[must_use]
-    pub fn signed_in_again(&self, tokens: &TokenSet, host_data: Option<&str>) -> Self {
+    pub(crate) fn signed_in_again(&self, tokens: &TokenSet, host_data: Option<&str>) -> Self {
         let mut next = Self::signed_in(tokens, host_data.or(self.host_data()));
         let generation = self.generation().saturating_add(1).min(MAX_INTEGER);
         next.set("generation", Some(generation.into()));
@@ -119,8 +118,7 @@ impl GrantRecord {
     }
 
     /// The record of a first sign-in.
-    #[must_use]
-    pub fn signed_in(tokens: &TokenSet, host_data: Option<&str>) -> Self {
+    pub(crate) fn signed_in(tokens: &TokenSet, host_data: Option<&str>) -> Self {
         let mut record = Self::new(tokens.refresh_token(), host_data);
         record.set_access(Some(tokens));
         record
@@ -138,12 +136,19 @@ impl GrantRecord {
         Some(Expected {
             generation: self.generation(),
             refresh_token: text(&self.0, "refresh_token").map(Secret::new)?,
+            state: self.state(),
         })
     }
 
+    /// Whether this is the sign-in `expected` names, with the same refresh token.
     pub(crate) fn is(&self, expected: &Expected) -> bool {
         self.generation() == expected.generation
             && text(&self.0, "refresh_token") == Some(expected.refresh_token.expose())
+    }
+
+    /// Whether, besides, nobody has presented that token or stored an answer since.
+    pub(crate) fn is_still(&self, expected: &Expected) -> bool {
+        self.is(expected) && self.state().is_still(&expected.state)
     }
 
     /// The members the schedule goes by.

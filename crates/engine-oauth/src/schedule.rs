@@ -137,6 +137,18 @@ impl State {
         self
     }
 
+    /// Whether this is `judged`, but for a server having refused the access token since: no other
+    /// process has presented the refresh token or stored an answer.
+    pub(crate) fn is_still(&self, judged: &Self) -> bool {
+        let unrefused = |mut state: Self| {
+            if let Some(access) = &mut state.access {
+                access.refused = false;
+            }
+            state
+        };
+        unrefused(*self) == unrefused(*judged)
+    }
+
     /// Whether the stored access token can be presented at `now`. One issued in the future was
     /// dated by another clock, so its expiry says nothing either.
     pub(crate) fn access_works(&self, now: Timestamp) -> bool {

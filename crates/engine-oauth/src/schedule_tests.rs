@@ -279,7 +279,7 @@ fn an_access_token_from_the_future_is_not_presented() {
 
 /// Refusals dated by a clock that ran ahead keep their count, and their hour starts again.
 #[test]
-fn a_changed_clock_does_not_ask_early() {
+fn times_dated_ahead_of_the_clock_do_not_ask_early() {
     let ahead = asked(State::default(), DAY, Outcome::Refused);
     let state = asked(ahead, DAY + 60, Outcome::Refused);
     let state = asked(state, 0, Outcome::Refused);
@@ -292,8 +292,24 @@ fn a_changed_clock_does_not_ask_early() {
     let run = asked(run, 0, Outcome::Declined);
     assert_eq!(run.failing_since, Some(t(0)));
     // Put forward a day, two refusals are still two.
-    let two = asked(State::default(), 0, Outcome::Refused);
-    assert!(!asked(two, DAY, Outcome::Refused).notice);
+    let one = asked(State::default(), 0, Outcome::Refused);
+    assert!(!asked(one, DAY, Outcome::Refused).notice);
+}
+
+/// The hour is read off the clock, so one put forward between refusals shortens it. The person is
+/// asked early, the grant is still tried, and a success takes the question back.
+#[test]
+fn a_clock_put_forward_after_two_refusals_asks_at_the_third() {
+    let two = asked(
+        asked(State::default(), 0, Outcome::Refused),
+        60,
+        Outcome::Refused,
+    );
+    let asking = asked(two, DAY, Outcome::Refused);
+    assert!(asking.notice);
+    assert!(asking.may_try_at_start(t(DAY + 1)));
+    let state = asked(asking, DAY + HOURS, Outcome::Granted(None));
+    assert!(!state.notice);
 }
 
 #[test]

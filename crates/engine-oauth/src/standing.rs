@@ -97,15 +97,26 @@ pub enum GrantError {
     /// What is stored is not this release's to use.
     #[error(transparent)]
     Record(#[from] RecordError),
-    /// The store failed. What the issuer answered, if it did, is kept and stored at the next call.
+    /// The store failed. What the issuer answered, if it did, is kept and stored as soon as the
+    /// store takes it ([`Grant::finish`](crate::Grant::finish)).
     #[error("credential store: {0}")]
     Store(PortError),
     /// The refresh guard could not be had, so nothing was presented.
     #[error("refresh guard: {0}")]
     Guard(PortError),
-    /// Another sign-in replaced this one while it was being refreshed. Ask again.
+    /// The stored sign-in changed while it was being refreshed: a new sign-in, or another process.
+    /// Ask again.
     #[error("the sign-in was replaced")]
     Replaced,
+    /// The operating system gives no time to refresh in, or took it back. The next attempt is for
+    /// when the process runs again.
+    #[error("the process is about to be suspended")]
+    Suspending,
+    /// A new sign-in brought no refresh token, and one is stored that may be this person's or
+    /// another's. Nothing was changed. The person signs in again with a request that makes the
+    /// issuer give one (`prompt=consent` at many), or signs out first.
+    #[error("the issuer gave no refresh token, and one is stored")]
+    NoRefreshToken,
     /// The runtime ended the attempt. The record says how far it got.
     #[error("the attempt was interrupted")]
     Interrupted,

@@ -5,10 +5,12 @@
 //! 1. Hold off suspension, take the refresh guard, and read the record **under** it: another
 //!    process may have refreshed while this one waited, and then there is nothing to do.
 //! 2. Bring the connection up. A device without a network stops here, with nothing stored.
-//! 3. Store that the refresh token is about to go out. If that fails, send nothing.
+//! 3. Store that the refresh token is about to go out, if the record is still as it was judged. If
+//!    that fails, send nothing.
 //! 4. Send, once, and read the answer.
 //! 5. Store the answer, if the record is still the one the request was made for. A sign-out or a
-//!    new sign-in in the meantime wins, and the answer is dropped.
+//!    new sign-in in the meantime wins, and the answer is dropped. A store that fails is asked
+//!    again before the guard is let go of, and after that until it takes the answer.
 //! 6. Release the guard, and only then hand the token out.
 //!
 //! The guard is never held through a wait: what the schedule says is stored, and
@@ -31,9 +33,10 @@ use futures_util::{
 use crate::{
     AccessToken, GrantError, GrantRecord, IssuerError, Standing, Timestamp, TokenClient,
     TokenEndpoint, TokenSet,
-    attempt::{Unsaved, Why},
+    attempt::Why,
     ports::{Change, GrantId, Ports},
     record::RecordError,
+    settle::Unsaved,
     standing::{Verdict, standing},
 };
 
@@ -59,7 +62,9 @@ struct Flight {
 /// presents the refresh token; they only share less.
 ///
 /// Its methods run on the host's tokio runtime. A refresh is a task of its own, so a caller that
-/// stops waiting does not abandon a request already sent.
+/// stops waiting does not abandon a request already sent. **A runtime that is shut down does**, a
+/// refresh begun behind a caller's back included: a host that ends calls [`finish`](Self::finish)
+/// first.
 #[derive(Debug, Clone)]
 pub struct Grant(pub(crate) Arc<Inner>);
 
@@ -69,6 +74,8 @@ pub(crate) struct Inner {
     pub(crate) client: TokenClient,
     pub(crate) ports: Ports,
     memory: Mutex<Memory>,
+    /// Whether a task is storing an answer the store did not take.
+    pub(crate) saving: AtomicBool,
 }
 
 /// What need not outlive the process.
@@ -79,9 +86,17 @@ pub(crate) struct Memory {
     /// When the issuer could last not be reached.
     pub(crate) unreachable_at: Option<Timestamp>,
     /// An answer the store did not take.
-    pub(crate) unsaved: Option<Unsaved>,
+    pub(crate) unsaved: Option<Arc<Unsaved>>,
     /// The issuer's last error.
     pub(crate) said: Option<IssuerError>,
+}
+
+impl Memory {
+    /// The result of the attempt under way.
+    fn under_way(&self) -> Option<Shareable> {
+        let flight = self.flight.as_ref()?;
+        (!flight.landed.load(Ordering::Acquire)).then(|| flight.result.clone())
+    }
 }
 
 impl core::fmt::Debug for Inner {
@@ -102,6 +117,7 @@ impl Grant {
             client,
             ports,
             memory: Mutex::default(),
+            saving: AtomicBool::new(false),
         }))
     }
 
@@ -184,6 +200,27 @@ impl Grant {
         Err(GrantError::Replaced)
     }
 
+    /// Waits for the refresh under way, if there is one, and stores an answer the store has not
+    /// taken yet. For a process or a runtime about to end: dropping either in the middle of a
+    /// request is what a kill does, and an issuer that forgives no repeat ends the grant for it.
+    ///
+    /// Begins no refresh, and returns at once when nothing is outstanding. An issuer that does not
+    /// answer, a store that fails and another process with the guard can each keep it for a while,
+    /// so a host with little time puts a limit of its own around it.
+    ///
+    /// # Errors
+    ///
+    /// [`GrantError::Store`] if an answer could still not be stored. It is lost with the process.
+    pub async fn finish(&self) -> Result<(), GrantError> {
+        loop {
+            let flight = self.0.memory().under_way();
+            let Some(flight) = flight else { break };
+            // Its own callers have its result.
+            let _ = flight.await;
+        }
+        self.0.save_what_was_not().await
+    }
+
     /// How the sign-in stands, from what is stored. Makes no request.
     ///
     /// # Errors
@@ -206,8 +243,14 @@ impl Grant {
     ///
     /// A refresh of the sign-in it replaces may still be under way; its answer is dropped.
     ///
+    /// An issuer may leave the refresh token out for somebody who has consented before. The stored
+    /// one is then neither thrown away nor kept beside the new access token: nothing here can tell
+    /// whether the same person signed in, and one person's refresh token must not follow another's
+    /// access token.
+    ///
     /// # Errors
     ///
+    /// [`GrantError::NoRefreshToken`] if `tokens` has none and the stored sign-in does,
     /// [`GrantError::Record`] if a newer release stored this sign-in, which is then left as it is,
     /// or [`GrantError::Store`].
     pub async fn sign_in(
@@ -217,6 +260,9 @@ impl Grant {
     ) -> Result<(), GrantError> {
         self.write(&|stored| match stored.map(GrantRecord::read) {
             Some(Err(RecordError::Newer)) => Err(RecordError::Newer.into()),
+            Some(Ok(record)) if tokens.refresh_token().is_none() && record.expected().is_some() => {
+                Err(GrantError::NoRefreshToken)
+            }
             Some(Ok(record)) => Ok(record.signed_in_again(tokens, host_data)),
             Some(Err(RecordError::Unreadable)) | None => {
                 Ok(GrantRecord::signed_in(tokens, host_data))
@@ -282,10 +328,8 @@ impl Grant {
     /// Joins the attempt under way, or begins one for `why`. Says whether it began here.
     fn fly(&self, why: Why) -> (Shareable, bool) {
         let mut memory = self.0.memory();
-        if let Some(flight) = &memory.flight
-            && !flight.landed.load(Ordering::Acquire)
-        {
-            return (flight.result.clone(), false);
+        if let Some(flight) = memory.under_way() {
+            return (flight, false);
         }
         let landed = Arc::new(AtomicBool::new(false));
         let landing = Landing(Arc::clone(&landed));

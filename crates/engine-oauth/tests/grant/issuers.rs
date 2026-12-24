@@ -52,7 +52,7 @@ async fn a_request_that_got_no_answer_is_repeated_at_once() {
         let events = world.events();
         assert!(matches!(events[0].result, AttemptResult::NoAnswer(_)));
         assert_eq!(events[1].unanswered_before, 1);
-        assert_eq!(events[1].result, AttemptResult::Refreshed);
+        assert_eq!(events[1].result, AttemptResult::Refreshed { granted: None });
 
         // A stray copy of the first may still arrive, so nobody refreshes yet.
         let refused = grant.access_token_refused(&Secret::new("at-3")).await;
