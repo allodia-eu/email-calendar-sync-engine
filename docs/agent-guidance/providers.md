@@ -279,6 +279,13 @@ one request or guarantee with a typed answer.
   a message from before the window is then missing from it whether it exists or not.
 - **A pass that fails late keeps its progress.** `Collected::read` fails with a `ReadFailure`: the
   failure, and beside it what had arrived up to the last checkpoint, to record and resume from.
+- **A large pass is read for what the host keeps of it.** `Collected::read` holds every message:
+  500,000 with ordinary envelopes took 2.2 GiB at the peak. `Collected::read_reduced` maps each
+  message as it arrives and holds only the result (0.1 to 0.2 GiB for a size and a date, or two
+  ids), netted by the message's id, with the same `Finished` and `Unfinished`. It is a map and not
+  a running total, because a message listed and then destroyed in one pass is taken back out of the
+  result, which nothing could do to a total. `Finished::into_changes` and
+  `Unfinished::into_seen` hand the result over by value.
 - **What an unfinished pass saw is recorded before resuming.** Its `resume` checkpoint lies behind
   every change in `Seen`, a destroy it names included, and the resumed pass does not repeat them.
   `NetChanges` nets a pass's items, so a message created and then destroyed within one is only

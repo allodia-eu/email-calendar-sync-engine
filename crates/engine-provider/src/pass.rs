@@ -74,11 +74,12 @@ impl Checkpoint {
 }
 
 /// One slice of a pass's changes, or all of them
-/// ([`NetChanges`](crate::NetChanges)), each message as it last was.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct FeedChanges {
+/// ([`NetChanges`](crate::NetChanges)), each message as it last was. `T` is what a reader keeps of
+/// a message ([`Collected::read_reduced`](crate::Collected::read_reduced)); a feed sends it whole.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FeedChanges<T = Message> {
     /// Messages created or replaced.
-    pub changed: Vec<Message>,
+    pub changed: Vec<T>,
     /// Changes of keywords, labels or filing to messages the reader already has, or that
     /// [`changed`](Self::changed) lists: each carries the whole resulting state.
     pub patched: Vec<MailStateChange>,
@@ -91,6 +92,18 @@ pub struct FeedChanges {
     /// be old, and records that they are missing or out of date. No later pass names them unless
     /// they change again or the scope is listed anew.
     pub unreadable: Vec<ProviderKey>,
+}
+
+impl Default for FeedChanges {
+    fn default() -> Self {
+        Self {
+            changed: Vec::new(),
+            patched: Vec::new(),
+            removed: Vec::new(),
+            present: Vec::new(),
+            unreadable: Vec::new(),
+        }
+    }
 }
 
 impl FeedChanges {

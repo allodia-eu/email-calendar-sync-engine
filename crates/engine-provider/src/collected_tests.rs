@@ -1,15 +1,18 @@
 //! Which passes may be decided from, and what an unfinished one hands on.
 
-use engine_core::{ids::MailboxId, sync::SyncWindow};
+use engine_core::{
+    ids::{MailboxId, ProviderKey},
+    sync::SyncWindow,
+};
 
 use super::*;
 use crate::{
-    FeedStream, RAW_STATE_FEED, SyncKind,
+    FeedStream, ListedAfter, RAW_STATE_FEED, SyncKind,
     feed_test_support::{at, flagged, folder, key, message, moved, read, scope},
 };
 
 /// A feed that replays `items` whatever it is asked, and lists the mail of one folder.
-struct Replayed {
+pub(super) struct Replayed {
     guarantee: FeedGuarantee,
     items: Vec<FeedItem>,
     /// What the stream fails with behind its items, if it fails.
@@ -17,7 +20,7 @@ struct Replayed {
 }
 
 impl Replayed {
-    fn explicit(items: Vec<FeedItem>) -> Self {
+    pub(super) fn explicit(items: Vec<FeedItem>) -> Self {
         Self {
             guarantee: FeedGuarantee::EndsExplicitly,
             items,
@@ -25,7 +28,7 @@ impl Replayed {
         }
     }
 
-    fn throttled_after(items: Vec<FeedItem>) -> Self {
+    pub(super) fn throttled_after(items: Vec<FeedItem>) -> Self {
         let failure = || PassFailure::Failed(ProviderError::rate_limited("429", None));
         Self {
             failure: Some(failure),
@@ -66,7 +69,7 @@ fn delta(changes: FeedChanges) -> FeedItem {
 }
 
 /// A first page: an arrival, a flag, a move, and a message destroyed.
-fn first_page() -> Vec<FeedItem> {
+pub(super) fn first_page() -> Vec<FeedItem> {
     let changes = FeedChanges {
         changed: vec![message("m1"), message("m2")],
         patched: vec![flagged("m3"), moved("m4", "archive")],
@@ -78,7 +81,7 @@ fn first_page() -> Vec<FeedItem> {
 
 /// What happened between the pages: the first arrival is destroyed, the second flagged, the move
 /// undone, and another message arrives.
-fn second_page() -> Vec<FeedItem> {
+pub(super) fn second_page() -> Vec<FeedItem> {
     let changes = FeedChanges {
         changed: vec![message("m6")],
         patched: vec![flagged("m2"), moved("m4", "inbox")],
@@ -88,7 +91,7 @@ fn second_page() -> Vec<FeedItem> {
     vec![delta(changes), FeedItem::Checkpoint(at("s3"))]
 }
 
-fn exhausted(from: &str, to: &str) -> FeedItem {
+pub(super) fn exhausted(from: &str, to: &str) -> FeedItem {
     FeedItem::End(PassOutcome::Exhausted {
         from: at(from),
         to: at(to),
@@ -263,7 +266,7 @@ async fn a_pass_that_fails_after_a_checkpoint_says_how_far_it_got() {
 #[tokio::test]
 async fn only_this_module_collects_a_stream() {
     let stream: FeedStream<'_> = Box::pin(futures_util::stream::iter([Ok(exhausted("s1", "s2"))]));
-    let collected = Collected::collect(FeedPass::new(stream), true).await;
+    let collected = Collected::collect(FeedPass::new(stream), true, |m| m).await;
     assert!(matches!(collected, Ok(Collected::Finished(_))));
 }
 

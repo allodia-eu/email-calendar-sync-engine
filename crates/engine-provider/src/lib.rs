@@ -127,7 +127,9 @@ pub use capability::Capabilities;
 pub use capability_calendar::{OverrideSurvival, RsvpControls};
 pub use cause::{CauseCode, CauseStatus, FailureCause, ReplyStatus};
 pub use change_log::{ChangeLog, before_change, recording_changes};
-pub use collected::{Collected, Coverage, Finished, ReadFailure, Seen, Stopped, Unfinished};
+pub use collected::{
+    Collected, Coverage, Finished, ReadFailure, Seen, SeenParts, Stopped, Unfinished,
+};
 pub use collection::{AddressBookCollections, CalendarCollections, NewAddressBook, NewCalendar};
 pub use connect_observer::{ConnectObserver, ConnectService, ConnectStep, IgnoreConnectSteps};
 pub use connection::{ConnectionInfo, HttpVersion, ObservedTlsVersion, TlsVersion};

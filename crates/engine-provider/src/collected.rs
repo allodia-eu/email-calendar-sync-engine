@@ -6,16 +6,20 @@
 use core::fmt;
 
 use engine_core::{
-    ids::{MailboxId, ProviderKey},
-    mail::{MailStateChange, Message},
+    ids::MailboxId,
+    mail::Message,
     sync::MailboxWindows,
     time::{CalendarDate, UtcDateTime},
 };
 
 use crate::{
-    Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope, FeedTuning, ListedAfter,
+    Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope, FeedTuning,
     MailFeed, NetChanges, PassFailure, PassOutcome, ProviderError,
 };
+
+#[path = "collected_unfinished.rs"]
+mod unfinished;
+pub use unfinished::{Seen, SeenParts, Stopped, Unfinished};
 
 /// What a finished pass covered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,17 +168,17 @@ pub enum Coverage {
 ///
 /// ```compile_fail,E0624
 /// # async fn host(mut pass: engine_provider::FeedPass<'_>) {
-/// let _ = engine_provider::Collected::collect(pass, true).await;
+/// let _ = engine_provider::Collected::collect(pass, true, |m| m).await;
 /// # }
 /// ```
 #[derive(Debug, Clone, PartialEq)]
-pub struct Finished {
+pub struct Finished<T = Message> {
     coverage: Coverage,
     to: Checkpoint,
-    changes: FeedChanges,
+    changes: FeedChanges<T>,
 }
 
-impl Finished {
+impl<T> Finished<T> {
     /// What it covered.
     #[must_use]
     pub fn coverage(&self) -> &Coverage {
@@ -189,8 +193,14 @@ impl Finished {
 
     /// The changes, all of them.
     #[must_use]
-    pub fn changes(&self) -> &FeedChanges {
+    pub fn changes(&self) -> &FeedChanges<T> {
         &self.changes
+    }
+
+    /// The changes, by value.
+    #[must_use]
+    pub fn into_changes(self) -> FeedChanges<T> {
+        self.changes
     }
 
     /// Whether this pass over `feed` reports a message in `folder` that the server holds as
@@ -229,118 +239,35 @@ impl Finished {
     }
 }
 
-/// What an unfinished pass delivered. The checkpoint to resume from lies behind all of it, so it
-/// is recorded before resuming. Each entry was true of the server when it was read; nothing
-/// follows from an entry's absence, and after [`Stopped::Listed`] a later pass may not make up for
-/// it.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Seen(FeedChanges);
-
-impl Seen {
-    /// Messages seen created or replaced.
-    #[must_use]
-    pub fn messages(&self) -> &[Message] {
-        &self.0.changed
-    }
-
-    /// Changes of keywords, labels or filing seen, each with the whole resulting state.
-    #[must_use]
-    pub fn state_changes(&self) -> &[MailStateChange] {
-        &self.0.patched
-    }
-
-    /// Keys seen destroyed.
-    #[must_use]
-    pub fn destroyed(&self) -> &[ProviderKey] {
-        &self.0.removed
-    }
-
-    /// Messages listed whose answer could not be read ([`FeedChanges::unreadable`]).
-    #[must_use]
-    pub fn unreadable(&self) -> &[ProviderKey] {
-        &self.0.unreadable
-    }
-}
-
-/// Why a pass did not finish.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stopped {
-    /// The delta stopped before the server's changes did.
-    CutShort,
-    /// The feed cannot prove where its deltas end.
-    Unproven,
-    /// The feed listed the scope instead of its changes, and cannot prove the listing whole
-    /// ([`PassOutcome::Listed`]). The listing may have begun in an unfinished pass this one
-    /// resumes.
-    ///
-    /// A host records what it saw and resumes, like after any unfinished pass, and deletes nothing
-    /// for being absent from it. After [`ListedAfter::NoCheckpoint`], a host whose copy was empty
-    /// when the listing began lost nothing. After [`ListedAfter::LostCheckpoint`], or over a copy
-    /// that held messages, what the server destroyed between the host's last checkpoint and the
-    /// start of the listing is in neither [`Seen::destroyed`] nor any later pass: the host notes
-    /// that its copy may hold messages the server no longer has, and lets nothing rest on their
-    /// presence. That lasts until a [`Finished`] covers [everything](Coverage::Everything).
-    Listed(ListedAfter),
-    /// The stream ended or failed without an outcome, after a checkpoint.
-    Interrupted,
-}
-
-/// A pass that did not reach its end.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Unfinished {
-    seen: Seen,
-    resume: Checkpoint,
-    why: Stopped,
-}
-
-impl Unfinished {
-    /// What arrived.
-    #[must_use]
-    pub fn seen(&self) -> &Seen {
-        &self.seen
-    }
-
-    /// Where to resume.
-    #[must_use]
-    pub fn resume(&self) -> &Checkpoint {
-        &self.resume
-    }
-
-    /// Why it stopped.
-    #[must_use]
-    pub fn why(&self) -> Stopped {
-        self.why
-    }
-}
-
-/// A whole pass, collected.
+/// A whole pass, collected: its messages, or what the host kept of each
+/// ([`Collected::read_reduced`]).
 #[derive(Debug, Clone, PartialEq)]
 #[must_use]
-pub enum Collected {
+pub enum Collected<T = Message> {
     /// It reached its end: decide from it.
-    Finished(Finished),
+    Finished(Finished<T>),
     /// It did not: record what it saw and resume.
-    Unfinished(Unfinished),
+    Unfinished(Unfinished<T>),
 }
 
 /// Why [`Collected::read`] has no pass to hand over, and how far it got.
 #[derive(Debug)]
-pub struct ReadFailure {
+pub struct ReadFailure<T = Message> {
     /// The failure. Its error says whether, and when, to ask again.
     pub failure: PassFailure,
     /// What had arrived, and the checkpoint behind it, when the pass reached one before it
     /// failed: a host records it and resumes there rather than at the baseline it asked from, so
     /// a long delta throttled late does not start over each time.
-    pub reached: Option<Unfinished>,
+    pub reached: Option<Unfinished<T>>,
 }
 
-impl fmt::Display for ReadFailure {
+impl<T> fmt::Display for ReadFailure<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.failure.fmt(f)
     }
 }
 
-impl core::error::Error for ReadFailure {
+impl<T: fmt::Debug> core::error::Error for ReadFailure<T> {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         self.failure.source()
     }
@@ -350,8 +277,8 @@ impl Collected {
     /// Asks `feed` for a pass over `scope` from `from` and drains it.
     ///
     /// The whole pass is held in memory, and a delta the server cannot calculate becomes a
-    /// snapshot: every message in the window. A host with a large window and little memory drives
-    /// the [`FeedPass`] itself.
+    /// snapshot: every message in the window. A host with a large window and little memory keeps
+    /// less of each ([`Collected::read_reduced`]).
     ///
     /// # Errors
     ///
@@ -365,6 +292,45 @@ impl Collected {
         window: MailboxWindows,
         tuning: FeedTuning,
     ) -> Result<Self, Box<ReadFailure>> {
+        Self::read_reduced(feed, scope, from, window, tuning, |message| message).await
+    }
+}
+
+impl<T> Collected<T> {
+    /// [`Collected::read`], holding only what `keep` makes of each message.
+    ///
+    /// `keep` is given every message as it arrives, before the pass is known to finish, and one
+    /// listed twice or destroyed later in the pass as well; the changes are netted afterwards, by
+    /// the message's id. So `keep` only maps: what it counts or records elsewhere is not netted.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use engine_core::sync::MailboxWindows;
+    /// # use engine_provider::{Checkpoint, Collected, FeedScope, FeedTuning, MailFeed};
+    /// # async fn host(feed: &dyn MailFeed, scope: &FeedScope, from: &Checkpoint, all: MailboxWindows) {
+    /// let pass = Collected::read_reduced(feed, scope, Some(from), all, FeedTuning::default(), |m| {
+    ///     (m.id, m.size)
+    /// });
+    /// if let Ok(Collected::Finished(finished)) = pass.await {
+    ///     for (id, size) in &finished.changes().changed {
+    ///         println!("{} {size:?}", id.key().as_str());
+    ///     }
+    /// }
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Collected::read`].
+    pub async fn read_reduced(
+        feed: &dyn MailFeed,
+        scope: &FeedScope,
+        from: Option<&Checkpoint>,
+        window: MailboxWindows,
+        tuning: FeedTuning,
+        keep: impl FnMut(Message) -> T,
+    ) -> Result<Self, Box<ReadFailure<T>>> {
         let elsewhere = || {
             Box::new(ReadFailure {
                 failure: PassFailure::Failed(ProviderError::permanent(
@@ -374,22 +340,23 @@ impl Collected {
             })
         };
         let proves = feed.guarantee() == FeedGuarantee::EndsExplicitly;
-        let collected = match Self::collect(feed.pass(scope, from, window, tuning), proves).await {
-            Ok(collected) => collected,
-            Err(failed) => {
-                let foreign = |part: &Unfinished| part.resume.scope() != scope;
-                return Err(match &failed.reached {
-                    Some(part) if foreign(part) => elsewhere(),
-                    _ => failed,
-                });
-            }
-        };
+        let collected =
+            match Self::collect(feed.pass(scope, from, window, tuning), proves, keep).await {
+                Ok(collected) => collected,
+                Err(failed) => {
+                    let foreign = |part: &Unfinished<T>| part.resume().scope() != scope;
+                    return Err(match &failed.reached {
+                        Some(part) if foreign(part) => elsewhere(),
+                        _ => failed,
+                    });
+                }
+            };
         let (at, as_asked) = match &collected {
             Self::Finished(done) => match &done.coverage {
                 Coverage::Since(since) => (&done.to, Some(since) == from),
                 Coverage::Everything { .. } => (&done.to, true),
             },
-            Self::Unfinished(part) => (&part.resume, true),
+            Self::Unfinished(part) => (part.resume(), true),
         };
         if as_asked && at.scope() == scope {
             Ok(collected)
@@ -398,12 +365,16 @@ impl Collected {
         }
     }
 
-    async fn collect(mut pass: FeedPass<'_>, proves: bool) -> Result<Self, Box<ReadFailure>> {
-        let mut changes = NetChanges::default();
+    async fn collect(
+        mut pass: FeedPass<'_>,
+        proves: bool,
+        mut keep: impl FnMut(Message) -> T,
+    ) -> Result<Self, Box<ReadFailure<T>>> {
+        let mut changes = NetChanges::nothing();
         let (resume, why) = loop {
             let outcome = match pass.next().await {
                 Ok(FeedItem::Changes(_, more)) => {
-                    changes.absorb(more);
+                    changes.absorb_reduced(more, &mut keep);
                     continue;
                 }
                 Ok(FeedItem::Checkpoint(_)) => continue,
@@ -412,10 +383,8 @@ impl Collected {
                     break (at, Stopped::Interrupted);
                 }
                 Err(failure) => {
-                    let reached = pass.last().map(|at| Unfinished {
-                        seen: Seen(changes.into_changes()),
-                        resume: at.clone(),
-                        why: Stopped::Interrupted,
+                    let reached = pass.last().map(|at| {
+                        Unfinished::new(changes.into_changes(), at.clone(), Stopped::Interrupted)
                     });
                     return Err(Box::new(ReadFailure { failure, reached }));
                 }
@@ -439,14 +408,15 @@ impl Collected {
                 changes: changes.into_changes(),
             }));
         };
-        Ok(Self::Unfinished(Unfinished {
-            seen: Seen(changes.into_changes()),
-            resume,
-            why,
-        }))
+        let seen = changes.into_changes();
+        Ok(Self::Unfinished(Unfinished::new(seen, resume, why)))
     }
 }
 
 #[cfg(test)]
 #[path = "collected_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "collected_reduced_tests.rs"]
+mod reduced_tests;
