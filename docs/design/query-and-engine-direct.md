@@ -519,7 +519,7 @@ that asks for the ability was sent and its answer captured:
   `CONTEXT=SORT`, `PARTIAL` or `LITERAL-`. Dovecot (both harness services) advertises `SORT`,
   `ESORT`, `ESEARCH`, `CONTEXT=SEARCH`, `LITERAL+` and `PREVIEW`, and answers the same line the
   same way. Stalwart matches text by whole words and indexes behind the import
-  (`spec-deviations.md`, STALWART-TBD-1).
+  (`spec-deviations.md`, STALWART-19).
 
 ## Decisions (2026-11-23)
 

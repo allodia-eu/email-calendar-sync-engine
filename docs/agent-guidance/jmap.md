@@ -167,7 +167,7 @@ so a host changes between the two without a new sync.
   §5.2) and is checkpointed. A `cannotCalculateChanges` on the first page falls back to a snapshot;
   past it the pass is `CutShort` at the last page.
 - **`hasMoreChanges: false` does not end a delta by itself.** The RFC makes `newState` the current
-  state then, but Stalwart fixes a paged walk's end when the walk begins (STALWART-TBD-2 in
+  state then, but Stalwart fixes a paged walk's end when the walk begins (STALWART-20 in
   `spec-deviations.md`). The `Email/get`s of the same request carry the state they were read at, so
   where that is another one the pass walks once more from the end it reached. That second walk
   begins inside the pass, so it holds everything from before it, and an account in constant change

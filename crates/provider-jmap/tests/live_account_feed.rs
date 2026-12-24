@@ -107,7 +107,7 @@ async fn a_snapshot_and_a_delta_of_many_pages_hold_what_the_server_does() {
 }
 
 /// The server fixes a paged walk's end when the walk begins, and says there that nothing more
-/// has changed (STALWART-TBD-2 in `spec-deviations.md`). The feed walks on.
+/// has changed (STALWART-20 in `spec-deviations.md`). The feed walks on.
 #[tokio::test]
 async fn a_walk_interrupted_and_resumed_reaches_what_changed_in_between() {
     let Some(own) = OwnMailbox::new("feedresumed") else {
@@ -142,7 +142,7 @@ async fn a_walk_interrupted_and_resumed_reaches_what_changed_in_between() {
     assert_ne!(
         since,
         own.state(),
-        "the server's walk now ends at its current state: STALWART-TBD-2 is resolved"
+        "the server's walk now ends at its current state: STALWART-20 is resolved"
     );
 
     let rest = pass(&own.jmap().await, Some(&reached)).await;
