@@ -22,6 +22,9 @@
 //! - A server that cuts a search off at its `MESSAGELIMIT` is answered from each message's own
 //!   `INTERNALDATE`, with both bounds ([`Connection::uid_search_dated`]).
 //!
+//! What the server does not give or name is passed over, as in a stream ([`Unread::PassedOver`]):
+//! a band removes nothing, and one that failed at it would never end.
+//!
 //! The UIDs are fetched in the cold backfill's descending groups ([`backfill_scan`]), as
 //! [`PassMode::Additive`](engine_provider::PassMode::Additive) chunks that tombstone nothing.
 //! Each group's boundary checkpoints the **band watermark**, the lowest UID committed, beside the
@@ -54,7 +57,7 @@ use crate::{
     stream_completion::Completion,
     stream_groups::list_groups,
     transport::Connection,
-    transport_search::DatedSearch,
+    transport_search::{DatedSearch, Listing},
     unanswered::{Held, Unread},
 };
 
@@ -104,7 +107,7 @@ where
             let window = widening.to().window_for(mailbox);
             let fresh = crate::stream::stream_email(
                 conn, pool, mailbox, None, window, fetch_batch, chunk_size, detail,
-                Unread::Fails,
+                Unread::PassedOver,
             );
             for await chunk in fresh {
                 yield chunk?;
@@ -130,8 +133,8 @@ where
             .map(|since| imap_date(since.checked_add_days(-1).unwrap_or(since)))
             .transpose()?;
         let before_text = imap_date(before.checked_add_days(1).unwrap_or(before))?;
-        let mut uids = if highest == 0 {
-            Vec::new()
+        let mut listed = if highest == 0 {
+            Listing::default()
         } else {
             conn.uid_search_dated(DatedSearch {
                 since: since_text.as_deref(),
@@ -141,8 +144,8 @@ where
             })
             .await?
         };
-        uids.retain(|&uid| uid <= highest);
-        uids.sort_unstable_by(|a, b| b.cmp(a));
+        listed.uids.retain(|&uid| uid <= highest);
+        let uids: Vec<u32> = listed.uids.iter().rev().copied().collect();
         let total = Some(uids.len());
         if uids.is_empty() {
             yield EmailChunk::additive(Vec::new(), Vec::new(), total, kept.encode());
@@ -156,12 +159,12 @@ where
             mailbox,
             select.uid_validity,
             groups,
-            Held::Listed(uids.into_iter().collect()),
+            Held::Listed(listed),
             completion,
             total,
             chunk_size,
             detail,
-            Unread::Fails,
+            Unread::PassedOver,
         );
         for await chunk in scan {
             yield chunk?;

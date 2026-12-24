@@ -160,23 +160,32 @@ async fn a_message_mentioned_beside_a_page_of_dates_does_not_move_the_next_page(
 /// The server holds UID 5 and never gives its date: which messages it holds is then unknown.
 #[tokio::test]
 async fn dates_that_stay_short_of_the_folder_end_no_pass() {
-    for capabilities in [YAHOO, &["MESSAGELIMIT=3"]] {
-        let quirk: Quirk = Box::new(|command, folder| {
-            if command.contains("INTERNALDATE)") {
-                let mut without = folder.clone();
-                without.messages.remove(&5);
-                let whole = without.fetch(command.strip_prefix("UID FETCH ").unwrap());
-                return Some(whole);
-            }
-            cut_search(command, folder)
-        });
+    for capabilities in SHORT {
+        let quirk: Quirk = Box::new(move |command, folder| short(capabilities, command, folder));
         let read = read(capabilities, None, this_year(), Folder::of(9), quirk).await;
         read.refuses_for_now();
     }
 }
 
-/// The newest message was expunged just then, so `UID FETCH *` names none, or names only one the
-/// server mentions of itself. Neither is the extent of the folder.
+/// The sessions [`short`] is for.
+const SHORT: [&[&str]; 3] = [YAHOO, &["MESSAGELIMIT=3"], WITHOUT[1]];
+
+/// Dates without UID 5's, and no search that would name it: one cut at a limit, or no line.
+fn short(capabilities: &[&str], command: &str, folder: &Folder) -> Option<String> {
+    if command.contains("INTERNALDATE)") {
+        let mut without = folder.clone();
+        without.messages.remove(&5);
+        return Some(without.fetch(command.strip_prefix("UID FETCH ")?));
+    }
+    if capabilities == WITHOUT[1] {
+        return command.starts_with("UID SEARCH").then(String::new);
+    }
+    cut_search(command, folder)
+}
+
+/// The newest message was expunged just then, or cannot be read, so `UID FETCH *` names none, or
+/// names only one the server mentions of itself. Neither is the extent of the folder, which a
+/// search then gives; and where none comes either, nobody knows it.
 #[tokio::test]
 async fn a_folder_that_names_no_highest_message_is_not_an_empty_one() {
     let mut folder = Folder::of(4);
@@ -188,14 +197,20 @@ async fn a_folder_that_names_no_highest_message_is_not_an_empty_one() {
             (None, this_year()),
             (Some(RECONCILED), SyncWindow::full()),
         ] {
-            let quirk: Quirk = Box::new(|command, _| {
-                command
-                    .starts_with("UID FETCH * ")
-                    .then(|| answer.to_owned())
-            });
-            read(WITHOUT[1], from, window, folder.clone(), quirk)
-                .await
-                .refuses_for_now();
+            for searchable in [true, false] {
+                let quirk: Quirk = Box::new(move |command, _| {
+                    if command.starts_with("UID FETCH * ") {
+                        return Some(answer.to_owned());
+                    }
+                    (!searchable && command.starts_with("UID SEARCH")).then(String::new)
+                });
+                let read = read(WITHOUT[1], from, window, folder.clone(), quirk).await;
+                if searchable {
+                    read.completes_with(&[1, 2, 3, 4]);
+                } else {
+                    read.refuses_for_now();
+                }
+            }
         }
     }
     // Named, it is read; and a `1` beside messages is no UIDNEXT.
@@ -315,9 +330,10 @@ async fn dates_are_read_once_in_a_pass() {
     }
 }
 
-/// A `CHANGEDSINCE` row nobody can place is a change nothing else would tell of.
+/// A `CHANGEDSINCE` row nobody can place is a change nothing else would tell of, so the pass reads
+/// the flags of every message instead.
 #[tokio::test]
-async fn a_change_without_a_uid_ends_no_delta() {
+async fn a_change_without_a_uid_is_found_by_reading_every_flag() {
     let quirk: Quirk = Box::new(|command, _| {
         command
             .contains("CHANGEDSINCE")
@@ -325,8 +341,10 @@ async fn a_change_without_a_uid_ends_no_delta() {
     });
     let from = Some("v1000;n5;g1;m6;r");
     let read = read(QRESYNC, from, SyncWindow::full(), Folder::of(4), quirk).await;
-    assert!(!matches!(read.items.last(), Some(FeedItem::End(_))));
-    assert!(read.failure.is_some());
+    read.completes_with(&[1, 2, 3, 4]);
+    let patched = read.uids(|c| c.patched.iter().map(|p| uid(p.key.as_str())).collect());
+    assert_eq!(patched, [1, 2, 3, 4], "{}", read.sent);
+    assert_eq!(read.asked("CHANGEDSINCE"), 1, "{}", read.sent);
 }
 
 /// A message filed while the arrivals are read is the next delta's: this one stores no cursor past
@@ -349,3 +367,6 @@ async fn a_delta_ends_below_the_uidnext_it_records() {
 
 #[path = "feed_unread_tests.rs"]
 mod unread;
+
+#[path = "feed_stream_tests.rs"]
+mod stream;

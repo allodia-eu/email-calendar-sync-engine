@@ -17,6 +17,8 @@
 //! - **It has no result line at all**, unless the opposite search shows that nothing matches
 //!   ([`none_meets`](Connection::none_meets)).
 
+use std::collections::BTreeSet;
+
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
@@ -25,6 +27,15 @@ use crate::{
     transport::Connection,
     transport_command::imap_day,
 };
+
+/// The messages a search named.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Listing {
+    pub(crate) uids: BTreeSet<u32>,
+    /// Whether these are all of them. Otherwise the server holds messages it told nothing of, and
+    /// what `uids` leaves out may be one.
+    pub(crate) whole: bool,
+}
 
 /// The messages a search names by date: on or after `since`, before `before`, and from `lowest`
 /// to `highest` UID, each bound optional. Dates are IMAP `dd-Mon-yyyy` days, formatted by the
@@ -87,7 +98,7 @@ impl DatedSearch<'_> {
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// `UID SEARCH SINCE <date>` in the open mailbox: the UIDs of messages whose
     /// `INTERNALDATE` is on or after `date` (an IMAP `dd-Mon-yyyy` date, RFC 9051 §6.4.4).
-    pub(crate) async fn uid_search_since(&mut self, date: &str) -> ImapResult<Vec<u32>> {
+    pub(crate) async fn uid_search_since(&mut self, date: &str) -> ImapResult<Listing> {
         self.uid_search_dated(DatedSearch {
             since: Some(date),
             ..DatedSearch::default()
@@ -96,7 +107,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     }
 
     /// `UID SEARCH [UID <lowest>:<highest>] [SINCE <since>] [BEFORE <before>]` in the open
-    /// mailbox, ascending, decided from each message's own `INTERNALDATE` where the answer may
+    /// mailbox, decided from each message's own `INTERNALDATE` where the answer may
     /// leave a match out (module docs). Every bound goes through both, so a band is the same band
     /// whichever way it was found.
     ///
@@ -106,7 +117,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     pub(crate) async fn uid_search_dated(
         &mut self,
         search: DatedSearch<'_>,
-    ) -> ImapResult<Vec<u32>> {
+    ) -> ImapResult<Listing> {
         let narrowed =
             search.lowest.is_some() || search.highest.is_some() || search.before.is_some();
         if narrowed && self.exceeds_message_limit() {
@@ -117,14 +128,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         match self.ask_search(&criteria).await {
             Ok(answer) if answer.cut && limit.is_none() => return Err(cut_off()),
             Ok(answer) => {
-                let mut uids = answer.found.uids;
+                let uids = answer.found.uids;
                 let whole = answer.found.whole
                     && !answer.cut
                     && limit.is_none_or(|limit| uids.len() < limit);
                 if whole && (answer.found.answered || self.none_meets(&criteria).await?) {
-                    uids.sort_unstable();
-                    uids.dedup();
-                    return Ok(uids);
+                    return Ok(Listing {
+                        uids: uids.into_iter().collect(),
+                        whole: true,
+                    });
                 }
             }
             Err(ImapError::No(reply)) if limit.is_some() && refused_for_size(&reply) => {}

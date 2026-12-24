@@ -86,7 +86,7 @@ where
                     fetch_batch,
                     chunk_size,
                     self.detail,
-                    Unread::Fails,
+                    Unread::PassedOver,
                 );
                 futures_util::pin_mut!(pass);
                 while let Some(item) = pass.next().await {

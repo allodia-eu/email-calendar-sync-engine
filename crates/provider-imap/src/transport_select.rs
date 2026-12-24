@@ -91,10 +91,16 @@ impl<S> Connection<S> {
     /// opened with: the server renumbered it meanwhile, so no UID read before or after names what
     /// it seems to. The next read opens it again and sees the new one.
     ///
+    /// And one with a `BYE`, even where an `OK` completes it: the server was closing the session,
+    /// so what the answer lacks was not left out for being gone or unreadable.
+    ///
     /// # Errors
     ///
-    /// [`ImapError::Renumbered`].
+    /// [`ImapError::Renumbered`] and [`ImapError::Bye`].
     pub(crate) fn check_numbering(&mut self, untagged: &[Vec<u8>]) -> ImapResult<()> {
+        if let Some(bye) = untagged.iter().find(|line| says_bye(line)) {
+            return Err(ImapError::bye(String::from_utf8_lossy(&bye[3..]).trim()));
+        }
         let Some(opened) = self.selected.as_ref().map(|open| open.uid_validity) else {
             return Ok(());
         };
@@ -108,6 +114,12 @@ impl<S> Connection<S> {
         }
         Ok(())
     }
+}
+
+/// Whether an untagged line, without its `* `, is a `BYE`.
+fn says_bye(line: &[u8]) -> bool {
+    let word = line.split(|&byte| byte == b' ').next().unwrap_or_default();
+    word.trim_ascii_end().eq_ignore_ascii_case(b"BYE")
 }
 
 /// The value of an untagged `OK [UIDVALIDITY <n>]`.
@@ -198,11 +210,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// The open mailbox's `UIDNEXT`: as advertised, or where the server omits it one past the
     /// highest existing UID (`1` for an empty mailbox), which is asked for once.
     ///
+    /// A highest message that gives no row was expunged just then, or cannot be read. A search
+    /// then names the highest: what one that was cut leaves out above it is the next delta's.
+    ///
     /// # Errors
     ///
-    /// Those of the command, and [`ImapError::Incomplete`] when a mailbox not known to be empty
-    /// names no highest message: it was expunged just then, and an extent of nothing would make
-    /// the mailbox an empty one.
+    /// Those of the commands, and of [`uid_search_any`](Self::uid_search_any) when no search
+    /// answers either. Nothing is then known of the mailbox, and any extent would be made up.
     pub(crate) async fn open_uid_next(&mut self) -> ImapResult<u32> {
         if let Some(uid_next) = self.selected.as_ref().and_then(|open| open.uid_next) {
             return Ok(uid_next);
@@ -218,10 +232,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             .iter()
             .filter(|row| row.size.is_some())
             .map(|row| row.uid)
-            .max()
-            .ok_or(ImapError::Incomplete(
-                "it named no highest message of a mailbox that has some",
-            ))?;
+            .max();
+        let highest = if let Some(highest) = highest {
+            highest
+        } else {
+            let named = self.uid_search_any("ALL").await?;
+            named.into_iter().max().unwrap_or(0)
+        };
         let uid_next = highest.saturating_add(1);
         // `*` is the last message the server has told of (RFC 9051 §9, `seq-number`), so a count
         // that came with it is the one that includes it.

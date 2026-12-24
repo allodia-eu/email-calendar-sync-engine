@@ -10,7 +10,8 @@
 //! the window's search names, and without a window the ones the two halves returned, where they
 //! number what the mailbox holds ([`Connection::holds_no_other_than`]); a `UID SEARCH ALL` says
 //! otherwise. A message of that set that gave no row is asked for again ([`crate::unanswered`]),
-//! its flags or its content.
+//! its flags or its content. Where neither names them all the pass removes nothing
+//! ([`Delta::short`]).
 //! Yahoo takes this path because it advertises no QRESYNC, and its CONDSTORE could not stand in: it
 //! confirms `ENABLE CONDSTORE` unadvertised, then refuses `CHANGEDSINCE`
 //! (`docs/spec-deviations.md`, YAHOO-14).
@@ -45,7 +46,7 @@ use crate::{
     qresync::state_change,
     sync::{Delta, uid_set_spec},
     transport::Connection,
-    transport_search::DatedSearch,
+    transport_search::{DatedSearch, Listing},
     unanswered::{ask_again, ask_state_again},
 };
 
@@ -87,19 +88,19 @@ pub(crate) async fn resync_page<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    let in_window: Option<BTreeSet<u32>> = match since {
-        Some(date) => Some(conn.uid_search_since(date).await?.into_iter().collect()),
+    let in_window = match since {
+        Some(date) => Some(conn.uid_search_since(date).await?),
         None => None,
     };
-    let (held, arriving) = match &in_window {
-        Some(listed) => (
-            listed_sets(listed, 1, synced_below, limit),
-            listed_sets(listed, synced_below, uid_next, limit),
-        ),
-        None => (
-            range_sets(1, synced_below, limit),
-            range_sets(synced_below, uid_next, limit),
-        ),
+    let held = match &in_window {
+        Some(listed) => listed_sets(&listed.uids, 1, synced_below, limit),
+        None => range_sets(1, synced_below, limit),
+    };
+    let arriving = match &in_window {
+        Some(listed) if listed.whole => listed_sets(&listed.uids, synced_below, uid_next, limit),
+        // An arrival nobody listed is asked for too, since no later pass would. One from before
+        // the window is the caller's to drop.
+        _ => range_sets(synced_below, uid_next, limit),
     };
 
     let mut patched: Vec<MailStateChange> = Vec::new();
@@ -128,14 +129,18 @@ where
 
     let present = match in_window {
         Some(listed) => listed,
-        None if conn.holds_no_other_than(&named) => named,
+        None if conn.holds_no_other_than(&named) => Listing {
+            uids: named,
+            whole: true,
+        },
         // A message expunged meanwhile answered nothing, or one the server left out.
         None => {
-            named.extend(conn.uid_search_dated(DatedSearch::default()).await?);
-            named
+            let mut listed = conn.uid_search_dated(DatedSearch::default()).await?;
+            listed.uids.append(&mut named);
+            listed
         }
     };
-    let unflagged: BTreeSet<u32> = between(&present, 1, synced_below)
+    let unflagged: BTreeSet<u32> = between(&present.uids, 1, synced_below)
         .filter(|uid| !flagged.contains(uid))
         .collect();
     let state = ask_state_again(conn, unflagged, STATE_ITEMS).await?;
@@ -147,7 +152,7 @@ where
     );
     let mut unread = state.unread;
 
-    let mut missing: BTreeSet<u32> = between(&present, synced_below, uid_next).collect();
+    let mut missing: BTreeSet<u32> = between(&present.uids, synced_below, uid_next).collect();
     for row in &arrivals {
         missing.remove(&row.uid);
     }
@@ -160,8 +165,14 @@ where
         .map(|row| message_from_fetch(row, mailbox, uid_validity))
         .collect();
 
+    let (kind, short, present) = if present.whole {
+        (SyncKind::Snapshot, false, present.uids)
+    } else {
+        (SyncKind::Delta, true, BTreeSet::new())
+    };
     Ok(Delta {
-        kind: SyncKind::Snapshot,
+        kind,
+        short,
         total: Some(changed.len()),
         changed,
         patched,

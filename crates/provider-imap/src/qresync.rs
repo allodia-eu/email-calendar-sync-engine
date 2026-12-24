@@ -28,7 +28,11 @@
 //! ever name. From such a cursor, or when a `VANISHED` could not be read whole, the delta also
 //! lists the folder's UIDs, one `UID SEARCH` within
 //! the window, and **reconciles** against them: a stored message the server no longer has is
-//! tombstoned, nothing is fetched again, and the cursor it ends on needs no second listing.
+//! tombstoned, nothing is fetched again, and the cursor it ends on needs no second listing. Where
+//! that listing is not whole the pass removes what vanished and nothing else ([`Delta::short`]).
+//!
+//! A `CHANGEDSINCE` row that names no message is a change nothing would tell of again, so the pass
+//! reads the flags of every message instead ([`resync_page`]).
 //!
 //! The pass is a **single page** — for periodic sync the changed set is what moved
 //! since the last sync, but a bulk server-side change returns every changed message in
@@ -57,7 +61,7 @@ use crate::{
     message_limit::{cut_off, refused_for_size},
     parse::FetchRow,
     parse_qresync::Vanished,
-    resync::range_sets,
+    resync::{range_sets, resync_page},
     sync::Delta,
     transport::Connection,
     transport_search::DatedSearch,
@@ -111,7 +115,21 @@ where
     // Nothing was synced below UID 1, so there is no state half and nothing an expunge
     // could remove — the whole mailbox is new arrivals.
     let limit = conn.negotiated.within_message_limit(0);
-    let (state_rows, vanished) = changes_below(conn, synced_below, modseq, limit).await?;
+    let Some((state_rows, vanished)) = changes_below(conn, synced_below, modseq, limit).await?
+    else {
+        return resync_page(
+            conn,
+            mailbox,
+            uid_validity,
+            next_cursor,
+            synced_below,
+            uid_next,
+            since,
+            limit,
+            detail,
+        )
+        .await;
+    };
 
     // Every UID at or above the prior UIDNEXT was assigned after the baseline, so all of
     // them are changed and `CHANGEDSINCE` would only restate that. They end below the current
@@ -134,15 +152,19 @@ where
         .collect();
     // Listed after the arrivals, so every message the pass stores is in it unless it went
     // meanwhile.
-    let (kind, present) = if reconciled && vanished.whole {
-        (SyncKind::Delta, BTreeSet::new())
+    let mut short = false;
+    let mut kind = SyncKind::Delta;
+    let mut present = if reconciled && vanished.whole {
+        BTreeSet::new()
     } else {
         let search = DatedSearch {
             since,
             ..DatedSearch::default()
         };
+        kind = SyncKind::Snapshot;
         let listed = conn.uid_search_dated(search).await?;
-        (SyncKind::Snapshot, listed.into_iter().collect())
+        short = !listed.whole;
+        listed.uids
     };
     // An arrival that gave nothing was expunged meanwhile, or not given.
     let mut missing: BTreeSet<u32> = if answers_every_uid(&answered, synced_below, uid_next) {
@@ -156,8 +178,14 @@ where
             highest: Some(uid_next - 1),
             ..DatedSearch::default()
         };
-        conn.uid_search_dated(search).await?.into_iter().collect()
+        let listed = conn.uid_search_dated(search).await?;
+        short = !listed.whole;
+        listed.uids
     };
+    if short {
+        kind = SyncKind::Delta;
+        present.clear();
+    }
     missing.retain(|uid| (synced_below..uid_next).contains(uid) && !answered.contains(uid));
     let again = ask_again(conn, missing, detail).await?;
     arrivals.extend(again.rows);
@@ -197,12 +225,14 @@ where
         removed,
         present,
         unread: again.unread,
+        short,
         total: None,
         next_cursor,
     })
 }
 
-/// What changed and what vanished below `synced_below` since `modseq`.
+/// What changed and what vanished below `synced_below` since `modseq`, or `None` when a row named
+/// no message.
 ///
 /// One command for the whole range, since what it answers is what moved. It names more messages
 /// than a `MESSAGELIMIT` allows, so where the server says it stopped at `limit`, answers that many
@@ -212,17 +242,18 @@ async fn changes_below<S>(
     synced_below: u32,
     modseq: u64,
     limit: usize,
-) -> ImapResult<(Vec<FetchRow>, Vanished)>
+) -> ImapResult<Option<(Vec<FetchRow>, Vanished)>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let Some(all) = range_sets(1, synced_below, 0).pop() else {
-        return Ok((Vec::new(), Vanished::default()));
+        return Ok(Some((Vec::new(), Vanished::default())));
     };
     let parts = range_sets(1, synced_below, limit);
     match conn.uid_fetch_changedsince(&all, STATE_ITEMS, modseq).await {
+        Ok(changed) if changed.unplaced => return Ok(None),
         Ok(changed) if !changed.cut && (parts.len() == 1 || changed.rows.len() < limit) => {
-            return Ok((changed.rows, changed.vanished));
+            return Ok(Some((changed.rows, changed.vanished)));
         }
         Ok(_) if parts.len() == 1 => return Err(cut_off()),
         Ok(_) => {}
@@ -238,11 +269,14 @@ where
         if changed.cut {
             return Err(cut_off());
         }
+        if changed.unplaced {
+            return Ok(None);
+        }
         rows.extend(changed.rows);
         vanished.uids.extend(changed.vanished.uids);
         vanished.whole &= changed.vanished.whole;
     }
-    Ok((rows, vanished))
+    Ok(Some((rows, vanished)))
 }
 
 /// The state change one `FLAGS` row reports.

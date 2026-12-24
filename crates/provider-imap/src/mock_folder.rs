@@ -113,6 +113,10 @@ impl Folder {
                     let day = imap_day(words.next().unwrap()).unwrap();
                     uids.retain(|uid| imap_day(self.messages[uid]).unwrap() >= day);
                 }
+                "BEFORE" => {
+                    let day = imap_day(words.next().unwrap()).unwrap();
+                    uids.retain(|uid| imap_day(self.messages[uid]).unwrap() < day);
+                }
                 other => panic!("a criterion the mailbox does not know: {other}"),
             }
         }

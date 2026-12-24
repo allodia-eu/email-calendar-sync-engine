@@ -49,14 +49,16 @@ impl Completion {
         .encode()
     }
 
-    /// The chunk that ends the scan, `present` being every key it saw.
+    /// The chunk that ends the scan, `present` being every message the folder holds, for a scan
+    /// that [`reconciles`](Self::reconciles) and could tell.
     ///
     /// A resumed backfill is the rest of a listing whose start an earlier pass read, so it cannot
-    /// say which messages are gone. The pass after it does ([`MailboxCursor::reconciled`]).
+    /// say which messages are gone. Nor can a backfill whose server did not say which it holds. The
+    /// pass after it does ([`MailboxCursor::reconciled`]).
     pub(crate) fn end(
         self,
         changed: Vec<Message>,
-        present: Vec<ProviderKey>,
+        present: Option<Vec<ProviderKey>>,
         total: Option<usize>,
     ) -> EmailChunk {
         let additive = |changed, cursor: MailboxCursor| {
@@ -64,11 +66,13 @@ impl Completion {
         };
         match self {
             Self::Backfill { frontier, is_fresh } => {
+                let present = present.filter(|_| is_fresh);
                 let last = MailboxCursor {
                     lost: false,
+                    reconciled: present.is_some(),
                     ..frontier
                 };
-                if is_fresh {
+                if let Some(present) = present {
                     return EmailChunk::reconcile_last(changed, present, total, last.encode());
                 }
                 additive(changed, last).with_unproven(if frontier.lost {

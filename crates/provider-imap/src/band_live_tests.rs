@@ -145,8 +145,16 @@ async fn compare(
         .await
         .expect("the server's search");
     let own_all = session.uid_search_dated(unbounded).await.expect("search");
-    assert_eq!(own_all.len(), 3, "{label}: the server's days, {own_all:?}");
-    assert_eq!(own.len(), 2, "{label}: the UID bound left the newest out");
+    assert_eq!(
+        own_all.uids.len(),
+        3,
+        "{label}: the server's days, {own_all:?}"
+    );
+    assert_eq!(
+        own.uids.len(),
+        2,
+        "{label}: the UID bound left the newest out"
+    );
 
     // Told of a limit of 2, the search returns as many as the limit and reads as cut off.
     let mut told = vec!["MESSAGELIMIT=2".to_owned()];

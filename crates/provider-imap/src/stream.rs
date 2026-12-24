@@ -14,7 +14,9 @@
 //!   prior watermark) sees the whole in-window set in one run, so its completing chunk
 //!   **reconciles** against the accumulated present set — tombstoning local rows the server no
 //!   longer has (the `reset`/`clear`/normalizer contract); a *resumed* pass completes additively
-//!   (its present set is partial), its last chunk marked unproven, and the next pass reconciles.
+//!   (its present set is partial), its last chunk marked unproven, and the next pass reconciles. So
+//!   does any pass whose server did not say which messages it holds
+//!   ([`Listing::whole`](crate::transport_search::Listing::whole)).
 //! - A **delta** is [`crate::sync::delta`]'s, re-chunked with [`split_page`]. It is small, so
 //!   fetching it whole before re-chunking is fine.
 //!
@@ -35,7 +37,8 @@ use engine_core::{
     time::CalendarDate,
 };
 use engine_provider::{
-    EmailChunk, MessageDetail, PassMode, ProviderError, ProviderResult, SyncKind, split_page,
+    EmailChunk, ListedAfter, MessageDetail, PassMode, ProviderError, ProviderResult, SyncKind,
+    split_page,
 };
 use futures_util::Stream;
 use time::Month;
@@ -120,10 +123,13 @@ where
             };
             let (groups, mut held) =
                 backfill_groups(conn, high, is_fresh, since.as_deref(), fetch_batch).await?;
+            if let Held::Listed(listing) = &held {
+                unread.goes_on_after(listing)?;
+            }
             // The progress denominator: the in-window count when bounded, else the
             // mailbox's message count from SELECT.
             let total = match &held {
-                Held::Listed(uids) => Some(uids.range(..=high).count()),
+                Held::Listed(listing) => Some(listing.uids.range(..=high).count()),
                 Held::UpTo { .. } => select.exists.and_then(|n| usize::try_from(n).ok()),
             };
             let completion = Completion::Backfill { frontier, is_fresh };
@@ -132,10 +138,13 @@ where
             // resume just completes.
             if groups.is_empty() {
                 let present = match &mut held {
-                    Held::Listed(uids) => core::mem::take(uids),
-                    Held::UpTo { .. } => BTreeSet::new(),
+                    Held::Listed(listing) => {
+                        listing.whole.then(|| core::mem::take(&mut listing.uids))
+                    }
+                    Held::UpTo { .. } => Some(BTreeSet::new()),
                 };
-                yield completion.end(Vec::new(), keys_of(present, mailbox, uid_validity), total);
+                let present = present.map(|uids| keys_of(uids, mailbox, uid_validity));
+                yield completion.end(Vec::new(), present, total);
                 return;
             }
             let scan = backfill_scan(
@@ -170,6 +179,9 @@ where
             detail,
         )
         .await?;
+        if delta.short {
+            unread.short_of_a_list()?;
+        }
         let mode = match delta.kind {
             SyncKind::Snapshot => PassMode::Reconcile,
             SyncKind::Delta => PassMode::Additive,
@@ -186,9 +198,16 @@ where
         for chunk in chunks {
             yield within(chunk, window);
         }
-        unread.report(keys_of(delta.unread, mailbox, uid_validity))?;
+        unread
+            .report(conn, &delta.unread, mailbox, uid_validity)
+            .await?;
         // A band in progress rides through the delta on the same UID space (`crate::band`).
         let next = crate::band::carried(delta.next_cursor, Some(prior));
+        if delta.short {
+            yield EmailChunk::additive(Vec::new(), Vec::new(), delta.total, unreconciled(next))
+                .with_unproven(ListedAfter::LostCheckpoint);
+            return;
+        }
         yield match mode {
             PassMode::Additive => {
                 EmailChunk::additive(Vec::new(), Vec::new(), delta.total, next)
@@ -334,7 +353,7 @@ where
                     yield EmailChunk::additive_held(core::mem::take(&mut buf), Vec::new(), total);
                 }
             }
-            let missing = held.unanswered(conn, &group, &read).await?;
+            let missing = held.unanswered(conn, &group, &read, unread).await?;
             if !missing.is_empty() {
                 let again = ask_again(conn, missing, detail).await?;
                 for row in &again.rows {
@@ -356,18 +375,21 @@ where
                             total,
                         );
                     }
-                    unread.report(keys_of(again.unread, mailbox, uid_validity))?;
+                    unread
+                        .report(conn, &again.unread, mailbox, uid_validity)
+                        .await?;
                 }
             }
             if index == last_index {
                 // The completing chunk advances to the steady-state cursor and, for a fresh
                 // pass, reconciles against everything the folder holds.
                 let present = if completion.reconciles() {
-                    held.present(conn, core::mem::take(&mut read)).await?
+                    held.present(conn, core::mem::take(&mut read), unread).await?
                 } else {
-                    BTreeSet::new()
+                    None
                 };
-                yield completion.end(buf, keys_of(present, mailbox, uid_validity), total);
+                let present = present.map(|uids| keys_of(uids, mailbox, uid_validity));
+                yield completion.end(buf, present, total);
             } else {
                 // An intermediate group checkpoints its lowest UID (the resume point).
                 let checkpoint = completion.checkpoint(group.low);
@@ -397,9 +419,22 @@ where
         };
         return Ok((full_range_groups(high, fetch_batch), held));
     };
-    let listed: BTreeSet<u32> = conn.uid_search_since(date).await?.into_iter().collect();
-    let descending: Vec<u32> = listed.range(..=high).rev().copied().collect();
+    let listed = conn.uid_search_since(date).await?;
+    let descending: Vec<u32> = listed.uids.range(..=high).rev().copied().collect();
     Ok((list_groups(&descending, fetch_batch), Held::Listed(listed)))
+}
+
+/// `next` for a delta that could not tell which messages the folder holds, so that the pass after
+/// it lists the folder ([`MailboxCursor::reconciled`]).
+fn unreconciled(next: SyncState) -> SyncState {
+    match MailboxCursor::decode(&next) {
+        Some(cursor) => MailboxCursor {
+            reconciled: false,
+            ..cursor
+        }
+        .encode(),
+        None => next,
+    }
 }
 
 /// The IMAP `dd-Mon-yyyy` floor for a sync-depth window, or `None` for the full

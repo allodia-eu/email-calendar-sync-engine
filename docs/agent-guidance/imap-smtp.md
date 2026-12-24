@@ -344,8 +344,8 @@ is authoritative for the `provider-caldav` calendar client.
   row above the page's `n` lowest is of a message the server mentioned unasked, so the next page
   starts above the page and not above that row. The dates are whole when they number `EXISTS`. Short
   of that, `UID SEARCH ALL` adds what gave no date; under a limit, where no search can, the mailbox is
-  opened again and read once more, and a second short answer fails the pass for now
-  (`ImapError::Incomplete`). A search that names UIDs or a `BEFORE` is not asked at all in a mailbox
+  opened again and read once more. Short again, or with no search that can be shown whole, which
+  messages the folder holds stays unknown ("A folder nobody can list", below). A search that names UIDs or a `BEFORE` is not asked at all in a mailbox
   above the limit. Yahoo is why: it
   answers `UID SEARCH SINCE` with the newest `n` matches by date and a plain `OK`, in either
   mode, and cuts before any other criterion, so narrowing by UID finds nothing more; its
@@ -439,7 +439,7 @@ is authoritative for the `provider-caldav` calendar client.
   | The pass after that | `Complete`, fell back | `Complete`, fell back |
   | From another `UIDVALIDITY` or an older sync's cursor; with QRESYNC, also one without a mod-sequence or above the mailbox's; a `VANISHED` not read whole | `Complete`, fell back | `Complete`, fell back |
   | A stated `UIDNEXT` below the cursor's | `Complete`, fell back; `Listed` when resumed | the same |
-  | The connection lost, the folder renumbered, a `FETCH` cut off by the server, or an answer whose gaps nothing explains, during the pass | fails, resumable from its last checkpoint | the same |
+  | The connection lost, the folder renumbered, a `FETCH` cut off by the server or closed on with a `BYE`, or no whole list of the messages held, during the pass | fails, resumable from its last checkpoint | the same |
 
   A message the server holds and does not give is in `FeedChanges::unreadable`, before the
   checkpoint that covers it, and the pass goes on to its end.
@@ -479,25 +479,41 @@ is authoritative for the `provider-caldav` calendar client.
   | Resync without QRESYNC, whole folder | `Complete` | The flag rows and arrivals when they number the count, else `UID SEARCH ALL` and what they named |
   | The same in a window | `Complete` | The window's search |
   | Resync of an unchanged folder | `Exhausted` | `XYMHIGHESTMODSEQ`: `UIDNEXT` and `HIGHESTMODSEQ` are the cursor's, whose pass was complete |
-  | QRESYNC delta from a reconciled cursor | `Exhausted` | The server's word for changes and expunges (RFC 7162 §3.2): from a baseline the folder is at or past, not cut at a limit (asked again in parts if so), `VANISHED` read to its end, no row without a UID. Arrivals: every UID from the cursor's `UIDNEXT` to the folder's, or a search of that range for those that gave none |
+  | QRESYNC delta from a reconciled cursor | `Exhausted` | The server's word for changes and expunges (RFC 7162 §3.2): from a baseline the folder is at or past, not cut at a limit (asked again in parts if so), `VANISHED` read to its end, no row without a UID (one of those has the pass read every flag as a resync does, and end `Complete`). Arrivals: every UID from the cursor's `UIDNEXT` to the folder's, or a search of that range for those that gave none |
   | QRESYNC delta from one not reconciled, or with a `VANISHED` not read whole | `Complete` | The same, and the window's search or `UID SEARCH ALL` as `present` |
 
   Each also needs the last `EXAMINE` to state the same `UIDVALIDITY` (the feed only, above) and no
   answer to have stated another. A `UIDNEXT` the server omits is read from the row that answers
-  `UID FETCH * (UID RFC822.SIZE)`, known by its size; a folder not stated empty that gives none fails
-  the pass for now.
+  `UID FETCH * (UID RFC822.SIZE)`, known by its size, and from `UID SEARCH ALL` where none does (the
+  newest message was expunged just then, or cannot be read). A highest UID that is too low, from a
+  search that was cut, leaves the mail above it to the next pass and proves nothing whole. A folder
+  not stated empty that gives neither fails the pass for now, in a stream too: nothing at all is
+  known of it, and an extent made up would call it empty.
 
   **The cost.** Nothing in a folder without holes. One `UID SEARCH ALL` a pass where UIDs are
   missing, which is any folder mail was ever deleted from, on a backfill; on a delta only when
   something was expunged as it ran. Above a message limit that search is the date read, a command per
   `n` messages.
 - **Mail the server does not give (`unanswered.rs`).** A message that `present` set names and that gave no
-  content, or in a resync no flags, is asked for once more. One still without is looked for: gone,
-  or held and unreadable. A feed names those in `unreadable`. A `stream_email` chunk has no place for
-  them, so **the pass fails, `Permanent`**, after handing on what it did read and before a cursor
-  that covers the message: a backfill stops at that group's checkpoint, with older mail unread, and a
-  delta keeps its cursor and reads the same arrivals again next time. A band (`band.rs`) does the
-  same. A change a `CHANGEDSINCE` leaves out cannot be seen by anyone.
+  content, or in a resync no flags, is asked for once more. What happens to one still without depends
+  on who reads (`Unread`):
+  - **The feed names it** in `unreadable`, if a search says it is still held. Its reader decides.
+  - **`stream_email` passes over it**, as does a band (`band.rs`): a chunk has no place to name it, and
+    a folder that never syncs again is worse than one message missing. It counts as present, so a copy
+    held stays; nothing is stored for it, or its state is left as it was; and the cursor moves on.
+    **On the stream path such a message is not fetched again until the folder is read afresh**, and
+    nothing says that it is missing. Flags are asked for again by the next resync.
+
+  An answer with a `BYE` in it is never read this way, `OK` or not: the server was closing the session,
+  and the pass fails for now. A change a `CHANGEDSINCE` leaves out cannot be seen by anyone.
+- **A folder nobody can list.** Where neither the count nor a whole search says which messages there are
+  (`Listing::whole`), a message may be held that no answer named, so nothing is removed. The feed
+  fails for now (`ImapError::Incomplete`), since it cannot name what it does not know of.
+  `stream_email` reads what was named, and every arrival by UID, and ends additively, its last chunk
+  marked unproven, on a cursor without `;r`: the next pass lists the folder again, and on a server that
+  is always short every pass does. Until one list is whole, mail expunged elsewhere stays in the
+  store (with QRESYNC only what went before the cursor), and so do the copies under an old
+  `UIDVALIDITY`. A message no list named in a first sync is not fetched later, as above.
 - **A search that decides by absence.** `uid_search` refuses a result that was cut, holds a part that
   is no UID, or did not come and that the opposite search does not explain. `delete_draft` would else
   report a draft gone, `place_if_absent` file a second copy, and `select_message` report a conflict,

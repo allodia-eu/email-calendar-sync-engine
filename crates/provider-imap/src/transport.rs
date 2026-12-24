@@ -310,7 +310,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// every message whose mod-sequence is greater than `modseq` (new arrivals *and*
     /// flag changes, with full metadata) and a `* VANISHED (EARLIER) <set>` listing the
     /// UIDs expunged since `modseq`. Returns both, read from the one command's untagged
-    /// responses, and whether the server says it cut them off.
+    /// responses, whether the server says it cut them off, and whether a row named no message.
     pub(crate) async fn uid_fetch_changedsince(
         &mut self,
         set: &str,
@@ -323,14 +323,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             ))
             .await?;
         self.check_numbering(&response.untagged)?;
-        // Nothing else would tell of the change this line reported.
-        if parse::names_no_uid(&response.untagged) {
-            return Err(ImapError::protocol("a changed message without a UID"));
-        }
         Ok(Changed {
             rows: parse::parse_fetch(&response.untagged)?,
             vanished: parse_vanished(&response.untagged),
             cut: says_cut_off(&response),
+            unplaced: parse::names_no_uid(&response.untagged),
         })
     }
 

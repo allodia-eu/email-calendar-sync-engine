@@ -39,7 +39,7 @@ pub(crate) async fn sync_page(
         batch,
         0,
         MessageDetail::Full,
-        Unread::Fails,
+        Unread::PassedOver,
     );
     let chunks: Vec<EmailChunk> = stream
         .collect::<Vec<_>>()

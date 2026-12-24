@@ -85,7 +85,7 @@ async fn streamed(
         2,
         0,
         MessageDetail::Full,
-        crate::unanswered::Unread::Fails,
+        crate::unanswered::Unread::PassedOver,
     ));
     let mut chunks = Vec::new();
     while let Some(item) = pass.next().await {

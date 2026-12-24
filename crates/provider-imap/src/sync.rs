@@ -30,8 +30,12 @@ pub(crate) struct Delta {
     pub(crate) patched: Vec<MailStateChange>,
     pub(crate) removed: Vec<ProviderKey>,
     pub(crate) present: BTreeSet<u32>,
-    /// New messages the server holds and gave no content of ([`crate::unanswered`]).
-    pub(crate) unread: Vec<u32>,
+    /// Messages that gave nothing twice, held or gone ([`crate::unanswered`]): new ones no
+    /// content, and stored ones no flags.
+    pub(crate) unread: BTreeSet<u32>,
+    /// Whether the server held back which messages it has. `kind` is then [`SyncKind::Delta`]
+    /// whatever the pass set out to read, and says nothing of what is gone.
+    pub(crate) short: bool,
     pub(crate) total: Option<usize>,
     pub(crate) next_cursor: SyncState,
 }
@@ -101,7 +105,8 @@ where
             patched: Vec::new(),
             removed: Vec::new(),
             present: BTreeSet::new(),
-            unread: Vec::new(),
+            unread: BTreeSet::new(),
+            short: false,
             total: None,
             next_cursor,
         });

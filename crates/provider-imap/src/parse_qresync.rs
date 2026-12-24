@@ -92,6 +92,8 @@ pub(crate) struct Changed {
     pub vanished: Vanished,
     /// Whether the server says it read only part of the set ([`crate::message_limit`]).
     pub cut: bool,
+    /// Whether a row named its message by a `UID` that is no number, so that a change is lost.
+    pub unplaced: bool,
 }
 
 /// What `VANISHED` responses named.

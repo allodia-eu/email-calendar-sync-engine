@@ -31,7 +31,9 @@ async fn searched(capabilities: &[&str], exists: u32, replies: &[&str]) -> (Vec<
     let capabilities: Vec<String> = capabilities.iter().map(|&c| c.to_owned()).collect();
     conn.negotiated = Negotiated::from_capabilities(&capabilities);
     conn.select("INBOX").await.unwrap();
-    let uids = conn.uid_search_since("1-Jul-2026").await.unwrap();
+    let found = conn.uid_search_since("1-Jul-2026").await.unwrap();
+    assert!(found.whole);
+    let uids: Vec<u32> = found.uids.into_iter().collect();
     (uids, written(&recorded))
 }
 
@@ -285,5 +287,28 @@ async fn a_page_of_dates_that_is_not_the_folders_whole_page_is_refused() {
             renumbered,
             "{failed}"
         );
+    }
+}
+
+/// Dates short of the folder, on a server that refuses to list it.
+#[tokio::test]
+async fn a_folder_the_server_refuses_to_list_is_known_in_part() {
+    let select = "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] v\r\n* OK [UIDNEXT 6] n\r\na1 OK done\r\n";
+    let garbled = "* SEARCH 4x\r\na2 OK done\r\n";
+    let rows = dated(
+        "a3",
+        &[
+            (1, "30-Jun-2026 23:00:00 +0000"),
+            (4, "2-Sep-2026 09:00:00 +0000"),
+        ],
+    );
+    for refusal in ["a4 NO not now\r\n", "a4 BAD what\r\n"] {
+        let (stream, _) =
+            MockStream::new(script(&["* OK ready\r\n", select, garbled, &rows, refusal]));
+        let mut conn = Connection::open(stream).await.unwrap();
+        conn.select("INBOX").await.unwrap();
+        let found = conn.uid_search_since("1-Jul-2026").await.unwrap();
+        assert!(!found.whole);
+        assert_eq!(found.uids, [4].into());
     }
 }

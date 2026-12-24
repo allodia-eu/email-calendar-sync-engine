@@ -7,7 +7,7 @@ use super::*;
 /// resync whose arrivals are UIDs 3 and 4, each over the whole folder and in a window, and a
 /// QRESYNC delta with the same arrivals, of a folder reconciled before and not. And the rest of a
 /// backfill, UIDs 1 to 4.
-fn passes() -> Vec<(&'static [&'static str], Option<&'static str>, SyncWindow)> {
+pub(super) fn passes() -> Vec<(&'static [&'static str], Option<&'static str>, SyncWindow)> {
     let mut passes = Vec::new();
     for window in [SyncWindow::full(), this_year()] {
         passes.extend([
@@ -24,7 +24,7 @@ fn passes() -> Vec<(&'static [&'static str], Option<&'static str>, SyncWindow)> 
 }
 
 /// UID 3 left out of any answer that would hold its content, in the ways a server does that.
-fn without_content(command: &str, folder: &Folder, with: &str) -> Option<String> {
+pub(super) fn without_content(command: &str, folder: &Folder, with: &str) -> Option<String> {
     let arguments = command.strip_prefix("UID FETCH ")?;
     if !arguments.contains("ENVELOPE") || !folder.messages.contains_key(&3) {
         return None;
@@ -33,6 +33,16 @@ fn without_content(command: &str, folder: &Folder, with: &str) -> Option<String>
     without.messages.remove(&3);
     let named = folder.in_set(arguments.split_once(' ')?.0).contains(&3);
     named.then(|| with.to_owned() + &without.fetch(arguments))
+}
+
+/// UID 3 left out of any answer that would hold its flags alone.
+pub(super) fn without_flags(command: &str, folder: &Folder) -> Option<String> {
+    let arguments = command.strip_prefix("UID FETCH ")?;
+    let set = arguments.strip_suffix(" (UID FLAGS)")?;
+    let mut without = folder.clone();
+    without.messages.remove(&3);
+    let named = folder.in_set(set).contains(&3);
+    named.then(|| without.fetch(arguments))
 }
 
 const LEFT_OUT: [&str; 3] = [
@@ -72,15 +82,9 @@ async fn flags_the_server_does_not_give_are_asked_for_again_and_then_named() {
         for times in [1, usize::MAX] {
             let mut left = times;
             let quirk: Quirk = Box::new(move |command, folder| {
-                let arguments = command.strip_prefix("UID FETCH ")?;
-                let set = arguments.strip_suffix(" (UID FLAGS)")?;
-                if left == 0 || !folder.in_set(set).contains(&3) {
-                    return None;
-                }
+                let answer = without_flags(command, folder).filter(|_| left > 0)?;
                 left -= 1;
-                let mut without = folder.clone();
-                without.messages.remove(&3);
-                Some(without.fetch(arguments))
+                Some(answer)
             });
             let read = read(WITHOUT[1], Some(RECONCILED), window, Folder::of(4), quirk).await;
             read.completes_with(&[1, 2, 3, 4]);
@@ -136,39 +140,6 @@ async fn a_message_filed_meanwhile_does_not_hide_one_left_out() {
     let read = read(WITHOUT[1], from, SyncWindow::full(), Folder::of(4), quirk).await;
     assert_eq!(read.unreadable(), [3], "{}", read.sent);
     read.completes_with(&[1, 2, 3, 4, 5]);
-}
-
-/// The same passes read as a stream, whose chunks have no place to name the message.
-#[tokio::test]
-async fn a_stream_fails_at_a_message_it_cannot_read_and_stores_no_cursor_past_it() {
-    for (capabilities, from, window) in passes() {
-        let quirk: Quirk =
-            Box::new(|command, folder| without_content(command, folder, LEFT_OUT[0]));
-        // Five groups of two, so that some checkpoint before the one with UID 3.
-        let (conn, _) = serve(capabilities, Folder::of(8), quirk).await;
-        let provider = ImapProvider::with_connection(conn, inbox());
-        let (account, state) = (account(), from.map(SyncState::new));
-        let mut stream = provider.stream_email(&account, state.as_ref(), window.into(), 2, 0);
-        let (mut changed, mut last, mut failure) = (Vec::new(), None, None);
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(chunk) => {
-                    changed.extend(chunk.changed.iter().map(|m| uid(m.id.as_str())));
-                    last = chunk.advance_to.or(last);
-                }
-                Err(error) => failure = Some(error),
-            }
-        }
-        let name = format!("{capabilities:?} {from:?} {window:?}");
-        let failure = failure.unwrap_or_else(|| panic!("{name} ended"));
-        assert_eq!(failure.class(), FailureClass::Permanent, "{name}");
-        assert!(changed.contains(&4) && !changed.contains(&3), "{name}");
-        // A backfill keeps the groups above; a delta moves nothing.
-        let kept = last.map(|state| state.as_str().to_owned());
-        let backfill = from.is_none_or(|from| from.starts_with("v999"));
-        assert_eq!(kept.is_some(), backfill, "{name}: {kept:?}");
-        assert!(kept.is_none_or(|kept| kept.ends_with(";b5")), "{name}");
-    }
 }
 
 /// Left out once and given when asked again, or expunged as its group was read: nothing is left to

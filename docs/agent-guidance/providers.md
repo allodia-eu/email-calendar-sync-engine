@@ -349,7 +349,7 @@ one request or guarantee with a typed answer.
   of it and records that it is missing or out of date. No later pass names it unless it changes
   again. `Finished::covers` answers `false` for such a pass, because the message a host looks for
   may be that one. A list page names its own (`ListPage::unreadable`). A bridged feed never names
-  one: its `Provider` fails.
+  one: its `Provider` fails, or passes over it in silence (IMAP's `stream_email`, `imap-smtp.md`).
 - **`Stopped::Listed` says whether destroys were lost.** The feed listed the scope instead of its
   changes, without proof that the listing is whole. A host records what it saw and resumes, and
   deletes nothing for being absent. The outcome carries what the listing followed

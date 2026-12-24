@@ -15,7 +15,8 @@
 //! expunged meanwhile or the server left one out. Without a limit `UID SEARCH ALL` says which there
 //! are, and one it names that gave no date is in the window, as any message of an unknown date is
 //! ([`DatedSearch::names`]). Under a limit no search can say, so the mailbox is opened again and
-//! its dates read once more, and a second short answer fails the pass.
+//! its dates read once more. Where that is short too, or no search answers whole, the
+//! [`Listing`] says that it is not whole.
 
 use std::collections::BTreeSet;
 
@@ -27,7 +28,7 @@ use crate::{
     message_limit::{cut_off, says_cut_off},
     parse::{self, FetchRow},
     transport::Connection,
-    transport_search::DatedSearch,
+    transport_search::{DatedSearch, Listing},
 };
 
 /// What is read of each message: its date.
@@ -77,17 +78,17 @@ impl<'a> Dates<'a> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
-    /// The messages of the open mailbox that `search` names, ascending, by each one's own date.
+    /// The messages of the open mailbox that `search` names, by each one's own date.
     ///
     /// # Errors
     ///
-    /// Those of the commands, and [`ImapError::Incomplete`] when the server twice gave fewer dates
-    /// than it says it holds messages.
+    /// Those of the commands.
     pub(crate) async fn uid_search_by_date(
         &mut self,
         search: DatedSearch<'_>,
-    ) -> ImapResult<Vec<u32>> {
+    ) -> ImapResult<Listing> {
         let limit = self.negotiated.message_limit();
+        let mut uids = BTreeSet::new();
         for again in [false, true] {
             if again {
                 self.reopen().await?;
@@ -111,18 +112,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             }
             let undated = core::mem::take(&mut dates.undated);
             dates.without_date(undated);
-            let whole = self.holds_no_other_than(&dates.dated);
+            let mut whole = self.holds_no_other_than(&dates.dated);
             if !whole && limit.is_none() {
-                let all = self.uid_search("ALL").await?;
-                dates.without_date(all);
+                whole = self.name_undated(&mut dates).await?;
             }
+            uids.append(&mut dates.named);
             if whole || limit.is_none() {
-                return Ok(dates.named.into_iter().collect());
+                return Ok(Listing { uids, whole });
             }
         }
-        Err(ImapError::Incomplete(
-            "it gave fewer dates than the mailbox has messages",
-        ))
+        Ok(Listing { uids, whole: false })
+    }
+
+    /// Judges the messages that gave no date and that `UID SEARCH ALL` names, and answers whether
+    /// it named every one.
+    async fn name_undated(&mut self, dates: &mut Dates<'_>) -> ImapResult<bool> {
+        let all = match self.ask_search("ALL").await {
+            Ok(all) => all,
+            Err(ImapError::No(_) | ImapError::Bad(_)) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        dates.without_date(all.found.uids);
+        Ok(all.found.whole && !all.cut && (all.found.answered || self.none_meets("ALL").await?))
     }
 
     /// Every message's date, in one command.
