@@ -60,6 +60,7 @@
 //!   as a failed sign-in.
 //! - `pool` / `account` — the account's bounded, reusable connections, and [`ImapAccount`], the one
 //!   handle per account that every folder's provider and watcher is made from.
+//! - `feed`: [`ImapFeed`], the bound folder's mail as a feed whose passes end explicitly.
 //! - `provider` — [`ImapProvider`], the [`Provider`](engine_provider::Provider) impl.
 //! - `idle` / `watch` — push via `IDLE` (RFC 2177): [`ImapWatcher`] holds a dedicated standing
 //!   connection and turns the `IDLE`/`DONE` keep-alive loop into a
@@ -84,6 +85,7 @@ mod drafts;
 mod endpoint;
 mod error;
 mod error_cause;
+mod feed;
 mod fetch;
 mod fetch_batch;
 mod fetch_stream;
@@ -189,6 +191,7 @@ pub use engine_provider::CredentialSource;
 pub type Credentials = engine_provider::Credential;
 pub use endpoint::{ImapBinding, ImapEndpoint, ImapLimits};
 pub use error::{ImapError, ServerReply};
+pub use feed::ImapFeed;
 pub use gmail::{
     GmailFolder, GmailFolderState, GmailMail, GmailMessage, GmailQuery, GmailSources, GmailState,
 };

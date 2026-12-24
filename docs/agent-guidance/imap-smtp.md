@@ -88,7 +88,8 @@ is authoritative for the `provider-caldav` calendar client.
   **SMTP submission**), `smtp_stream` (its framing: reading a reply, writing a command
   or the message), `deadline` (how IMAP and SMTP apply the shared bounds on a silent
   server, `deadlines.md`), `pool` + `account` (the per-account connection budget — see
-  **Connections** below), `provider` (the `Provider` impl), `gmail` + `gmail_read` +
+  **Connections** below), `provider` (the `Provider` impl), `feed` (the bound folder as a feed whose
+  passes end explicitly, below), `gmail` + `gmail_read` +
   `parse_gmail` (Gmail's mail as one store, below).
 
 ## How IMAP differs from JMAP (the shape)
@@ -392,6 +393,30 @@ is authoritative for the `provider-caldav` calendar client.
   `HIGHESTMODSEQ`. So a host "refresh" that must reflect server-side flag/move/delete
   changes no longer needs `Engine::clear_mail_cursors` against a QRESYNC server — a plain
   delta sync reconciles them.
+- **The feed of a folder (`feed.rs`).** `ImapProvider::folder_feed(&account)` is the bound folder's
+  mail as a `MailFeed` (`providers.md`): one scope, the provider's `email_scope`, and the cursors
+  `stream_email` stores, so a host goes from one to the other and back. It hands on the same items
+  and says how the pass ended:
+
+  | Pass | QRESYNC | `CONDSTORE` only, or neither |
+  |---|---|---|
+  | A first sync | `Complete` | `Complete` |
+  | From the cursor of a reconciled folder | `Exhausted` | `Complete`, fell back. `Exhausted` where `XYMHIGHESTMODSEQ` says nothing changed |
+  | From a backfill's checkpoint | `Listed` | `Listed` |
+  | The pass after that | `Complete`, fell back | `Complete`, fell back |
+  | From another `UIDVALIDITY` or an older sync's cursor; with QRESYNC, also one without a mod-sequence or above the mailbox's; a `VANISHED` not read whole | `Complete`, fell back | `Complete`, fell back |
+  | The connection lost, or the folder renumbered, during the pass | fails, resumable from its last checkpoint | the same |
+
+  The end rests on the cursor, not on the stream having stopped: only a pass that left nothing
+  below its position unread writes `;r`, and a stream that ends without it is an interrupted pass.
+  **Before `Exhausted` and `Complete` the feed opens the folder again (`EXAMINE`)** and fails on
+  another `UIDVALIDITY`, which costs a round trip a pass. A session holding a folder that was
+  deleted and made again need not hear of it: observed, Stalwart v1.2.1 answers `UID FETCH` and
+  `UID SEARCH` there with nothing and a plain `OK`, and Dovecot 2.4.4 answers the rows it has and
+  then `* BYE FETCH failed: Mailbox was deleted under us`.
+  **Sync does not read this feed.** `Provider::mail_feed` answers `None` for IMAP. Moving IMAP sync
+  onto it is that one override, `Some(Box::new(self.folder_feed(account)))`, with the sync suites
+  run over it.
 - **Listing detail.** `ImapProvider::with_message_detail` (or `ImapAccount::with_message_detail`,
   which its providers inherit) takes `MessageDetail`; a Gmail store is asked per read
   (`GmailMail::messages_at`, which `GmailProvider` calls at its own detail). `Full` is the item list
