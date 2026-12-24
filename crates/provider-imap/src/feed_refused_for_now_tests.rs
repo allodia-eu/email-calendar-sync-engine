@@ -164,7 +164,7 @@ async fn flags_refused_for_now_hold_back_no_new_mail() {
             match item {
                 FeedItem::Changes(_, changes) => assert_eq!(changes.unreadable, []),
                 FeedItem::Checkpoint(_) => reached += 1,
-                other => panic!("{other:?}"),
+                end @ FeedItem::End(_) => panic!("{end:?}"),
             }
         }
         assert_eq!(reached, checkpoints, "{from}");
