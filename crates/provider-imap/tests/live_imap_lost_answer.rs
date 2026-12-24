@@ -21,25 +21,20 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
 };
-use tokio_rustls::{
-    TlsAcceptor,
-    client::TlsStream,
-    rustls::{
-        ServerConfig,
-        pki_types::{PrivatePkcs8KeyDer, ServerName},
-    },
-};
+use tokio_rustls::client::TlsStream;
 
 #[path = "../../provider-jmap/tests/lost_answer/edits.rs"]
 mod edits;
 #[path = "common/imap_live.rs"]
 mod imap_live;
+#[path = "common/imap_proxy.rs"]
+mod imap_proxy;
 
 use edits::{Site, VERBS, Verb, check};
 use imap_live::{
-    DOVECOT_REV1, DOVECOT_REV2, LiveProvider, STALWART, Server, connect_account,
-    connect_account_at, no_verify_connector,
+    DOVECOT_REV1, DOVECOT_REV2, LiveProvider, STALWART, Server, connect_account, connect_account_at,
 };
+use imap_proxy::{Raw, acceptor, dial};
 
 /// What the client gets in place of the completion, `TAG` standing for the command's tag; the
 /// connection then closes.
@@ -106,49 +101,16 @@ impl Site for Imap {
     async fn undelete(&self, key: &ProviderKey) {
         let (place, folder) = key.as_str().split_once('@').expect("an IMAP message key");
         let (_, uid) = place.rsplit_once(":u").expect("an IMAP message key");
-        let mut session = BufReader::new(dial(&self.addr).await);
-        let mut greeting = String::new();
-        session.read_line(&mut greeting).await.unwrap();
-        let sign_in = format!(
-            "LOGIN \"{}\" \"{}\"",
-            self.server.account, self.server.password
-        );
-        say(&mut session, "u1", &sign_in).await;
-        say(&mut session, "u2", &format!("SELECT \"{folder}\"")).await;
-        let marked = say(&mut session, "u3", &format!("UID FETCH {uid} (FLAGS)")).await;
+        let mut session = Raw::sign_in(&self.server, &self.addr).await;
+        session.say(&format!("SELECT \"{folder}\"")).await;
+        let marked = session.say(&format!("UID FETCH {uid} (FLAGS)")).await;
         assert!(
             marked.contains("\\Deleted"),
             "the server marked it: {marked}"
         );
         let unmark = format!("UID STORE {uid} -FLAGS.SILENT (\\Deleted)");
-        say(&mut session, "u4", &unmark).await;
+        session.say(&unmark).await;
     }
-}
-
-/// Sends `command`, and returns the untagged lines before its `OK`.
-async fn say<S>(session: &mut BufReader<S>, tag: &str, command: &str) -> String
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let line = format!("{tag} {command}\r\n");
-    session.write_all(line.as_bytes()).await.unwrap();
-    session.flush().await.unwrap();
-    let mut untagged = String::new();
-    loop {
-        let mut line = String::new();
-        assert_ne!(session.read_line(&mut line).await.unwrap(), 0, "closed");
-        if let Some(said) = line.strip_prefix(&format!("{tag} ")) {
-            assert!(said.starts_with("OK"), "{tag}: {said}");
-            return untagged;
-        }
-        untagged.push_str(&line);
-    }
-}
-
-async fn dial(addr: &str) -> TlsStream<TcpStream> {
-    let tcp = TcpStream::connect(addr).await.unwrap();
-    let name = ServerName::try_from("localhost").unwrap();
-    no_verify_connector().connect(name, tcp).await.unwrap()
 }
 
 /// The completion that is lost: of the `nth` command opening with `command`.
@@ -162,17 +124,7 @@ struct Lost {
 /// A proxy to `upstream` that loses `lost` once the server has sent it. Its address, and how many
 /// such commands it passed on, that one included and the ones before it not.
 async fn proxy(upstream: String, lost: Lost) -> (String, Arc<AtomicUsize>) {
-    let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
-    let key = PrivatePkcs8KeyDer::from(generated.key_pair.serialize_der());
-    let config = ServerConfig::builder_with_provider(Arc::new(
-        tokio_rustls::rustls::crypto::ring::default_provider(),
-    ))
-    .with_protocol_versions(tokio_rustls::rustls::DEFAULT_VERSIONS)
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(vec![generated.cert.der().clone()], key.into())
-    .unwrap();
-    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let acceptor = acceptor();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     let seen = Arc::new(AtomicUsize::new(0));

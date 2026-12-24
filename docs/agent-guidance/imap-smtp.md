@@ -1802,6 +1802,13 @@ behaviour broke; if the answer is none, the test is not proving what it claims.
   a mailbox id equals its name, and — the identity model's own claim — that one non-ASCII
   folder reaches the model under the same identity on both dialects despite completely
   different bytes on the wire.
+- **Live, a folder's feed (`tests/live_account_feed.rs`):** how a pass ends on every configured
+  server and for each kind of session, the harness servers' QRESYNC and mod-sequences hidden by a
+  proxy (`tests/common/imap_proxy.rs`). A copy kept from the feed's items alone is compared with
+  what another client reads back, after a flag, a move, an expunge and an arrival; after the
+  connection was dropped between the parts of a first sync; and after the folder was deleted and
+  made again during a pass. A store that lost its cursor drops exactly the message expunged before
+  its resumed backfill. Each test works in a folder of its own.
 - **Live, a lost answer (`tests/live_imap_lost_answer.rs`, the `import` feature):** each changing
   command carried out by every configured server, its completion lost in a proxy (dropped, cut
   short, a `BYE` instead), another client undoing the change, and the outbox drained again. Each
