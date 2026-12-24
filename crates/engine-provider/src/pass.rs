@@ -86,6 +86,11 @@ pub struct FeedChanges {
     pub removed: Vec<ProviderKey>,
     /// A snapshot's share of the scope's present set.
     pub present: Vec<ProviderKey>,
+    /// Messages the server listed here, new or changed, whose answer could not be read. The server
+    /// holds them, so a reader deletes nothing for this: it keeps what it has of them, which may
+    /// be old, and records that they are missing or out of date. No later pass names them unless
+    /// they change again or the scope is listed anew.
+    pub unreadable: Vec<ProviderKey>,
 }
 
 impl FeedChanges {

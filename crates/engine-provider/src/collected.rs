@@ -201,7 +201,9 @@ impl Finished {
     /// A pass over another folder's scope says nothing about it, and neither does a snapshot
     /// whose window does not surely reach back to it. So under a window with a floor, a message
     /// is covered from the day after that floor, because a server may read the floor in a time
-    /// zone of its own, and one of unknown date (`None`) is not.
+    /// zone of its own, and one of unknown date (`None`) is not. A pass that names an
+    /// [unreadable](FeedChanges::unreadable) message covers none: the message looked for may be
+    /// that one.
     #[must_use]
     pub fn covers(
         &self,
@@ -209,7 +211,9 @@ impl Finished {
         folder: &MailboxId,
         received: Option<UtcDateTime>,
     ) -> bool {
-        if feed.scope_for(folder).as_ref() != Some(self.to.scope()) {
+        if !self.changes.unreadable.is_empty()
+            || feed.scope_for(folder).as_ref() != Some(self.to.scope())
+        {
             return false;
         }
         let floor = match &self.coverage {
@@ -249,6 +253,12 @@ impl Seen {
     #[must_use]
     pub fn destroyed(&self) -> &[ProviderKey] {
         &self.0.removed
+    }
+
+    /// Messages listed whose answer could not be read ([`FeedChanges::unreadable`]).
+    #[must_use]
+    pub fn unreadable(&self) -> &[ProviderKey] {
+        &self.0.unreadable
     }
 }
 

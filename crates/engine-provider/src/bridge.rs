@@ -150,6 +150,7 @@ fn bridge_stream(
                 patched: chunk.patched,
                 removed: chunk.removed,
                 present: chunk.present,
+                unreadable: Vec::new(),
             };
             if changes != FeedChanges::default() {
                 yield Ok(FeedItem::Changes(kind, changes));

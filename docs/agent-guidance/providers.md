@@ -283,6 +283,12 @@ one request or guarantee with a typed answer.
   every change in `Seen`, a destroy it names included, and the resumed pass does not repeat them.
   `NetChanges` nets a pass's items, so a message created and then destroyed within one is only
   destroyed.
+- **A message that cannot be read is named, never dropped and never the pass's failure**
+  (`FeedChanges::unreadable`, `Seen::unreadable`): the server holds it, so a host keeps what it has
+  of it and records that it is missing or out of date. No later pass names it unless it changes
+  again. `Finished::covers` answers `false` for such a pass, because the message a host looks for
+  may be that one. A list page names its own (`ListPage::unreadable`). A bridged feed never names
+  one: its `Provider` fails.
 - **`Stopped::Listed` says whether destroys were lost.** The feed listed the scope instead of its
   changes, without proof that the listing is whole. A host records what it saw and resumes, and
   deletes nothing for being absent. The outcome carries what the listing followed

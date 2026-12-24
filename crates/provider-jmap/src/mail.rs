@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use crate::{
     error::JmapError,
-    json::{datetime, opt_str, req_str, sent_at, true_keys, wrap_id},
+    json::{opt_str, received_at, req_str, sent_at, true_keys, wrap_id},
 };
 
 /// The `Importance` header (RFC 2156 §5.3) as an `Email` property. JMAP has no importance
@@ -191,8 +191,8 @@ pub(crate) const EMAIL_STATE_PROPERTIES: &[&str] = &["id", "keywords", "mailboxI
 ///
 /// # Errors
 ///
-/// Returns [`JmapError::Protocol`] if `id` is missing, `mailboxIds` is empty (RFC 8621 §4.1.1
-/// requires at least one), or a keyword is malformed.
+/// Returns [`JmapError::Protocol`] if an id is missing or unusable, or `mailboxIds` is empty
+/// (RFC 8621 §4.1.1 requires at least one).
 pub(crate) fn state_from_json(value: &Value) -> Result<MailStateChange, JmapError> {
     let id_str = req_str(value, "id")?;
     let mailbox_ids = true_keys(value, "mailboxIds")
@@ -201,28 +201,31 @@ pub(crate) fn state_from_json(value: &Value) -> Result<MailStateChange, JmapErro
     let mailboxes = Memberships::new(mailbox_ids)
         .map_err(|_| JmapError::protocol("an email has empty mailboxIds".to_owned()))?;
 
-    let mut keywords = BTreeSet::new();
-    for keyword in true_keys(value, "keywords") {
-        keywords.insert(
-            Keyword::new(keyword).map_err(|e| JmapError::protocol(format!("bad keyword: {e}")))?,
-        );
-    }
-
     let key = wrap_id(MessageId::try_from(id_str), "message id")?
         .key()
         .clone();
     Ok(MailStateChange::new(
         key,
-        MailState::with_keywords(keywords).filed_in(mailboxes),
+        MailState::with_keywords(keywords(value)).filed_in(mailboxes),
     ))
+}
+
+/// The keywords of an `Email`. One outside RFC 8621 §4.1.1's grammar has no [`Keyword`] and is
+/// skipped, as IMAP's flags are: the message, and its other keywords, are still the server's.
+fn keywords(value: &Value) -> BTreeSet<Keyword> {
+    let valid = true_keys(value, "keywords").filter_map(|keyword| Keyword::new(keyword).ok());
+    valid.collect()
 }
 
 /// Normalizes one JMAP `Email` object into a [`Message`].
 ///
+/// What the message is known by and where it is filed must be readable. Any other property that is
+/// not degrades alone: a keyword or a `Message-ID` is skipped, and a date is unknown.
+///
 /// # Errors
 ///
-/// Returns [`JmapError::Protocol`] if `id` is missing, `mailboxIds` is empty
-/// (RFC 8621 §4.1.1 requires at least one), or a keyword/Message-ID is malformed.
+/// Returns [`JmapError::Protocol`] if an id is missing or unusable, or `mailboxIds` is empty
+/// (RFC 8621 §4.1.1 requires at least one). [`crate::readable`] names such a message instead.
 pub(crate) fn message_from_json(value: &Value) -> Result<Message, JmapError> {
     let id_str = req_str(value, "id")?;
 
@@ -246,13 +249,9 @@ pub(crate) fn message_from_json(value: &Value) -> Result<Message, JmapError> {
         )?)),
         None => None,
     };
-    for keyword in true_keys(value, "keywords") {
-        let parsed =
-            Keyword::new(keyword).map_err(|e| JmapError::protocol(format!("bad keyword: {e}")))?;
-        message.keywords.insert(parsed);
-    }
+    message.keywords = keywords(value);
     message.size = value.get("size").and_then(Value::as_u64);
-    message.received_at = datetime(value, "receivedAt")?;
+    message.received_at = received_at(value);
     message.sent_at = sent_at(value);
     message.has_attachment = value
         .get("hasAttachment")
@@ -268,9 +267,9 @@ pub(crate) fn message_from_json(value: &Value) -> Result<Message, JmapError> {
     envelope.to = addresses(value, "to");
     envelope.cc = addresses(value, "cc");
     envelope.bcc = addresses(value, "bcc");
-    envelope.message_id = message_ids(value, "messageId")?;
-    envelope.in_reply_to = message_ids(value, "inReplyTo")?;
-    envelope.references = message_ids(value, "references")?;
+    envelope.message_id = message_ids(value, "messageId");
+    envelope.in_reply_to = message_ids(value, "inReplyTo");
+    envelope.references = message_ids(value, "references");
     envelope.importance = Importance::from_headers(ImportanceHeaders::from_lookup(|name| {
         opt_str(value, &format!("header:{name}:asText"))
     }));
@@ -295,17 +294,16 @@ fn addresses(value: &Value, key: &str) -> Vec<EmailAddress> {
         .collect()
 }
 
-/// A list of bracket-less `Message-ID` header values, or empty for `null`.
-fn message_ids(value: &Value, key: &str) -> Result<Vec<MessageIdHeader>, JmapError> {
-    let Some(list) = value.get(key).and_then(Value::as_array) else {
-        return Ok(Vec::new());
-    };
-    list.iter()
-        .filter_map(Value::as_str)
-        .map(|raw| {
-            MessageIdHeader::new(raw)
-                .map_err(|e| JmapError::protocol(format!("bad Message-ID: {e}")))
-        })
+/// A list of bracket-less `Message-ID` header values, or empty for `null`. An empty or over-long
+/// one is skipped: whoever sent the message wrote it, and it is a hint, never identity.
+fn message_ids(value: &Value, key: &str) -> Vec<MessageIdHeader> {
+    let list = value
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    list.filter_map(Value::as_str)
+        .filter_map(|raw| MessageIdHeader::new(raw).ok())
         .collect()
 }
 

@@ -33,6 +33,7 @@ pub struct NetChanges {
     patched: Latest<MailStateChange>,
     removed: Latest<ProviderKey>,
     present: Vec<ProviderKey>,
+    unreadable: Latest<ProviderKey>,
 }
 
 impl NetChanges {
@@ -41,10 +42,12 @@ impl NetChanges {
         for key in later.changed.iter().map(|m| m.id.key()) {
             self.patched.forget(key);
             self.removed.forget(key);
+            self.unreadable.forget(key);
         }
         for key in &later.removed {
             self.changed.forget(key);
             self.patched.forget(key);
+            self.unreadable.forget(key);
         }
         for message in later.changed {
             self.changed.put(message.id.key().clone(), message);
@@ -54,6 +57,11 @@ impl NetChanges {
         }
         for key in later.removed {
             self.removed.put(key.clone(), key);
+        }
+        // One read earlier in the pass stays as it was read, and is named here as out of date.
+        for key in later.unreadable {
+            self.removed.forget(&key);
+            self.unreadable.put(key.clone(), key);
         }
         self.present.extend(later.present);
     }
@@ -66,6 +74,7 @@ impl NetChanges {
             patched: self.patched.into_vec(),
             removed: self.removed.into_vec(),
             present: self.present,
+            unreadable: self.unreadable.into_vec(),
         }
     }
 }

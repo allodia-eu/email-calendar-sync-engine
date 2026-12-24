@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use engine_core::{
-    ids::{AccountId, MailboxId},
+    ids::{AccountId, MailboxId, ProviderKey},
     mail::{MailboxRole, Message},
 };
 use engine_provider::{Account, ListFolder, ListPage, ListState, MailList};
@@ -183,6 +183,26 @@ async fn a_very_long_conversation_has_its_newest_and_the_row_itself() {
     assert_eq!(ids(&thread.members)[..2], ["e0", "e1000"]);
     let asked = calls(&exec, 1)[0][1]["ids"].as_array().unwrap().len();
     assert_eq!(asked, 5_000);
+}
+
+/// One message nobody can read, filed nowhere, costs neither the page nor its conversation.
+#[tokio::test]
+async fn what_cannot_be_read_is_named_and_the_rest_is_listed() {
+    let filed_nowhere = |id: &str| json!({ "id": id, "threadId": "t1", "mailboxIds": {} });
+    let threads = json!([
+        { "id": "t1", "emailIds": ["e1", "e2", "e3"] },
+        { "id": "t2", "emailIds": ["e4"] }
+    ]);
+    let mut first = page(&[("e3", "t1"), ("e4", "t2"), ("e5", "t3")], Some(threads));
+    first["methodResponses"][1][1]["list"][0] = filed_nowhere("e5");
+    let rest = json!({ "state": "s", "list": [email("e1", "t1"), filed_nowhere("e2")] });
+    let (jmap, _) = jmap(vec![first, response(vec![("Email/get", rest)])], 500);
+    let page = ask(&jmap, &MailList::conversations(inbox()), 50).await;
+    assert_eq!(ids(&page.messages), ["e3", "e4"]);
+    let thread = &page.threads[0];
+    assert_eq!((ids(&thread.members), thread.size), (vec!["e1", "e3"], 3));
+    let unreadable: Vec<&str> = page.unreadable.iter().map(ProviderKey::as_str).collect();
+    assert_eq!(unreadable, ["e5", "e2"]);
 }
 
 /// `ids: null` over `maxObjectsInGet` is refused as a whole call (RFC 8620 §5.1), beside a list

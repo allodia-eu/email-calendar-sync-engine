@@ -71,7 +71,7 @@ fn first_page() -> Vec<FeedItem> {
         changed: vec![message("m1"), message("m2")],
         patched: vec![flagged("m3"), moved("m4", "archive")],
         removed: vec![key("m5")],
-        present: Vec::new(),
+        ..FeedChanges::default()
     };
     vec![delta(changes), FeedItem::Checkpoint(at("s2"))]
 }
@@ -83,7 +83,7 @@ fn second_page() -> Vec<FeedItem> {
         changed: vec![message("m6")],
         patched: vec![flagged("m2"), moved("m4", "inbox")],
         removed: vec![key("m1")],
-        present: Vec::new(),
+        ..FeedChanges::default()
     };
     vec![delta(changes), FeedItem::Checkpoint(at("s3"))]
 }
@@ -349,6 +349,50 @@ fn a_message_listed_again_after_a_destroy_is_held() {
     );
 }
 
+/// The server holds it, whatever this adapter makes of it: it is neither gone nor as it was.
+#[test]
+fn a_message_that_could_not_be_read_is_named_until_it_is() {
+    let named = |id: &str| FeedChanges {
+        unreadable: vec![key(id)],
+        ..FeedChanges::default()
+    };
+    let mut net = NetChanges::default();
+    net.absorb(FeedChanges {
+        changed: vec![message("m1")],
+        removed: vec![key("m2")],
+        ..FeedChanges::default()
+    });
+    for id in ["m1", "m2", "m3", "m4", "m4"] {
+        net.absorb(named(id));
+    }
+    net.absorb(FeedChanges {
+        changed: vec![message("m3")],
+        ..FeedChanges::default()
+    });
+    let held = net.into_changes();
+    assert_eq!(ids(&held.changed), ["m1", "m3"]);
+    assert_eq!(held.removed, []);
+    assert_eq!(held.unreadable, [key("m1"), key("m2"), key("m4")]);
+}
+
+/// The message a host looks for, by its `Message-ID` for example, may be the one nobody could
+/// read, so its absence proves nothing.
+#[tokio::test]
+async fn a_pass_with_an_unreadable_message_covers_none() {
+    let inbox = folder("inbox");
+    for (unreadable, covers) in [(vec![], true), (vec![key("m1")], false)] {
+        let changes = FeedChanges {
+            unreadable,
+            ..FeedChanges::default()
+        };
+        let feed = Replayed::explicit(vec![delta(changes), exhausted("s1", "s2")]);
+        let Ok(Collected::Finished(finished)) = read(&feed, &scope(), Some(&at("s1"))).await else {
+            panic!("the pass reached its end");
+        };
+        assert_eq!(finished.covers(&feed, &inbox, None), covers);
+    }
+}
+
 /// At this size a cost that grew with what is already held would take minutes, not the fraction of
 /// a second it takes. Nothing here asserts a bound: that shows as a run that does not end.
 #[test]
@@ -372,7 +416,7 @@ fn a_split_keeps_every_change_in_an_order_that_reads_back_whole() {
         changed: ["m1", "m2", "m3", "m4", "m5"].map(message).to_vec(),
         patched: vec![flagged("m5")],
         removed: vec![key("gone")],
-        present: Vec::new(),
+        ..FeedChanges::default()
     };
     assert_eq!(changes().split(0), [changes()]);
     let items = changes().split(2);
