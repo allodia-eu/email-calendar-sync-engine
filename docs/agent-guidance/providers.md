@@ -311,6 +311,12 @@ one request or guarantee with a typed answer.
   - The feed offers the provider's `email_scope` at `RAW_STATE_FEED`: its cursors are the ones
     `stream_email` takes and returns, so an account goes from one to the other and back without a
     new sync, and `stream_email` stays implemented beside it.
+  - A feed stores a cursor inside a delta, so `stream_email` must be able to resume there and still
+    end whole: its end lets the store settle a change whose answer was lost. JMAP's walks once more
+    for that where the server is behind (`jmap.md`). An engine whose `stream_email` does not, an
+    older release a host went back to, takes the resumed walk's end for whole. On a server that
+    fixes that end when the walk begins (STALWART-20 in `spec-deviations.md`), it can show a change
+    the server made after that as not made, until its next pass.
   - `engine-sync` reads only a feed whose guarantee proves absence, and any other adapter's stream:
     a pass that never proves its end would never remove a message the server dropped, nor settle a
     change whose answer was lost (`store-and-sync.md`, "A pass over a feed").

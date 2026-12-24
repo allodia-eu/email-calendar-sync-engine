@@ -1,9 +1,10 @@
 //! The same server synced through the feed and through `stream_email` ends in the same store, by
-//! the same requests, but where the feed is meant to ask once more.
+//! the same requests.
 
 use std::sync::{Arc, Mutex};
 
 use engine_core::{error::FailureClass, sync::MailboxWindows};
+use engine_store::ManualClock;
 use engine_sync::{SyncCommit, SyncError};
 use serde_json::{Value, json};
 use store_sqlite::SqliteStore;
@@ -19,6 +20,7 @@ struct Side {
     path: Path,
     server: Arc<BoundedServer>,
     store: TestStore,
+    clock: ManualClock,
 }
 
 impl Side {
@@ -26,10 +28,12 @@ impl Side {
     async fn synced(path: Path, server: BoundedServer, window: &MailboxWindows) -> Self {
         seed_mailboxes(&server, &["inbox", "archive"]);
         server.seed("Email", (0..10).map(email));
+        let clock = clock();
         let side = Self {
             path,
             server: Arc::new(server),
-            store: SqliteStore::open_in_memory(clock()).unwrap(),
+            store: SqliteStore::open_in_memory(clock.clone()).unwrap(),
+            clock,
         };
         side.pass(window).await.unwrap();
         side
@@ -60,6 +64,12 @@ impl Side {
         cursor.to_state().as_str().to_owned()
     }
 
+    /// The provider's own part of it, without the depth stored beside it.
+    async fn cursor_alone(&self) -> String {
+        let cursor = cursor(&self.store, &account()).await;
+        cursor.into_cursor().as_str().to_owned()
+    }
+
     /// Whether the store holds what the server does, message for message.
     async fn holds_what_the_server_does(&self) -> bool {
         let fresh = SqliteStore::open_in_memory(clock()).unwrap();
@@ -81,6 +91,14 @@ async fn both(server: impl Fn() -> BoundedServer, window: &MailboxWindows) -> [S
 
 fn plain() -> BoundedServer {
     BoundedServer::new(500)
+}
+
+/// The state each `Email/changes` of `calls` asked from.
+fn walked_from(calls: &[Value]) -> Vec<&str> {
+    let changes = calls.iter().filter(|call| call[0] == "Email/changes");
+    changes
+        .map(|call| call[1]["sinceState"].as_str().unwrap())
+        .collect()
 }
 
 /// Flags, moves, arrivals and deletions, some to one message twice: eight changes, four pages.
@@ -155,10 +173,9 @@ async fn both_ways_end_in_the_same_store_by_the_same_requests() {
 }
 
 /// A server that fixes where a walk ends when it begins may say there is no more while it is
-/// behind. The stream takes that for the end; the feed walks once more, and has the rest a pass
-/// earlier.
+/// behind. Both ways walk once more, and have the rest in the same pass.
 #[tokio::test]
-async fn the_feed_walks_once_more_on_a_server_that_is_behind() {
+async fn both_ways_walk_once_more_on_a_server_that_is_behind() {
     let [feed, stream] = both(|| plain().with_fixed_walks(), &full()).await;
     for side in [&feed, &stream] {
         side.server.change("Email", mixed);
@@ -166,20 +183,33 @@ async fn the_feed_walks_once_more_on_a_server_that_is_behind() {
         let first = side.first_request();
         side.server.change_after(first, "Email", arrival);
     }
-    let walked = feed.pass(&full()).await.unwrap();
-    let streamed = stream.pass(&full()).await.unwrap();
-    assert_eq!(walked[..streamed.len()], streamed);
-    let more: Vec<&Value> = walked[streamed.len()..]
-        .iter()
-        .filter(|call| call[0] == "Email/changes")
-        .collect();
-    assert_eq!(more.len(), 1, "one more walk, of one page");
-
-    assert!(feed.held().await.keys().contains(&id(12).as_str()));
-    assert!(!stream.held().await.keys().contains(&id(12).as_str()));
-    stream.pass(&full()).await.unwrap();
-    assert_eq!(feed.held().await, stream.held().await);
+    let calls = feed.pass(&full()).await.unwrap();
+    assert_eq!(calls, stream.pass(&full()).await.unwrap());
+    assert_eq!(
+        walked_from(&calls),
+        ["10", "12..18", "14..18", "16..18", "18"]
+    );
+    for side in [&feed, &stream] {
+        assert!(side.holds_what_the_server_does().await, "{:?}", side.path);
+    }
     assert_eq!(feed.cursor().await, stream.cursor().await);
+}
+
+/// Mail that lands within every request leaves each answer behind. A pass walks once more and
+/// ends: the second walk began inside it, so it holds everything from before it.
+#[tokio::test]
+async fn both_ways_walk_once_more_at_most() {
+    let [feed, stream] = both(plain, &full()).await;
+    for side in [&feed, &stream] {
+        for n in 10..13 {
+            let arrival = move |store: &mut TypeStore| store.upsert(email(n));
+            side.server.change_within("Email/changes", "Email", arrival);
+        }
+        let calls = side.pass(&full()).await.unwrap();
+        assert_eq!(walked_from(&calls), ["10", "10"], "{:?}", side.path);
+        assert_eq!(side.cursor_alone().await, "11", "{:?}", side.path);
+    }
+    assert_eq!(feed.held().await, stream.held().await);
 }
 
 /// The delta keeps its cursor and its depth until the band has ended, whichever way it was read,
@@ -266,8 +296,7 @@ async fn both_ways_fail_a_first_sync_on_a_message_that_cannot_be_read() {
     assert_eq!(held_after[0], held_after[1]);
 }
 
-/// Either way continues the cursor the other stored: a finished pass's, and the place a feed's
-/// pass broke off at between two pages of a walk whose end was fixed.
+/// Either way continues the cursor the other stored.
 #[tokio::test]
 async fn each_way_continues_the_others_cursor() {
     for (first, then) in [(Path::Feed, Path::Stream), (Path::Stream, Path::Feed)] {
@@ -285,22 +314,34 @@ async fn each_way_continues_the_others_cursor() {
         assert_eq!(calls[0][1]["sinceState"], "18", "{first:?}");
         assert!(side.holds_what_the_server_does().await, "{first:?}");
     }
+}
 
-    let mut side = Side::synced(Path::Feed, plain().with_fixed_walks(), &full()).await;
-    side.server.change("Email", |store| {
-        store.upsert(email(10));
-        store.upsert(flagged(1));
-        store.upsert(unreadable(11));
-    });
-    assert!(side.pass(&full()).await.is_err());
-    let broken = cursor(&side.store, &account()).await.into_cursor();
-    assert_eq!(broken.as_str(), "12..13", "a page into the walk");
-    side.server.change("Email", |store| store.upsert(email(11)));
-    side.path = Path::Stream;
-    let calls = side.pass(&full()).await.unwrap();
-    assert_eq!(calls[0][1]["sinceState"], "12..13");
-    side.pass(&full()).await.unwrap();
-    assert!(side.holds_what_the_server_does().await);
+/// A feed's pass that breaks off between two pages leaves a cursor whose walk ends where it was
+/// fixed to. The server then makes a flag whose answer is lost. Whichever way resumes, it reads on
+/// past that end before it speaks for the message: a pass that took the end for whole would settle
+/// the flag as not made, and show the message without it.
+#[tokio::test]
+async fn an_unanswered_flag_made_after_a_resumed_walks_end_stays() {
+    for then in [Path::Feed, Path::Stream] {
+        let mut side = Side::synced(Path::Feed, plain().with_fixed_walks(), &full()).await;
+        side.server.change("Email", |store| {
+            store.upsert(email(10));
+            store.upsert(flagged(1));
+            store.upsert(unreadable(11));
+        });
+        assert!(side.pass(&full()).await.is_err());
+        assert_eq!(side.cursor_alone().await, "12..13", "a page into the walk");
+        side.server.change("Email", |store| store.upsert(email(11)));
+
+        flag_unanswered((&side.store, &side.clock), &account(), 5).await;
+        side.server
+            .change("Email", |store| store.upsert(flagged(5)));
+        side.path = then;
+        let calls = side.pass(&full()).await.unwrap();
+        assert!(side.holds_what_the_server_does().await, "{then:?}");
+        assert_eq!(walked_from(&calls), ["12..13", "13"], "{then:?}");
+        assert_eq!(side.cursor_alone().await, "15", "{then:?}");
+    }
 }
 
 /// `(fetched, total)` of each commit, and how many messages it brought.

@@ -16,7 +16,7 @@ use crate::{MailSyncReport, SyncError, queue_mail_edit};
 
 type TestStore = SqliteStore<ManualClock>;
 
-fn full() -> MailboxWindows {
+pub(super) fn full() -> MailboxWindows {
     MailboxWindows::new(SyncWindow::full())
 }
 
@@ -24,15 +24,19 @@ fn since(month: u8) -> MailboxWindows {
     SyncWindow::since(CalendarDate::new(2026, month, 1).unwrap()).into()
 }
 
-fn complete(to: &str) -> FeedItem {
+pub(super) fn complete(to: &str) -> FeedItem {
+    complete_within(to, full())
+}
+
+fn complete_within(to: &str, window: MailboxWindows) -> FeedItem {
     ended(PassOutcome::Complete {
         to: at(to),
-        window: full(),
+        window,
         fell_back: false,
     })
 }
 
-fn exhausted(from: &str, to: &str) -> FeedItem {
+pub(super) fn exhausted(from: &str, to: &str) -> FeedItem {
     let (from, to) = (at(from), at(to));
     ended(PassOutcome::Exhausted { from, to })
 }
@@ -42,11 +46,16 @@ fn ended(outcome: PassOutcome) -> FeedItem {
 }
 
 /// The first pass of every test: `m1` and `m2`, at `1`.
-fn first() -> Items {
-    said(vec![listed(&["m1", "m2"], 2), complete("1")])
+pub(super) fn first() -> Items {
+    first_within(full())
 }
 
-async fn pass(p: &Feeding, store: &TestStore, window: MailboxWindows) -> MailSyncReport {
+fn first_within(window: MailboxWindows) -> Items {
+    let whole = complete_within("1", window);
+    said(vec![listed(&["m1", "m2"], 2), whole])
+}
+
+pub(super) async fn pass(p: &Feeding, store: &TestStore, window: MailboxWindows) -> MailSyncReport {
     watched(p, store, window, &IgnoreCommits).await
 }
 
@@ -70,14 +79,14 @@ fn failure(report: &MailSyncReport) -> &ProviderError {
 }
 
 /// The cursor stored, with the depth beside it.
-async fn stored(store: &TestStore) -> StampedCursor {
+pub(super) async fn stored(store: &TestStore) -> StampedCursor {
     let scope = email_scope(&account());
     let state = store.load_sync_state(account(), &scope);
     StampedCursor::parse(state.await.unwrap().expect("a cursor"))
 }
 
 /// The messages held, with whether each shows flagged.
-async fn held(store: &TestStore) -> Vec<(String, bool)> {
+pub(super) async fn held(store: &TestStore) -> Vec<(String, bool)> {
     let accounts = [account()];
     let rows = store.list_mail(&accounts, MailSelector::Newest, usize::MAX);
     let rows = rows.await.unwrap();
@@ -91,7 +100,11 @@ async fn held(store: &TestStore) -> Vec<(String, bool)> {
 
 /// A store after [`first`], in which `m2` is flagged and the answer to that was lost.
 async fn unanswered(p: &Feeding) -> TestStore {
-    let clock = clock();
+    unanswered_at(p, clock()).await
+}
+
+/// [`unanswered`], by `clock`.
+pub(super) async fn unanswered_at(p: &Feeding, clock: ManualClock) -> TestStore {
     let store = SqliteStore::open_in_memory(clock.clone()).unwrap();
     assert!(pass(p, &store, full()).await.is_ok());
     let flag = MailEdit::set_flagged(key("m2"), true);
@@ -104,7 +117,7 @@ async fn unanswered(p: &Feeding) -> TestStore {
     store
 }
 
-fn rows(held: &[(&str, bool)]) -> Vec<(String, bool)> {
+pub(super) fn rows(held: &[(&str, bool)]) -> Vec<(String, bool)> {
     let owned = |&(id, flagged): &(&str, bool)| (id.to_owned(), flagged);
     held.iter().map(owned).collect()
 }
@@ -192,7 +205,7 @@ async fn a_feed_that_proves_no_absence_is_not_read() {
 #[tokio::test]
 async fn the_feed_never_sees_the_depth_and_the_store_always_does() {
     let p = Feeding::new([
-        first(),
+        first_within(since(4)),
         broken(vec![arrived(&["m3"]), checkpoint("2")]),
         said(vec![ended(PassOutcome::CutShort { at: at("3") })]),
         said(vec![exhausted("3", "4")]),
@@ -262,7 +275,10 @@ async fn the_window_filters_a_delta_and_no_snapshot() {
         FeedItem::Changes(kind, changes)
     };
     let p = Feeding::new([
-        said(vec![dated(SyncKind::Snapshot, "m1"), complete("1")]),
+        said(vec![
+            dated(SyncKind::Snapshot, "m1"),
+            complete_within("1", since(4)),
+        ]),
         said(vec![dated(SyncKind::Delta, "m2"), exhausted("1", "2")]),
     ]);
     let store = SqliteStore::open_in_memory(clock()).unwrap();
@@ -350,7 +366,7 @@ async fn a_pass_that_continues_a_reopen_is_the_widenings_and_settles_nothing() {
     );
     let broken = Err(ProviderError::retryable("connection reset"));
     let p = Feeding::new([
-        first(),
+        first_within(since(4)),
         said(vec![exhausted("1", "1")]),
         said(vec![arrived(&["m4"]), exhausted("page=1", "done")]),
     ]);

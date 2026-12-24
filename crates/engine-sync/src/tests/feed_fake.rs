@@ -8,20 +8,39 @@ use engine_provider::{
     PassFailure, RAW_STATE_FEED, SyncKind, refuse_mismatch,
 };
 
-use super::*;
+use super::{before_claim::Hook, *};
 
-/// What one pass says, and how it breaks off if it does.
-pub(super) struct Items(Vec<FeedItem>, Option<PassFailure>);
+/// What one pass says, how it breaks off if it does, and what happens before one of its items.
+pub(super) struct Items {
+    said: Vec<FeedItem>,
+    failure: Option<PassFailure>,
+    hook: Option<(usize, Hook)>,
+}
+
+impl Items {
+    /// `hook` runs to its end before item `n` (0-based) is said.
+    pub(super) fn before(self, n: usize, hook: Hook) -> Self {
+        let hook = Some((n, hook));
+        Self { hook, ..self }
+    }
+}
 
 /// A pass whose stream ends behind `items`.
 pub(super) fn said(items: Vec<FeedItem>) -> Items {
-    Items(items, None)
+    Items {
+        said: items,
+        failure: None,
+        hook: None,
+    }
 }
 
 /// A pass whose connection breaks behind `items`.
 pub(super) fn broken(items: Vec<FeedItem>) -> Items {
     let error = ProviderError::retryable("connection reset");
-    Items(items, Some(PassFailure::Failed(error)))
+    Items {
+        failure: Some(PassFailure::Failed(error)),
+        ..said(items)
+    }
 }
 
 type Asked = (Option<SyncState>, MailboxWindows);
@@ -81,9 +100,22 @@ impl MailFeed for Feed<'_> {
         let from = from.map(|from| from.state().clone());
         self.0.asked.lock().unwrap().push((from, window));
         let next = self.0.passes.lock().unwrap().pop_front();
-        let Items(items, failure) = next.expect("a pass");
-        let steps = items.into_iter().map(Ok).chain(failure.map(Err));
-        FeedPass::new(Box::pin(futures_util::stream::iter(steps)))
+        let Items {
+            said,
+            failure,
+            mut hook,
+        } = next.expect("a pass");
+        FeedPass::new(Box::pin(async_stream::stream! {
+            for (n, item) in said.into_iter().enumerate() {
+                if let Some((_, hook)) = hook.take_if(|(before, _)| *before == n) {
+                    hook.await;
+                }
+                yield Ok(item);
+            }
+            if let Some(failure) = failure {
+                yield Err(failure);
+            }
+        }))
     }
 }
 

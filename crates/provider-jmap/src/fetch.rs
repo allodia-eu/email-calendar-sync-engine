@@ -67,6 +67,8 @@ pub(crate) struct MemberPass<'f, 'a> {
     filter: Option<Value>,
     limit: usize,
     step: Step<'f, 'a>,
+    /// Whether the delta is on its second walk ([`DeltaPage::behind`]).
+    walking_on: bool,
 }
 
 enum Step<'f, 'a> {
@@ -112,6 +114,7 @@ impl<'f, 'a> MemberPass<'f, 'a> {
             filter,
             limit: clamp_limit(limit, fetch.executor.session().limits().max_objects_in_get),
             step: Step::Start(cursor.cloned()),
+            walking_on: false,
         }
     }
 
@@ -197,7 +200,11 @@ impl<'f, 'a> MemberPass<'f, 'a> {
     }
 
     fn delta<T: SyncObject>(&mut self, page: DeltaPage<T>) -> PassPage<T> {
-        let next_cursor = if page.has_more {
+        // The first walk's end may have been fixed before the pass began, by a pass it resumes. A
+        // second begins inside the pass, so wherever it ends it holds everything from before it.
+        let walk_on = !page.has_more && page.behind && !self.walking_on;
+        self.walking_on |= walk_on;
+        let next_cursor = if page.has_more || walk_on {
             self.step = Step::Delta(page.new_state);
             None
         } else {

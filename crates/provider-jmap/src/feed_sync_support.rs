@@ -6,17 +6,20 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use engine_core::{
-    ids::{AccountId, ProviderKey},
+    ids::{AccountId, MessageId, ProviderKey},
     mail::Mailbox,
     sync::{MailboxWindows, StampedCursor, SyncScope, SyncState, SyncWindow, Widening},
     time::CalendarDate,
 };
 use engine_provider::{
-    CalendarSync, CalendarWrites, ConnectionInfo, EmailStream, MailLabels, MailboxWrites, Provider,
-    ProviderResult, ScopeSync,
+    CalendarSync, CalendarWrites, ConnectionInfo, EmailStream, MailEdit, MailEditReceipt,
+    MailLabels, MailboxWrites, Provider, ProviderError, ProviderResult, ScopeSync,
 };
 use engine_store::{MailSelector, ManualClock, Store, StoreRead, WorkerId};
-use engine_sync::{IgnoreCommits, MailSyncReport, StreamTuning, SyncObserver, sync_mail};
+use engine_sync::{
+    IgnoreCommits, MailSyncReport, StreamTuning, SyncObserver, drain_outbox, queue_mail_edit,
+    sync_mail,
+};
 use serde_json::{Value, json};
 use store_sqlite::SqliteStore;
 
@@ -34,7 +37,8 @@ pub(super) enum Path {
     Stream,
 }
 
-/// A wrapper that forwards what a mail sync asks for except the feed.
+/// A wrapper that forwards what a mail sync asks for except the feed, and to which no answer to an
+/// edit ever comes back.
 struct Streamed(JmapProvider);
 
 #[async_trait]
@@ -86,6 +90,10 @@ impl Provider for Streamed {
     fn mail_labels(&self) -> Option<&dyn MailLabels> {
         self.0.mail_labels()
     }
+
+    async fn edit_mail(&self, _: &AccountId, _: &MailEdit) -> ProviderResult<MailEditReceipt> {
+        Err(ProviderError::needs_confirmation("the reply never came"))
+    }
 }
 impl CalendarSync for Streamed {}
 impl CalendarWrites for Streamed {}
@@ -121,6 +129,26 @@ pub(super) async fn watched<O: SyncObserver>(
             sync_mail(&provider, store, account, worker, ttl, tuning, observer).await
         }
     }
+}
+
+/// Flags message `n` from the client, and loses the answer: the store shows the flag until a whole
+/// pass says whether the server made it.
+pub(super) async fn flag_unanswered(
+    (store, clock): (&TestStore, &ManualClock),
+    account: &AccountId,
+    n: usize,
+) {
+    let target = MessageId::try_from(id(n).as_str()).unwrap();
+    let flag = MailEdit::set_flagged(target.key().clone(), true);
+    queue_mail_edit(store, account, "flag", &flag)
+        .await
+        .unwrap();
+    let provider = JmapProvider::with_executor(Box::new(Arc::new(BoundedServer::new(500))));
+    let (worker, ttl) = (WorkerId::new("w"), Duration::from_mins(5));
+    drain_outbox(&Streamed(provider), store, account, worker, ttl)
+        .await
+        .unwrap();
+    clock.advance(Duration::from_secs(5));
 }
 
 /// What a store holds of the account's mail: each message as stored, each row as listed.

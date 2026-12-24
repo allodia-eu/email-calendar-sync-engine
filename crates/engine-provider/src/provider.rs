@@ -109,7 +109,8 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
     /// this feed, if its guarantee proves absence; else by [`stream_email`](Self::stream_email).
     ///
     /// The feed offers the [`email_scope`](Self::email_scope) at `RAW_STATE_FEED`: its cursors are
-    /// those `stream_email` takes and returns, so either continues where the other stopped.
+    /// those `stream_email` takes and returns, so either continues where the other stopped, inside
+    /// a delta too. An older release may take the end of one so resumed for whole (`providers.md`).
     fn mail_feed(&self, account: &AccountId) -> Option<Box<dyn crate::MailFeed + '_>> {
         let _ = account;
         None

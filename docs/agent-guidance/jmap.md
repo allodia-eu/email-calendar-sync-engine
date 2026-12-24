@@ -165,8 +165,8 @@ so a host changes between the two without a new sync. The feed (`feed.rs`) is al
 `JmapProvider` answers to `Provider::mail_feed`, so **`engine-sync` reads JMAP mail through it**.
 `stream_email` serves the default `sync_email`, a host that drives the stream itself, and one whose
 wrapper does not forward `mail_feed`; `widen_email` serves both. `feed_sync_tests.rs` syncs the same
-scripted servers both ways and holds them to the same store and the same requests, but for the
-second walk below, and `feed_stored_tests.rs` continues every recorded cursor.
+scripted servers both ways and holds them to the same store and the same requests, and
+`feed_stored_tests.rs` continues every recorded cursor.
 
 - **The feed ends explicitly.** Each delta page's `newState` is a point to resume from (RFC 8620
   §5.2) and is checkpointed. A `cannotCalculateChanges` on the first page falls back to a snapshot;
@@ -176,7 +176,12 @@ second walk below, and `feed_stored_tests.rs` continues every recorded cursor.
   `spec-deviations.md`). The `Email/get`s of the same request carry the state they were read at, so
   where that is another one the pass walks once more from the end it reached. That second walk
   begins inside the pass, so it holds everything from before it, and an account in constant change
-  still lets a pass end.
+  still lets a pass end. `stream_email` does the same (`MemberPass`), because the cursor it resumes
+  may be one a feed's pass broke off at, whose walk ends before what the server did since.
+- **A server whose `Email/get` state never equals the `newState` of `Email/changes` costs one more
+  request a pass**, and through the feed one more empty commit: the second walk is all that tells it
+  from a server that is behind. RFC 8620 makes both the state of the type (§5.1, §5.2), so no
+  conforming server does so.
 - **A guarded edit sends `ifInState`**, and each edit of a batch is guarded by the `newState` the
   one before it left. An edit whose answer names none, or was lost, leaves the old guard, so the
   next is refused rather than sent on a state nobody read. A permanent delete reads the message's
@@ -735,7 +740,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   `Email/changes` bounded by `maxChanges`, paging on `hasMoreChanges` and resuming from
   each page's `newState`; a page past the first that claims more without moving its
   state ends the pass there, so the next pass meets it on its first page and recovers
-  with a snapshot. The streaming knobs map on: `fetch_batch` is the per-page `limit`
+  with a snapshot. An end that is behind is walked on from once ("The JMAP `Account`").
+  The streaming knobs map on: `fetch_batch` is the per-page `limit`
   (clamped to `maxObjectsInGet`; `0` = the server's max), `chunk_size` is how many
   messages `split_page` emits per commit. The pass is held in memory, so no page token
   is encoded or parsed.

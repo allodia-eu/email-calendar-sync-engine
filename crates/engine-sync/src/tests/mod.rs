@@ -61,6 +61,7 @@ mod drafts;
 pub(super) mod drain;
 mod durable_send;
 mod fake_provider;
+mod feed_broken_off;
 mod feed_fake;
 mod feed_pass;
 mod interrupted_edit;
