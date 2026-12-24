@@ -357,9 +357,9 @@ one request or guarantee with a typed answer.
   (`ListedAfter`):
   - `NoCheckpoint`, a first sync. A host whose copy of the scope was empty when the listing began
     lost nothing, except from a Graph feed, its own or bridged, that could not list its window
-    whole: that one may have missed messages, and the outcome does not say so (`graph.md`). A host that dropped its
-    checkpoint and kept its messages (to widen a window) is in the next case, and only the host
-    knows so.
+    whole: that one may have missed messages, and the outcome does not say so (`graph.md`). A host
+    that dropped its checkpoint and kept its messages (to widen a window) is in the next case, and
+    only the host knows so.
   - `LostCheckpoint`: the feed was given a checkpoint and could not continue from it. What the
     server destroyed between that checkpoint and the start of the listing is in no pass, so the
     copy can hold messages the server no longer has, and nothing may rest on their presence. What
@@ -415,7 +415,7 @@ short as well, but `Listed` wins, so the outcome does not tell a host that messa
 | IMAP | bridged; the feed of one folder is `ImapProvider::folder_feed` | `Progress`; the folder feed `Exhausted`, with QRESYNC. Without it every pass is a snapshot | `Complete`: everything below the `UIDNEXT` read in the pass, with its flags (`imap-smtp.md`, "What proves a pass whole"). `Listed` for a backfill that was interrupted and resumed, which saw only the rest of the keys, and for a pass whose keys do not number the folder | refused as unsupported |
 | Google over IMAP | bridged | `Progress` | `Complete`: every message in the window, or, where a count fell, the arrivals and changed states up to the pass's start and then the keys | refused as unsupported |
 | Google API | bridged | `Progress` | `Listed`: the reconcile lists keys and reads no history (`google.md`) | refused as unsupported |
-| Graph | `GraphAccount`, the feed alone | `Exhausted` at a new link, `Progress` where the round may have been cut, `CutShort` without a link; none finishes a pass (`MayLag`) | `Listed`: the answer can be behind (`graph.md`) | no writes; bridged, refused as unsupported |
+| Graph | `GraphAccount`, the feed alone | `Exhausted` at a new link, `Progress` where the round may have been cut, a retryable failure without a link; none finishes a pass (`MayLag`) | `Listed`: the answer can be behind (`graph.md`) | no writes; bridged, refused as unsupported |
 
 ## Import
 

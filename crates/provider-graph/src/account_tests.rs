@@ -1,5 +1,6 @@
 //! A folder's pass as a feed: which end each kind of pass reaches, what it refuses, and what it
-//! names.
+//! names. How a pass fails has its own file (`failures`), and so have the entries of one message
+//! (`order`) and the messages that cannot be read (`unreadable`).
 
 use engine_core::{
     error::FailureClass,
@@ -148,6 +149,9 @@ fn the_feed_lists_the_folders_it_was_given_and_promises_no_absence() {
     let sent = whole.scope_for(&folder("folder-sent"));
     assert_eq!(sent, Some(of("folder-sent")));
     assert_eq!(whole.scope_for(&folder("folder-later")), None);
+    let twice = ["folder-sent", "folder-inbox", "folder-sent"].map(folder);
+    let whole = whole.with_folders(twice.to_vec());
+    assert_eq!(whole.scopes(), [of("folder-sent"), of("folder-inbox")]);
 
     assert_eq!(whole.guarantee(), FeedGuarantee::MayLag);
     assert!(!whole.guarantee().proves_absence());
@@ -289,29 +293,6 @@ async fn a_checkpoint_that_cannot_be_continued_ends_as_a_listing_that_lost_it() 
     }
 }
 
-/// Graph says that a round is complete by a new link. A last page without one is a short answer:
-/// a delta goes on from where it began, and a listing begins again.
-#[tokio::test]
-async fn an_answer_that_ends_without_a_link_is_not_a_whole_one() {
-    let short = json!({ "value": [message("m1")] });
-    let account = answering(vec![("messages/delta", Ok(short))]);
-    let (changes, end) = pass(&account, Some(STORED)).await;
-    assert_eq!(changed(&changes), ["m1"]);
-    let baseline = at(&account, STORED);
-    assert_eq!(end, PassOutcome::CutShort { at: baseline });
-
-    let (_, end) = pass(&account, None).await;
-    let pending = end.checkpoint().state().as_str().to_owned();
-    for (from, after) in [
-        (None, ListedAfter::NoCheckpoint),
-        (Some(pending.as_str()), ListedAfter::LostCheckpoint),
-    ] {
-        let at = at(&account, &pending);
-        let (_, end) = pass(&account, from).await;
-        assert_eq!(end, PassOutcome::Listed { at, after });
-    }
-}
-
 /// A link keeps the filter it was opened under, and Microsoft documents that a filtered delta
 /// "returns only up to 5,000 messages". A round that names as many may have been cut there.
 #[tokio::test]
@@ -333,42 +314,6 @@ async fn a_delta_as_long_as_the_cap_is_not_called_exhausted() {
             PassOutcome::Progress { at: to }
         };
         assert_eq!(end, expected, "{named}");
-    }
-}
-
-/// Nothing within a pass can be resumed from, so one that fails on a later page is asked again
-/// from its baseline, and names the first page's changes again.
-#[tokio::test]
-async fn a_pass_that_fails_midway_is_resumed_from_its_baseline() {
-    let gone = parsed(EXPIRED);
-    for (from, status, class) in [
-        (Some(STORED), 503, FailureClass::Retryable),
-        (Some(STORED), 410, FailureClass::NeedsResync),
-        (None, 503, FailureClass::Retryable),
-    ] {
-        let first = || Ok(continued(&[message("m1")]));
-        let broken = answering(vec![
-            ("skiptoken=2", Err((status, gone.clone()))),
-            ("messages/delta", first()),
-        ]);
-        let baseline = from.map(|state| at(&broken, state));
-        let (scope, all) = (broken.scopes().remove(0), SyncWindow::full().into());
-        let tuning = FeedTuning::default();
-        let read = Collected::read(&broken, &scope, baseline.as_ref(), all, tuning).await;
-        let failed = read.expect_err("the page failed");
-        assert!(failed.reached.is_none(), "no checkpoint before the end");
-        let PassFailure::Failed(error) = failed.failure else {
-            panic!("the provider's failure");
-        };
-        assert_eq!(error.class(), class);
-
-        let mended = answering(vec![
-            ("skiptoken=2", Ok(ending(&[message("m2")]))),
-            ("messages/delta", first()),
-        ]);
-        let (changes, end) = pass(&mended, from).await;
-        assert_eq!(changed(&changes), ["m1", "m2"]);
-        assert_eq!(end.checkpoint(), &at(&mended, FRESH));
     }
 }
 
@@ -436,6 +381,12 @@ async fn an_identity_listing_is_continued_at_its_own_detail() {
     let from = at(&account, &stored);
     assert_eq!(end, PassOutcome::Exhausted { from, to });
 }
+
+#[path = "account_failure_tests.rs"]
+mod failures;
+
+#[path = "account_order_tests.rs"]
+mod order;
 
 #[path = "account_unreadable_tests.rs"]
 mod unreadable;

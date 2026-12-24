@@ -294,7 +294,8 @@ each over its own `GraphClient` on the same token. The mail layers:
   immediately", [delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview)).
   That does not show in the answer, so the snapshot's last chunk is marked `with_unproven` and a
   feed, bridged or its own, ends it as `Listed` (`providers.md`), after `LostCheckpoint` when the
-  pass was given a cursor: what was deleted between an expired deltaLink and the start of the snapshot is in no pass.
+  pass was given a cursor: what was deleted between an expired deltaLink and the start of the
+  snapshot is in no pass.
 - **A filtered snapshot is counted before it removes anything** (`fetch::window`). Microsoft
   documents that a message delta under a `$filter` "returns only up to 5,000 messages", and that
   its order is not guaranteed without `$orderby=receivedDateTime desc`, the one order it takes
@@ -362,20 +363,37 @@ writes. `GraphAccount::new` reads the folder its provider is bound to, and `with
 folder list the host last read, one scope each.
 
 **Its guarantee is `MayLag`**, for the replication delay above: no pass of it is a `Finished`, so
-nothing it leaves out is proof that a message is gone or that a write did not land.
+nothing it leaves out is proof that a message is gone or that a write did not land. That a later
+pass reports the rest holds for a change that is late. It does not hold for one that the server's
+cap cut from a round, and `Progress` is how the feed says that this may have happened.
 
 | The pass | Ends as | Why | A host may conclude |
 |---|---|---|---|
 | From a stored link, to a new link | `Exhausted`, read as `Stopped::MayLag` | Graph documents that link as the end of the round | What was named is true; a change still on its way comes with a later pass |
-| The same, naming 5,000 entries or more | `Progress` | A link keeps the `$filter` it was opened under and does not show it. The filtered delta's cap is not documented to spare later rounds, nor to leave a sign | What was named is true; some changes may be in no pass |
-| From a stored link, to a last page with no link | `CutShort` at the link it began from | Graph did not say that the round ended | Ask again from there |
+| The same, naming 5,000 entries or more | `Progress` | A link keeps the `$filter` it was opened under and does not show it. The filtered delta's cap is not documented to spare later rounds, nor to leave a sign | What was named is true. The checkpoint is past whatever was cut, so no later pass names that: list again (below) |
 | A first listing, windowed or not | `Listed(NoCheckpoint)` | The listing may lack a message already accepted | Record it; delete nothing |
 | A windowed listing the cap cut | the same, what was left out read from `/messages` | As above, whether the count proved it whole or not | As above; one not proven whole may have missed messages, and the outcome does not say so |
 | A listing in the place of a stored cursor: `410`, "Badly formed token.", another detail's cursor, one without a link | `Listed(LostCheckpoint)` | What was deleted since the cursor is in no pass | Its copy may hold messages that are gone |
+| A last page with no link, of a delta or a listing | `PassFailure`, retryable, with no checkpoint | Graph did not say that the round ended, and gave nothing to go on from | What was named is true. Ask again from the baseline, after a wait; the pass repeats what it named |
 | A page that fails | `PassFailure`, with no checkpoint | Graph documents the link that ends a round as the one to save, and says nothing of how long a page's link lasts | Start again from the baseline; the pass repeats what it named |
 
-- **Its cursors are those of `stream_email`**, both ways, the placeholder of a listing that ended
-  without a link included.
+- **After `Progress`, only a new listing closes the gap.** The next pass goes on from the new link
+  and may well end as `Exhausted`, which speaks for its own interval and not for the round before
+  it. So a host records what the pass named, drops the scope's checkpoint and lists the folder
+  again. That names every message the folder holds, as far as a listing can, and removes none: a
+  deletion that was cut is in no pass, so the host takes the messages it holds and the listing did
+  not name for doubtful, and asks for each before it relies on it. A host that puts the listing off
+  notes that its copy may be incomplete.
+- **A round without a link is a failure, not a `CutShort`.** The checkpoint of a `CutShort` lies
+  behind what the pass named (`providers.md`), and here only the baseline is left. A host waits
+  between attempts as after any retryable failure. If the same baseline keeps failing, it may drop
+  it and list the folder, as after a lost checkpoint. `stream_email` ends such a delta at the
+  cursor it began from, and such a listing at a placeholder.
+- **Its cursors are those of `stream_email`**, both ways. It reads that placeholder as a checkpoint
+  it cannot continue, and hands on none itself.
+- **A message is reported as a page last named it.** Graph may name one several times in an answer:
+  removed and then whole again is only `changed`, and whole and then removed is only `removed`.
+  Items keep the order of the pages.
 - **A window bounds a listing alone.** A link keeps the window it was opened under, so a host that
   wants more drops its checkpoint and lists the folder again.
 - **A move is two passes' news.** The key stays the same (immutable ids): the folder left names it
@@ -391,9 +409,10 @@ nothing it leaves out is proof that a message is gone or that a write did not la
   delta settle a lost answer, as the stream does, and the feed would have to say which listings
   were proven whole.
 
-`account_tests.rs` holds each end and refusal, `account_unreadable_tests.rs` the unreadable ones,
-and `account_parity_tests.rs` the feed against `stream_email` over one server, and every recorded
-cursor. `tests/live_feed.rs` reads the same ends from a real mailbox.
+`account_tests.rs` holds each end and refusal, `account_failure_tests.rs` the passes that fail,
+`account_order_tests.rs` a message named more than once, `account_unreadable_tests.rs` the
+unreadable ones, and `account_parity_tests.rs` the feed against `stream_email` over one server, and
+every recorded cursor. `tests/live_feed.rs` reads the ends a real mailbox gives.
 
 ## Submission (mail send)
 

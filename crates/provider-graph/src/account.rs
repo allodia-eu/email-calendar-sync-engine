@@ -9,21 +9,23 @@
 //! `engine-sync` reads Graph mail through `stream_email`. Both read their pages from
 //! [`mail_pass`](crate::mail_pass), and take and return the same cursors.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use engine_core::{
-    ids::{AccountId, MailboxId},
+    error::FailureClass,
+    ids::{AccountId, MailboxId, ProviderKey},
     sync::{MailboxWindows, SyncScope},
 };
 use engine_provider::{
     Account, AccountInfo, Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope,
-    FeedTuning, ListedAfter, MailFeed, PassFailure, PassOutcome, RAW_STATE_FEED, SyncKind,
-    refuse_mismatch,
+    FeedTuning, ListedAfter, MailFeed, PassFailure, PassOutcome, ProviderError, RAW_STATE_FEED,
+    SyncKind, refuse_mismatch,
 };
 use futures_util::StreamExt;
 
 use crate::{
     GraphProvider,
+    error::GraphError,
     mail_pass::{self, Asked, DeltaEnd, End, Step},
     readable::Unreadable,
 };
@@ -54,9 +56,12 @@ impl GraphAccount {
     }
 
     /// Reads the mail of `folders`, the list the host last read, in place of the one folder the
-    /// provider is bound to. A folder that appears later takes a new feed.
+    /// provider is bound to. A folder named twice is one scope. One that appears later takes a
+    /// new feed.
     #[must_use]
-    pub fn with_folders(mut self, folders: Vec<MailboxId>) -> Self {
+    pub fn with_folders(mut self, mut folders: Vec<MailboxId>) -> Self {
+        let mut named = HashSet::new();
+        folders.retain(|folder| named.insert(folder.clone()));
         self.folders = folders;
         self
     }
@@ -122,12 +127,13 @@ impl MailFeed for GraphAccount {
         FeedPass::new(Box::pin(async_stream::try_stream! {
             while let Some(step) = steps.next().await {
                 match step.map_err(|error| PassFailure::Failed(error.into()))? {
-                    Step::Changes(kind, changes) => {
+                    Step::Changes { kind, changes, standing } => {
+                        let changes = as_last_named(changes, &standing);
                         for item in items(kind, changes, tuning.chunk_size) {
                             yield item;
                         }
                     }
-                    Step::End(end) => yield FeedItem::End(outcome(scope, from, end)),
+                    Step::End(end) => yield FeedItem::End(outcome(scope, from, end)?),
                 }
             }
         }))
@@ -137,17 +143,33 @@ impl MailFeed for GraphAccount {
 /// What `end` says of a pass over `scope` from `from`.
 ///
 /// Nothing within a pass is a checkpoint: Graph documents the link that ends a round as the one to
-/// save, and says nothing of how long a page's link lasts.
-fn outcome(scope: &FeedScope, from: Option<&Checkpoint>, end: End) -> PassOutcome {
+/// save, and says nothing of how long a page's link lasts. So a round that ends without one leaves
+/// nowhere to go on from, and fails.
+fn outcome(
+    scope: &FeedScope,
+    from: Option<&Checkpoint>,
+    end: End,
+) -> Result<PassOutcome, PassFailure> {
     let at = |state| Checkpoint::new(scope.clone(), state);
-    match (end, from) {
-        (End::Delta { to, end }, Some(from)) => match end {
-            DeltaEnd::NewLink => PassOutcome::Exhausted {
-                from: from.clone(),
-                to: at(to),
+    Ok(match (end, from) {
+        (
+            End::Delta {
+                end: DeltaEnd::NoLink,
+                ..
+            }
+            | End::Listing { linked: false, .. },
+            _,
+        ) => return Err(PassFailure::Failed(no_link())),
+        (
+            End::Delta {
+                to,
+                end: DeltaEnd::MaybeCut,
             },
-            DeltaEnd::MaybeCut => PassOutcome::Progress { at: at(to) },
-            DeltaEnd::NoLink => PassOutcome::CutShort { at: at(to) },
+            _,
+        ) => PassOutcome::Progress { at: at(to) },
+        (End::Delta { to, .. }, Some(from)) => PassOutcome::Exhausted {
+            from: from.clone(),
+            to: at(to),
         },
         // Whether the window was proven whole changes nothing here: a listing may lag, so its keys
         // are no present set either way.
@@ -158,7 +180,31 @@ fn outcome(scope: &FeedScope, from: Option<&Checkpoint>, end: End) -> PassOutcom
                 None => ListedAfter::NoCheckpoint,
             },
         },
+    })
+}
+
+/// A round whose last page names no delta link. Unlike another malformed answer it may be whole
+/// when it is asked for again.
+fn no_link() -> ProviderError {
+    let error = GraphError::protocol("the last page of a round has no `@odata.deltaLink`");
+    let detail = error.to_string();
+    error.carrying(ProviderError::new(FailureClass::Retryable, detail))
+}
+
+/// A page's `changes`, each message as the page last named it: `standing` are those whose last
+/// entry is no `@removed`.
+///
+/// Within an item nothing says which came first, and a reader may apply its removals last.
+fn as_last_named(mut changes: FeedChanges, standing: &HashSet<ProviderKey>) -> FeedChanges {
+    changes.removed.retain(|key| !standing.contains(key));
+    if changes.removed.is_empty() {
+        return changes;
     }
+    let gone: HashSet<_> = changes.removed.iter().collect();
+    changes.changed.retain(|full| !gone.contains(full.id.key()));
+    changes.patched.retain(|change| !gone.contains(&change.key));
+    changes.present.retain(|key| !gone.contains(key));
+    changes
 }
 
 /// `changes` as feed items of at most `size` messages; none when nothing changed.

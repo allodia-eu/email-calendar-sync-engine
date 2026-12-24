@@ -242,3 +242,47 @@ async fn an_aged_out_delta_link_reads_as_a_listing_not_as_a_delta() {
     let first = read(None, aged_out()).await;
     assert_eq!(first, Stopped::Listed(ListedAfter::NoCheckpoint));
 }
+
+/// A delta of the filtered cap's length or more ends as any other: additive, at the new link, and
+/// with no mark that it may have been cut.
+#[tokio::test]
+async fn a_delta_as_long_as_the_filtered_cap_ends_as_any_other() {
+    let cursor = SyncState::new("https://graph.test/me/mailFolders/folder-inbox/delta-token-1");
+    let fresh = "https://graph.test/me/mailFolders/folder-inbox/messages/delta?$deltatoken=B";
+    for named in [4_999, 5_000, 5_001] {
+        let entries: Vec<_> = (0..named)
+            .map(|n| jval!({ "id": format!("m{n}"), "@removed": { "reason": "deleted" } }))
+            .collect();
+        let page = jval!({ "value": entries, "@odata.deltaLink": fresh });
+        let provider = GraphProvider::new(
+            fake_client(vec![("delta-token-1", page)]),
+            MailboxId::try_from("folder-inbox").unwrap(),
+        );
+        let chunks = drain(&provider, Some(&cursor), 0).await;
+        assert_eq!(chunks.iter().map(|c| c.removed.len()).sum::<usize>(), named);
+        assert!(chunks.iter().all(|c| c.mode == PassMode::Additive));
+        let last = chunks.last().unwrap();
+        assert_eq!(last.advance_to, Some(SyncState::new(fresh)));
+        assert!(!last.is_cut_short());
+        assert_eq!(last.unproven(), None);
+    }
+}
+
+/// A delta whose last page has no link ends additive at the cursor it began from, so the next pass
+/// asks from there again.
+#[tokio::test]
+async fn a_delta_without_a_new_link_ends_at_the_cursor_it_began_from() {
+    let cursor = SyncState::new("https://graph.test/me/mailFolders/folder-inbox/delta-token-1");
+    let mut page = delta_page(&["m1"], "@odata.deltaLink", "");
+    page.as_object_mut().unwrap().remove("@odata.deltaLink");
+    let provider = GraphProvider::new(
+        fake_client(vec![("delta-token-1", page)]),
+        MailboxId::try_from("folder-inbox").unwrap(),
+    );
+    let chunks = drain(&provider, Some(&cursor), 0).await;
+    assert_eq!(upserted(&chunks), 1);
+    let last = chunks.last().unwrap();
+    assert_eq!(last.mode, PassMode::Additive);
+    assert_eq!(last.advance_to, Some(cursor));
+    assert!(!last.is_cut_short());
+}

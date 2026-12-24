@@ -5,8 +5,13 @@
 //! the folder.
 
 use core::pin::Pin;
+use std::collections::HashSet;
 
-use engine_core::{ids::MailboxId, sync::SyncState, time::CalendarDate};
+use engine_core::{
+    ids::{MailboxId, ProviderKey},
+    sync::SyncState,
+    time::CalendarDate,
+};
 use engine_provider::{FeedChanges, PageToken, SyncKind};
 use futures_util::Stream;
 
@@ -44,8 +49,13 @@ pub(crate) struct Asked<'a> {
 /// One step of a pass.
 #[derive(Debug)]
 pub(crate) enum Step {
-    /// A page's changes. Every page of a pass is of one kind.
-    Changes(SyncKind, FeedChanges),
+    /// A page's changes. Every page of a pass is of one kind. `standing` holds the messages that
+    /// the page named last by an entry that is no `@removed` ([`ListedPage::standing`]).
+    Changes {
+        kind: SyncKind,
+        changes: FeedChanges,
+        standing: HashSet<ProviderKey>,
+    },
     /// The end; nothing follows it.
     End(End),
 }
@@ -56,8 +66,13 @@ pub(crate) enum End {
     /// The changes since the cursor.
     Delta { to: SyncState, end: DeltaEnd },
     /// The folder, listed. `whole` says that every message in the window was named, as far as
-    /// Graph's own answers agree: either may lag behind what the server has accepted.
-    Listing { to: SyncState, whole: bool },
+    /// Graph's own answers agree: either may lag behind what the server has accepted. Unless
+    /// `linked`, Graph gave no delta link and `to` is a placeholder, which no pass continues.
+    Listing {
+        to: SyncState,
+        whole: bool,
+        linked: bool,
+    },
 }
 
 /// Where a delta ended.
@@ -107,7 +122,8 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
                 fetch_batch,
             )
             .await;
-            let ListedPage { page, without_id, unreadable, entries: named, linked } = match answer {
+            let ListedPage { page, without_id, unreadable, standing, entries: named, linked } =
+                match answer {
                 Ok(page) => page,
                 // Graph has expired the stored deltaLink, or cannot read it: it cannot
                 // produce a delta from that cursor again, ever. Drop it and restart the pass
@@ -145,7 +161,7 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
                 unreadable,
                 total: page.total,
             };
-            yield Step::Changes(page.kind, changes);
+            yield Step::Changes { kind: page.kind, changes, standing };
             if page.next_page.is_none() {
                 break (page.kind, page.next_cursor, linked);
             }
@@ -176,10 +192,11 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
                     unreadable: left_out.unreadable,
                     ..FeedChanges::default()
                 };
-                yield Step::Changes(SyncKind::Snapshot, changes);
+                let standing = HashSet::new();
+                yield Step::Changes { kind: SyncKind::Snapshot, changes, standing };
             }
             whole = check.is_whole();
         }
-        yield Step::End(End::Listing { to, whole });
+        yield Step::End(End::Listing { to, whole, linked });
     })
 }

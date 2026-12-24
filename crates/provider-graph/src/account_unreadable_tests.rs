@@ -4,7 +4,7 @@
 use super::*;
 
 /// A message whose folder cannot be read, which no normalizer accepts.
-fn unreadable(id: &str) -> Value {
+pub(super) fn unreadable(id: &str) -> Value {
     json!({ "id": id, "parentFolderId": "", "@odata.etag": "e" })
 }
 
@@ -61,19 +61,4 @@ async fn an_entry_that_cannot_even_be_named_fails_the_pass() {
         panic!("{failure:?}");
     };
     assert_eq!(error.class(), FailureClass::Permanent);
-}
-
-/// Within one page the later entry stands, for an unreadable message as for any other.
-#[tokio::test]
-async fn a_message_removed_after_it_could_not_be_read_is_only_removed() {
-    let entries = [
-        unreadable("m1"),
-        removed("m1"),
-        removed("m2"),
-        unreadable("m2"),
-    ];
-    let account = answering(vec![("deltatoken=A", Ok(ending(&entries)))]);
-    let (changes, _) = pass(&account, Some(STORED)).await;
-    assert_eq!(names(&changes.removed), ["m1"]);
-    assert_eq!(names(&changes.unreadable), ["m2"]);
 }

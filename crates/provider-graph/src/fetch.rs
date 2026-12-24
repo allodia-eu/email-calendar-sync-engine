@@ -1,6 +1,6 @@
 //! Folder-list and message snapshot/delta fetch + paging for the Graph provider.
 //!
-//! Two passes feed [`messages_page`]:
+//! Two passes read [`listed_page`]:
 //! - **snapshot** (`cursor` `None`): the initial `messages/delta` enumeration returns *full*
 //!   objects; each becomes a `changed` + `present` entry, and the pass ends at the
 //!   `@odata.deltaLink` (the cursor to persist).
@@ -213,6 +213,9 @@ pub(crate) struct ListedPage {
     /// The messages that could not be read
     /// ([`Unreadable::Named`](crate::readable::Unreadable::Named)).
     pub(crate) unreadable: Vec<ProviderKey>,
+    /// The messages whose last entry on the page is no `@removed`. One of them may be in the
+    /// page's `removed` for an entry before that.
+    pub(crate) standing: HashSet<ProviderKey>,
     /// How many entries the answer held.
     pub(crate) entries: usize,
     /// Whether it named an `@odata.deltaLink`, which Graph documents as the end of a round.
@@ -239,7 +242,7 @@ pub(crate) async fn listed_page(
     } else {
         SyncKind::Delta
     };
-    // `stream_email` hands on only a cursor taken at its own detail.
+    // `mail_pass` hands on only a cursor taken at its own detail.
     let link = cursor
         .map(|cursor| {
             mail_cursor::link(cursor, reading.detail)
@@ -319,8 +322,15 @@ pub(crate) async fn listed_page(
             }
         }
         match read {
-            Ok(full) => changed.push(full),
-            Err(key) => unreadable.push(key),
+            Ok(full) => {
+                unreadable.retain(|named| named != full.id.key());
+                changed.push(full);
+            }
+            // An older reading of it would pass for the message as it is.
+            Err(key) => {
+                changed.retain(|full| *full.id.key() != key);
+                unreadable.push(key);
+            }
         }
     }
 
@@ -347,6 +357,7 @@ pub(crate) async fn listed_page(
         page: net::as_last_named(page, &standing),
         without_id,
         unreadable,
+        standing,
         entries,
         linked,
     })
@@ -458,6 +469,10 @@ pub(crate) mod window;
 #[cfg(test)]
 #[path = "fetch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "fetch_folders_tests.rs"]
+mod folders_tests;
 
 #[cfg(test)]
 #[path = "fetch_roles_tests.rs"]

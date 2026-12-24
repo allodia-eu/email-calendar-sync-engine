@@ -45,7 +45,7 @@ pub(super) fn email<'a>(
         // (a delta is not cheaply resumable mid-pass).
         while let Some(step) = steps.next().await {
             let end = match step? {
-                Step::Changes(kind, page) => {
+                Step::Changes { kind, changes: page, .. } => {
                     // A snapshot (first sync) reconciles, and its present set tombstones absent
                     // rows; a delta is additive.
                     let mode = match kind {
@@ -73,11 +73,11 @@ pub(super) fn email<'a>(
             // says nothing of the messages it did not name.
             yield match end {
                 End::Delta { to, .. } => EmailChunk::additive(Vec::new(), Vec::new(), None, to),
-                End::Listing { to, whole: true } => {
+                End::Listing { to, whole: true, .. } => {
                     EmailChunk::reconcile_last(Vec::new(), Vec::new(), None, to)
                         .with_unproven(after)
                 }
-                End::Listing { to, whole: false } => {
+                End::Listing { to, whole: false, .. } => {
                     EmailChunk::additive(Vec::new(), Vec::new(), None, to)
                         .with_unproven(after)
                         .with_cut_short()
