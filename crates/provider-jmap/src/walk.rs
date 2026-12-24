@@ -14,16 +14,17 @@
 //!   delta: a destroy, a create above the walk, a flag. The state of the page's own `/get` is too
 //!   late: an object that arrives between the query and that `/get` is in neither.
 //! - **A walk of more than one page ends with a listing of the ids** ([`Walk::settle`]), and any
-//!   the walk did not see are fetched. An object can move from ahead of the walk to behind it
-//!   unseen, and a delta does not name it if it moved without changing. In the server's own order
-//!   ([`Order::Server`]) an update can move it. In a sort no update changes ([`Order::Fixed`]) a
-//!   server can still move it: Stalwart lists a message it has just stored last, and sorts it into
-//!   place a moment later, leaving `queryState` as it was, so the move cannot be seen and the
-//!   listing is taken every time. A single move is caught either way: the walk saw the object
-//!   before it moved, or the listing sees it after. Where an update can move objects again, the
-//!   listing must hold still (`queryState` unchanged across it), and one that never does fails the
-//!   pass as one to retry ([`JmapError::Unsettled`]) rather than storing part of the scope. The
-//!   listing fetches no objects, so it asks for large pages, and usually takes one request.
+//!   the walk did not see are fetched. So does a first page that lists nothing while the server
+//!   counts more. An object can move from ahead of the walk to behind it unseen, and a delta does
+//!   not name it if it moved without changing. In the server's own order ([`Order::Server`]) an
+//!   update can move it. In a sort no update changes ([`Order::Fixed`]) a server can still move it:
+//!   Stalwart lists a message it has just stored last, and sorts it into place a moment later,
+//!   leaving `queryState` as it was, so the move cannot be seen and the listing is taken every
+//!   time. A single move is caught either way: the walk saw the object before it moved, or the
+//!   listing sees it after. Where an update can move objects again, the listing must hold still
+//!   (`queryState` unchanged across it), and one that never does fails the pass as one to retry
+//!   ([`JmapError::Unsettled`]) rather than storing part of the scope. The listing fetches no
+//!   objects, so it asks for large pages, and usually takes one request.
 //!
 //! `Foo/queryChanges` (§5.6) would name what moved in one call, but a server need not offer it
 //! (`canCalculateChanges`), and a server that moves results without moving `queryState` would
@@ -76,7 +77,8 @@ pub(crate) struct WalkPage<T> {
 enum End {
     /// At the last id the server counted, or at a page smaller than it could have been.
     Whole,
-    /// At a page with no ids, while the server counted more than it had listed.
+    /// At a page with no ids, while the server counted more than it had listed. What a snapshot
+    /// leaves out is deleted, so the closing listing decides ([`Walk::settle`]).
     Short,
 }
 
@@ -221,11 +223,6 @@ impl<'f, 'a> Walk<'f, 'a> {
         let page_limit = count("limit").unwrap_or(self.limit);
         let counted = total(&query).unwrap_or(0);
         let short = ids.is_empty() && position.is_some_and(|at| counted > at);
-        if short && from_top {
-            // What a snapshot leaves out is deleted, so nothing listed is not read as nothing
-            // there. A later page may end the walk this way: the closing listing decides.
-            return Err(self.unsettled(format!("it counted {counted} and listed none")));
-        }
         self.served = page_limit.max(1);
         let query_state = query
             .get("queryState")

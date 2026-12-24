@@ -51,30 +51,96 @@ async fn a_walk_that_stops_short_is_completed_by_the_closing_listing() {
     assert_eq!((objects.len(), present.len()), (1203, 1203));
 }
 
+/// Two listings agree on less than the walk and an earlier listing named: what the server listed
+/// at any time is still asked for by id, since a snapshot deletes what it leaves out.
+#[tokio::test]
+async fn what_an_earlier_listing_named_is_in_the_snapshot() {
+    let server = Arc::new(BoundedServer::new(LIMIT).with_query_cap(100));
+    server.seed("Email", (0..1203).map(email));
+    // The walk stops after two pages, the first listing after four, the other two after two.
+    for request in [2, 7, 10, 13] {
+        server.answer_no_ids(request);
+    }
+    // One of the messages only the first listing named is destroyed before it is fetched.
+    server.change_after(13, "Email", |store| store.destroy("x00399"));
+    let sync = provider_over(&server).sync_email(&account(), None).await;
+    let SyncUpdate::Snapshot { objects, present } = sync.expect("two listings agree").update else {
+        panic!("a first sync is a snapshot");
+    };
+    assert_eq!((objects.len(), present.len()), (399, 399));
+    assert!(keys(&objects).contains("x00398") && !keys(&objects).contains("x00399"));
+}
+
+/// An empty scope of which the server counts one, for ever, in either order a walk takes: the
+/// listing says the same, so that is the server's answer.
+#[tokio::test]
+async fn an_empty_first_answer_repeated_by_a_listing_is_an_empty_scope() {
+    let server = Arc::new(BoundedServer::new(LIMIT).with_overcount());
+    let mail = provider_over(&server).sync_email(&account(), None).await;
+    let events = provider_over(&server)
+        .sync_events(&account(), &any_calendar(), None, whole())
+        .await;
+    let SyncUpdate::Snapshot { present, .. } = mail.expect("empty mail").update else {
+        panic!("a first sync is a snapshot");
+    };
+    assert!(present.is_empty());
+    assert!(events.expect("no events").update.is_snapshot());
+    assert_eq!(server.request_count(), 2 * 2);
+}
+
+/// Nothing listed at first and something after is no answer: the pass is asked for again.
+#[tokio::test]
+async fn an_empty_first_answer_a_listing_contradicts_fails_the_pass() {
+    let server = mailbox_of(1203);
+    server.answer_no_ids(0);
+    let sync = provider_over(&server).sync_email(&account(), None).await;
+    let error = sync.expect_err("1203 are not none");
+    assert_eq!(error.class(), FailureClass::Retryable, "{error}");
+    assert!(
+        error.to_string().contains("counted 1203 and listed none"),
+        "{error}"
+    );
+    assert_eq!(server.request_count(), 2);
+}
+
+/// A listing that names nothing contradicts a walk that read messages, however often it comes:
+/// the ids are listed again, and only so many times.
+#[tokio::test]
+async fn an_empty_listing_after_a_walk_that_read_messages_is_taken_again() {
+    let once = mailbox_of(1203);
+    once.answer_no_ids(3);
+    let sync = provider_over(&once).sync_email(&account(), None).await;
+    let SyncUpdate::Snapshot { present, .. } = sync.expect("the next listing is whole").update
+    else {
+        panic!("a first sync is a snapshot");
+    };
+    assert_eq!((present.len(), once.request_count()), (1203, 5));
+
+    let always = mailbox_of(1203);
+    // The walk stops short, so nothing but the listings could say what comes after.
+    for request in [1, 2, 3, 4] {
+        always.answer_no_ids(request);
+    }
+    let sync = provider_over(&always).sync_email(&account(), None).await;
+    let error = sync.expect_err("no listing named anything");
+    assert_eq!(error.class(), FailureClass::Retryable, "{error}");
+    assert!(error.to_string().contains("and then none"), "{error}");
+    assert_eq!(always.request_count(), 5);
+}
+
 /// Listings that each stop short at another place never agree, and the error says that, not that
-/// the query changed. An empty first page of a listing is no listing at all.
+/// the query changed.
 #[tokio::test]
 async fn listings_that_never_agree_fail_the_pass_and_say_so() {
-    let short_at = async |empty: &[usize]| {
-        let server = Arc::new(BoundedServer::new(LIMIT).with_query_cap(100));
-        server.seed("Email", (0..1203).map(email));
-        for request in empty {
-            server.answer_no_ids(*request);
-        }
-        let sync = provider_over(&server).sync_email(&account(), None).await;
-        let error = sync.expect_err("nothing says what the mailbox holds");
-        assert_eq!(error.class(), FailureClass::Retryable, "{error}");
-        error.to_string()
-    };
+    let server = Arc::new(BoundedServer::new(LIMIT).with_query_cap(100));
+    server.seed("Email", (0..1203).map(email));
     // The walk takes thirteen pages; the listings end at their second, third and fourth.
-    let differing = short_at(&[14, 17, 21]).await;
-    assert!(
-        differing.contains("counted more than it listed"),
-        "{differing}"
-    );
-    let nothing = short_at(&[13]).await;
-    assert!(
-        nothing.contains("counted 1203 and listed none"),
-        "{nothing}"
-    );
+    for request in [14, 17, 21] {
+        server.answer_no_ids(request);
+    }
+    let sync = provider_over(&server).sync_email(&account(), None).await;
+    let error = sync.expect_err("nothing says what the mailbox holds");
+    assert_eq!(error.class(), FailureClass::Retryable, "{error}");
+    let said = error.to_string();
+    assert!(said.contains("counted more than it listed"), "{said}");
 }

@@ -1,4 +1,4 @@
-//! The listing of the ids that ends a walk of more than one page.
+//! The listing of the ids that ends a walk of more than one page, or one that stopped short.
 
 use std::collections::BTreeSet;
 
@@ -16,23 +16,31 @@ const LISTINGS: usize = 3;
 const LISTING_PAGE: usize = 5_000;
 
 impl Walk<'_, '_> {
-    /// What the walk may have missed, once it is done: nothing for a walk of one page, whose
-    /// query was answered at once; otherwise the objects a closing listing names that the walk
-    /// did not see.
+    /// What the walk may have missed, once it is done: nothing for a walk of one page that listed
+    /// all the server counted, whose query was answered at once; otherwise the objects a closing
+    /// listing names that the walk did not see.
     ///
     /// A server may count more than it lists, once or on every call. A listing that ends short of
     /// the count is taken when it gives the same ids as the one before it, the walk's own pages
-    /// being the first; otherwise the ids are listed again.
+    /// being the first; otherwise the ids are listed again. Two things are never taken from it:
+    ///
+    /// - That an id named by the walk or an earlier listing is gone. Every id any listing named is
+    ///   fetched, and the server answers for each.
+    /// - That there is nothing, once this walk was named something. The other way round, a walk
+    ///   that was listed nothing is over when a listing names anything: the next pass pages through
+    ///   it.
     ///
     /// # Errors
     ///
     /// The requests' own errors, and [`JmapError::Unsettled`] when no listing of a server-ordered
-    /// query holds still, or none gives the same ids as the one before it while all stop short.
+    /// query holds still, when none that stops short gives the same ids as the one before it, or
+    /// when a listing names something after the walk was listed nothing.
     pub(crate) async fn settle<T: Keyed>(
         &mut self,
         normalize: impl Fn(&Value) -> Result<T, JmapError> + Copy,
     ) -> Result<WalkPage<T>, JmapError> {
-        if self.pages <= 1 && self.resumed.is_empty() {
+        let short_walk = self.end == Some(End::Short);
+        if self.pages <= 1 && self.resumed.is_empty() && !short_walk {
             return Ok(WalkPage {
                 changed: Vec::new(),
                 present: Vec::new(),
@@ -41,6 +49,7 @@ impl Walk<'_, '_> {
         }
         let mut unsettled = self.unsettled("its ids were never listed");
         let mut short: Option<BTreeSet<ProviderKey>> = None;
+        let mut missed: BTreeSet<ProviderKey> = BTreeSet::new();
         for _ in 0..LISTINGS {
             let mut listing = Walk {
                 with_objects: false,
@@ -56,9 +65,23 @@ impl Walk<'_, '_> {
             while listed.is_ok() && !listing.is_done() {
                 listed = listing.next(normalize).await.map(drop);
             }
+            // A resumed walk read everything up to where it resumed before it was interrupted:
+            // only what the listing places after that is still to be fetched.
+            let after = listing
+                .trail
+                .iter()
+                .rposition(|id| self.resumed.contains(id))
+                .map_or(0, |at| at + 1);
+            let unseen = listing.trail[after..].iter();
+            missed.extend(unseen.filter(|id| !self.seen.contains(*id)).cloned());
+            if short_walk && self.seen.is_empty() && !missed.is_empty() {
+                let counted = self.total.unwrap_or(0);
+                let why = format!("it counted {counted} and listed none, and then listed some");
+                return Err(self.unsettled(why));
+            }
             match listed {
-                // A server-ordered listing that lost its place moved under it: list again.
-                Err(error @ JmapError::Unsettled { .. }) if self.order == Order::Server => {
+                // A listing that lost its place moved under it: list again.
+                Err(error @ JmapError::Unsettled { .. }) => {
                     unsettled = error;
                     continue;
                 }
@@ -68,28 +91,23 @@ impl Walk<'_, '_> {
                 unsettled = self.unsettled("it changed during every listing of its ids");
                 continue;
             }
-            if listing.end == Some(End::Short)
-                && *short.as_ref().unwrap_or(&self.seen) != listing.seen
-            {
-                let why = "it counted more than it listed, and no two listings gave the same ids";
-                unsettled = self.unsettled(why);
-                short = Some(listing.seen);
-                continue;
+            if listing.end == Some(End::Short) {
+                // What a resumed walk was told of before the interruption may be gone since.
+                let named_some = self.seen.len() > self.resumed.len();
+                let emptied = listing.seen.is_empty() && named_some;
+                let agrees = *short.as_ref().unwrap_or(&self.seen) == listing.seen;
+                if emptied || !agrees {
+                    let why = if emptied {
+                        "it listed ids, and then none while it still counted some"
+                    } else {
+                        "it counted more than it listed, and no two listings gave the same ids"
+                    };
+                    unsettled = self.unsettled(why);
+                    short = Some(listing.seen);
+                    continue;
+                }
             }
-            // A resumed walk read everything up to where it resumed before it was interrupted:
-            // only what the listing places after that is still to be fetched.
-            let after = listing
-                .trail
-                .iter()
-                .rposition(|id| self.resumed.contains(id))
-                .map_or(0, |at| at + 1);
-            let missed: Vec<ProviderKey> = listing.trail[after..]
-                .iter()
-                .filter(|id| !self.seen.contains(*id))
-                .cloned()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
+            let missed: Vec<ProviderKey> = missed.into_iter().collect();
             let mut changed = Vec::new();
             for chunk in missed.chunks(self.limit) {
                 changed.extend(get_ids(self.fetch, chunk, normalize).await?);

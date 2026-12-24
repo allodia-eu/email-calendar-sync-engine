@@ -344,17 +344,14 @@ async fn a_walk_whose_every_anchor_is_gone_starts_again_from_the_top() {
     assert_eq!(present.len(), 1203, "nothing handed on twice");
 }
 
-/// A snapshot deletes what it does not list, so an answer that lists nothing is taken only where
-/// the server says there is nothing.
+/// A snapshot deletes what it does not list, so an answer without the ids it has to give is no
+/// answer.
 #[tokio::test]
-async fn an_empty_first_page_is_an_empty_scope_only_where_the_server_counts_none() {
-    let page = |query: Value| {
+async fn an_answer_without_ids_is_not_an_empty_scope() {
+    let first_sync = async |query: Value| {
         let get = json!({ "state": "s9", "list": [], "notFound": [] });
         let answers = json!([["Email/query", query, "0"], ["Email/get", get, "1"]]);
-        json!({ "methodResponses": answers })
-    };
-    let first_sync = async |query: Value| {
-        let jmap = provider(vec![page(query)]);
+        let jmap = provider(vec![json!({ "methodResponses": answers })]);
         jmap.sync_email(&account(), None).await
     };
     let empty = first_sync(json!({ "queryState": "q", "ids": [], "position": 0, "total": 0 }));
@@ -363,14 +360,6 @@ async fn an_empty_first_page_is_an_empty_scope_only_where_the_server_counts_none
     let no_ids = first_sync(json!({ "queryState": "q", "position": 0, "total": 0 })).await;
     let error = no_ids.expect_err("an answer without ids lists nothing, not none");
     assert_eq!(error.class(), FailureClass::Permanent, "{error}");
-
-    for query in [
-        json!({ "queryState": "q", "ids": [], "position": 0, "total": 3 }),
-        json!({ "queryState": "q", "ids": [], "total": 3 }),
-    ] {
-        let error = first_sync(query).await.expect_err("three are not listed");
-        assert_eq!(error.class(), FailureClass::Retryable, "{error}");
-    }
 }
 
 /// A server that sends no `queryState` gives the closing listing nothing to compare, so it is

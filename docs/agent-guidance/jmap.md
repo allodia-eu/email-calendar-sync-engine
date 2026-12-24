@@ -775,13 +775,15 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
 - **An answer that leaves something out is no answer.** `hasMoreChanges`, the three lists of a
   `Foo/changes` and the `ids` of a `Foo/query` are required (RFC 8620 §5.2, §5.5), and one that is
   missing fails the pass (`sync_ops.rs`): read as "no more" or "none", it would end a delta early
-  or have a snapshot delete the whole scope. For the same reason a first page with no ids while
-  `total` counts more fails as `Retryable` (`JmapError::Unsettled`, whose text says what the server
-  did). A later page may end a walk that way, since a server's count can be steadily too high: the
-  closing listing then decides, and a listing that itself stops short of `total` is taken once it
-  gives the same ids as the one before it (at most three are asked for). All of it holds for
-  `stream_email`, the whole-scope passes and the `Account` feed alike, since a store deletes by all
-  of them. Offline: `walk_short_tests.rs`.
+  or have a snapshot delete the whole scope. A page with no ids while `total` counts more
+  is not believed at once either, though a server's count can be steadily too high: the closing
+  listing decides, for a walk of one page too, and a listing that itself stops short of `total` is
+  taken once it gives the same ids as the one before it (at most three are asked for). Every id any
+  listing named is fetched, so none is left out because a later listing stopped sooner. An empty
+  first page the listing contradicts, and listings that never agree, fail as `Retryable`
+  (`JmapError::Unsettled`, whose text says what the server did). All of it holds for
+  `stream_email`, a widening's band, the whole-scope passes and the `Account` feed alike, since a
+  store deletes by most of them and keeps a cursor by all. Offline: `walk_short_tests.rs`.
 - **An `Email/changes` `updated` id is a state change, never a content change.** RFC 8621
   §4.1 makes `keywords` and `mailboxIds` the *only* mutable `Email` properties — the bytes are
   immutable, and editing a draft creates a new object — so an id in `updated` cannot be
