@@ -233,6 +233,41 @@ async fn seventy_messages_of_one_second_are_paged_by_id() {
     assert_eq!(next, None);
 }
 
+/// Two messages change places between two pages of a list of both their mailboxes: one that was
+/// given goes to the mailbox read less far down, and one that was not goes the other way. Neither
+/// comes twice, and neither is left out.
+#[tokio::test]
+async fn a_message_moved_between_two_pages_is_given_once() {
+    let Some(own) = OwnMailbox::new("keysetmoved") else {
+        return;
+    };
+    let mut filed = file(&own, "Filed", DAYS);
+    filed
+        .0
+        .extend(file(&own, "inbox", &[("2026-03-02T10:00:00Z", 3)]).0);
+    let list = filed.listed();
+    let both = ["Filed", "inbox"];
+    let one = page(&own, &both, 3, None);
+    assert_eq!(one.ids, list[..3]);
+
+    let refile = |id: &str, mailbox: &str| {
+        let mailbox = own.mailbox(mailbox);
+        let patch = json!({ "mailboxIds": { mailbox.as_str(): true } });
+        own.update(&ProviderKey::new(id).unwrap(), &patch);
+    };
+    refile(list[0], "inbox");
+    let inbox = own.mailbox("inbox");
+    let waiting = own.mail();
+    let unread = list[3..]
+        .iter()
+        .find(|id| waiting[**id].1.contains(inbox.as_str()));
+    refile(unread.expect("the inbox has not been read"), "Filed");
+
+    let rest = page(&own, &both, 50, one.next.as_deref());
+    assert_eq!(rest.ids, list[3..]);
+    assert_eq!(rest.next, None);
+}
+
 /// The message a page ended at is destroyed before the next is asked for: at a day of its own,
 /// and inside a second that others share.
 #[tokio::test]
