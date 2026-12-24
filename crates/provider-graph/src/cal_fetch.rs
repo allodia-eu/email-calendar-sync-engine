@@ -46,8 +46,9 @@ use crate::{
 /// the cap keeps the burst polite (the same trade `provider-google` makes per message).
 const MAX_CONCURRENT_MASTER_READS: usize = 8;
 
-/// Cursor placeholder for an intermediate page (the drain ignores it until the final
-/// page carries the `@odata.deltaLink`).
+/// The cursor of a snapshot page without an `@odata.deltaLink`. The pass takes the last page's, so
+/// this is stored when Graph ends a snapshot without a link, and [`delta_link`](crate::delta_link)
+/// reads it as no cursor: the next pass is a snapshot again.
 const PENDING_CURSOR: &str = "graph-cal-pending";
 
 /// The date window a calendar sync covers: `calendarView` requires an explicit range,

@@ -34,8 +34,9 @@ use crate::{
     transport::GraphClient,
 };
 
-/// Cursor placeholder for an intermediate page (the orchestrator ignores
-/// `next_cursor` until the final page carries the `@odata.deltaLink`).
+/// The cursor of a snapshot page without an `@odata.deltaLink`. The pass takes the last page's, so
+/// this is stored when Graph ends a snapshot without a link, and [`delta_link`](crate::delta_link)
+/// reads it as no cursor: the next pass is a snapshot again.
 const PENDING_CURSOR: &str = "graph-pending";
 
 /// Fetches the account's mail folders as a snapshot, with roles resolved from the
