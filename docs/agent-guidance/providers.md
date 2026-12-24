@@ -256,7 +256,8 @@ If product pressure changes the order, the domain model tests still need JMAP an
 
 `engine_provider::Account` is the contract every kind of host moves to: a sync host that keeps a
 store, a direct host that asks the server for each page, and a transfer host that reads one
-account and imports into another. It stands beside `Provider`, which `engine-sync` still drives.
+account and imports into another. It stands beside `Provider`, which `engine-sync` drives: it reads
+an adapter's mail through the feed where the `Provider` offers one (`Provider::mail_feed`, below).
 It is provider-layer API, usable without a store, so `engine-api`, the store-backed facade of a
 sync host, does not re-export it: a direct or transfer host depends on `engine-provider` and its
 adapters (`engine-api.md`).
@@ -303,11 +304,19 @@ one request or guarantee with a typed answer.
     folder that appears later takes a new feed, and one that is gone fails its own pass, with the
     server's answer.
   - A feed never lists a scope it has not been given, nor accepts one it does not list.
-- **`Provider::mail_feed` is how a sync host finds the feed** of an adapter it holds as a
-  `Provider`: `None` by default. The feed offers the provider's `email_scope` at `RAW_STATE_FEED`,
-  so its cursors are the ones `stream_email` stores, and a host goes from one to the other and back
-  without a new sync. A wrapper that forwards `Provider` by hand forwards this too, or its mail
-  stays on `stream_email`.
+- **`Provider::mail_feed` is the switch, per adapter, of how its mail is synced.** `Some` means that
+  the sync layer reads this adapter's mail through the feed; `None`, the default, that it reads
+  `stream_email`. `JmapProvider` is the one adapter that answers `Some`. An adapter that has a feed
+  and is not to be synced through it yet offers the feed by its `Account` alone.
+  - The feed offers the provider's `email_scope` at `RAW_STATE_FEED`: its cursors are the ones
+    `stream_email` takes and returns, so an account goes from one to the other and back without a
+    new sync, and `stream_email` stays implemented beside it.
+  - `engine-sync` reads only a feed whose guarantee proves absence, and any other adapter's stream:
+    a pass that never proves its end would never remove a message the server dropped, nor settle a
+    change whose answer was lost (`store-and-sync.md`, "A pass over a feed").
+  - `widen_email` stays the way to widen, whichever way the delta is read.
+  - A wrapper that forwards `Provider` by hand forwards `mail_feed` too, or its mail stays on
+    `stream_email`, without a word.
 - **A total is for a progress display** (`FeedChanges::total`): how many messages the pass expects,
   where the adapter knows. It rides on each item, says nothing about the end, and an item that holds
   only a total holds no change (`FeedChanges::is_empty`).

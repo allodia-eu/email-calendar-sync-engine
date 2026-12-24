@@ -161,7 +161,12 @@ Kept internal: `Walk` and the sync passes, the normalizers, and the `Executor` t
 
 `JmapAccount` is a `JmapProvider` as an `engine_provider::Account` (`providers.md`, "One account,
 explicit endings"). Its cursors are the ones `stream_email` stores, a widening's place included,
-so a host changes between the two without a new sync.
+so a host changes between the two without a new sync. The feed (`feed.rs`) is also what
+`JmapProvider` answers to `Provider::mail_feed`, so **`engine-sync` reads JMAP mail through it**.
+`stream_email` serves the default `sync_email`, a host that drives the stream itself, and one whose
+wrapper does not forward `mail_feed`; `widen_email` serves both. `feed_sync_tests.rs` syncs the same
+scripted servers both ways and holds them to the same store and the same requests, but for the
+second walk below, and `feed_stored_tests.rs` continues every recorded cursor.
 
 - **The feed ends explicitly.** Each delta page's `newState` is a point to resume from (RFC 8620
   §5.2) and is checkpointed. A `cannotCalculateChanges` on the first page falls back to a snapshot;
@@ -840,6 +845,8 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   - `JmapAccount`'s feed and list pages normalize through `readable.rs` and name the id
     (`FeedChanges::unreadable`, `ListPage::unreadable`), and read the rest. The id stays in a
     snapshot's present set.
+  - `engine-sync` reading that feed fails the pass, `Permanent`, and stores no cursor past the
+    message: its store has no place to say that one is missing.
   - `stream_email` and `widen_email` fail, `Permanent`. An `EmailChunk` cannot name it, and the
     cursor would pass the message for good: a later `Email/changes` reports it as a state change
     to a message the store never had.

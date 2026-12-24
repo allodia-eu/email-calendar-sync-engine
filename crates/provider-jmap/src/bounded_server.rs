@@ -62,6 +62,12 @@ impl TypeStore {
         }
     }
 
+    /// Drops the log: no `/changes` from before now can be calculated.
+    pub(crate) fn forget_log(&mut self) {
+        self.floor += self.log.len();
+        self.log.clear();
+    }
+
     /// Removes the object `id` and logs it.
     pub(crate) fn destroy(&mut self, id: &str) {
         self.objects.remove(id);
@@ -79,6 +85,7 @@ pub(crate) struct BoundedServer {
     query_state: bool,
     fixed_walks: bool,
     overcount: bool,
+    first_state: Option<String>,
     /// The requests (0-based) whose queries answer with no ids, whatever they count.
     no_ids: Mutex<Vec<usize>>,
     stores: Mutex<HashMap<String, TypeStore>>,
@@ -117,6 +124,7 @@ impl BoundedServer {
             query_state: true,
             fixed_walks: false,
             overcount: false,
+            first_state: None,
             no_ids: Mutex::new(Vec::new()),
             stores: Mutex::new(HashMap::new()),
             between: Mutex::new(Vec::new()),
@@ -152,6 +160,12 @@ impl BoundedServer {
         self
     }
 
+    /// Knows the state its log begins at by `state` too, as the server a cursor was recorded from.
+    pub(crate) fn with_first_state(mut self, state: &str) -> Self {
+        self.first_state = Some(state.to_owned());
+        self
+    }
+
     /// Counts one more in `total` than it ever lists.
     pub(crate) fn with_overcount(mut self) -> Self {
         self.overcount = true;
@@ -170,8 +184,7 @@ impl BoundedServer {
         for object in objects {
             store.upsert(object);
         }
-        store.floor += store.log.len();
-        store.log.clear();
+        store.forget_log();
     }
 
     /// Changes `type_name`'s store now, as another client would.
@@ -237,7 +250,7 @@ impl BoundedServer {
             let result = match verb {
                 "query" => self.query(store, &args),
                 "get" => self.get(store, &args),
-                "changes" => changes(store, &args, self.fixed_walks),
+                "changes" => changes(store, &args, self),
                 _ => Err("unknownMethod"),
             };
             responses.push(match result {
@@ -327,12 +340,16 @@ impl BoundedServer {
     }
 }
 
-/// A page of `store`'s log. With `fixed_walks`, a page with more to come names the walk's end in
+/// A page of `store`'s log. With fixed walks, a page with more to come names the walk's end in
 /// its state, `<state>..<end>`.
-fn changes(store: &TypeStore, args: &Value, fixed_walks: bool) -> Result<Value, &'static str> {
+fn changes(store: &TypeStore, args: &Value, server: &BoundedServer) -> Result<Value, &'static str> {
     let asked = args["sinceState"].as_str().unwrap_or_default();
     let (since, end) = asked.split_once("..").unwrap_or((asked, ""));
-    let since: usize = since.parse().map_err(|_| "cannotCalculateChanges")?;
+    let since: usize = if server.first_state.as_deref() == Some(since) {
+        store.floor
+    } else {
+        since.parse().map_err(|_| "cannotCalculateChanges")?
+    };
     let end = end.parse().unwrap_or(store.state());
     if since < store.floor || since > end || end > store.state() {
         return Err("cannotCalculateChanges");
@@ -350,7 +367,7 @@ fn changes(store: &TypeStore, args: &Value, fixed_walks: bool) -> Result<Value, 
     }
     let more = taken.len() < pending.len();
     let mut new_state = (since + taken.len()).to_string();
-    if more && fixed_walks {
+    if more && server.fixed_walks {
         new_state = format!("{new_state}..{end}");
     }
     Ok(json!({

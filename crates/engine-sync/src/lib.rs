@@ -396,6 +396,7 @@ mod body;
 mod calendar;
 mod calendar_scopes;
 mod contact;
+mod feed_drain;
 mod horizon;
 mod keep_alive;
 mod labels;

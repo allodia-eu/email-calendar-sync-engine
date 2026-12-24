@@ -18,6 +18,10 @@
 //! start; a reconciling pass holds the cursor until its final chunk tombstones
 //! (rare, restarts on crash).
 //!
+//! An adapter that offers its mail as a feed that proves its ends ([`Provider::mail_feed`],
+//! [`FeedGuarantee::proves_absence`](engine_provider::FeedGuarantee)) is read through it instead
+//! (`crate::feed_drain`): its pass names how it ended, and nothing is concluded from any other end.
+//!
 //! A pass asked for more than its scope's cursor covers widens: after the delta, it streams
 //! [`Provider::widen_email`] under the same lease, and records the wider depth as covered only
 //! in a commit of its own once the band has ended (`crate::window_cursor`).
@@ -33,6 +37,7 @@ use engine_store::{LeaseRequest, Store, StoreError, StoreRead, SyncApplied};
 
 use crate::{
     MAX_STALE_RECLAIMS, SyncError, SyncObserver,
+    feed_drain::Asked,
     keep_alive::KeepAlive,
     mail_report::SyncTiming,
     stream_drain::{Drained, Run, RunningApplied},
@@ -256,20 +261,28 @@ where
 {
     let (fetch_batch, chunk_size) = (run.tuning.fetch_batch, run.tuning.chunk_size);
     let first_stamp = |cursor| window_cursor::stamp(cursor, depth, widening, Phase::First);
-    let stream = provider.stream_email(
-        run.account,
-        first.as_ref(),
-        depth.clone(),
-        fetch_batch,
-        chunk_size,
-    );
     // Where the adapter widens by reopening, the cursor of an interrupted widening is the reopen's
     // own, so this stream goes on reading its older mail.
     let continued = widening.filter(|widening| {
         let capabilities = provider.connection_info().capabilities;
         widening.resumes() && !capabilities.widens_mail_by_band()
     });
-    if let Drained::Stale = run.drain(stream, &first_stamp, continued, timing).await? {
+    // A feed that proves no end would never remove a message or settle an unanswered change here.
+    let feed = provider.mail_feed(run.account);
+    let feed = feed.filter(|feed| feed.guarantee().proves_absence());
+    let drained = if let Some(feed) = feed {
+        let asked = Asked {
+            from: first,
+            depth: depth.clone(),
+        };
+        run.drain_feed(feed.as_ref(), asked, &first_stamp, continued, timing)
+            .await?
+    } else {
+        let (cursor, depth) = (first.as_ref(), depth.clone());
+        let stream = provider.stream_email(run.account, cursor, depth, fetch_batch, chunk_size);
+        run.drain(stream, &first_stamp, continued, timing).await?
+    };
+    if let Drained::Stale = drained {
         return Ok(Drained::Stale);
     }
     let Some(widening) = widening else {

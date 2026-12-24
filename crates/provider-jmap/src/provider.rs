@@ -18,9 +18,9 @@ use engine_core::{
     sync::{JmapDataType, MailboxWindows, SyncScope, SyncState, Widening},
 };
 use engine_provider::{
-    ConnectionInfo, Draft, EmailChunk, EmailStream, HandOver, MessageReport, PassMode, Provider,
-    ProviderResult, ReportReceipt, ScopeSync, SenderIdentity, SenderIdentityId, SharedAccount,
-    SourceStream, SubmissionReceipt, SyncKind, split_page,
+    ConnectionInfo, Draft, EmailChunk, EmailStream, HandOver, MailFeed, MessageReport, PassMode,
+    Provider, ProviderResult, ReportReceipt, ScopeSync, SenderIdentity, SenderIdentityId,
+    SharedAccount, SourceStream, SubmissionReceipt, SyncKind, split_page,
 };
 use serde_json::json;
 
@@ -161,6 +161,13 @@ impl Provider for JmapProvider {
                 }
             };
         })
+    }
+
+    /// Its mail as a feed that says how each pass ended (`crate::feed`), where the session has
+    /// mail.
+    fn mail_feed(&self, account: &AccountId) -> Option<Box<dyn MailFeed + '_>> {
+        let feed = crate::feed::JmapFeed::of(self, account)?;
+        Some(Box::new(feed))
     }
 
     /// Walks only the bands the widening adds, keeping the `Email` state (`crate::email_band`).

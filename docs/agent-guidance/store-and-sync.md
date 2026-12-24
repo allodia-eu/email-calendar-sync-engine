@@ -521,7 +521,7 @@ disposition. The two modes differ in **resumability**:
   resumes from the last committed checkpoint instead of re-downloading from the start:
   the IMAP cold backfill checkpoints its lowest-committed UID per fetch group
   (`imap-smtp.md`), so a killed backfill of a large mailbox continues below the
-  watermark. (A JMAP/Graph backfill is fast HTTP paging that is not cheaply resumable
+  watermark. (A JMAP/Graph pass over `stream_email` is fast HTTP paging that is not cheaply resumable
   mid-pass, so its intermediate chunks are *held* — visible but no checkpoint — and a
   final marker chunk carries the cursor; a crash there re-runs the pass.)
 - **Reconcile** — a re-snapshot: an IMAP `UIDVALIDITY` reset, a JMAP
@@ -534,6 +534,22 @@ disposition. The two modes differ in **resumability**:
   checkpoint-resumable (a crash re-runs the pass), acceptable because a re-snapshot is
   the rare path. A crash mid-reconcile leaves the prior cursor intact, so the next sync
   re-runs it idempotently.
+
+**A pass over a feed.** Where the adapter offers a feed that proves its ends (`providers.md`,
+`Provider::mail_feed`), `engine-sync::feed_drain` reads it step by step through `PagedPass` and
+commits by the same helpers, windows and stamps. What differs is what ends a pass:
+
+- **Only `PagedStep::Finished` concludes anything.** A complete snapshot applies the accumulated
+  present set (the reconcile's last commit, above); an exhausted delta ends the pass, which lets the
+  store settle a change whose answer was lost. After `CutShort`, `Listed`, `Progress`, a bare end or
+  an error nothing is removed or settled: the store keeps the last checkpoint, and the next pass
+  goes on from it.
+- **A checkpoint is stored as it comes**, so a JMAP delta that breaks off resumes from its last page.
+- **A message the feed names as unreadable fails the pass**, `Permanent`, before its item or any
+  later checkpoint is stored, which is what `stream_email` does. The store has no place to say that
+  a message is missing, so a cursor stored past it would lose it for good.
+- **The feed is handed its own cursor.** The depth stamp comes off before the `Checkpoint` is made
+  and goes on every cursor stored.
 
 **Two decoupled knobs (`StreamTuning { window, fetch_batch, chunk_size }`).** A single
 page size used to conflate network batching with commit granularity. `fetch_batch`

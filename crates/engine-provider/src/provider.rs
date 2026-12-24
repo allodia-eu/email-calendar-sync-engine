@@ -105,12 +105,11 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
         crate::stream::unsupported_stream()
     }
 
-    /// This adapter's mail as a [`MailFeed`](crate::MailFeed), whose passes say how they ended, or
-    /// `None` (the default): its mail is then synced by [`stream_email`](Self::stream_email).
+    /// The switch of how this adapter's mail is synced. `Some`: the sync layer reads it through
+    /// this feed, if its guarantee proves absence; else by [`stream_email`](Self::stream_email).
     ///
-    /// The feed offers `account`'s [`email_scope`](Self::email_scope) at
-    /// [`RAW_STATE_FEED`](crate::RAW_STATE_FEED): its cursors are those `stream_email` takes and
-    /// returns, so either continues where the other stopped.
+    /// The feed offers the [`email_scope`](Self::email_scope) at `RAW_STATE_FEED`: its cursors are
+    /// those `stream_email` takes and returns, so either continues where the other stopped.
     fn mail_feed(&self, account: &AccountId) -> Option<Box<dyn crate::MailFeed + '_>> {
         let _ = account;
         None
