@@ -254,8 +254,8 @@ pub(crate) fn apply_roles(mailboxes: &mut [Mailbox], resolved: &[(MailboxId, Mai
 /// # Errors
 ///
 /// Returns [`GraphError::Protocol`] if `id` or `parentFolderId` is missing (Graph
-/// mail always carries its single-folder membership) or an id is unusable. A date or a
-/// `Message-ID` nobody can read is left out.
+/// mail always carries its single-folder membership) or unusable. A date, a `Message-ID` or a
+/// `conversationId` nobody can read is left out.
 pub(crate) fn message_from_json(
     value: &Value,
     names: &[KeywordName],
@@ -267,12 +267,9 @@ pub(crate) fn message_from_json(
     )?;
     let mut message = Message::new(id, Memberships::of_one(folder));
 
-    if let Some(thread) = opt_str(value, "conversationId") {
-        message.thread = Some(ThreadRef::provider_assigned(wrap_id(
-            ThreadId::try_from(thread),
-            "conversation id",
-        )?));
-    }
+    message.thread = opt_str(value, "conversationId")
+        .and_then(|thread| ThreadId::try_from(thread).ok())
+        .map(ThreadRef::provider_assigned);
     message.keywords = keywords_from_json(value, names);
     message.categories = categories_from_json(value, names).unwrap_or_default();
     message.has_attachment = bool_field(value, "hasAttachments");

@@ -235,6 +235,17 @@ fn full_message_get_carries_change_key_and_last_modified() {
     assert!(msg.last_modified.is_some());
 }
 
+/// One message nobody can group is still a message, and its page goes on.
+#[test]
+fn an_unusable_conversation_id_is_left_out() {
+    let entry = serde_json::json!({
+        "id": "m", "parentFolderId": "folder-inbox", "subject": "Hello", "conversationId": ""
+    });
+    let message = message_from_json(&entry, &[]).unwrap();
+    assert!(message.thread.is_none());
+    assert_eq!(message.envelope.subject.as_deref(), Some("Hello"));
+}
+
 #[test]
 fn internet_message_id_brackets_are_stripped_and_empty_is_dropped() {
     let with = serde_json::json!({
