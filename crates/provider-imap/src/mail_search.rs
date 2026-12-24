@@ -100,7 +100,7 @@ where
     /// Every criterion the query states must hold, and the values of one field are alternatives.
     /// Text is matched as the server matches it, which RFC 9051 §6.4.4 makes a substring where a
     /// server keeps to it (`remin` finds `reminder`); one that matches whole words does not
-    /// (`docs/spec-deviations.md`, STALWART-TBD-1). `after` and `before` are the server's
+    /// (`docs/spec-deviations.md`, STALWART-19). `after` and `before` are the server's
     /// `INTERNALDATE` days (RFC 9051 §6.4.4), in the server's zone, where JMAP's are UTC
     /// midnights: a message near midnight can fall either side of a day on the two.
     ///

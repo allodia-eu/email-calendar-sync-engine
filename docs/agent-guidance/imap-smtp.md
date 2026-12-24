@@ -1507,7 +1507,7 @@ it does not re-root.
   `SINCE` and `BEFORE` compare `INTERNALDATE` days in the server's zone (RFC 9051 §6.4.4), where
   JMAP's `after` and `before` are UTC midnights, so mail near midnight can fall on either side of
   a day on the two. IMAP matches a string as a substring, where a server keeps to the RFC, and a
-  phrase too; Stalwart matches whole words (`spec-deviations.md`, STALWART-TBD-1).
+  phrase too; Stalwart matches whole words (`spec-deviations.md`, STALWART-19).
 - **Refused, never dropped** (`InvalidState`, naming the missing ability, never a provider): a
   location term, `has_attachment` ("an attachment filter": IMAP has no criterion for it), a
   non-empty `mailbox` or `label` (a search runs in the folders it is given; resolving those to

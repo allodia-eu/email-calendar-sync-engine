@@ -227,7 +227,7 @@ pub(crate) struct DeltaPage<T: SyncObject> {
     /// Whether the updated objects were read at another state than `new_state`: the type had
     /// changed again. A `has_more` of `false` should rule that out, since RFC 8620 §5.2 makes
     /// `newState` the current state then, but Stalwart fixes a walk's end when the walk begins
-    /// (STALWART-TBD-2 in `spec-deviations.md`).
+    /// (STALWART-20 in `spec-deviations.md`).
     pub(crate) behind: bool,
 }
 

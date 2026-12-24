@@ -233,7 +233,7 @@ async fn a_folder_is_searched_newest_arrival_first() {
         let part = search.search(&folder, &text("remin")).await.unwrap();
         let part = words(&search, &folder, part.validity, &part.uids).await;
         if label == "stalwart" {
-            // STALWART-TBD-1: text criteria match whole words only.
+            // STALWART-19: text criteria match whole words only.
             assert!(part.is_empty(), "{label}: {part:?}");
         } else {
             assert_eq!(part, ["epsilon", "alpha"], "{label}: a part of a word");
