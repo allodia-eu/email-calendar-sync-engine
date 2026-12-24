@@ -30,9 +30,13 @@ use crate::{
 };
 
 mod contact_cases;
+mod mail_after_cases;
+mod mail_pass;
 mod outbox_cases;
 mod recipient_cases;
 mod scope_cases;
+
+pub use mail_pass::commit_mail;
 
 /// A trivial storable object the suite applies and reads back. Real domain types
 /// (`Message`, `CalendarEvent`, …) implement [`Keyed`] the same way.
@@ -370,4 +374,18 @@ where
         .await;
     let (store, _) = make();
     contact_cases::people_resolve_from_a_batch_of_addresses(&store).await;
+}
+
+/// Runs the contract of the paged mail read ([`MailAfter`](crate::MailAfter)).
+///
+/// Kept separate from [`run_all`] as [`run_contacts`] is.
+pub async fn run_mail_after<S, F>(make: F)
+where
+    S: Store + crate::MailAfter,
+    F: Fn() -> (S, ManualClock),
+{
+    let (store, _) = make();
+    mail_after_cases::mail_is_read_from_a_place(&store).await;
+    let (store, _) = make();
+    mail_after_cases::a_store_says_what_it_can_speak_for(&store).await;
 }

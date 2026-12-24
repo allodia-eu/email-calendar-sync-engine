@@ -19,6 +19,7 @@ mod error;
 mod label_rewrite;
 mod lease;
 mod list_order;
+mod mail_after;
 pub mod mem;
 mod order;
 mod outbox;
@@ -47,6 +48,7 @@ pub use list_order::{
     MailFilter, MailListScope, MailOrder, MailSortKey, Ranked, SortDirection, importance_rank,
     normalized_addresses, sender_sort_key, sort_text, subject_sort_key,
 };
+pub use mail_after::{HeldDepth, HeldMail, MailAfter};
 pub use order::{Standing, is_drained, will_run};
 pub use outbox::{
     ClaimRejection, Confirmation, LeasedPendingOp, MAX_ATTEMPTS, OpRejection, PendingOpClaim,
