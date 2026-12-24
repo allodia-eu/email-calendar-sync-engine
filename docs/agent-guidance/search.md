@@ -43,11 +43,21 @@ binds every answerer:
 - **`merge` is the only place a page is made.** An answerer gives each source's next rows
   (`SourceRows`) and nothing else, so cutting, continuing, coverage and the flag for rows that
   belong above earlier ones cannot differ between them.
-- **A `Continuation` holds the last row consumed from each source**, never how far a source was
+- **A `Continuation` holds the place each source has been read down to**, never how far it was
   fetched and never a server's anchor, cursor or offset. Rows fetched and not used are fetched
   again. That is what lets another process, or the other answerer, go on from it.
-- **It is checked before any I/O** (`Walk::resume`): version, authority, expiry, then the sources
-  and order. It is not sealed. A changed form takes a new `VERSION`.
+- **Every source that answered moves to the last place of the page**, whichever source gave that row
+  (`Walk::pass`). Left at its own last row, a source would take in a message moved to it from
+  another mailbox and give it twice. Only a source that could not be read stays behind.
+- **A page ends where a source ends that is not whole** (a copy's date, a crowded second). Going on
+  with the other sources would put their older mail above the rest of that one, whoever gives it.
+  So `more` is false there and `next` is not `None`, and the host hands the list over.
+- **`reaches_above` flags the one exception to "each message once, in order"**: a source that was
+  behind has answered. A row also filed in a mailbox already read past it is left out (its
+  `mailboxes` say so), but places cannot tell a message moved or filed since. `QueryPage` documents
+  what a reader may then see.
+- **It is checked before any I/O** (`Walk::resume`): length, version, authority, expiry, then the
+  sources and order. It is not sealed. A changed form takes a new `VERSION`.
 - **A new answerer passes `engine_search::conformance`.** A new case states its pages by hand, from
   the rule; one that computes them would agree with the bug.
 

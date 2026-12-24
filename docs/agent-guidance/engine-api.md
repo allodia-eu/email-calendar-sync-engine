@@ -7,9 +7,10 @@ outbox. It is that host's **composition point**: instead of wiring `engine-store
 mobile (UniFFI), desktop/daemon (the C ABI), the CLI, or a server — drives the
 engine through this crate. It is a convenience, not a gate: any host may use the
 provider layer directly, as a transfer host always does, and a direct host gets
-its own store-less facade, `engine-direct` (planned). So the store-less `Account` contract
-(`providers.md`, "One account, explicit endings") is not re-exported here: a host that uses it
-depends on `engine-provider` and its adapters.
+its own store-less facade, `engine-direct` (planned). Of the store-less contract (`providers.md`,
+"One account, explicit endings") only `Account`, `query_page` and `TieBound` are re-exported here,
+for a list the store ends and the server goes on with: a host that uses the rest depends on
+`engine-provider` and its adapters.
 
 This doc is authoritative for the facade's shape and the order its slices land.
 Read it before touching `engine-api` or adding a binding/reference-host seam.
@@ -29,8 +30,8 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   cut, so the first page is the true top of the order. **A list read page by page is
   `query_mail`**: newest first over any mailboxes, each page asked for by the continuation of the
   one before, which is a place in the list and holds through a sync, a delete and a restart. It says
-  per mailbox what the store can speak for, and where a copy ends at a date the same continuation
-  goes to the server (`engine_provider::query_page`). A mailbox with no finished sync is
+  per mailbox what the store can speak for, and where a copy ends at a date the page ends too and
+  the same continuation goes to the server (`query_page`). A mailbox with no finished sync is
   unavailable there, and `mailbox_window` still shows what is stored of it. Complete its
   conversations with
   `mail_on_threads` and resolve a named message with `mail_by_keys`; read one mailbox's messages between two instants with
@@ -473,8 +474,8 @@ Step 6 lands in small, tested slices. Order and status:
    band carries `widening: true`, its `fetched`/`total` counting the band alone, and
    `FolderSync::reached_window` says whether each folder's mail now reaches the window asked;
    the depth is complete when every folder's is (`docs/design/windows-and-widening.md`, §7.1).
-   `clear_mail_cursors` stays for a forced re-snapshot, and for narrowing until the prune
-   lowers the recorded depth itself. **Rolling back** past this version needs no clear: the
+   `clear_mail_cursors` stays for a forced re-snapshot. Narrowing needs none either:
+   `prune_account_mail_outside_window` lowers the recorded depth with the mail. **Rolling back** past this version needs no clear: the
    widening record is written so an older engine reads the same covered depth and hands its
    provider the same cursor (`StampedCursor`, `docs/design/windows-and-widening.md` §12).
 

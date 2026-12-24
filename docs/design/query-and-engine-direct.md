@@ -17,15 +17,16 @@ ships each part updates `search.md`,
   alike. `search.md`, "A list paged alike by the store and a server", is its contract. It
   implements this note's `Continue`, and settles it differently in these points:
   - **The continuation is the same for every source**: per mailbox, the arrival and provider key
-    of the last row consumed. It is no source's own resume point, so a list begun in the store goes
+    it has been read down to. It is no source's own resume point, so a list begun in the store goes
     on at the server. For JMAP it replaces the last id with `anchorOffset` 1: an anchor is gone
     with its message, and means nothing to a store.
   - It carries the sources and order themselves and not a fingerprint, with a version, an expiry
     and an authority the host chooses. It stays unsealed (decision 4).
   - The query is a type of its own, `MailListQuery`, holding the mailboxes and the order.
     `MailQuery` gains nothing yet, so decisions 3 and 5 stand unimplemented.
-  - Coverage is per mailbox (`SourceCoverage`) and not `LocalCoverage::complete_since`. The rest
-    of the list is asked of the server by the continuation, not by a second query with `before`.
+  - Coverage is per mailbox (`SourceCoverage`) and not `LocalCoverage::complete_since`. A page ends
+    at the latest floor of its mailboxes, and the rest of the list is asked of the server by the
+    continuation, not by a second query with `before`.
   - The row keeps its name: `MailListRow` moved to `engine-core`, and `engine-store` re-exports it
     with no deprecation (decision 2 has it renamed `MailListItem`).
   - The total is there where a source has it without counting, and is not asked for.
