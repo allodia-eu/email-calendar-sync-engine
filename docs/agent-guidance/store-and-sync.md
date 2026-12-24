@@ -510,9 +510,10 @@ The responsive mail path (`engine-sync::sync_mail`, driven from `Engine::sync_ma
 **chunk by chunk** under one lease, so a host renders recent mail and live progress
 before a pass finishes. The provider primitive is `Provider::stream_email`
 (`providers.md`): a pull `EmailStream` of `EmailChunk`s. Each chunk carries a
-`PassMode` (constant across the pass), its `changed` upserts, explicit `removed` keys,
-a `present` id set (reconcile only), an optional `total`, and an `advance_to` cursor
-disposition. The two modes differ in **resumability**:
+`PassMode` (constant across the pass, except where a reconcile cannot list its scope whole
+and ends on an additive chunk, which removes nothing: `graph.md`), its `changed` upserts,
+explicit `removed` keys, a `present` id set (reconcile only), an optional `total`, and an
+`advance_to` cursor disposition. The two modes differ in **resumability**:
 
 - **Additive** — a first cold backfill, and every steady-state delta. Nothing local
   needs tombstoning (a first sync stored nothing; a delta reports its own removals),

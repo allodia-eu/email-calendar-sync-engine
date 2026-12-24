@@ -1,43 +1,157 @@
-//! What a filtered delta may have left out of a sync window.
+//! Whether a filtered delta listed its whole window, and what it left out.
 //!
 //! Microsoft documents that a message delta under a `$filter` "returns only up to 5,000 messages"
-//! (<https://learn.microsoft.com/en-us/graph/delta-query-messages>), and an answer cut there does
-//! not say so. The plain `/messages` collection has no such limit, so [`WindowListing`] reads the
-//! window from it where the delta ended near the cap ([`may_be_capped`]).
+//! (<https://learn.microsoft.com/en-us/graph/delta-query-messages>), and nothing in the answer
+//! would say that it was cut. The plain `/messages` collection has no documented limit, so
+//! [`WindowCheck`] asks it how many messages the window holds and, where that is more than the
+//! delta listed, reads the window from it ([`WindowListing`]).
 //!
-//! It asks for each page by date and does not follow `@odata.nextLink`. That link counts messages
-//! (`$skip`), so one deleted while the window is read would move another past the reader, and the
-//! store would remove it as absent.
+//! The listing asks for each page by date and does not follow `@odata.nextLink`. That link counts
+//! messages (`$skip`), so one deleted while the window is read would move another past the reader,
+//! and the store would remove it as absent.
 
 use core::time::Duration;
+use std::collections::HashSet;
 
 use engine_core::{
-    ids::MailboxId,
+    error::FailureClass,
+    ids::{MailboxId, ProviderKey},
     mail::Message,
     time::{CalendarDate, UtcDateTime},
 };
+use serde_json::Value;
 
-use super::{MAX_DELTA_PAGE, NEWEST_FIRST, Reading, odata_link, since_filter, value_array};
+use super::{NEWEST_FIRST, Reading, odata_link, since_filter, value_array};
 use crate::{
     error::GraphError,
     normalize::{MESSAGE_EXPAND, message_from_json, message_select},
     transport::GraphClient,
 };
 
-/// The most messages Microsoft documents for a message delta under a `$filter`.
-const FILTERED_DELTA_CAP: usize = 5_000;
-
 /// The most messages a page of `/messages` holds
 /// (<https://learn.microsoft.com/en-us/graph/api/user-list-messages>).
 const MAX_LIST_PAGE: usize = 1_000;
 
-/// Whether a filtered delta that listed `listed` messages may have been cut at the cap.
-///
-/// "Up to" leaves room for a server that stops at the end of a page, so a page's worth either side
-/// of the cap counts. An answer longer than that was not cut at the cap: Exchange Online has
-/// answered a filtered delta with 23,124 messages, all its window held (`graph.md`).
-pub(crate) fn may_be_capped(listed: usize) -> bool {
-    listed.abs_diff(FILTERED_DELTA_CAP) <= MAX_DELTA_PAGE
+/// What a filtered delta has listed of its window.
+#[derive(Debug, Default)]
+pub(crate) struct Listed {
+    keys: HashSet<ProviderKey>,
+    /// Those that came without an `internetMessageId`. A delta names the calendar items and
+    /// contacts of a mail folder too, which `/messages` neither lists nor counts, and they have
+    /// none (`graph.md`).
+    without_id: HashSet<ProviderKey>,
+}
+
+impl Listed {
+    /// Adds a page of the delta: every key it named, and those that came without an
+    /// `internetMessageId`.
+    pub(crate) fn add(&mut self, present: &[ProviderKey], without_id: Vec<ProviderKey>) {
+        self.keys.extend(present.iter().cloned());
+        self.without_id.extend(without_id);
+    }
+
+    /// How many of them `/messages` is sure to count: at most as many as it does count.
+    fn counted(&self) -> usize {
+        self.keys.len() - self.without_id.len()
+    }
+}
+
+/// A page of what the delta left out.
+#[derive(Debug)]
+pub(crate) struct LeftOut {
+    /// The messages the delta had not listed.
+    pub(crate) messages: Vec<Message>,
+    /// Every key the page named.
+    pub(crate) present: Vec<ProviderKey>,
+}
+
+/// Compares what a delta [`Listed`] with the window, and reads what it left out.
+#[derive(Debug)]
+pub(crate) struct WindowCheck<'a> {
+    listing: WindowListing<'a>,
+    listed: Listed,
+    found_more: bool,
+    state: State,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    Counting,
+    Reading,
+    Ended { whole: bool },
+}
+
+impl<'a> WindowCheck<'a> {
+    pub(crate) fn new(listing: WindowListing<'a>, listed: Listed) -> Self {
+        Self {
+            listing,
+            listed,
+            found_more: false,
+            state: State::Counting,
+        }
+    }
+
+    /// Whether every message in the window has been listed, by the delta or since.
+    pub(crate) fn is_whole(&self) -> bool {
+        self.state == State::Ended { whole: true }
+    }
+
+    /// The next page of what the delta left out, or `None` at the end.
+    ///
+    /// # Errors
+    ///
+    /// A failure that may pass. One that would meet every later pass too ends the check instead,
+    /// [not whole](Self::is_whole), so that the folder's sync goes on.
+    pub(crate) async fn next(&mut self) -> Result<Option<LeftOut>, GraphError> {
+        if self.state == State::Counting {
+            let count = lasting(self.listing.count().await)?.flatten();
+            self.state = if count.is_some_and(|count| count <= self.listed.counted()) {
+                State::Ended { whole: true }
+            } else {
+                State::Reading
+            };
+        }
+        if self.state != State::Reading {
+            return Ok(None);
+        }
+        let Some(page) = lasting(self.listing.next().await)? else {
+            self.state = State::Ended { whole: false };
+            return Ok(None);
+        };
+        let present: Vec<_> = (page.messages.iter())
+            .map(|message| message.id.key().clone())
+            .collect();
+        for key in &present {
+            self.listed.without_id.remove(key);
+        }
+        let messages: Vec<_> = (page.messages.into_iter())
+            .filter(|message| self.listed.keys.insert(message.id.key().clone()))
+            .collect();
+        self.found_more |= !messages.is_empty();
+        self.state = match page.rest {
+            Rest::More => State::Reading,
+            Rest::Unproven => State::Ended { whole: false },
+            // A delta that was cut and named items `/messages` does not may have left out more of
+            // those, which nothing here can list.
+            Rest::Nothing => State::Ended {
+                whole: !self.found_more || self.listed.without_id.is_empty(),
+            },
+        };
+        Ok(Some(LeftOut { messages, present }))
+    }
+}
+
+/// `None` for a failure that asking again would not change, and the failure for any other.
+fn lasting<T>(answer: Result<T, GraphError>) -> Result<Option<T>, GraphError> {
+    match answer {
+        Ok(answer) => Ok(Some(answer)),
+        Err(error) => match error.failure_class() {
+            FailureClass::Retryable | FailureClass::RateLimited | FailureClass::Authentication => {
+                Err(error)
+            }
+            _ => Ok(None),
+        },
+    }
 }
 
 /// One page of a [`WindowListing`]: its messages, and what is known of the rest.
@@ -52,11 +166,10 @@ pub(crate) struct WindowPage {
 pub(crate) enum Rest {
     /// More pages.
     More,
-    /// Nothing: the pages have named every message in the window.
+    /// Nothing: the pages have named every message `/messages` holds in the window.
     Nothing,
-    /// Messages no page can reach: the answer was not in order, or one second holds more than a
-    /// page.
-    Unreachable,
+    /// Nothing that can be read, and the pages may have missed messages.
+    Unproven,
 }
 
 /// Reads every message of a folder received on or after a date, newest first.
@@ -69,6 +182,10 @@ pub(crate) struct WindowListing<'a> {
     page_size: usize,
     /// Every message received at this instant or later has been listed.
     before: Option<UtcDateTime>,
+    /// The server's own link to the next page, once the dates lead no further.
+    link: Option<String>,
+    /// The links followed so far.
+    followed: HashSet<String>,
 }
 
 impl<'a> WindowListing<'a> {
@@ -86,28 +203,56 @@ impl<'a> WindowListing<'a> {
             reading,
             page_size,
             before: None,
+            link: None,
+            followed: HashSet::new(),
         }
     }
 
+    /// How many messages `/messages` holds in the window, if the answer says.
+    pub(crate) async fn count(&self) -> Result<Option<usize>, GraphError> {
+        let url = self.client.url(&format!(
+            "/mailFolders/{}/messages?$count=true&$top=1&$select=id{}",
+            self.folder.as_str(),
+            since_filter(self.floor),
+        ));
+        let count = self.client.get(&url).await?;
+        let count = count.get("@odata.count").and_then(Value::as_u64);
+        Ok(count.and_then(|count| usize::try_from(count).ok()))
+    }
+
     /// The next page. Messages of the second the last page ended in are listed again.
+    ///
+    /// Where a page of the largest size gets no further by date, because one second fills it or it
+    /// is out of order, the rest is read by the server's links and stays [`Rest::Unproven`].
     pub(crate) async fn next(&mut self) -> Result<WindowPage, GraphError> {
         let mut top = self.page_size;
         loop {
-            let doc = self.client.get(&self.url(top)).await?;
+            let url = self.link.take().unwrap_or_else(|| self.url(top));
+            let doc = self.client.get(&url).await?;
             let messages = value_array(&doc, "messages")?
                 .iter()
                 .map(|entry| message_from_json(entry, self.reading.names))
                 .collect::<Result<Vec<_>, _>>()?;
-            let rest = if odata_link(&doc, "@odata.nextLink").is_none() {
-                Rest::Nothing
-            } else if let Some(before) = self.listed_down_to(&messages) {
-                self.before = Some(before);
-                Rest::More
-            } else if top < MAX_LIST_PAGE {
-                top = MAX_LIST_PAGE;
-                continue;
-            } else {
-                Rest::Unreachable
+            let by_date = self.followed.is_empty();
+            let rest = match odata_link(&doc, "@odata.nextLink") {
+                None if by_date => Rest::Nothing,
+                None => Rest::Unproven,
+                Some(link) => match self.listed_down_to(&messages).filter(|_| by_date) {
+                    Some(before) => {
+                        self.before = Some(before);
+                        Rest::More
+                    }
+                    None if by_date && top < MAX_LIST_PAGE => {
+                        top = MAX_LIST_PAGE;
+                        continue;
+                    }
+                    // A link seen before would be followed for ever.
+                    None if self.followed.insert(link.clone()) => {
+                        self.link = Some(link);
+                        Rest::More
+                    }
+                    None => Rest::Unproven,
+                },
             };
             return Ok(WindowPage { messages, rest });
         }
@@ -116,8 +261,8 @@ impl<'a> WindowListing<'a> {
     /// The instant from which on `page` completes the listing, if it is earlier than where the
     /// pages before it had come.
     ///
-    /// A second later than the page's last message: Exchange keeps fractions of a second, compares
-    /// them, and leaves them out of `receivedDateTime`, so others of that second may follow.
+    /// A second later than the page's last message: `receivedDateTime` leaves out the fraction the
+    /// server compares, so others of that second may follow (`graph.md`).
     fn listed_down_to(&self, page: &[Message]) -> Option<UtcDateTime> {
         let arrivals: Vec<UtcDateTime> = page
             .iter()

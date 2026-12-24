@@ -1,5 +1,8 @@
-//! A folder as Exchange serves it, held in memory: a filtered `messages/delta` that ends after
-//! [`CAP`] messages without saying so, and a plain `/messages` listing filtered by date.
+//! A folder held in memory, served as Microsoft documents it: a filtered `messages/delta` that ends
+//! after [`CAP`] messages without saying so, and a plain `/messages` listing and count.
+//!
+//! ⚠️ Its delta link reports every later change, to messages the cut answer left out as well.
+//! Whether Graph's does is not known, so no test here speaks for that.
 //!
 //! It answers the request it is sent, not canned pages: the filter's bounds, `$top`, the page size
 //! and `$orderby` are read from the URL, and a request without the order is answered in another.
@@ -15,8 +18,8 @@ use serde_json::{Value, json};
 
 use crate::{error::GraphError, test_support::folder_routes, transport::GraphTransport};
 
-/// The most messages Microsoft documents for a delta under a `$filter`.
-pub(crate) const CAP: usize = 5_000;
+/// Where a delta under a `$filter` ends, scaled down from the 5,000 messages Microsoft documents.
+pub(crate) const CAP: usize = 50;
 
 const DELTA: &str = "https://graph.test/me/mailFolders/folder-inbox/messages/delta?";
 const NEWEST_FIRST: &str = "&$orderby=receivedDateTime%20desc";
@@ -44,10 +47,15 @@ pub(crate) struct Folder {
     pub(crate) cap: usize,
     pub(crate) delta_order: Order,
     pub(crate) list_order: Order,
-    pub(crate) fail_lists: bool,
+    /// The status every page of the plain listing is refused with, if any.
+    pub(crate) fail_lists: Option<u16>,
+    /// The same for the count.
+    pub(crate) fail_counts: Option<u16>,
     /// Destroys the newest message after each page of the plain listing.
     pub(crate) delete_newest_per_list_page: bool,
-    /// Happen once, after the delta ended and before the first page of the plain listing.
+    /// Happen once, after the delta ended and before the count.
+    pub(crate) before_count: Vec<Change>,
+    /// Happen once, before the first page of the plain listing.
     pub(crate) before_listing: Vec<Change>,
     /// What the link now in force has to report: arrivals and what was destroyed.
     changes: Vec<Value>,
@@ -65,8 +73,10 @@ impl Folder {
             cap: CAP,
             delta_order: Order::NewestFirst,
             list_order: Order::NewestFirst,
-            fail_lists: false,
+            fail_lists: None,
+            fail_counts: None,
             delete_newest_per_list_page: false,
+            before_count: Vec::new(),
             before_listing: Vec::new(),
             changes: Vec::new(),
             generation: 0,
@@ -158,21 +168,36 @@ impl Folder {
     }
 
     fn list(&mut self, url: &str) -> Result<Value, GraphError> {
+        let since = instant(url, "receivedDateTime%20ge%20").unwrap();
+        if url.contains("$count=true") {
+            if let Some(status) = self.fail_counts {
+                return Err(GraphError::status(status, String::new()));
+            }
+            for change in core::mem::take(&mut self.before_count) {
+                self.apply(&change);
+            }
+            let count = self.within(url, since, i64::MAX, Order::Any);
+            let count = count.iter().filter(|(id, _)| is_mail(id)).count();
+            return Ok(json!({ "value": [], "@odata.count": count }));
+        }
         self.lists += 1;
-        if self.fail_lists {
-            return Err(GraphError::status(503, String::new()));
+        if let Some(status) = self.fail_lists {
+            return Err(GraphError::status(status, String::new()));
         }
         for change in core::mem::take(&mut self.before_listing) {
             self.apply(&change);
         }
-        let since = instant(url, "receivedDateTime%20ge%20").unwrap();
         let before = instant(url, "receivedDateTime%20lt%20").unwrap_or(i64::MAX);
-        let found = self.within(url, since, before, self.list_order);
+        let mut found = self.within(url, since, before, self.list_order);
+        found.retain(|(id, _)| is_mail(id));
+        let (first, skip) = url.split_once("&$skip=").unwrap_or((url, "0"));
+        let from = skip.parse::<usize>().unwrap().min(found.len());
         let top: usize = after(url, "$top=").unwrap().parse().unwrap();
         assert!(top <= 1_000, "Graph refuses a larger page");
-        let mut page = json!({ "value": entries(&found[..top.min(found.len())]) });
-        if found.len() > top {
-            page["@odata.nextLink"] = json!(format!("{url}&$skip={top}"));
+        let to = (from + top).min(found.len());
+        let mut page = json!({ "value": entries(&found[from..to]) });
+        if found.len() > to {
+            page["@odata.nextLink"] = json!(format!("{first}&$skip={to}"));
         }
         if self.delete_newest_per_list_page {
             let newest = self.messages.iter().max_by_key(|(_, at)| *at).unwrap();
@@ -188,14 +213,27 @@ fn entries(messages: &[(String, i64)]) -> Vec<Value> {
             let at = time::OffsetDateTime::from_unix_timestamp(at.div_euclid(1000)).unwrap();
             let (year, month) = (at.year(), at.month().into());
             let at = UtcDateTime::new(year, month, at.day(), at.hour(), at.minute(), at.second());
-            json!({
+            let mut entry = json!({
                 "id": id,
                 "@odata.etag": "e",
                 "parentFolderId": "folder-inbox",
                 "receivedDateTime": at.unwrap().to_string(),
-            })
+            });
+            if id.starts_with("bare") {
+                entry["internetMessageId"] = json!("<>");
+            } else if is_mail(id) {
+                entry["internetMessageId"] = json!(format!("<{id}@example.com>"));
+            }
+            entry
         })
         .collect()
+}
+
+/// Whether `id` is a message; a `bare` one has an empty `Message-ID`. An `item` is a calendar item
+/// or a contact: the delta names it, with no `Message-ID`, and the plain listing and the count
+/// leave it out.
+fn is_mail(id: &str) -> bool {
+    !id.starts_with("item")
 }
 
 /// What follows `name` in `url`, up to the next parameter or operator.

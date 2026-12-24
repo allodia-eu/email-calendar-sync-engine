@@ -1,7 +1,5 @@
 //! The message pass of a [`GraphProvider`]: a folder's `messages/delta`, page by page.
 
-use std::collections::HashSet;
-
 use engine_core::sync::{MailboxWindows, SyncState};
 use engine_provider::{
     EmailChunk, EmailStream, ListedAfter, PageToken, PassMode, SyncKind, split_page,
@@ -12,7 +10,7 @@ use crate::{
     delta_link,
     fetch::{
         self,
-        window::{Rest, WindowListing, may_be_capped},
+        window::{Listed, WindowCheck, WindowListing},
     },
     mail_cursor,
 };
@@ -44,7 +42,7 @@ pub(super) fn email<'a>(
         let mut mode: Option<PassMode> = None;
         let mut total: Option<usize> = None;
         // What a snapshot under a `$filter` has listed.
-        let mut listed = HashSet::new();
+        let mut listed = Listed::default();
         // Taken before the cursor is dropped below: a listing in its place lost what was deleted.
         let after = match cursor {
             Some(_) => ListedAfter::LostCheckpoint,
@@ -56,7 +54,7 @@ pub(super) fn email<'a>(
         let mut cursor =
             cursor.filter(|cursor| mail_cursor::link(cursor, provider.detail).is_some());
         let final_cursor = loop {
-            let page = match fetch::messages_page(
+            let (page, without_id) = match fetch::listed_page(
                 &provider.client,
                 &provider.folder,
                 cursor,
@@ -101,8 +99,8 @@ pub(super) fn email<'a>(
             });
             let is_last = page.next_page.is_none();
             let next_cursor = page.next_cursor.clone();
-            if floor.is_some() {
-                listed.extend(page.present.iter().cloned());
+            if floor.is_some() && pass_mode == PassMode::Reconcile {
+                listed.add(&page.present, without_id);
             }
             for chunk in split_page(
                 pass_mode,
@@ -120,41 +118,28 @@ pub(super) fn email<'a>(
             }
             page_token = page.next_page;
         };
-        // A listing the cap may have cut proves no message gone. The window is listed again another
-        // way: what the delta left out is stored, and only a whole listing reconciles.
+        // A delta under a `$filter` may be cut without saying so, and then proves no message gone.
+        // What it left out is stored, and only a whole listing reconciles.
         let mut whole = true;
-        if let Some(floor) = floor.filter(|_| may_be_capped(listed.len())) {
-            let mut window = WindowListing::new(
-                &provider.client,
-                &provider.folder,
-                floor,
-                reading,
-                fetch::page_size(fetch_batch),
-            );
-            loop {
-                let page = window.next().await?;
-                let present = page.messages.iter().map(|m| m.id.key().clone()).collect();
-                let left_out = page
-                    .messages
-                    .into_iter()
-                    .filter(|message| listed.insert(message.id.key().clone()))
-                    .collect();
+        if let Some(floor) = floor.filter(|_| mode == Some(PassMode::Reconcile)) {
+            let page_size = fetch::page_size(fetch_batch);
+            let listing =
+                WindowListing::new(&provider.client, &provider.folder, floor, reading, page_size);
+            let mut check = WindowCheck::new(listing, listed);
+            while let Some(left_out) = check.next().await? {
                 for chunk in split_page(
                     PassMode::Reconcile,
-                    left_out,
+                    left_out.messages,
                     Vec::new(),
                     Vec::new(),
-                    present,
+                    left_out.present,
                     total,
                     chunk_size,
                 ) {
                     yield chunk;
                 }
-                if page.rest != Rest::More {
-                    whole = page.rest == Rest::Nothing;
-                    break;
-                }
             }
+            whole = check.is_whole();
         }
         // The final marker carries the cursor and, for reconcile, tombstones against the present
         // set. A snapshot can be behind (graph.md, "What a snapshot does not prove"). One that is

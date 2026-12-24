@@ -217,7 +217,10 @@ async fn message_state(
 /// received on or after that date; later pages follow the server's links, which
 /// carry the window. `fetch_batch` is the most messages the page is asked for
 /// ([`page_size_prefer`]).
-pub(crate) async fn messages_page(
+///
+/// Beside the page, the keys of its messages that came without an `internetMessageId`, for
+/// [`window::Listed`].
+pub(crate) async fn listed_page(
     client: &GraphClient,
     folder: &MailboxId,
     cursor: Option<&SyncState>,
@@ -225,7 +228,7 @@ pub(crate) async fn messages_page(
     floor: Option<CalendarDate>,
     reading: Reading<'_>,
     fetch_batch: usize,
-) -> Result<SyncPage<Message>, GraphError> {
+) -> Result<(SyncPage<Message>, Vec<ProviderKey>), GraphError> {
     let names = reading.names;
     let kind = if cursor.is_none() {
         SyncKind::Snapshot
@@ -250,6 +253,7 @@ pub(crate) async fn messages_page(
     let mut patched = Vec::new();
     let mut removed = Vec::new();
     let mut present = Vec::new();
+    let mut without_id = Vec::new();
     for entry in value_array(&doc, "messages delta")? {
         if entry.get("@removed").is_some() {
             removed.push(entry_key(entry)?);
@@ -290,6 +294,11 @@ pub(crate) async fn messages_page(
         };
         if kind == SyncKind::Snapshot {
             present.push(full.id.key().clone());
+            // Read from the entry: an empty `<>` is no `Message-ID` to the message, and is one
+            // here.
+            if entry.get("internetMessageId").is_none_or(Value::is_null) {
+                without_id.push(full.id.key().clone());
+            }
         }
         changed.push(full);
     }
@@ -301,7 +310,7 @@ pub(crate) async fn messages_page(
             .cloned()
             .unwrap_or_else(|| SyncState::new(PENDING_CURSOR)),
     };
-    Ok(SyncPage {
+    let page = SyncPage {
         kind,
         changed,
         patched,
@@ -310,7 +319,23 @@ pub(crate) async fn messages_page(
         next_page,
         next_cursor,
         total: None,
-    })
+    };
+    Ok((page, without_id))
+}
+
+/// The page alone.
+#[cfg(test)]
+pub(crate) async fn messages_page(
+    client: &GraphClient,
+    folder: &MailboxId,
+    cursor: Option<&SyncState>,
+    page: Option<&PageToken>,
+    floor: Option<CalendarDate>,
+    reading: Reading<'_>,
+    fetch_batch: usize,
+) -> Result<SyncPage<Message>, GraphError> {
+    let listed = listed_page(client, folder, cursor, page, floor, reading, fetch_batch).await?;
+    Ok(listed.0)
 }
 
 /// The most messages one delta page is asked for, and what a `fetch_batch` of `0` asks for.
@@ -364,7 +389,7 @@ fn page_url(
             // Message delta accepts a `$filter` on `receivedDateTime` on the **initial**
             // request; the returned deltaLink carries the window, so later pages must not
             // re-specify it. The space around `ge` is percent-encoded for a valid query.
-            // Without `$orderby` the order is not guaranteed; with it, an answer cut at the cap
+            // Without `$orderby` the order is not guaranteed; with it, an answer that was cut
             // (`window`) holds the newest messages.
             path.push_str(&since_filter(date));
             path.push_str(NEWEST_FIRST);

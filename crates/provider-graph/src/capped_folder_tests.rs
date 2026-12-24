@@ -8,7 +8,6 @@ use std::{
 };
 
 use engine_core::{
-    error::FailureClass,
     ids::{AccountId, MailboxId},
     sync::{SyncScope, SyncState, SyncWindow},
     time::CalendarDate,
@@ -38,17 +37,17 @@ fn window() -> SyncWindow {
     SyncWindow::since(CalendarDate::new(2026, 1, 1).unwrap())
 }
 
-/// `count` messages a minute apart from the floor on, `m0` the oldest.
-fn a_minute_apart(count: usize) -> Vec<(String, i64)> {
+/// `count` messages an hour apart from the floor on, `m0` the oldest.
+fn hourly(count: usize) -> Vec<(String, i64)> {
     (0_i64..)
         .take(count)
-        .map(|n| (format!("m{n}"), (FLOOR + n * 60) * 1000))
+        .map(|n| (format!("m{n}"), (FLOOR + n * 3_600) * 1000))
         .collect()
 }
 
-/// As [`a_minute_apart`], and beside them more messages in one second than a page can hold.
-fn with_a_crowded_second() -> Vec<(String, i64)> {
-    let mut messages = a_minute_apart(CAP + 200);
+/// As [`hourly`], and among the oldest more messages in one second than a page can hold.
+fn with_a_crowded_second(count: usize) -> Vec<(String, i64)> {
+    let mut messages = hourly(count);
     messages.extend((0..1_100).map(|n| (format!("same{n}"), (FLOOR + 90) * 1000)));
     messages
 }
@@ -84,7 +83,7 @@ impl Synced {
             &account(),
             WorkerId::new("w"),
             Duration::from_mins(5),
-            StreamTuning::new(500, 0).within(window),
+            StreamTuning::new(20, 0).within(window),
             &IgnoreCommits,
         )
         .await
@@ -120,8 +119,12 @@ impl Synced {
 
     /// The chunks of a first listing within `window`.
     async fn chunks(&self, window: SyncWindow) -> Vec<EmailChunk> {
+        self.chunks_by(20, window).await
+    }
+
+    async fn chunks_by(&self, batch: usize, window: SyncWindow) -> Vec<EmailChunk> {
         let account = account();
-        let mut stream = (self.provider).stream_email(&account, None, window.into(), 0, 0);
+        let mut stream = (self.provider).stream_email(&account, None, window.into(), batch, 0);
         let mut chunks = Vec::new();
         while let Some(chunk) = stream.next().await {
             chunks.push(chunk.unwrap());
@@ -148,8 +151,8 @@ fn handed_over(chunks: &[EmailChunk]) -> BTreeSet<String> {
 
 #[tokio::test]
 async fn a_first_sync_above_the_cap_stores_every_message_in_the_window() {
-    let synced = Synced::new(a_minute_apart(CAP + 200));
-    assert_eq!(synced.pass().await.upserted(), CAP + 200);
+    let synced = Synced::new(hourly(CAP + 30));
+    assert_eq!(synced.pass().await.upserted(), CAP + 30);
     synced.assert_whole().await;
 }
 
@@ -157,12 +160,12 @@ async fn a_first_sync_above_the_cap_stores_every_message_in_the_window() {
 #[tokio::test]
 async fn a_resync_above_the_cap_removes_only_what_the_server_deleted() {
     for order in [Order::NewestFirst, Order::Any] {
-        let synced = Synced::new(a_minute_apart(CAP + 200));
+        let synced = Synced::new(hourly(CAP + 30));
         synced.pass().await;
         synced.server().delta_order = order;
         synced.server().expire();
         // One among the newest, and one among the oldest.
-        synced.server().delete("m5100");
+        synced.server().delete("m75");
         synced.server().delete("m7");
 
         assert_eq!(synced.pass().await.tombstoned(), 2, "{order:?}");
@@ -170,12 +173,24 @@ async fn a_resync_above_the_cap_removes_only_what_the_server_deleted() {
     }
 }
 
+/// The numbers Microsoft documents: 5,000 listed of 5,200.
+#[tokio::test]
+async fn a_delta_cut_at_five_thousand_is_completed() {
+    let synced = Synced::new(hourly(5_200));
+    synced.server().cap = 5_000;
+    let chunks = synced.chunks_by(0, window()).await;
+    assert_same(&handed_over(&chunks), &synced.server().keys());
+    let present: BTreeSet<_> = chunks.iter().flat_map(|chunk| &chunk.present).collect();
+    assert_eq!(present.len(), 5_200, "what a store reconciles against");
+    assert!(chunks.last().unwrap().is_reconcile_final());
+}
+
 #[tokio::test]
 async fn a_window_widened_above_the_cap_keeps_what_was_stored_and_adds_the_rest() {
-    let synced = Synced::new(a_minute_apart(CAP + 200));
+    let synced = Synced::new(hourly(CAP + 30));
     let later = SyncWindow::since(CalendarDate::new(2026, 1, 3).unwrap());
     assert!(synced.pass_within(later).await.is_ok());
-    assert_eq!(synced.stored().await.len(), CAP + 200 - 2 * 24 * 60);
+    assert_eq!(synced.stored().await.len(), CAP + 30 - 48);
     assert_eq!(synced.pass().await.tombstoned(), 0);
     synced.assert_whole().await;
 }
@@ -183,8 +198,8 @@ async fn a_window_widened_above_the_cap_keeps_what_was_stored_and_adds_the_rest(
 #[tokio::test]
 async fn at_the_cap_and_below_it_a_resync_still_removes_what_the_server_deleted() {
     // The number the resync lists: one message less than was stored.
-    for listed in [CAP, CAP - 1, 40] {
-        let synced = Synced::new(a_minute_apart(listed + 1));
+    for listed in [CAP, CAP - 1, 4] {
+        let synced = Synced::new(hourly(listed + 1));
         synced.pass().await;
         synced.server().expire();
         synced.server().delete("m0");
@@ -195,7 +210,7 @@ async fn at_the_cap_and_below_it_a_resync_still_removes_what_the_server_deleted(
 
 #[tokio::test]
 async fn a_window_the_server_emptied_empties_the_store() {
-    let synced = Synced::new(a_minute_apart(3));
+    let synced = Synced::new(hourly(3));
     synced.pass().await;
     synced.server().messages.clear();
     synced.server().expire();
@@ -203,72 +218,77 @@ async fn a_window_the_server_emptied_empties_the_store() {
     assert!(synced.stored().await.is_empty());
 }
 
-/// A folder the delta cannot have cut costs no request beyond the delta's own.
+/// The count says whether the delta was cut, wherever that happens. An answer that was not is not
+/// read a second time, and a listing with no filter is not even counted.
 #[tokio::test]
-async fn only_a_filtered_listing_near_the_cap_is_checked() {
-    for (held, checked) in [(4_000, false), (CAP - 1, true), (CAP, true)] {
-        let synced = Synced::new(a_minute_apart(held));
-        let chunks = synced.chunks(window()).await;
-        assert_eq!(synced.server().list_requests() > 0, checked, "{held}");
-        assert!(chunks.last().unwrap().is_reconcile_final());
-    }
-    let synced = Synced::new(a_minute_apart(CAP + 200));
-    let whole = synced.chunks(SyncWindow::full()).await;
-    assert_eq!(handed_over(&whole).len(), CAP + 200);
-    assert_eq!(synced.server().list_requests(), 0, "no filter, no cap");
-}
-
-/// A delta longer than the cap was not cut at it, and one cut a page early still is.
-#[tokio::test]
-async fn the_answers_length_says_whether_the_cap_can_have_cut_it() {
-    for (cap, held, checked) in [(usize::MAX, CAP + 1_000, false), (4_608, CAP + 200, true)] {
-        let synced = Synced::new(a_minute_apart(held));
+async fn only_a_delta_that_listed_less_than_the_count_is_followed_by_a_listing() {
+    for (cap, held, read_again) in [
+        (CAP, CAP - 1, false),
+        (CAP, CAP, false),
+        (CAP, CAP + 1, true),
+        (3, 9, true),
+        (usize::MAX, CAP + 30, false),
+    ] {
+        let synced = Synced::new(hourly(held));
         synced.server().cap = cap;
-        synced.pass().await;
-        synced.server().expire();
-        synced.server().delete("m7");
-        assert_eq!(synced.pass().await.tombstoned(), 1, "{held}");
-        synced.assert_whole().await;
-        assert_eq!(synced.server().list_requests() > 0, checked, "{held}");
+        let chunks = synced.chunks(window()).await;
+        assert_same(&handed_over(&chunks), &synced.server().keys());
+        assert!(chunks.last().unwrap().is_reconcile_final());
+        let lists = synced.server().list_requests();
+        assert_eq!(lists > 0, read_again, "{held} under a cap of {cap}");
     }
+    let synced = Synced::new(hourly(CAP + 30));
+    synced.server().fail_counts = Some(503);
+    let whole = synced.chunks(SyncWindow::full()).await;
+    assert_eq!(handed_over(&whole).len(), CAP + 30);
 }
 
-/// The delta link was taken before the listing, so what happens between the two is the listing's
-/// or the next delta's to report, and either way comes once.
+/// Changes between the delta and what follows it. The delta link was taken before them, so each is
+/// the listing's or the next delta's to report, and either way comes once.
 #[tokio::test]
 async fn a_change_between_the_delta_and_the_listing_is_neither_lost_nor_doubled() {
     let changes = [
-        Change::Arrives("new", (FLOOR + 6_000 * 60) * 1000),
+        Change::Arrives("new", (FLOOR + 90 * 3_600) * 1000),
         // Moved in, with a date among those the delta left out.
         Change::Arrives("moved", (FLOOR + 10) * 1000),
         // Named by the delta, so it stays until the next one reports it.
-        Change::Leaves("m5100"),
+        Change::Leaves("m75"),
         // Left out by the delta, and no longer in the whole listing.
         Change::Leaves("m7"),
     ];
-    let synced = Synced::new(a_minute_apart(CAP + 200));
-    synced.server().before_listing = changes.to_vec();
-    let mut listed = handed_over(&synced.chunks(window()).await);
-    assert!(listed.remove("m5100"));
-    assert_same(&listed, &synced.server().keys());
+    for counted in [false, true] {
+        let change = |folder: &mut Folder| {
+            let when = if counted {
+                &mut folder.before_listing
+            } else {
+                &mut folder.before_count
+            };
+            *when = changes.to_vec();
+        };
+        let synced = Synced::new(hourly(CAP + 30));
+        change(&mut synced.server());
+        let mut listed = handed_over(&synced.chunks(window()).await);
+        assert!(listed.remove("m75"));
+        assert_same(&listed, &synced.server().keys());
 
-    let synced = Synced::new(a_minute_apart(CAP + 200));
-    synced.pass().await;
-    synced.server().expire();
-    synced.server().before_listing = changes.to_vec();
-    assert_eq!(synced.pass().await.tombstoned(), 1);
-    let mut stored = synced.stored().await;
-    assert!(stored.remove("m5100"));
-    assert_same(&stored, &synced.server().keys());
-    synced.pass().await;
-    synced.assert_whole().await;
+        let synced = Synced::new(hourly(CAP + 30));
+        synced.pass().await;
+        synced.server().expire();
+        change(&mut synced.server());
+        assert_eq!(synced.pass().await.tombstoned(), 1);
+        let mut stored = synced.stored().await;
+        assert!(stored.remove("m75"));
+        assert_same(&stored, &synced.server().keys());
+        synced.pass().await;
+        synced.assert_whole().await;
+    }
 }
 
 /// Every page asks anew by date, so a message destroyed while the window is read moves none past
 /// the reader, as it would where a page is asked for by its offset.
 #[tokio::test]
 async fn a_message_destroyed_between_two_pages_hides_no_other() {
-    let synced = Synced::new(a_minute_apart(CAP + 1_500));
+    let synced = Synced::new(hourly(CAP + 100));
     synced.pass().await;
     synced.server().expire();
     synced.server().delete_newest_per_list_page = true;
@@ -286,82 +306,163 @@ async fn a_message_destroyed_between_two_pages_hides_no_other() {
 #[tokio::test]
 async fn the_second_a_page_ends_in_is_listed_whole_and_handed_over_once() {
     // Enough beyond the cap that pages end among the messages only the listing names.
-    for apart in [10, 500, 1_000] {
+    for apart in [100, 500, 1_000] {
         let messages = (0_i64..)
-            .take(CAP + 1_000)
+            .take(CAP + 100)
             .map(|n| (format!("m{n}"), FLOOR * 1000 + n * apart))
             .collect();
         let synced = Synced::new(messages);
         let chunks = synced.chunks(window()).await;
-        assert!(
-            handed_over(&chunks) == synced.server().keys(),
-            "{apart} ms apart"
-        );
+        assert_same(&handed_over(&chunks), &synced.server().keys());
         assert!(chunks.last().unwrap().is_reconcile_final());
     }
 }
 
-/// More messages in one second than a page can hold: nothing gets past them, so the listing is not
-/// whole. The pass says so, removes nothing and still moves the cursor on.
-#[tokio::test]
-async fn a_window_that_cannot_be_listed_whole_removes_nothing() {
-    let synced = Synced::new(with_a_crowded_second());
-    synced.pass().await;
-    let before = synced.stored().await;
-    assert!(before.len() > CAP + 200, "what was listed is stored");
-
-    synced.server().expire();
-    synced.server().delete("m5100");
-    let expired = synced.cursor().await;
-    assert_eq!(synced.pass().await.tombstoned(), 0);
-    assert!(synced.stored().await.is_superset(&before));
-    assert_ne!(synced.cursor().await, expired);
-
-    let chunks = synced.chunks(window()).await;
+/// The last chunk of a pass that could not prove its listing whole: nothing is removed by it, and
+/// it does not speak for the messages it did not name.
+fn assert_unproven(chunks: &[EmailChunk]) {
     let last = chunks.last().unwrap();
     assert_eq!(last.mode, PassMode::Additive);
     assert_eq!(last.unproven(), Some(ListedAfter::NoCheckpoint));
-    assert!(last.is_cut_short(), "it does not speak for the rest");
+    assert!(last.is_cut_short());
     assert!(!chunks.iter().any(EmailChunk::is_reconcile_final));
 }
 
+/// More messages in one second than a page can hold, with older mail behind them: no date leads
+/// past them. The rest is still fetched, by the server's own links, and nothing is removed.
 #[tokio::test]
-async fn a_listing_out_of_order_removes_nothing() {
-    let synced = Synced::new(a_minute_apart(CAP + 200));
+async fn a_cut_delta_over_a_crowded_second_fetches_everything_and_removes_nothing() {
+    let synced = Synced::new(with_a_crowded_second(CAP + 30));
+    synced.pass().await;
+    synced.assert_whole().await;
+
+    synced.server().expire();
+    synced.server().delete("m75");
+    let expired = synced.cursor().await;
+    assert_eq!(synced.pass().await.tombstoned(), 0);
+    assert_ne!(synced.cursor().await, expired);
+    assert_unproven(&synced.chunks(window()).await);
+}
+
+#[tokio::test]
+async fn an_uncut_delta_over_a_crowded_second_reconciles() {
+    let synced = Synced::new(with_a_crowded_second(CAP + 30));
+    synced.server().cap = usize::MAX;
     synced.pass().await;
     synced.server().expire();
-    synced.server().list_order = Order::Any;
-    assert_eq!(synced.pass().await.tombstoned(), 0);
+    synced.server().delete("m7");
+    assert_eq!(synced.pass().await.tombstoned(), 1);
     synced.assert_whole().await;
+    assert_eq!(synced.server().list_requests(), 0);
+}
+
+#[tokio::test]
+async fn a_listing_out_of_order_fetches_everything_and_removes_nothing() {
+    let synced = Synced::new(hourly(1_100));
+    synced.server().list_order = Order::Any;
+    synced.pass().await;
+    synced.assert_whole().await;
+    synced.server().expire();
+    synced.server().delete("m7");
+    assert_eq!(synced.pass().await.tombstoned(), 0);
+    assert_unproven(&synced.chunks(window()).await);
+}
+
+/// The calendar items and contacts of a folder, which the delta names and the count leaves out.
+#[tokio::test]
+async fn items_that_are_no_mail_neither_hide_a_cut_nor_cost_a_listing() {
+    let with_items = |count: usize| {
+        let mut messages = hourly(count);
+        messages.extend((0..9).map(|n| (format!("item{n}"), (FLOOR + 500 * 3_600 + n) * 1000)));
+        messages
+    };
+    let uncut = Synced::new(with_items(20));
+    uncut.pass().await;
+    uncut.server().expire();
+    uncut.server().delete("m7");
+    uncut.server().delete("item3");
+    assert_eq!(uncut.pass().await.tombstoned(), 2);
+    uncut.assert_whole().await;
+    assert_eq!(uncut.server().list_requests(), 0);
+
+    // Fewer messages left out than there are items, which a bare comparison would not see.
+    let cut = Synced::new(with_items(CAP - 4));
+    cut.pass().await;
+    cut.assert_whole().await;
+    // Older items may have been left out as well, and nothing lists those.
+    assert_unproven(&cut.chunks(window()).await);
+}
+
+/// Graph gives a message whose `Message-ID` is empty as `<>`, and counts it.
+#[tokio::test]
+async fn a_message_with_an_empty_message_id_costs_no_listing() {
+    let mut messages = hourly(20);
+    messages.push(("bare".to_owned(), (FLOOR + 90) * 1000));
+    let synced = Synced::new(messages);
+    assert!(
+        synced
+            .chunks(window())
+            .await
+            .last()
+            .unwrap()
+            .is_reconcile_final()
+    );
+    assert_eq!(synced.server().list_requests(), 0);
 }
 
 /// The pass fails with its cursor where it was, so the next one lists the window again.
 #[tokio::test]
-async fn a_listing_that_fails_fails_the_pass_and_removes_nothing() {
-    let synced = Synced::new(a_minute_apart(CAP + 200));
+async fn a_failure_that_may_pass_fails_the_pass_and_removes_nothing() {
+    for (counts, lists) in [(Some(503), None), (Some(429), None), (None, Some(503))] {
+        let synced = Synced::new(hourly(CAP + 30));
+        synced.pass().await;
+        synced.server().expire();
+        synced.server().fail_counts = counts;
+        synced.server().fail_lists = lists;
+        let before = synced.cursor().await;
+        let failed = synced.pass_within(window()).await;
+        let Some(SyncError::Provider(error)) = failed.first_error() else {
+            panic!("the pass fails on what the provider said")
+        };
+        assert!(error.class().is_retryable(), "{error:?}");
+        assert_eq!(synced.cursor().await, before);
+        synced.assert_whole().await;
+
+        synced.server().fail_counts = None;
+        synced.server().fail_lists = None;
+        synced.server().delete("m7");
+        assert_eq!(synced.pass().await.tombstoned(), 1);
+        synced.assert_whole().await;
+    }
+}
+
+/// A count that is refused for good is replaced by the listing. Where that is refused too nothing
+/// can be proven, and the folder's sync goes on: its cursor moves, and new mail arrives.
+#[tokio::test]
+async fn a_refusal_that_lasts_does_not_stop_the_folder() {
+    let synced = Synced::new(hourly(CAP + 30));
+    synced.server().fail_counts = Some(400);
     synced.pass().await;
-    synced.server().expire();
-    synced.server().fail_lists = true;
-    let before = synced.cursor().await;
-    let failed = synced.pass_within(window()).await;
-    let Some(SyncError::Provider(error)) = failed.first_error() else {
-        panic!("the pass fails on what the provider said")
-    };
-    assert_eq!(error.class(), FailureClass::Retryable);
-    assert_eq!(synced.cursor().await, before);
     synced.assert_whole().await;
 
-    synced.server().fail_lists = false;
-    synced.server().delete("m7");
+    synced.server().fail_lists = Some(400);
+    synced.server().expire();
+    synced.server().delete("m75");
+    let expired = synced.cursor().await;
+    assert_eq!(synced.pass().await.tombstoned(), 0);
+    assert_ne!(synced.cursor().await, expired);
+
+    // The new link reports what is deleted from here on.
+    synced.server().delete("m70");
     assert_eq!(synced.pass().await.tombstoned(), 1);
-    synced.assert_whole().await;
+    assert_unproven(&synced.chunks(window()).await);
 }
 
 /// A host reading the folder as a feed is told of a listing, whether the window was read whole or
 /// not.
 #[tokio::test]
 async fn a_feed_reads_either_ending_as_a_listing() {
-    for messages in [a_minute_apart(CAP + 200), with_a_crowded_second()] {
+    for messages in [hourly(CAP + 30), with_a_crowded_second(CAP + 30)] {
         let synced = Synced::new(messages);
         let stale = synced.server().link();
         synced.server().expire();
