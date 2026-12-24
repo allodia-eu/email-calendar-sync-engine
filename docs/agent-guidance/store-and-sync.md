@@ -136,14 +136,18 @@ years ahead would lead every list and pass for the newest mail a host has seen.
   depth (`Widening::latest_arrival`, `DerivedWrite::arrived_by`), for the mailbox held furthest back
   among those it is filed in. As new mail, a band on a server whose arrivals nobody can read would
   lead the list whole. The bound is the orchestrator's, for a band (IMAP, JMAP) and for the default
-  reopen (Graph, Gmail) alike; a reopen lists the held mail again, which keeps its date.
-- **No such date lies in the future for long.** What a pass read had arrived when it began, so a held
-  date after that comes back to it in the same upsert. A delta does not write an unchanged message
-  again, so opening a store does the same for every message the server gave no arrival for and whose
-  date lies after the clock (`store-sqlite/src/arrival.rs`): a `Date` header an older build let stand
-  in, or a stamp from a clock that ran ahead. The date index finds them, so a store without one pays
-  a seek and no write. It is neither a schema step, which has no clock, nor a normalizer bump, which
-  would fetch every account again. An arrival the **server** puts in the future stands.
+  reopen (Graph, Gmail) alike; a reopen lists the held mail again, which keeps its date. A reopen
+  that was interrupted goes on in the next pass's **first** stream, from its own cursor, so that
+  stream is dated and reported as the widening's too. Mail that arrives while a reopen runs, and
+  whose arrival cannot be read, gets the bound as well: nothing tells it from the older mail.
+- **A date in the future comes back when the message is written again.** What a pass read had arrived
+  when it began, so a held date after that, with no arrival from the server, comes back to it in the
+  same upsert. It is a `Date` header an older build let stand in, or a stamp from a clock that ran
+  ahead. A delta does not write an unchanged message again, so until then the row keeps the date and
+  leads the list, and a host that remembers the newest arrival it has seen must not take one far
+  ahead of its clock for that. Opening a store does not repair it: a clock far behind at that moment
+  would put every such message at one wrong instant for good. An arrival the **server** puts in the
+  future stands.
 - **Whose date it is, the payload says.** `MailContent` keeps `received_at` as the server gave it,
   so it is `null` there. A `Message` read back carries the row's date
   (`StoredState::arrived`), and a `SyncCommit` reports the same one (`StoreRead::mail_arrivals`,

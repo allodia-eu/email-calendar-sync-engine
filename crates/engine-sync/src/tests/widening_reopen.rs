@@ -161,11 +161,12 @@ async fn a_reopen_killed_mid_way_is_continued_and_ends() {
             dated("m3", "2026-02-10T09:00:00Z"),
             dated("m4", "2026-01-10T09:00:00Z"),
         ],
-        unreadable: Vec::new(),
+        unreadable: vec!["m1", "m4"],
         fresh_starts: Mutex::new(0),
         fail_after: Mutex::new(None),
     };
-    let store = SqliteStore::open_in_memory(clock()).unwrap();
+    let clock = ManualClock::new("2026-07-01T00:00:00Z".parse().unwrap());
+    let store = SqliteStore::open_in_memory(clock).unwrap();
     let scope = SyncScope::JmapType {
         account: account(),
         data_type: JmapDataType::Email,
@@ -189,6 +190,30 @@ async fn a_reopen_killed_mid_way_is_continued_and_ends() {
             .unwrap(),
     );
     assert_eq!(stamp.covered(), &since(1), "never reached the wider depth");
+    // The pass that continued the reopen read `m4`, which is as old as one the first pass read.
+    assert_eq!(
+        dates(&store).await,
+        [
+            ("m1".to_owned(), "2026-07-01T00:00:00Z".to_owned()),
+            ("m4".to_owned(), "2026-03-31T23:59:59Z".to_owned()),
+            ("m2".to_owned(), "2026-03-10T09:00:00Z".to_owned()),
+            ("m3".to_owned(), "2026-02-10T09:00:00Z".to_owned()),
+        ]
+    );
+}
+
+/// The list, newest first, with the date of each row.
+async fn dates(store: &SqliteStore<ManualClock>) -> Vec<(String, String)> {
+    let rows = store
+        .list_mail(&[account()], MailSelector::Newest, usize::MAX)
+        .await
+        .unwrap();
+    rows.iter()
+        .map(|row| {
+            let date = row.mail.date_utc.unwrap().to_string();
+            (row.mail.key.as_str().to_owned(), date)
+        })
+        .collect()
 }
 
 /// A reopen lists the held mail again beside the older mail it adds. Where the server's arrivals
@@ -209,24 +234,11 @@ async fn a_reopen_dates_only_the_mail_it_adds_before_the_depth_covered() {
     assert!(pass(&p, &store, since(4)).await);
     clock.advance(Duration::from_hours(1));
     assert!(pass(&p, &store, since(1)).await);
-    let rows = store
-        .list_mail(&[account()], MailSelector::Newest, usize::MAX)
-        .await
-        .unwrap();
-    let dates: Vec<(&str, String)> = rows
-        .iter()
-        .map(|row| {
-            (
-                row.mail.key.as_str(),
-                row.mail.date_utc.unwrap().to_string(),
-            )
-        })
-        .collect();
     assert_eq!(
-        dates,
+        dates(&store).await,
         [
-            ("held", "2026-07-01T00:00:00Z".to_owned()),
-            ("added", "2026-03-31T23:59:59Z".to_owned()),
+            ("held".to_owned(), "2026-07-01T00:00:00Z".to_owned()),
+            ("added".to_owned(), "2026-03-31T23:59:59Z".to_owned()),
         ]
     );
 }

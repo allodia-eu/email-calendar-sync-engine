@@ -472,8 +472,9 @@ To estimate a widening's cost before starting it, a host reads
 `Capabilities::widens_mail_by_band()` (decision 4), set with `with_band_widening()` beside
 `with_windowed_events()` in `crates/engine-provider/src/capability_window.rs`: true when the
 adapter fetches only the bands, false when it reopens over the new window. It is a fact for
-estimates, never something a caller must branch on to stay correct; the chunks' `PassMode`
-already says how to apply them. A calendar's cost is already stated by
+estimates; the chunks' `PassMode` already says how to apply them. The orchestrator reads it for one
+thing: after an interruption, the cursor of an adapter that reopens is the reopen's own, so the next
+pass's first stream goes on with the widening. A calendar's cost is already stated by
 `Capabilities::windowed_events` (a windowed transport reopens over the union, a whole one fetches
 nothing).
 
