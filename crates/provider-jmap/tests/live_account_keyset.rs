@@ -374,11 +374,13 @@ async fn a_crowded_second_stops_the_list_until_it_is_read_whole() {
     };
     assert_eq!(page.coverage[&source], stopped);
     assert_eq!(page.onward, Onward::Elsewhere);
-    let next = first(50).after(page.next.expect("the list goes on"));
+    let next = page.next.expect("the list goes on");
     // Asked the same again it gets nowhere, and says that this is not the end.
-    let again = query_page(&[&account], &query, &next, four).await.unwrap();
+    let same = first(3).after(next.clone());
+    let again = query_page(&[&account], &query, &same, four).await.unwrap();
     assert_eq!((again.rows.len(), again.onward), (0, Onward::Stuck));
     assert!(again.next.is_some());
+    let next = first(50).after(next);
     let five = TieBound(NonZeroU32::new(5).unwrap());
     let page = query_page(&[&account], &query, &next, five).await.unwrap();
     let ids: Vec<&str> = page.rows.iter().map(|row| row.mail.key.as_str()).collect();

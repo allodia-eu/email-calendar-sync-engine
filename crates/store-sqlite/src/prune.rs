@@ -33,7 +33,7 @@
 //! pass left ([`StampedCursor::restamped`]), which is how the pass knows to end and not to begin
 //! again under its own window. A scope with nothing to drop or lower is left alone, and so is its
 //! pass. It reuses the scope tombstone ([`scope_ops::tombstone`]), so the derived
-//! search/thread/occurrence rows and the two lease-free content caches go with each object — the
+//! search/thread/occurrence rows and the two lease-free content caches go with each object, the
 //! caches being the bulk of what the mail occupied. The blob each source row named is
 //! content-addressed and shared, so the files are reclaimed by
 //! [`SqliteStore::sweep_unreferenced_blobs`] and the freed database pages by
