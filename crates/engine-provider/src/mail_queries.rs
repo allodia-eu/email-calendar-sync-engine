@@ -1,11 +1,18 @@
 //! A mailbox's list, answered by the server a page at a time, for a host that keeps no copy of the
 //! mail.
+//!
+//! Two forms. [`MailQueries::page`] reads by position, which lets a reader jump, and moves when
+//! mail arrives or goes. [`MailQueries::page_after`] reads from a place in the list's own order,
+//! which does not: it is what [`query_page`](crate::query_page) pages one or more mailboxes with.
+
+use core::num::NonZeroU32;
 
 use async_trait::async_trait;
 use engine_core::{
     ids::{MailboxId, ProviderKey, ThreadId},
-    mail::{MailboxRole, Message},
+    mail::{MailPosition, MailboxRole, Message},
 };
+use engine_search::SourceAnswer;
 
 use crate::ProviderResult;
 
@@ -108,6 +115,23 @@ pub struct ListFolder {
     pub role: Option<MailboxRole>,
 }
 
+/// How many messages that arrived in one second a server is asked for at most, to put them in
+/// order.
+///
+/// No server says how it orders equal dates, so an adapter reads the whole second and orders it
+/// itself. A mailbox filled by a careless import can have thousands in one, and reading those for
+/// a page of fifty is not reasonable: past the bound the list stops above them and says so
+/// ([`SourceCoverage::StopsAt`](engine_search::SourceCoverage::StopsAt)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TieBound(pub NonZeroU32);
+
+impl Default for TieBound {
+    /// 256.
+    fn default() -> Self {
+        Self(NonZeroU32::new(256).expect("not zero"))
+    }
+}
+
 /// Lists answered by the server.
 #[async_trait]
 pub trait MailQueries: Send + Sync {
@@ -120,4 +144,25 @@ pub trait MailQueries: Send + Sync {
     /// Returns a classified [`ProviderError`](crate::ProviderError) when the server cannot be
     /// asked or refuses.
     async fn page(&self, list: &MailList, position: u32, limit: u32) -> ProviderResult<ListPage>;
+
+    /// The messages of `mailbox` that come after `after`, or from the top when it is `None`: as
+    /// many as fill a page of `limit` rows, in the order of [`MailPosition`] reversed, none left
+    /// out down to the last one given. `after` is a place, and no message has to be at it.
+    ///
+    /// Fewer where the server gives fewer at once
+    /// ([`SourceRows::more`](engine_search::SourceRows::more) says there are others). A mailbox
+    /// the account does not have is an answer:
+    /// [`Unavailable::NoSuchMailbox`](engine_search::Unavailable::NoSuchMailbox).
+    ///
+    /// # Errors
+    ///
+    /// Returns a classified [`ProviderError`](crate::ProviderError) when the server cannot be
+    /// asked or refuses.
+    async fn page_after(
+        &self,
+        mailbox: &MailboxId,
+        after: Option<&MailPosition>,
+        limit: NonZeroU32,
+        ties: TieBound,
+    ) -> ProviderResult<SourceAnswer>;
 }

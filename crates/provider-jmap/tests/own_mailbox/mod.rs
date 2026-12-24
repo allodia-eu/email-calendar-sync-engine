@@ -93,6 +93,11 @@ impl OwnMailbox {
         .expect("connect")
     }
 
+    /// What signs in to this account.
+    pub(crate) fn auth(&self) -> (&str, &str) {
+        self.account.auth()
+    }
+
     /// The server's answer to one call, a method error included.
     pub(crate) fn call(&self, method: &str, arguments: Value) -> (String, Value) {
         self.account.call(method, arguments).unwrap()

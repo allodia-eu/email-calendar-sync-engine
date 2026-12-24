@@ -12,6 +12,8 @@ engine-core = { workspace = true }
 # `http` enables `HttpVersion::from_http`, the one place a reqwest response's version is
 # mapped onto the engine's neutral `HttpVersion` (`ConnectionInfo`).
 engine-provider = { workspace = true, features = ["http"] }
+# The answers a paged mail query is put together from.
+engine-search = { workspace = true }
 # One shared TLS trust policy across every provider (`docs/agent-guidance/tls.md`);
 # `reqwest` enables the preconfigured-client builder this HTTP transport uses.
 # One throttling answer for every HTTP provider (docs/agent-guidance/http-throttling.md).
@@ -68,7 +70,8 @@ tokio-rustls = { workspace = true }
 engine-mime = { workspace = true }
 # The gated live integration test drives the full loop through the real store.
 engine-store = { workspace = true }
-engine-search = { workspace = true }
+# The suite every answerer of a paged mail query passes.
+engine-search = { workspace = true, features = ["conformance"] }
 engine-recurrence = { workspace = true }
 engine-sync = { workspace = true }
 store-sqlite = { workspace = true }

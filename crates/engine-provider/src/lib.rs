@@ -89,6 +89,7 @@ mod net_changes;
 mod page;
 mod pass;
 mod provider;
+mod query_page;
 mod rebuild;
 #[cfg(feature = "http")]
 mod redirect;
@@ -158,7 +159,9 @@ pub use identity::{IdentityControls, SenderIdentity, SenderIdentityId};
 pub use keyword_name::{KeywordName, keyword_named};
 pub use mail_edit::{MailEdit, MailEditReceipt};
 pub use mail_labels::{LabelChange, LabelReceipt, MailLabels};
-pub use mail_queries::{ListFolder, ListPage, ListState, ListThread, MailList, MailQueries};
+pub use mail_queries::{
+    ListFolder, ListPage, ListState, ListThread, MailList, MailQueries, TieBound,
+};
 pub use mail_rules::{MailRules, guard_version};
 pub use mailbox_edit::{CreateRoleError, MailboxEdit, MailboxEditReceipt};
 pub use mailbox_write::MailboxWrites;
@@ -173,6 +176,7 @@ pub use pass::{
     PassOutcome,
 };
 pub use provider::Provider;
+pub use query_page::query_page;
 pub use rebuild::{LeftOut, MessageRebuilder, RebuiltSource};
 #[cfg(feature = "http")]
 pub use redirect::{redirect_off_tls, redirect_refused, redirect_target};

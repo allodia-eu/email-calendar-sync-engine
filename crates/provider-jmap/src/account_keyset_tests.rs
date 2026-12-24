@@ -1,0 +1,394 @@
+//! The shared suite over a scripted server, the requests a page takes, and what a server may do
+//! that the suite cannot ask of every answerer.
+
+use std::sync::Arc;
+
+use engine_api::{ApiError, Engine};
+use engine_core::{
+    error::FailureClass,
+    ids::AccountId,
+    sync::{JmapDataType, MailboxWindows, StampedCursor, SyncScope, SyncState, SyncWindow},
+};
+use engine_provider::query_page;
+use engine_search::{
+    ContinuationError, MailListQuery, MailSource, PageRequest, QueryPage, SourceCoverage,
+    conformance::{Mail, World, run_all, run_bounded, run_copy},
+};
+use engine_store::{ManualClock, contract::commit_mail};
+use serde_json::json;
+use store_sqlite::SqliteStore;
+
+use super::*;
+use crate::JmapProvider;
+
+#[path = "account_keyset_server.rs"]
+mod server;
+use server::ListServer;
+
+type Answer = Result<QueryPage, ContinuationError>;
+
+fn email(id: &str, received_at: &str, mailboxes: &[&str]) -> Value {
+    let filed: Map<String, Value> = mailboxes
+        .iter()
+        .map(|m| ((*m).to_owned(), true.into()))
+        .collect();
+    json!({
+        "id": id,
+        "threadId": format!("t-{id}"),
+        "mailboxIds": filed,
+        "keywords": {},
+        "size": 100,
+        "receivedAt": received_at,
+        "messageId": [format!("{id}@example.com")],
+        "from": [{ "name": "Alice", "email": "alice@example.com" }],
+        "subject": id,
+        "preview": "…",
+        "hasAttachment": false,
+    })
+}
+
+/// The server that has `account`'s mail in `world`.
+fn server_of(world: &World, account: &AccountId) -> ListServer {
+    let mail = world.mail(account);
+    let mail = mail
+        .iter()
+        .map(|m| email(&m.key, &m.received_at, &m.mailboxes));
+    let mut server = ListServer::new(mail.collect(), 500);
+    server.fails = !world.answers(account);
+    server
+}
+
+fn jmap(server: &Arc<ListServer>, account: &AccountId) -> JmapAccount {
+    let provider = JmapProvider::with_executor(Box::new(server.clone()));
+    JmapAccount::new(provider, account.clone())
+}
+
+async fn from_servers(
+    world: &World,
+    query: &MailListQuery,
+    request: &PageRequest,
+    ties: TieBound,
+) -> Answer {
+    let mut ids: Vec<&AccountId> = query.sources.iter().map(|s| &s.account).collect();
+    ids.dedup();
+    let accounts: Vec<JmapAccount> = ids
+        .into_iter()
+        .map(|id| jmap(&Arc::new(server_of(world, id)), id))
+        .collect();
+    let accounts: Vec<&dyn Account> = accounts.iter().map(|a| a as &dyn Account).collect();
+    query_page(&accounts, query, request, ties).await
+}
+
+async fn from_jmap(world: &World, query: &MailListQuery, request: &PageRequest) -> Answer {
+    from_servers(world, query, request, TieBound::default()).await
+}
+
+/// The store's answer, by an engine that opens its file anew for each page.
+async fn from_store(world: &World, query: &MailListQuery, request: &PageRequest) -> Answer {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mail.sqlite");
+    let clock = ManualClock::new(request.now);
+    let store = SqliteStore::open(&path, clock).unwrap();
+    for source in &query.sources {
+        let scope = SyncScope::JmapType {
+            account: source.account.clone(),
+            data_type: JmapDataType::Email,
+        };
+        let window = world
+            .copy_since
+            .map_or_else(SyncWindow::full, SyncWindow::since);
+        let end = StampedCursor::new(SyncState::new("s"), MailboxWindows::new(window)).to_state();
+        let mail = world.mail(&source.account);
+        let mail = mail.iter().map(Mail::message);
+        commit_mail(&store, &scope, mail.collect(), Some(&end)).await;
+    }
+    drop(store);
+    let answer = Engine::open(&path)
+        .unwrap()
+        .query_mail(query, request)
+        .await;
+    answer.map_err(|error| match error {
+        ApiError::Continuation(refused) => refused,
+        other => panic!("{other}"),
+    })
+}
+
+fn three() -> TieBound {
+    TieBound(NonZeroU32::new(3).unwrap())
+}
+
+#[tokio::test]
+async fn a_jmap_server_answers_as_the_rule_says() {
+    assert_eq!(run_all(from_jmap).await, 8);
+}
+
+#[tokio::test]
+async fn a_list_goes_from_the_store_to_the_server_and_back() {
+    assert_eq!(run_copy(from_store, from_jmap).await, 2);
+    assert_eq!(run_copy(from_store, from_store_without_an_end).await, 2);
+}
+
+async fn from_store_without_an_end(
+    world: &World,
+    query: &MailListQuery,
+    request: &PageRequest,
+) -> Answer {
+    let mut world = world.clone();
+    world.copy_since = None;
+    from_store(&world, query, request).await
+}
+
+#[tokio::test]
+async fn more_mail_in_one_second_than_is_read_stops_the_list_above_it() {
+    let bounded = async |world: &World, query: &MailListQuery, request: &PageRequest| {
+        from_servers(world, query, request, three()).await
+    };
+    assert_eq!(run_bounded(bounded, from_jmap).await, 3);
+    assert_eq!(run_bounded(bounded, from_store).await, 3);
+}
+
+fn id() -> AccountId {
+    "a".try_into().unwrap()
+}
+
+fn inbox() -> MailListQuery {
+    list_of("inbox")
+}
+
+fn list_of(mailbox: &str) -> MailListQuery {
+    MailListQuery::newest([MailSource::new(id(), mailbox.try_into().unwrap())])
+}
+
+fn first(limit: u32) -> PageRequest {
+    let now = "2026-04-01T12:00:00Z".parse().unwrap();
+    PageRequest::first(NonZeroU32::new(limit).unwrap(), now)
+}
+
+async fn ask(server: &Arc<ListServer>, query: &MailListQuery, request: &PageRequest) -> QueryPage {
+    let account = jmap(server, &id());
+    query_page(&[&account], query, request, TieBound::default())
+        .await
+        .unwrap()
+}
+
+fn listed(page: &QueryPage) -> Vec<&str> {
+    page.rows.iter().map(|row| row.mail.key.as_str()).collect()
+}
+
+fn coverage(page: &QueryPage) -> SourceCoverage {
+    *page.coverage.values().next().unwrap()
+}
+
+/// One message a day, `d09` the newest.
+fn a_message_a_day() -> Vec<Value> {
+    (1..=9)
+        .map(|day| {
+            let at = format!("2026-03-{day:02}T09:00:00Z");
+            email(&format!("d{day:02}"), &at, &["inbox"])
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_page_is_one_request_and_two_only_where_it_ends_inside_a_second() {
+    let mut mail = a_message_a_day();
+    mail.push(email("d05b", "2026-03-05T09:00:00Z", &["inbox"]));
+    let server = Arc::new(ListServer::new(mail, 500));
+    let sent = || std::mem::take(&mut *server.requests.lock().unwrap());
+    let query = |filter: Value, limit: u32| {
+        json!({
+            "accountId": "c",
+            "filter": filter,
+            "sort": [{ "property": "receivedAt", "isAscending": false }],
+            "limit": limit,
+        })
+    };
+    let calls = |request: &Value| -> Vec<(String, Value)> {
+        let calls = request["methodCalls"].as_array().unwrap().iter();
+        calls
+            .map(|call| (call[0].as_str().unwrap().to_owned(), call[1].clone()))
+            .collect()
+    };
+
+    let page = ask(&server, &inbox(), &first(3)).await;
+    assert_eq!(listed(&page), ["d09", "d08", "d07"]);
+    assert_eq!(page.total, Some(10));
+    let requests = sent();
+    assert_eq!(requests.len(), 1);
+    let read = calls(&requests[0]);
+    let methods: Vec<&str> = read.iter().map(|(method, _)| method.as_str()).collect();
+    assert_eq!(methods, ["Mailbox/get", "Email/query", "Email/get"]);
+    assert_eq!(read[1].1, query(json!({ "inMailbox": "inbox" }), 4));
+    assert_eq!(read[2].1["properties"], json!(ROW));
+
+    // The rest of the second the page ended in, and the mail before it. This page ends between
+    // two messages of one second, which are then read by themselves.
+    let page = ask(&server, &inbox(), &first(2).after(page.next.unwrap())).await;
+    assert_eq!(listed(&page), ["d06", "d05b"]);
+    let requests = sent();
+    assert_eq!(requests.len(), 2);
+    let read = calls(&requests[0]);
+    let (second, next) = ("2026-03-07T09:00:00Z", "2026-03-07T09:00:01Z");
+    let within = json!({ "inMailbox": "inbox", "after": second, "before": next });
+    assert_eq!(read[1].1, query(within, 257));
+    let before = json!({ "inMailbox": "inbox", "before": second });
+    assert_eq!(read[3].1, query(before, 3));
+    let read = calls(&requests[1]);
+    let (second, next) = ("2026-03-05T09:00:00Z", "2026-03-05T09:00:01Z");
+    let within = json!({ "inMailbox": "inbox", "after": second, "before": next });
+    assert_eq!(read[0].1, query(within, 257));
+    let before = json!({ "inMailbox": "inbox", "before": second });
+    assert_eq!(read[2].1, query(before, 1));
+
+    let page = ask(&server, &inbox(), &first(9).after(page.next.unwrap())).await;
+    assert_eq!(listed(&page), ["d05", "d04", "d03", "d02", "d01"]);
+    assert_eq!(sent().len(), 1);
+    assert_eq!(page.next, None);
+}
+
+#[tokio::test]
+async fn a_refused_continuation_asks_the_server_nothing() {
+    let server = Arc::new(ListServer::new(a_message_a_day(), 500));
+    let next = ask(&server, &inbox(), &first(2)).await.next.unwrap();
+    server.requests.lock().unwrap().clear();
+    let account = jmap(&server, &id());
+    let archive = first(2).after(next);
+    let ties = TieBound::default();
+    let refused = query_page(&[&account], &list_of("archive"), &archive, ties).await;
+    assert_eq!(refused, Err(ContinuationError::OtherQuery));
+    assert!(server.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_server_that_gives_less_than_asked_makes_short_pages_and_loses_nothing() {
+    for (cap, max_objects_in_get) in [(Some(3), 500), (None, 3), (Some(1), 500), (None, 1)] {
+        let mut server = ListServer::new(a_message_a_day(), max_objects_in_get);
+        server.query_cap = cap;
+        let server = Arc::new(server);
+        let mut request = first(50);
+        let mut read = Vec::new();
+        for _ in 0..20 {
+            let page = ask(&server, &inbox(), &request).await;
+            read.extend(listed(&page).into_iter().map(str::to_owned));
+            request.continuation = page.next;
+            if !page.more {
+                break;
+            }
+        }
+        let all = [
+            "d09", "d08", "d07", "d06", "d05", "d04", "d03", "d02", "d01",
+        ];
+        if cap == Some(1) || max_objects_in_get == 1 {
+            // One at a time leaves no way to know a second was read whole: it says so and stops.
+            assert!(read.len() < all.len());
+            assert!(request.continuation.is_some());
+        } else {
+            assert_eq!(read, all, "{cap:?} {max_objects_in_get}");
+            assert_eq!(request.continuation, None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn arrivals_within_a_second_keep_their_own_order() {
+    let mail = [
+        ("a", "2026-03-05T09:00:00.250Z"),
+        ("b", "2026-03-05T09:00:00Z"),
+        ("c", "2026-03-05T09:00:00.750Z"),
+        ("d", "2026-03-05T09:00:01Z"),
+    ];
+    let mail = mail.map(|(id, at)| email(id, at, &["inbox"]));
+    let server = Arc::new(ListServer::new(mail.to_vec(), 500));
+    let mut request = first(1);
+    for expected in ["d", "c", "a", "b"] {
+        let page = ask(&server, &inbox(), &request).await;
+        assert_eq!(listed(&page), [expected]);
+        request.continuation = page.next;
+    }
+    assert_eq!(request.continuation, None);
+}
+
+fn named(page: &QueryPage) -> Vec<&str> {
+    let named = page.unreadable.iter();
+    named.map(|(_, key)| key.as_str()).collect()
+}
+
+#[tokio::test]
+async fn a_message_that_cannot_be_read_is_named_and_does_not_hold_the_list_up() {
+    let mut mail = a_message_a_day();
+    // `d08` is filed in a mailbox with no id, and `d01` has no arrival.
+    mail[7]["mailboxIds"] = json!({ "inbox": true, "": true });
+    mail[0].as_object_mut().unwrap().remove("receivedAt");
+    let server = Arc::new(ListServer::new(mail, 500));
+    let page = ask(&server, &inbox(), &first(2)).await;
+    assert_eq!((listed(&page), named(&page)), (vec!["d09"], vec!["d08"]));
+    assert!(page.more, "a short page is not the last");
+    let page = ask(&server, &inbox(), &first(9).after(page.next.unwrap())).await;
+    assert_eq!(listed(&page), ["d07", "d06", "d05", "d04", "d03", "d02"]);
+    assert_eq!((named(&page), &page.next), (vec!["d01"], &None));
+}
+
+/// Without one arrival there is no place to go on from, and an empty page with more after it would
+/// be asked for again and again.
+#[tokio::test]
+async fn a_server_that_dates_nothing_fails_rather_than_standing_still() {
+    let mut mail = a_message_a_day();
+    for message in &mut mail {
+        message["receivedAt"] = Value::Null;
+    }
+    let server = Arc::new(ListServer::new(mail, 500));
+    let page = ask(&server, &inbox(), &first(2)).await;
+    assert!(
+        matches!(
+            coverage(&page),
+            SourceCoverage::Unavailable(Unavailable::Failed { .. })
+        ),
+        "{:?}",
+        page.coverage
+    );
+    assert!(!page.more);
+}
+
+#[tokio::test]
+async fn a_mailbox_the_account_does_not_have_is_an_answer_of_its_own() {
+    let server = Arc::new(ListServer::new(a_message_a_day(), 500));
+    let page = ask(&server, &list_of("gone"), &first(2)).await;
+    assert_eq!(
+        coverage(&page),
+        SourceCoverage::Unavailable(Unavailable::NoSuchMailbox)
+    );
+    assert!(!page.more);
+}
+
+#[tokio::test]
+async fn an_account_that_fails_or_is_not_given_says_which() {
+    let mut server = ListServer::new(a_message_a_day(), 500);
+    server.fails = true;
+    let page = ask(&Arc::new(server), &inbox(), &first(2)).await;
+    assert_eq!(
+        coverage(&page),
+        SourceCoverage::Unavailable(Unavailable::Failed {
+            class: FailureClass::Retryable,
+            retry_after: None,
+        })
+    );
+    let page = query_page(&[], &inbox(), &first(2), TieBound::default()).await;
+    assert_eq!(
+        coverage(&page.unwrap()),
+        SourceCoverage::Unavailable(Unavailable::NotServed)
+    );
+}
+
+/// The row is the one a store has of the message, so a list does not change its looks where one
+/// answerer takes over from the other.
+#[tokio::test]
+async fn a_row_is_what_a_sync_would_have_stored() {
+    let mut message = email("m1", "2026-03-05T09:00:00Z", &["inbox"]);
+    message["keywords"] = json!({ "$seen": true, "project": true });
+    message[crate::mail::IMPORTANCE_HEADER] = json!("high");
+    message["to"] = json!([{ "email": "bob@example.com" }]);
+    let whole = crate::mail::message_from_json(&message).unwrap();
+    let server = Arc::new(ListServer::new(vec![message], 500));
+    let page = ask(&server, &inbox(), &first(1)).await;
+    assert_eq!(page.rows, [MailListRow::project(&id(), &whole)]);
+}

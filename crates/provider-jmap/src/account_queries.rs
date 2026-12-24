@@ -4,18 +4,20 @@
 //! conversations, their threads, joined by back-references. The other messages of those
 //! conversations take further reads.
 
+use core::num::NonZeroU32;
 use std::collections::HashMap;
 
 use async_trait::async_trait;
 use engine_core::{
     ids::{MailboxId, ProviderKey, ThreadId},
-    mail::{Mailbox, MailboxRole, Message},
+    mail::{MailPosition, Mailbox, MailboxRole, Message},
     sync::SyncUpdate,
 };
 use engine_provider::{
     Account, ListFolder, ListPage, ListState, ListThread, MailList, MailQueries, Provider,
-    ProviderResult,
+    ProviderResult, TieBound,
 };
+use engine_search::SourceAnswer;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -122,6 +124,16 @@ impl MailQueries for JmapAccount {
             folders: self.folders(&response, &folders).await?,
             unreadable,
         })
+    }
+
+    async fn page_after(
+        &self,
+        mailbox: &MailboxId,
+        after: Option<&MailPosition>,
+        limit: NonZeroU32,
+        ties: TieBound,
+    ) -> ProviderResult<SourceAnswer> {
+        self.list_after(mailbox, after, limit, ties).await
     }
 }
 
