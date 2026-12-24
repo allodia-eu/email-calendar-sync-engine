@@ -56,7 +56,7 @@ async fn a_list_goes_on_where_the_store_ends_as_far_as_the_servers_do() {
     let capped = async |world: &World, query: &MailListQuery, request: &PageRequest| {
         from_both(world, query, request, (Holds::AsTheCaseSays, 4)).await
     };
-    assert_eq!(run_store_and_servers(capped).await, 12);
+    assert_eq!(run_store_and_servers(capped).await, 14);
 }
 
 /// Two mailboxes of one account and one of another, a message a day in each, of which the store
@@ -260,19 +260,19 @@ async fn a_mailbox_only_its_server_has_is_waited_for_once_it_has_been_read() {
     let mailbox =
         |account: &str| MailSource::new(account.try_into().unwrap(), "inbox".try_into().unwrap());
     let query = MailListQuery::newest([mailbox("a"), mailbox("b")]);
-    let of = |account: &str, days: [u8; 3]| {
-        let mail = days.map(|day| {
+    let of = |account: &str, days: &[u8]| {
+        let mail = days.iter().map(|day| {
             let at = format!("2026-03-{day:02}T09:00:00Z");
             email(&format!("{account}{day}"), at, &["inbox"])
         });
-        ListServer::new(mail.to_vec(), 500)
+        ListServer::new(mail.collect(), 500)
     };
     let engine = Engine::open_in_memory().unwrap();
     for has_a_store in [true, false] {
         let page = async |refuses: Option<u16>, request: &PageRequest| {
-            let mut a = of("a", [9, 6, 4]);
+            let mut a = of("a", &[9, 6, 4]);
             a.refuses = refuses;
-            let b = of("b", [8, 7, 5]);
+            let b = of("b", &[8, 7, 5, 3, 2]);
             let accounts = [
                 jmap(&Arc::new(a), &id()),
                 jmap(&Arc::new(b), &"b".try_into().unwrap()),
@@ -301,8 +301,15 @@ async fn a_mailbox_only_its_server_has_is_waited_for_once_it_has_been_read() {
         // A changed password does not pass by itself, and hides nothing of the other account.
         let refused = page(Some(401), &second).await;
         assert_eq!(listed(&refused), ["b7", "b5"]);
-        assert_eq!(refused.onward, Onward::Blocked);
-        let signed_in = page(None, &first(2).after(refused.next.unwrap())).await;
+        assert!(refused.reaches_above);
+        let third = first(2).after(refused.next.unwrap());
+        // The list is past it now, so nothing waits for a server that is only overloaded.
+        let away = page(Some(503), &third).await;
+        assert_eq!(listed(&away), ["b3", "b2"]);
+        assert_eq!((away.onward, away.reaches_above), (Onward::Later, true));
+        let still = page(Some(401), &third).await;
+        assert_eq!((still.onward, still.reaches_above), (Onward::Blocked, true));
+        let signed_in = page(None, &third).await;
         assert_eq!(listed(&signed_in), ["a6", "a4"]);
         assert!(signed_in.reaches_above);
     }

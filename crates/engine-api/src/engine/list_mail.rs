@@ -49,7 +49,8 @@ impl Engine {
     /// - **A server that cannot be reached is waited for**
     ///   ([`Onward::Later`](crate::Onward::Later)). The page ends for every mailbox where the
     ///   store's copy of that account does, or, for a mailbox with no copy, where the list had read
-    ///   its server to. What the device can list without it is given.
+    ///   its server to. What the device can list without it is given. A list that is past that
+    ///   already, since the account was left out or refused before, goes on flagged.
     /// - One that refuses in a way that does not pass by itself is not waited for: a changed
     ///   password ([`Authentication`](engine_core::error::FailureClass::Authentication)), an
     ///   account that is gone. The others go on, flagged, and once they have no more the list is

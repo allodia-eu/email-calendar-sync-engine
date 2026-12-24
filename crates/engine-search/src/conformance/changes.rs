@@ -3,7 +3,7 @@
 
 use super::{
     Answer, World, check, rows,
-    store_and_servers::ends_at,
+    store_and_servers::{CROWD, ends_at},
     walk,
     world::{first, inboxes, mailboxes_of_a, source},
 };
@@ -87,8 +87,9 @@ where
     let end = ends_at("2026-03-10", true, Rest::Nowhere);
     assert_eq!(page.coverage[&a], end);
     let fourth = first(2).after(next.expect("more"));
-    let end = rows(&["a08", "a02"]).above();
-    check(answer, &whole, &query, &fourth, end).await;
+    let rest = [rows(&["a08", "a02"]).above(), rows(&["b01"]).last()];
+    let last = walk(answer, &whole, &query, fourth, rest).await;
+    assert_eq!(last.coverage[&a], SourceCoverage::Whole);
     // Nothing of what was passed by is asked for where there is still nobody who has it.
     let (page, _) = check(answer, &held, &query, &third, rows(&["b05", "b01"]).last()).await;
     let end = ends_at("2026-03-15", true, Rest::Nowhere);
@@ -155,7 +156,47 @@ where
     .await;
     let third = first(2).after(page.next.expect("more"));
     let end = rows(&["inbox-old", "sent-older"]).above().last();
-    check(answer, &whole, &query, &third, end).await;
+    let (last, _) = check(answer, &whole, &query, &third, end).await;
+    let whole = |coverage: &SourceCoverage| *coverage == SourceCoverage::Whole;
+    assert!(last.coverage.values().all(whole), "{:?}", last.coverage);
+}
+
+/// The copy ends at an instant more messages arrived at than the server reads of one. The device
+/// has given them all by then, so what is read later begins below that instant, whoever has it.
+pub(super) async fn a_full_second_at_an_end_that_was_passed<F>(answer: &F)
+where
+    F: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
+{
+    let query = inboxes(&["a", "b"]);
+    let served = World::default()
+        .with("a", &CROWD.map(|key| (key, "2026-03-15T00:00:00Z")))
+        .with(
+            "a",
+            &[
+                ("a-older", "2026-03-12T09:00:00Z"),
+                ("a-old", "2026-03-14T23:59:59Z"),
+            ],
+        )
+        .with(
+            "b",
+            &[
+                ("b10", "2026-03-10T09:00:00Z"),
+                ("b05", "2026-03-05T09:00:00Z"),
+            ],
+        )
+        .held_since("a", "2026-03-15", &[])
+        .with_unserved("b");
+    let left_out = served.clone().with_unserved("a");
+    let begun = [rows(&["t5", "t4", "t3"]), rows(&["t2", "t1", "b10"])];
+    let page = walk(answer, &left_out, &query, first(3), begun).await;
+    let third = first(3).after(page.next.expect("more"));
+    let deeper = left_out.clone().held_since("a", "2026-03-01", &[]);
+    for (world, is_whole) in [(served, true), (deeper, false)] {
+        let rest = rows(&["a-old", "a-older", "b05"]).above().last();
+        let (last, _) = check(answer, &world, &query, &third, rest).await;
+        let coverage = last.coverage[&source("a", "inbox")];
+        assert_eq!(coverage == SourceCoverage::Whole, is_whole, "{coverage:?}");
+    }
 }
 
 /// The device drops mail the list has not come to yet. A server goes on in its place. Where there
@@ -182,8 +223,15 @@ where
             continue;
         }
         let (page, next) = check(answer, &pruned, &query, &third, rows(&["b10", "b05"])).await;
-        let end = ends_at("2026-03-18", true, Rest::Nowhere);
-        assert_eq!(page.coverage[&source("a", "inbox")], end);
+        // The list has read further than the copy goes now: all that arrived after `a12`.
+        let read = SourceCoverage::EndsAt {
+            since: "2026-03-12T09:00:00.000000001Z"
+                .parse()
+                .expect("an instant"),
+            reached: true,
+            rest: Rest::Nowhere,
+        };
+        assert_eq!(page.coverage[&source("a", "inbox")], read);
         let fourth = first(3).after(next.expect("more"));
         let rest = rows(&["a08", "a02", "b01"]).above().last();
         check(answer, &world, &query, &fourth, rest).await;

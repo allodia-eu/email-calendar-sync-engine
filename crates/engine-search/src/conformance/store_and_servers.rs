@@ -26,14 +26,16 @@ where
     a_list_that_is_complete_says_so(&answer).await;
     a_server_that_is_away_is_waited_for(&answer).await;
     a_server_that_will_not_answer_by_itself_is_not(&answer).await;
+    a_server_that_fails_after_it_was_passed_is_not_waited_for(&answer).await;
     a_mailbox_nobody_has_yet(&answer).await;
     one_message_in_two_mailboxes_held_to_different_depths(&answer).await;
     a_full_second_at_the_very_end_of_the_copy(&answer).await;
     changes::a_copy_goes_deeper_after_it_was_passed(&answer).await;
     changes::an_account_is_served_only_after_it_was_passed(&answer).await;
     changes::a_mailbox_goes_deeper_beside_another_of_its_account(&answer).await;
+    changes::a_full_second_at_an_end_that_was_passed(&answer).await;
     changes::a_copy_is_pruned_below_where_the_list_is(&answer).await;
-    12
+    14
 }
 
 pub(super) fn ends_at(day: &str, reached: bool, rest: Rest) -> SourceCoverage {
@@ -51,7 +53,7 @@ fn failed(class: FailureClass) -> Rest {
     }
 }
 
-const CROWD: [&str; 5] = ["t2", "t5", "t1", "t4", "t3"];
+pub(super) const CROWD: [&str; 5] = ["t2", "t5", "t1", "t4", "t3"];
 
 /// Both are read on past the date they are held to. One comes to a second its server does not give
 /// whole, and the other goes on to its beginning, years back.
@@ -249,6 +251,37 @@ where
         let third = first(3).after(next.expect("not the end"));
         let rest = rows(&["a14", "a08"]).above().last();
         check(answer, &world, &query, &third, rest).await;
+    }
+}
+
+/// The list has gone on without the account, since its server refused or was not given. That it now
+/// fails in passing gives nothing to wait for: its older mail comes out of its place all the same.
+async fn a_server_that_fails_after_it_was_passed_is_not_waited_for<F>(answer: &F)
+where
+    F: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
+{
+    let query = inboxes(&["a", "b"]);
+    let world = two_accounts();
+    let away = world.clone().with_failing("a", FailureClass::Retryable);
+    let refused = world
+        .clone()
+        .with_failing("a", FailureClass::Authentication);
+    let left_out = world.clone().with_unserved("a");
+    for (without, passes) in [
+        (refused, rows(&["b13"]).above()),
+        (left_out, rows(&["b13"])),
+    ] {
+        let begun = [rows(&["b19"]), rows(&["a18"]), rows(&["b16"]), passes];
+        let page = walk(answer, &without, &query, first(1), begun).await;
+        let next = first(1).after(page.next.expect("more"));
+        let older = [rows(&["b11"]).above(), rows(&["b05"]).above()];
+        let page = walk(answer, &away, &query, next, older).await;
+        assert_eq!(page.onward, Onward::Later);
+        let end = ends_at("2026-03-15", true, failed(FailureClass::Retryable));
+        assert_eq!(page.coverage[&source("a", "inbox")], end);
+        let back = first(1).after(page.next.expect("later"));
+        let rest = [rows(&["a14"]).above(), rows(&["a08"]).above().last()];
+        walk(answer, &world, &query, back, rest).await;
     }
 }
 

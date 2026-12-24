@@ -205,7 +205,9 @@ pub enum Onward {
     /// asking again changes nothing. The [`class`](Rest::Failed::class) in
     /// [`coverage`](QueryPage::coverage) says what it takes:
     /// [`Authentication`](FailureClass::Authentication) is a sign-in, and
-    /// [`Permanent`](FailureClass::Permanent) an account or a mailbox that is no longer to be had.
+    /// [`Permanent`](FailureClass::Permanent) is any answer that will not change for the same
+    /// question. An account that is gone gives it, and so does an adapter or a server at fault, so
+    /// it is no ground to tell anybody that the account is gone.
     /// The rows the others have are all given. The continuation is kept for a page after that.
     Blocked,
     /// Nobody: every source has been read as far as anyone goes.
@@ -222,8 +224,9 @@ pub enum Rest {
     Here,
     /// A server that could not be read. Where the failure passes by itself
     /// ([`FailureClass::is_retryable`]) the list waits at this source's end until it has, so that
-    /// every row comes in its place. After any other the other sources go on without it, or their
-    /// older mail would be hidden until somebody has seen to this one.
+    /// every row comes in its place. A list that is past that end already does not: the rest comes
+    /// out of its place all the same. After any other failure the other sources go on without it,
+    /// or their older mail would be hidden until somebody has seen to this one.
     Failed {
         /// What kind of failure, which says whether asking again may help.
         class: FailureClass,
@@ -320,13 +323,6 @@ impl QueryPage {
     }
 }
 
-impl Unavailable {
-    /// Whether the list waits at the place it left the source at, if it has read it.
-    pub(crate) fn is_awaited(self) -> bool {
-        matches!(self, Self::Failed { class, .. } if class.is_retryable())
-    }
-}
-
 impl Rest {
     /// Whether the list waits at the source's end for what is beyond it, rather than going on with
     /// the others.
@@ -348,7 +344,8 @@ pub enum SourceCoverage {
     /// To the date a local copy holds the mailbox back to. Of a source that goes on at its server
     /// this is said on the pages before that.
     EndsAt {
-        /// The oldest instant it holds everything from.
+        /// The oldest instant it holds everything from, or that the list has read everything from,
+        /// where that is older: a copy can be cut back once it has been read.
         since: UtcDateTime,
         /// Whether the copy has been read to that end.
         reached: bool,
@@ -410,7 +407,8 @@ fn after_failure(class: FailureClass) -> Onward {
 pub enum Unavailable {
     /// The provider was asked and failed. A list that has read this source before waits at its
     /// place where the failure passes by itself, as it does at the end of a copy
-    /// ([`Rest::Failed`]). One it has not read yet is not waited for.
+    /// ([`Rest::Failed`]), unless it is past that place already. One it has not read yet is not
+    /// waited for.
     Failed {
         /// What kind of failure, which says whether asking again may help.
         class: FailureClass,

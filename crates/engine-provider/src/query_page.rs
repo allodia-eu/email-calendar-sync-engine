@@ -27,7 +27,8 @@ use crate::{
 /// An account that fails does not fail the page: its mailboxes are
 /// [`Unavailable`](engine_search::SourceCoverage::Unavailable) in it and keep their places. One the
 /// list has read before is waited for there, where the failure passes by itself: the page ends for
-/// every mailbox at that place. Otherwise the others are listed without it. A list of one account
+/// every mailbox at that place, unless the list is past it already. Otherwise the others are listed
+/// without it. A list of one account
 /// that failed is therefore an empty page that says why. So is a mailbox of an account not in
 /// `accounts`, or of one that answers no lists: **only a JMAP account does today**, and a mailbox
 /// of any other is [`Unavailable::NotServed`].

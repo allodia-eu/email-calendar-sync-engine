@@ -331,11 +331,20 @@ fn a_list_waits_at_the_place_of_a_source_it_has_read() {
         (keys(&page), page.onward),
         (vec!["b7", "b5"], Onward::Blocked)
     );
+    assert!(page.reaches_above);
+    // Once the list is past it, a failure that passes by itself holds nothing up either.
+    let after = ask(failed(FailureClass::Retryable), &[3, 2], page.next.as_ref());
+    assert_eq!(
+        (keys(&after), after.onward),
+        (vec!["b3", "b2"], Onward::Later)
+    );
+    assert!(after.reaches_above);
     let back = ask(all("a", &[6, 4]), &[], page.next.as_ref());
     assert_eq!((keys(&back), back.reaches_above), (vec!["a6", "a4"], true));
     // Nor is one the list has never read.
     let page = ask(failed(FailureClass::Retryable), &[8, 7, 5], None);
     assert_eq!((keys(&page), page.onward), (vec!["b8", "b7"], Onward::Here));
+    assert!(!page.reaches_above);
 }
 
 /// A copy with rows left behind another source's end says nothing of who goes on.

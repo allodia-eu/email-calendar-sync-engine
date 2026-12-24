@@ -30,9 +30,10 @@ pub(super) struct Filed {
     pub(super) is_settled: bool,
 }
 
-/// When the messages of `day` arrive.
+/// When the messages of `day` arrive: at the very instant a copy of that day begins, or later.
 pub(super) fn arrival(day: usize) -> UtcDateTime {
-    format!("2026-03-1{day}T09:00:00Z").parse().unwrap()
+    let hour = if day.is_multiple_of(2) { 0 } else { 9 };
+    format!("2026-03-1{day}T{hour:02}:00:00Z").parse().unwrap()
 }
 
 /// The date a copy that holds everything from `day` on is held to.

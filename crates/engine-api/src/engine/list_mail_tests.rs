@@ -5,8 +5,9 @@
 //! servers that are lists in memory, which is quick enough for many. That leaves out what the
 //! engine's own store makes of its scopes, cursors and indexes, so some of each kind are read by
 //! [`Engine::list_mail`] and [`Engine::query_mail`] themselves, from that store. The servers are
-//! made up in both: what an adapter makes of a real one's answers is not tested here. The shared
-//! suite runs over this read where there is a server to script (`provider-jmap`).
+//! made up in both: what an adapter makes of a real one's answers is not tested here. Nor is
+//! undated mail, and every message of a day arrives at one instant. The shared suite runs over this
+//! read where there is a server to script (`provider-jmap`).
 
 use engine_core::{error::FailureClass, ids::AccountId, mail::ListStart, time::UtcDateTime};
 use engine_provider::{NotConnected, query_page};
@@ -221,6 +222,7 @@ impl Reading {
                 view: self.view(source, *by),
             });
         }
+        self.check_failures(turn, page, from);
         self.kept.given.extend(page.rows.iter().map(|row| Given {
             turn,
             position: row.position(),
@@ -229,6 +231,42 @@ impl Reading {
         }));
         if page.reaches_above {
             self.kept.flagged.insert(turn);
+        }
+    }
+
+    /// A page that goes below where it left a mailbox that fails says so, and does not go there at
+    /// all where the failure passes by itself and no page has been there.
+    fn check_failures(&self, turn: usize, page: &QueryPage, from: &Walk) {
+        for (source, coverage) in &page.coverage {
+            let start = from.start(source).clone();
+            let (below, class) = match *coverage {
+                SourceCoverage::EndsAt {
+                    since,
+                    rest: Rest::Failed { class, .. },
+                    ..
+                } => {
+                    let end = ListStart::Before(since);
+                    (if end.is_above(&start) { start } else { end }, class)
+                }
+                SourceCoverage::Unavailable(Unavailable::Failed { class, .. })
+                    if start != ListStart::Top =>
+                {
+                    (start, class)
+                }
+                _ => continue,
+            };
+            let mut rows = page.rows.iter();
+            if !rows.any(|row| below.admits(&row.position())) {
+                continue;
+            }
+            let what = format!("turn {turn}: {coverage:?} of {source:?}");
+            let was_there = self
+                .kept
+                .given
+                .iter()
+                .any(|row| below.admits(&row.position));
+            assert!(page.reaches_above, "{what}");
+            assert!(was_there || !class.is_retryable(), "{what}");
         }
     }
 

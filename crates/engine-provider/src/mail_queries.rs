@@ -172,6 +172,10 @@ pub trait MailQueries: Send + Sync {
     ///
     /// Each place has a result of its own: a classified
     /// [`ProviderError`](crate::ProviderError) when the server cannot be asked for it or refuses.
+    ///
+    /// There is exactly one result for each place. With any other number nothing says which place a
+    /// result is for, so [`ask_servers`](crate::ask_servers) uses none of them and fails every
+    /// place of the account as [`Permanent`](engine_core::error::FailureClass::Permanent).
     async fn page_after(
         &self,
         places: &[ListPlace],
