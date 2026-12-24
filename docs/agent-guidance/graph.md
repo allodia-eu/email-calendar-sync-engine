@@ -205,7 +205,15 @@ each over its own `GraphClient` on the same token. The mail layers:
 - **What Graph answers to a link it refuses depends on the token.** One it can read but not follow
   (another listing's, for example) is `410 SyncStateInvalid`, and the listing starts over
   (`tests/live_refused_cursor.rs`). One it cannot read (cut short, or a character changed) is
-  `400 BadRequest`, "Badly formed token.", which is `Permanent`: the listing does not start over.
+  `400 BadRequest`, "Badly formed token.", and the listing starts over too, under the same limit
+  of one restart a pass. `delta_link::is_refused` matches the status, the code and that exact
+  message; mail, calendars and contacts answer alike, and the answer holds nothing narrower. The
+  status and code alone would be too wide: `BadRequest` is also what Graph says of a call an
+  account does not support, and a snapshot would hide that. Every other `400` to a stored link
+  stays `Permanent` (a link without its token is `ErrorInvalidParameter` for a calendar, which
+  then lacks its time window), and so does this one to a first listing or to its later pages:
+  Graph says the same of a `$skiptoken` it cannot read. Should Graph reword the message, such a
+  listing fails on every pass again; the live test sees it.
 - **Incremental delta: full objects, except lightweight changes.** Microsoft's
   [delta-query-messages](https://learn.microsoft.com/graph/delta-query-messages)
   guidance says a changed entry is a *full* object — and it is for substantive

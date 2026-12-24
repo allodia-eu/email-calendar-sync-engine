@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "ErrorInvalidParameter",
+    "innererror": {
+      "message": "This request requires a time window specified by the query string parameters StartDateTime and EndDateTime.",
+      "type": "Microsoft.Exchange.Services.OData.InvalidParameterException"
+    },
+    "message": "This request requires a time window specified by the query string parameters StartDateTime and EndDateTime."
+  }
+}
