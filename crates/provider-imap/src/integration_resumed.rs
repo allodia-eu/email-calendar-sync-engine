@@ -128,7 +128,8 @@ async fn mail_expunged_before_a_resumed_backfill_began_leaves_the_store() {
     assert_eq!(held, keys(&[1, 2, 3, 4]));
 
     // Resumed, it reads the rest and concludes nothing about what is gone.
-    let (resumed, _, held) = pass(&store, &[&select(3, 20), &messages("a4", &[1])]).await;
+    let gone = "* SEARCH 1\r\na5 OK UID SEARCH completed\r\n";
+    let (resumed, _, held) = pass(&store, &[&select(3, 20), &messages("a4", &[1]), gone]).await;
     assert!(resumed.is_ok(), "{resumed:?}");
     assert_eq!(resumed.tombstoned(), 0);
     assert_eq!(held, keys(&[1, 2, 3, 4]));

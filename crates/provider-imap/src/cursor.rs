@@ -1,20 +1,18 @@
-//! The per-mailbox IMAP sync cursor and the paging token, both opaque to the
-//! engine.
+//! The per-mailbox IMAP sync cursor, opaque to the engine.
 //!
 //! IMAP sync state is per mailbox: the `(UIDVALIDITY, UIDNEXT)` pair (RFC 9051
 //! §2.3.1), plus an optional `HIGHESTMODSEQ` (RFC 7162) whenever `SELECT` reports one,
 //! which a QRESYNC server does and Yahoo does without it. A change in `UIDVALIDITY` means the
-//! server renumbered the UID space, so every prior key is invalid and the next pass must be a
-//! snapshot (rediscovery) — the [`crate::sync`] layer reads that off the decoded cursor. The
+//! server renumbered the UID space, so every prior key is invalid and the next pass
+//! backfills the folder afresh ([`crate::stream`], which reads that off the decoded cursor). The
 //! `HIGHESTMODSEQ`, when present, is the baseline a QRESYNC delta passes to
 //! `CHANGEDSINCE`/`VANISHED` to reconcile flag changes and expunges incrementally
 //! ([`crate::qresync`]); a cursor written before QRESYNC support (no `;m`) decodes
-//! with `None`, so the first delta after an upgrade is a plain new-arrivals delta
-//! that then records the modseq. Without QRESYNC, a reported `HIGHESTMODSEQ` lets an
-//! unchanged folder be skipped, but only after a pass that wrote `;r` ([`crate::resync`]).
+//! with `None`, and on a QRESYNC session its folder is read afresh once, which records one. Without
+//! QRESYNC, a reported `HIGHESTMODSEQ` lets an unchanged folder be skipped, but only after a pass
+//! that wrote `;r` ([`crate::resync`]).
 
 use engine_core::sync::SyncState;
-use engine_provider::PageToken;
 
 /// The version of the sync this adapter runs, recorded in every cursor it writes. A cursor
 /// of an older version is read as no cursor ([`MailboxCursor::current`]), so its folder is
@@ -147,17 +145,6 @@ impl MailboxCursor {
     pub(crate) fn current(state: &SyncState) -> Option<Self> {
         Self::decode(state).filter(|cursor| cursor.version >= CURSOR_VERSION)
     }
-}
-
-/// Encodes the next page's high UID boundary into an opaque [`PageToken`]. The next
-/// page fetches the UID window ending at this boundary.
-pub(crate) fn page_token(next_high: u32) -> PageToken {
-    PageToken::new(next_high.to_string())
-}
-
-/// Decodes a [`PageToken`] this adapter wrote back into its high UID boundary.
-pub(crate) fn page_high(token: &PageToken) -> Option<u32> {
-    token.as_str().parse().ok()
 }
 
 #[cfg(test)]
@@ -313,13 +300,5 @@ mod tests {
         assert_eq!(MailboxCursor::decode(&SyncState::new("v1000;n42;mx")), None);
         // A non-numeric backfill watermark is likewise garbage.
         assert_eq!(MailboxCursor::decode(&SyncState::new("v1000;n42;bx")), None);
-    }
-
-    #[test]
-    fn page_token_roundtrips_its_boundary() {
-        let token = page_token(99);
-        assert_eq!(token.as_str(), "99");
-        assert_eq!(page_high(&token), Some(99));
-        assert_eq!(page_high(&PageToken::new("not-a-number")), None);
     }
 }

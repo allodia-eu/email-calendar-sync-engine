@@ -313,7 +313,7 @@ where
     // The header value is server-facing input only in the sense that we minted it; quote it
     // anyway, so a `Message-ID` carrying a quote or backslash cannot break the command.
     let criteria = format!("HEADER Message-ID {}", quote(message_id.as_str()));
-    let uids = connection.uid_search(&criteria).await?;
+    let uids = connection.uid_search_any(&criteria).await?;
     // A duplicate would mean an earlier retry already doubled it; the highest UID is the
     // one a later sync will settle on either way.
     let found = uids.iter().max().map(|uid| (selected.uid_validity, *uid));

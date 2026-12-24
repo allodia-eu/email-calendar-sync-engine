@@ -6,17 +6,16 @@ use core::fmt::Write as _;
 use engine_core::{
     error::FailureClass,
     ids::{MailboxId, ProviderKey},
-    mail::Message,
     sync::{SyncState, SyncWindow},
 };
-use engine_provider::{EmailChunk, MessageDetail, ProviderError, SyncKind, SyncPage};
+use engine_provider::{EmailChunk, MessageDetail, ProviderError, SyncKind};
 use futures_util::StreamExt;
 
 use crate::{
     capability::Negotiated,
     mock::{MockStream, Recorded, script, written},
     stream::stream_email,
-    sync::sync_page,
+    sync::test_support::{Pass, sync_page},
     transport::Connection,
 };
 
@@ -59,14 +58,10 @@ async fn session(capabilities: &[&str], replies: &[&str]) -> (Connection<MockStr
     (conn, recorded)
 }
 
-async fn delta(
-    capabilities: &[&str],
-    cursor: &str,
-    replies: &[&str],
-) -> (SyncPage<Message>, String) {
+async fn delta(capabilities: &[&str], cursor: &str, replies: &[&str]) -> (Pass, String) {
     let (mut conn, recorded) = session(capabilities, replies).await;
     let cursor = SyncState::new(cursor);
-    let page = sync_page(&mut conn, &inbox(), Some(&cursor), None, 0, None)
+    let page = sync_page(&mut conn, &inbox(), Some(&cursor), 0, SyncWindow::full())
         .await
         .unwrap();
     (page, written(&recorded))
@@ -90,6 +85,7 @@ async fn streamed(
         2,
         0,
         MessageDetail::Full,
+        crate::unanswered::Unread::Fails,
     ));
     let mut chunks = Vec::new();
     while let Some(item) = pass.next().await {
@@ -101,7 +97,7 @@ async fn streamed(
     (chunks, None)
 }
 
-fn present(page: &SyncPage<Message>) -> Vec<&str> {
+fn present(page: &Pass) -> Vec<&str> {
     page.present.iter().map(ProviderKey::as_str).collect()
 }
 
@@ -137,7 +133,7 @@ async fn a_delta_under_a_message_limit_is_asked_in_parts_only_when_it_was_cut() 
     };
     let arrivals = |first: u32| {
         [
-            answer(&format!("a{first}"), &[&whole(5), &whole(7)]),
+            answer(&format!("a{first}"), &[&whole(5), &whole(6), &whole(7)]),
             answer(&format!("a{}", first + 1), &[&whole(8)]),
         ]
     };
@@ -151,7 +147,7 @@ async fn a_delta_under_a_message_limit_is_asked_in_parts_only_when_it_was_cut() 
     let (page, sent) = delta(limited, "v1000;n5;g1;m7;r", &replies).await;
     assert_eq!(page.kind, SyncKind::Delta);
     assert_eq!((page.patched.len(), page.removed.len()), (1, 2));
-    assert_eq!(page.changed.len(), 3);
+    assert_eq!(page.changed.len(), 4);
     assert!(sent.contains(all), "{sent}");
     assert_eq!(sent.matches("CHANGEDSINCE").count(), 1, "{sent}");
     for arriving in ["a3 UID FETCH 5:7 (", "a4 UID FETCH 8:8 ("] {
@@ -191,7 +187,8 @@ async fn a_mailbox_below_the_baseline_or_without_one_is_read_for_its_flags_and_k
             "a2",
             &["* 1 FETCH (UID 1 FLAGS (\\Seen))\r\n* 2 FETCH (UID 4 FLAGS ())\r\n"],
         );
-        let (page, sent) = delta(QRESYNC, "v1000;n5;g1;m7;r", &[&select(5, code), &flags]).await;
+        let select = select(5, code).replace("4 EXISTS", "2 EXISTS");
+        let (page, sent) = delta(QRESYNC, "v1000;n5;g1;m7;r", &[&select, &flags]).await;
         assert_eq!(page.kind, SyncKind::Snapshot, "{code}");
         assert_eq!(page.patched.len(), 2, "{code}");
         assert_eq!(page.changed, [], "{code}");
@@ -203,7 +200,8 @@ async fn a_mailbox_below_the_baseline_or_without_one_is_read_for_its_flags_and_k
 #[tokio::test]
 async fn a_mailbox_that_never_states_a_modseq_is_not_fetched_again_on_every_pass() {
     let flags = answer("a2", &["* 1 FETCH (UID 1 FLAGS ())\r\n"]);
-    let (page, _) = delta(QRESYNC, "v1000;n5;g1;r", &[&select(5, "NOMODSEQ"), &flags]).await;
+    let select = select(5, "NOMODSEQ").replace("4 EXISTS", "1 EXISTS");
+    let (page, _) = delta(QRESYNC, "v1000;n5;g1;r", &[&select, &flags]).await;
     assert_eq!(page.changed, []);
     assert_eq!(page.next_cursor.as_str(), "v1000;n5;g1;r");
 }
@@ -237,12 +235,12 @@ async fn a_flag_change_during_a_backfill_is_no_message() {
         "v1000;n5;g1;m7;r"
     );
 
-    // The same on a snapshot read page by page, as a UIDVALIDITY reset is.
+    // The same in a folder that was renumbered.
     let (page, _) = delta(
         QRESYNC,
         "v999;n5;g1;m7;r",
         &[
-            &select(3, "HIGHESTMODSEQ 7"),
+            &select(3, "HIGHESTMODSEQ 7").replace("4 EXISTS", "2 EXISTS"),
             &answer("a2", &[&whole(1), interleaved, &whole(2)]),
         ],
     )

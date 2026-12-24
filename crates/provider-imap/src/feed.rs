@@ -16,7 +16,10 @@
 //! | From a cursor of another `UIDVALIDITY`, of an older sync, or without a mod-sequence | `Complete`, fell back | `Complete`, fell back (without a mod-sequence, as from any cursor) |
 //!
 //! A pass that loses its connection, or whose folder is renumbered while it is read, fails, with
-//! what it had checkpointed left to resume from. It never ends as a shorter pass would.
+//! what it had checkpointed left to resume from. It never ends as a shorter pass would, and nor
+//! does one the server answered in part: what each end rests on is in
+//! `docs/agent-guidance/imap-smtp.md` ("What proves a pass whole"). A message the server holds and
+//! does not give is named in [`FeedChanges::unreadable`] ([`crate::unanswered`]).
 //!
 //! **A pass reads under the window it is asked for**, and names that one. The depth the provider
 //! was built with is [`stream_email`](engine_provider::Provider::stream_email)'s default, not this
@@ -28,6 +31,8 @@
 //! `OK`, which reads as nothing being there (Dovecot closes the session). So the folder is opened
 //! once more, with `EXAMINE`, before [`PassOutcome::Exhausted`] and [`PassOutcome::Complete`], and
 //! another value fails the pass ([`ImapError::Renumbered`]). The next pass starts the folder over.
+
+use std::sync::{Mutex, PoisonError};
 
 use engine_core::{
     ids::{AccountId, MailboxId},
@@ -46,6 +51,7 @@ use crate::{
     error::{ImapError, ImapResult},
     provider::ImapProvider,
     transport::Connection,
+    unanswered::Unread,
 };
 
 /// The feed of the one folder an [`ImapProvider`] is bound to
@@ -130,6 +136,7 @@ where
             // Its borrow ends as `ImapProvider::folder_stream`'s does: before the error, and
             // parked only after a refusal.
             let mut ended: Result<Option<End>, ProviderError> = Ok(None);
+            let unread = Mutex::new(Vec::new());
             {
                 let chunks = crate::stream::stream_email(
                     &mut connection,
@@ -140,6 +147,7 @@ where
                     tuning.fetch_batch,
                     tuning.chunk_size,
                     provider.detail,
+                    Unread::NamedIn(&unread),
                 );
                 futures_util::pin_mut!(chunks);
                 let mut said = None;
@@ -153,7 +161,10 @@ where
                     };
                     let (unproven, listed_all) = (chunk.unproven(), chunk.is_reconcile_final());
                     let advance_to = chunk.advance_to.take();
-                    let (kind, changes) = changes_of(chunk);
+                    let (kind, mut changes) = changes_of(chunk);
+                    changes.unreadable = core::mem::take(
+                        &mut *unread.lock().unwrap_or_else(PoisonError::into_inner),
+                    );
                     // A chunk that only marks a checkpoint repeats the pass's total.
                     if !changes.is_empty() || changes.total != said {
                         said = changes.total;

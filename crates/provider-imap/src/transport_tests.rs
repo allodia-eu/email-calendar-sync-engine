@@ -26,7 +26,7 @@ async fn a_full_session_drives_commands_and_parses_responses() {
     let select = conn.select("INBOX").await.unwrap();
     assert_eq!(select.uid_validity, 1_234_567_890);
     assert_eq!(select.uid_next, Some(10));
-    assert_eq!(select.exists, 8);
+    assert_eq!(select.exists, Some(8));
 
     let rows = conn.uid_fetch("1:8", "UID FLAGS ENVELOPE").await.unwrap();
     assert_eq!(rows.len(), 1);

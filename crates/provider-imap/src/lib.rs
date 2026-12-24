@@ -135,6 +135,7 @@ mod store;
 mod store_message;
 mod stream;
 mod stream_completion;
+mod stream_groups;
 mod sync;
 mod target;
 mod tls_info;
@@ -143,6 +144,7 @@ mod transport;
 mod transport_append;
 mod transport_auth;
 mod transport_command;
+mod transport_dates;
 mod transport_pipeline;
 mod transport_read;
 mod transport_search;
@@ -150,7 +152,9 @@ mod transport_select;
 mod transport_session;
 mod transport_starttls;
 mod transport_store;
+mod transport_uid_search;
 mod transport_write;
+mod unanswered;
 mod unseen;
 mod utf7;
 mod watch;
@@ -165,6 +169,8 @@ mod integration_resumed;
 mod mail_write_outcome_tests;
 #[cfg(test)]
 mod mock;
+#[cfg(test)]
+mod mock_folder;
 #[cfg(test)]
 mod partial_answer_tests;
 #[cfg(test)]

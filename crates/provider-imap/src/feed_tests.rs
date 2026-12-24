@@ -25,10 +25,16 @@ fn inbox() -> MailboxId {
     MailboxId::try_from("INBOX").unwrap()
 }
 
-/// `SELECT` (or `EXAMINE`) of a folder at `validity`, its next UID and mod-sequence.
+/// `SELECT` (or `EXAMINE`) of a folder at `validity` that never lost a message, its next UID and
+/// mod-sequence.
 fn opened(tag: &str, validity: u32, uid_next: u32, modseq: u64) -> String {
+    opened_holding(uid_next - 1, tag, validity, uid_next, modseq)
+}
+
+/// [`opened`], of a folder that holds `exists` messages.
+fn opened_holding(exists: u32, tag: &str, validity: u32, uid_next: u32, modseq: u64) -> String {
     format!(
-        "* 4 EXISTS\r\n* OK [UIDVALIDITY {validity}] v\r\n* OK [UIDNEXT {uid_next}] n\r\n\
+        "* {exists} EXISTS\r\n* OK [UIDVALIDITY {validity}] v\r\n* OK [UIDNEXT {uid_next}] n\r\n\
          * OK [HIGHESTMODSEQ {modseq}] m\r\n{tag} OK [READ-WRITE] done\r\n"
     )
 }
@@ -244,10 +250,10 @@ async fn the_kind_of_session_decides_how_a_pass_from_a_reconciled_folder_ends() 
 
     let flags = "* 1 FETCH (UID 1 FLAGS ())\r\n* 2 FETCH (UID 3 FLAGS (\\Seen))\r\n";
     let reconcile = [
-        opened("a1", 1000, 5, 9),
+        opened_holding(2, "a1", 1000, 5, 9),
         done("a2", "* 1 FETCH (UID 1 FLAGS ())\r\n"),
         done("a3", flags),
-        opened("a4", 1000, 5, 9),
+        opened_holding(2, "a4", 1000, 5, 9),
     ];
     for capabilities in WITHOUT {
         let outcome = end(capabilities, Some(FROM), &reconcile).await.unwrap();
@@ -413,6 +419,9 @@ async fn a_provider_built_with_a_depth_reads_the_window_its_feed_is_asked_for() 
     let sent = written(&recorded);
     assert!(!sent.contains("SEARCH"), "{sent}");
 }
+
+#[path = "feed_held_tests.rs"]
+mod held;
 
 #[path = "feed_interrupted_tests.rs"]
 mod interrupted;

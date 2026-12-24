@@ -81,6 +81,7 @@ async fn drain(
         batch,
         chunk,
         engine_provider::MessageDetail::Full,
+        crate::unanswered::Unread::Fails,
     ));
     let mut chunks = Vec::new();
     while let Some(item) = stream.next().await {
@@ -150,10 +151,17 @@ async fn cold_backfill_streams_newest_group_first_and_checkpoints_each_group() {
 
 #[tokio::test]
 async fn a_small_chunk_size_commits_within_a_group() {
-    // One group (6:8) but chunk_size 2 → two chunks: an intermediate held pair, then
-    // the group's terminal checkpointed chunk — row-as-it-arrives within one FETCH.
-    let select = select_resp("a2", 1000, 9, 8);
-    let server = script(&[GREETING, LOGIN_OK, &select, &fetch_resp("a3", &[6, 7, 8])]);
+    // One group (1:8, three messages) but chunk_size 2 → two chunks: an intermediate held pair,
+    // then the group's terminal checkpointed chunk, row by row as they arrive within one FETCH.
+    let select = select_resp("a2", 1000, 9, 3);
+    let listed = "* SEARCH 6 7 8\r\na4 OK SEARCH done\r\n";
+    let server = script(&[
+        GREETING,
+        LOGIN_OK,
+        &select,
+        &fetch_resp("a3", &[6, 7, 8]),
+        listed,
+    ]);
     let (mut conn, _) = logged_in(server).await;
 
     let chunks = drain(&mut conn, None, 8, 2).await;
@@ -206,6 +214,7 @@ async fn a_windowed_backfill_fetches_only_the_in_window_uids() {
         2,
         0,
         engine_provider::MessageDetail::Full,
+        crate::unanswered::Unread::Fails,
     ));
     let mut chunks = Vec::new();
     while let Some(item) = stream.next().await {

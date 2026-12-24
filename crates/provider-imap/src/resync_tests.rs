@@ -2,10 +2,14 @@
 //! synced and the set still on the server, beside the arrivals. The flag rows are shaped like
 //! Yahoo's (`FLAGS` before `UID`, `$NotJunk` on everything), a server that offers no QRESYNC.
 
-use engine_core::mail::{Keyword, SystemKeyword};
+use engine_core::{
+    mail::{Keyword, SystemKeyword},
+    sync::SyncWindow,
+    time::CalendarDate,
+};
 use engine_provider::SyncKind;
 
-use super::*;
+use super::{test_support::sync_page, *};
 use crate::mock::{MockStream, Recorded, script, written};
 
 const GREETING: &str = "* OK ready\r\n";
@@ -77,7 +81,7 @@ async fn without_new_mail_the_delta_reconciles_the_flags_of_what_is_stored() {
     let (mut conn, recorded) = logged_in(script(&[GREETING, LOGIN_OK, &select, &flags])).await;
 
     let cursor = SyncState::new("v1000;n10;g1");
-    let page = sync_page(&mut conn, &inbox(), Some(&cursor), None, 0, None)
+    let page = sync_page(&mut conn, &inbox(), Some(&cursor), 0, SyncWindow::full())
         .await
         .unwrap();
 
@@ -97,7 +101,6 @@ async fn without_new_mail_the_delta_reconciles_the_flags_of_what_is_stored() {
     );
     assert_eq!(page.patched.len(), 3);
     assert_eq!(page.next_cursor.as_str(), "v1000;n10;g1;r");
-    assert!(page.next_page.is_none());
     assert!(written(&recorded).contains("UID FETCH 1:9 (UID FLAGS)"));
 }
 
@@ -111,7 +114,7 @@ async fn new_mail_comes_whole_and_the_mail_already_held_comes_as_its_flags() {
         logged_in(script(&[GREETING, LOGIN_OK, &select, &flags, &full])).await;
 
     let cursor = SyncState::new("v1000;n5;g1");
-    let page = sync_page(&mut conn, &inbox(), Some(&cursor), None, 0, None)
+    let page = sync_page(&mut conn, &inbox(), Some(&cursor), 0, SyncWindow::full())
         .await
         .unwrap();
 
@@ -147,9 +150,8 @@ async fn the_sync_depth_window_bounds_both_halves() {
         &mut conn,
         &inbox(),
         Some(&cursor),
-        None,
         0,
-        Some("1-Mar-2026"),
+        SyncWindow::since(CalendarDate::new(2026, 3, 2).unwrap()),
     )
     .await
     .unwrap();
@@ -171,7 +173,7 @@ async fn the_sync_depth_window_bounds_both_halves() {
 async fn each_fetch_names_no_more_messages_than_one_batch() {
     // A server may cap how many messages one command touches (RFC 9738 `MESSAGELIMIT`;
     // Yahoo's is 1000), so both halves go out in batches of `limit` UIDs.
-    let select = select_resp(1000, 12, 10);
+    let select = select_resp(1000, 12, 6);
     let first = flags_resp("a3", &[(1, ""), (2, "")]);
     let second = flags_resp("a4", &[(5, "")]);
     let third = flags_resp("a5", &[(9, "")]);
@@ -182,7 +184,7 @@ async fn each_fetch_names_no_more_messages_than_one_batch() {
     .await;
 
     let cursor = SyncState::new("v1000;n10;g1");
-    let page = sync_page(&mut conn, &inbox(), Some(&cursor), None, 4, None)
+    let page = sync_page(&mut conn, &inbox(), Some(&cursor), 4, SyncWindow::full())
         .await
         .unwrap();
 

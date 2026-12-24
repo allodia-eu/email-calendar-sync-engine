@@ -96,6 +96,7 @@ async fn drain(conn: &mut Connection<MockStream>, cursor: Option<&str>) -> Vec<E
         50,
         0,
         MessageDetail::Identity,
+        crate::unanswered::Unread::Fails,
     ));
     let mut chunks = Vec::new();
     while let Some(item) = stream.next().await {
@@ -142,7 +143,7 @@ async fn a_reset_snapshot_through_the_page_path_asks_for_the_identity_items() {
 async fn a_delta_without_qresync_takes_identity_arrivals_and_drops_a_flag_only_row() {
     // UIDNEXT 3 -> 5: UIDs 3 and 4 arrived. The server also interleaves a flag-only row.
     let select = select_resp(5, 4);
-    let flags = "* 1 FETCH (FLAGS (\\Seen) UID 1)\r\na3 OK FETCH completed\r\n";
+    let flags = "* 1 FETCH (FLAGS (\\Seen) UID 1)\r\n* 2 FETCH (FLAGS () UID 2)\r\na3 OK FETCH completed\r\n";
     let arrivals = format!(
         "* 9 FETCH (UID 2 FLAGS (\\Seen))\r\n{}",
         identity_resp("a4", &[3, 4])
@@ -162,12 +163,13 @@ async fn a_delta_without_qresync_takes_identity_arrivals_and_drops_a_flag_only_r
 
 #[tokio::test]
 async fn a_resync_page_takes_identity_arrivals_and_drops_a_flag_only_row() {
-    let flags = "a2 OK FETCH completed\r\n";
+    let flags = "* 1 FETCH (UID 2 FLAGS ())\r\na2 OK FETCH completed\r\n";
     let arrivals = format!(
         "* 9 FETCH (UID 2 FLAGS (\\Seen))\r\n{}",
         identity_resp("a3", &[3])
     );
-    let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, flags, &arrivals]).await;
+    let listed = "* SEARCH 2 3\r\na4 OK SEARCH completed\r\n";
+    let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, flags, &arrivals, listed]).await;
 
     let page = resync_page(
         &mut conn,
@@ -195,7 +197,8 @@ async fn a_qresync_delta_takes_identity_arrivals_and_routes_a_flag_only_row_to_p
         "* 8 FETCH (UID 11 FLAGS (\\Seen) MODSEQ (50))\r\n{}",
         identity_resp("a3", &[12])
     );
-    let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, state, &arrivals]).await;
+    let listed = "* SEARCH 12\r\na4 OK SEARCH completed\r\n";
+    let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, state, &arrivals, listed]).await;
 
     let page = delta_page(
         &mut conn,
@@ -217,6 +220,6 @@ async fn a_qresync_delta_takes_identity_arrivals_and_routes_a_flag_only_row_to_p
     assert_eq!(page.changed.len(), 1);
     assert_identity(&page.changed[0], 12);
     assert_eq!(page.patched.len(), 1);
-    assert!(written(&recorded).contains(&IDENTITY_FETCH.replace("{}", "10:*")));
+    assert!(written(&recorded).contains(&IDENTITY_FETCH.replace("{}", "10:12")));
     assert!(!written(&recorded).contains("ENVELOPE"));
 }

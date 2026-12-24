@@ -19,7 +19,6 @@ use crate::{
     message_limit::{cut_off, says_cut_off},
     parse::{self, FetchRow, ListRow},
     parse_qresync::{Changed, parse_enabled, parse_vanished},
-    parse_search::parse_search,
     secret_line::{Part, secret_line},
     transport_command::{ListReturn, list_command},
 };
@@ -324,6 +323,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             ))
             .await?;
         self.check_numbering(&response.untagged)?;
+        // Nothing else would tell of the change this line reported.
+        if parse::names_no_uid(&response.untagged) {
+            return Err(ImapError::protocol("a changed message without a UID"));
+        }
         Ok(Changed {
             rows: parse::parse_fetch(&response.untagged)?,
             vanished: parse_vanished(&response.untagged),
@@ -346,16 +349,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 "UID FETCH {set} ({items}) (CHANGEDSINCE {modseq})"
             ))
             .await?;
+        self.check_numbering(&response.untagged)?;
+        if says_cut_off(&response) {
+            return Err(cut_off());
+        }
         parse::parse_fetch(&response.untagged)
-    }
-
-    /// `UID SEARCH <criteria>` in the selected mailbox — the matched UIDs (empty if none
-    /// match), tolerating both the classic `* SEARCH` and the extended `* ESEARCH` reply.
-    /// `criteria` is already-formed search syntax; a caller composing in a non-literal value
-    /// quotes it ([`quote`](crate::transport_command::quote)) first.
-    pub(crate) async fn uid_search(&mut self, criteria: &str) -> ImapResult<Vec<u32>> {
-        let response = self.command(&format!("UID SEARCH {criteria}")).await?;
-        Ok(parse_search(&response.untagged).uids)
     }
 
     /// `UID FETCH <uid> (BODY.PEEK[])`, returning the raw RFC 5322 bytes of the

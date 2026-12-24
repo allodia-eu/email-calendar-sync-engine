@@ -50,10 +50,12 @@ use crate::{
     cursor::MailboxCursor,
     pool::ImapPool,
     provider::ImapProvider,
-    stream::{backfill_scan, imap_date, list_groups},
+    stream::{backfill_scan, imap_date},
     stream_completion::Completion,
+    stream_groups::list_groups,
     transport::Connection,
     transport_search::DatedSearch,
+    unanswered::{Held, Unread},
 };
 
 /// `next`, the cursor a delta ends on, with `prior`'s band watermark carried when both name one
@@ -102,6 +104,7 @@ where
             let window = widening.to().window_for(mailbox);
             let fresh = crate::stream::stream_email(
                 conn, pool, mailbox, None, window, fetch_batch, chunk_size, detail,
+                Unread::Fails,
             );
             for await chunk in fresh {
                 yield chunk?;
@@ -134,6 +137,7 @@ where
                 since: since_text.as_deref(),
                 before: Some(&before_text),
                 highest: Some(highest),
+                ..DatedSearch::default()
             })
             .await?
         };
@@ -152,10 +156,12 @@ where
             mailbox,
             select.uid_validity,
             groups,
+            Held::Listed(uids.into_iter().collect()),
             completion,
             total,
             chunk_size,
             detail,
+            Unread::Fails,
         );
         for await chunk in scan {
             yield chunk?;

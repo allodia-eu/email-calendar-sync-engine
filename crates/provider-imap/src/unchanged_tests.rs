@@ -2,7 +2,10 @@
 //! `HIGHESTMODSEQ` moves on every change without QRESYNC. The capabilities and `SELECT` are
 //! Yahoo's shape.
 
-use engine_core::{ids::MailboxId, sync::SyncState};
+use engine_core::{
+    ids::MailboxId,
+    sync::{SyncState, SyncWindow},
+};
 use engine_provider::SyncKind;
 
 use crate::{
@@ -10,7 +13,7 @@ use crate::{
     cursor::MailboxCursor,
     mock::{MockStream, Recorded, script, written},
     resync::unchanged,
-    sync::sync_page,
+    sync::test_support::{Pass, sync_page},
     transport::Connection,
 };
 
@@ -18,19 +21,12 @@ const YAHOO: &[&str] = &["IMAP4rev1", "XYMHIGHESTMODSEQ", "MESSAGELIMIT=1000"];
 
 fn select(uid_next: u32, modseq: u64) -> String {
     format!(
-        "* 3 EXISTS\r\n* OK [UIDVALIDITY 1000] v\r\n* OK [UIDNEXT {uid_next}] n\r\n\
+        "* 1 EXISTS\r\n* OK [UIDVALIDITY 1000] v\r\n* OK [UIDNEXT {uid_next}] n\r\n\
          * OK [HIGHESTMODSEQ {modseq}]\r\na1 OK [READ-WRITE] done\r\n"
     )
 }
 
-async fn delta(
-    capabilities: &[&str],
-    cursor: &str,
-    replies: &[&str],
-) -> (
-    engine_provider::SyncPage<engine_core::mail::Message>,
-    Recorded,
-) {
+async fn delta(capabilities: &[&str], cursor: &str, replies: &[&str]) -> (Pass, Recorded) {
     let mut server = vec!["* OK ready\r\n"];
     server.extend_from_slice(replies);
     let (stream, recorded) = MockStream::new(script(&server));
@@ -39,7 +35,7 @@ async fn delta(
     conn.negotiated = Negotiated::from_capabilities(&capabilities);
     let cursor = SyncState::new(cursor);
     let inbox = MailboxId::try_from("INBOX").unwrap();
-    let page = sync_page(&mut conn, &inbox, Some(&cursor), None, 0, None)
+    let page = sync_page(&mut conn, &inbox, Some(&cursor), 0, SyncWindow::full())
         .await
         .unwrap();
     (page, recorded)

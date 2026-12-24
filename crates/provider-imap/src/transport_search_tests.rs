@@ -2,7 +2,6 @@
 //! Yahoo's: the newest matches by date, a plain `OK`, and nothing to say there were more.
 //! The limit is 3 here so the cut is visible in a few lines.
 
-use super::uid_spans;
 use crate::{
     capability::Negotiated,
     error::ImapError,
@@ -10,13 +9,6 @@ use crate::{
     transport::Connection,
     transport_command::imap_day,
 };
-
-#[test]
-fn spans_cover_the_uid_space_and_none_is_wider_than_the_limit() {
-    assert_eq!(uid_spans(2501, 1000), ["1:1000", "1001:2000", "2001:2500"]);
-    assert_eq!(uid_spans(2001, 1000), ["1:1000", "1001:2000"]);
-    assert_eq!(uid_spans(1, 1000), [] as [String; 0]);
-}
 
 #[test]
 fn a_day_is_read_from_a_search_date_and_from_an_internaldate() {
@@ -27,11 +19,12 @@ fn a_day_is_read_from_a_search_date_and_from_an_internaldate() {
     assert_eq!(imap_day("garbage"), None);
 }
 
-async fn searched(capabilities: &[&str], replies: &[&str]) -> (Vec<u32>, String) {
-    let mut server = vec![
-        "* OK ready\r\n",
-        "* 5 EXISTS\r\n* OK [UIDVALIDITY 7] v\r\n* OK [UIDNEXT 6] n\r\na1 OK done\r\n",
-    ];
+/// The window of a mailbox of `exists` messages, up to UID 5.
+async fn searched(capabilities: &[&str], exists: u32, replies: &[&str]) -> (Vec<u32>, String) {
+    let select = format!(
+        "* {exists} EXISTS\r\n* OK [UIDVALIDITY 7] v\r\n* OK [UIDNEXT 6] n\r\na1 OK done\r\n"
+    );
+    let mut server = vec!["* OK ready\r\n", select.as_str()];
     server.extend_from_slice(replies);
     let (stream, recorded) = MockStream::new(script(&server));
     let mut conn = Connection::open(stream).await.unwrap();
@@ -72,6 +65,7 @@ async fn a_search_cut_off_at_the_limit_is_decided_by_each_messages_date() {
     );
     let (uids, sent) = searched(
         &["MESSAGELIMIT=3"],
+        5,
         &["* SEARCH 3 4 5\r\na2 OK done\r\n", &first, &second],
     )
     .await;
@@ -89,14 +83,14 @@ async fn a_search_cut_off_at_the_limit_is_decided_by_each_messages_date() {
 
 #[tokio::test]
 async fn a_search_under_the_limit_is_the_answer() {
-    let (uids, sent) = searched(&["MESSAGELIMIT=3"], &["* SEARCH 4 5\r\na2 OK done\r\n"]).await;
+    let (uids, sent) = searched(&["MESSAGELIMIT=3"], 5, &["* SEARCH 4 5\r\na2 OK done\r\n"]).await;
     assert_eq!(uids, [4, 5]);
     assert!(!sent.contains("FETCH"), "{sent}");
 }
 
 #[tokio::test]
 async fn a_server_stating_no_limit_is_taken_at_its_word() {
-    let (uids, sent) = searched(&["IMAP4rev1"], &["* SEARCH 2 3 4 5\r\na2 OK done\r\n"]).await;
+    let (uids, sent) = searched(&["IMAP4rev1"], 5, &["* SEARCH 2 3 4 5\r\na2 OK done\r\n"]).await;
     assert_eq!(uids, [2, 3, 4, 5]);
     assert!(!sent.contains("FETCH"), "{sent}");
 }
@@ -116,6 +110,7 @@ async fn with_partial_the_dates_are_paged_by_message_count_not_by_uid() {
     let second = dated("a4", &[(5, "3-Sep-2026 09:00:00 +0000")]);
     let (uids, sent) = searched(
         &["MESSAGELIMIT=3", "PARTIAL"],
+        4,
         &["* SEARCH 2 4 5\r\na2 OK done\r\n", &first, &second],
     )
     .await;
@@ -133,7 +128,8 @@ async fn with_partial_the_dates_are_paged_by_message_count_not_by_uid() {
 
 #[tokio::test]
 async fn a_full_last_page_ends_on_the_highest_message_named_again() {
-    // `5:*` past the highest UID names UID 4 again, which ends the paging.
+    // A fourth message was expunged meanwhile, so `5:*` past the highest UID names UID 4 again,
+    // which ends the paging. The mailbox is read again at what it holds now.
     let first = dated(
         "a3",
         &[
@@ -145,7 +141,14 @@ async fn a_full_last_page_ends_on_the_highest_message_named_again() {
     let second = dated("a4", &[(4, "1-Jul-2026 00:00:00 +0000")]);
     let (uids, _) = searched(
         &["MESSAGELIMIT=3", "PARTIAL"],
-        &["* SEARCH 1 2 4\r\na2 OK done\r\n", &first, &second],
+        4,
+        &[
+            "* SEARCH 1 2 4\r\na2 OK done\r\n",
+            &first,
+            &second,
+            "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] v\r\n* OK [UIDNEXT 6] n\r\na5 OK done\r\n",
+            &first.replace("a3 OK", "a6 OK"),
+        ],
     )
     .await;
 
@@ -157,6 +160,7 @@ async fn a_search_refused_for_its_size_is_decided_by_each_messages_date() {
     let only = dated("a3", &[(4, "2-Sep-2026 09:00:00 +0000")]);
     let (uids, _) = searched(
         &["MESSAGELIMIT=3", "PARTIAL"],
+        1,
         &["a2 NO [LIMIT] UID SEARCH has partial results.\r\n", &only],
     )
     .await;
@@ -179,7 +183,7 @@ async fn a_search_that_says_it_was_cut_off_is_decided_by_each_messages_date() {
         "* SEARCH 5\r\n* NO [MESSAGELIMIT 3 3] partial results\r\na2 OK [EXPUNGEISSUED] done\r\n",
         "a2 NO [MESSAGELIMIT 3] too many\r\n",
     ] {
-        let (uids, sent) = searched(&["MESSAGELIMIT=3", "PARTIAL"], &[cut, &rows]).await;
+        let (uids, sent) = searched(&["MESSAGELIMIT=3", "PARTIAL"], 2, &[cut, &rows]).await;
         assert_eq!(uids, [1, 5], "{cut}");
         assert!(
             sent.contains("a3 UID FETCH 1:* (UID INTERNALDATE)"),
@@ -213,6 +217,7 @@ async fn a_message_whose_date_cannot_be_read_is_in_the_window() {
     let undated = "* 5 FETCH (UID 5 FLAGS ())\r\na4 OK done\r\n";
     let (uids, _) = searched(
         &["MESSAGELIMIT=3", "PARTIAL"],
+        4,
         &["a2 NO [LIMIT] partial\r\n", &rows, undated],
     )
     .await;
@@ -223,6 +228,7 @@ async fn a_message_whose_date_cannot_be_read_is_in_the_window() {
 async fn an_empty_window_is_not_mistaken_for_a_cut_off_one() {
     let (uids, sent) = searched(
         &["MESSAGELIMIT=3", "PARTIAL"],
+        5,
         &["* SEARCH\r\na2 OK done\r\n"],
     )
     .await;
@@ -238,6 +244,7 @@ fn a_dated_search_names_only_the_bounds_it_has() {
         since: None,
         before: Some("2-Apr-2026"),
         highest: Some(39),
+        ..DatedSearch::default()
     };
     assert_eq!(band.criteria(), "UID 1:39 BEFORE 2-Apr-2026");
     assert!(

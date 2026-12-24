@@ -79,7 +79,7 @@ impl Copy {
 #[tokio::test]
 async fn changes_between_the_parts_of_a_first_sync_all_arrive() {
     let with = [
-        opened("a1", 1000, 6, 20),
+        opened_holding(3, "a1", 1000, 6, 20),
         done(
             "a2",
             "* VANISHED (EARLIER) 1,3\r\n* 2 FETCH (UID 4 FLAGS (\\Flagged) MODSEQ (9))\r\n",
@@ -89,7 +89,7 @@ async fn changes_between_the_parts_of_a_first_sync_all_arrive() {
         opened("a5", 1000, 6, 20),
     ];
     let without = [
-        opened("a1", 1000, 6, 20),
+        opened_holding(3, "a1", 1000, 6, 20),
         done("a2", "* 1 FETCH (UID 2 FLAGS ())\r\n"),
         done("a3", "* 2 FETCH (UID 4 FLAGS (\\Flagged))\r\n"),
         messages("a4", &[5]),
@@ -116,7 +116,11 @@ async fn changes_between_the_parts_of_a_first_sync_all_arrive() {
         );
         let from = reached.resume().state().as_str().to_owned();
 
-        let rest = [opened("a1", 1000, 6, 20), messages("a2", &[2])];
+        let rest = [
+            opened_holding(3, "a1", 1000, 6, 20),
+            messages("a2", &[2]),
+            done("a3", "* SEARCH 2\r\n"),
+        ];
         let Ok(Collected::Unfinished(rest)) = collected(capabilities, Some(&from), &rest).await
         else {
             panic!("a resumed listing proves nothing");

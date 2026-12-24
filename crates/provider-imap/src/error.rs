@@ -92,6 +92,12 @@ pub enum ImapError {
     #[error("the mailbox was renumbered while it was being read")]
     Renumbered,
 
+    /// An answer left out mail the server says the mailbox holds, or did not come at all under a
+    /// plain `OK`, so nothing may be concluded from what it lacks. Retryable: the usual reason is
+    /// that the mailbox changed while it was being read.
+    #[error("the server left out part of its answer: {0}")]
+    Incomplete(&'static str),
+
     /// A command that changes mail or folders went out, or may have, and no answer to it came
     /// back: the connection failed, the server closed it or fell silent, or what it wrote was no
     /// completion. The change may have been made, so the command is never sent again, whatever the
@@ -160,7 +166,9 @@ impl ImapError {
     pub fn failure_class(&self) -> FailureClass {
         match self {
             // Connection/read/write/handshake failures are transient.
-            Self::Io(_) | Self::Bye(_) | Self::Renumbered => FailureClass::Retryable,
+            Self::Io(_) | Self::Bye(_) | Self::Renumbered | Self::Incomplete(_) => {
+                FailureClass::Retryable
+            }
             Self::Auth(_) | Self::AuthUnsupported(_) => FailureClass::Authentication,
             Self::RateLimited(_) => FailureClass::RateLimited,
             Self::Credential(source) => source.class(),
@@ -283,6 +291,10 @@ mod tests {
         );
         assert_eq!(
             ImapError::bye("shutting down").failure_class(),
+            FailureClass::Retryable
+        );
+        assert_eq!(
+            ImapError::Incomplete("a search had no result").failure_class(),
             FailureClass::Retryable
         );
     }

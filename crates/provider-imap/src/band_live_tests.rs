@@ -134,6 +134,7 @@ async fn compare(
         since: Some("1-Jan-2026"),
         before: Some("1-Apr-2026"),
         highest: Some(highest),
+        ..DatedSearch::default()
     };
     let unbounded = DatedSearch {
         highest: None,

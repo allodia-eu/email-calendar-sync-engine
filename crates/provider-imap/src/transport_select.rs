@@ -12,6 +12,8 @@
 //! Split from [`crate::transport`], which owns the line protocol, because this is the only
 //! state a command leaves behind on a connection.
 
+use std::collections::BTreeSet;
+
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
@@ -34,7 +36,23 @@ pub(crate) struct Selection {
     /// [`open_uid_next`](Connection::open_uid_next) read it from the highest UID.
     pub(crate) uid_next: Option<u32>,
     /// `EXISTS` as the open reported it.
-    pub(crate) exists: u32,
+    pub(crate) exists: Option<u32>,
+}
+
+impl Selection {
+    /// Whether `uids` are every message the mailbox held when it was opened: as many of them below
+    /// `UIDNEXT` as `EXISTS` counted. Each of those had its UID by then, no UID is given twice, and
+    /// none names a message that was not there, so the count leaves room for no other.
+    ///
+    /// `false` says only that it is not proven: one may have been expunged since. `uids` are read
+    /// after the open.
+    fn is_all(&self, uids: &BTreeSet<u32>) -> bool {
+        let (Some(uid_next), Some(exists)) = (self.uid_next, self.exists) else {
+            return false;
+        };
+        let named = uids.range(..uid_next).count();
+        usize::try_from(exists).is_ok_and(|exists| named >= exists)
+    }
 }
 
 impl<S> Connection<S> {
@@ -44,6 +62,29 @@ impl<S> Connection<S> {
             .as_ref()
             .filter(|selection| selection.mailbox == mailbox)
             .map(|selection| selection.uid_validity)
+    }
+
+    /// Whether `uids` are every message the open mailbox held when it was opened
+    /// ([`Selection::is_all`]).
+    pub(crate) fn holds_no_other_than(&self, uids: &BTreeSet<u32>) -> bool {
+        self.selected.as_ref().is_some_and(|open| open.is_all(uids))
+    }
+
+    /// Whether the open mailbox was empty when it was opened.
+    pub(crate) fn opened_empty(&self) -> bool {
+        self.selected
+            .as_ref()
+            .is_some_and(|open| open.exists == Some(0))
+    }
+
+    /// Whether the open mailbox may hold more messages than one command may read, so that a search
+    /// may be cut off (RFC 9738 `MESSAGELIMIT`).
+    pub(crate) fn exceeds_message_limit(&self) -> bool {
+        let exists = self.selected.as_ref().and_then(|open| open.exists);
+        let exists = exists.and_then(|exists| usize::try_from(exists).ok());
+        self.negotiated
+            .message_limit()
+            .is_some_and(|limit| exists.is_none_or(|exists| exists > limit))
     }
 
     /// Refuses an answer of the open mailbox that carries another `UIDVALIDITY` than it was
@@ -132,22 +173,66 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         Ok(data)
     }
 
+    /// Opens the open mailbox once more, for its `EXISTS` and `UIDNEXT` as they are now. What was
+    /// read before may name messages gone since, so its count shows nothing by the new `EXISTS`
+    /// ([`Selection::is_all`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`examine`](Self::examine), and [`ImapError::Renumbered`].
+    pub(crate) async fn reopen(&mut self) -> ImapResult<()> {
+        let Some((mailbox, opened)) = self
+            .selected
+            .as_ref()
+            .map(|open| (open.mailbox.clone(), open.uid_validity))
+        else {
+            return Ok(());
+        };
+        if self.examine(&mailbox).await?.uid_validity != opened {
+            self.selected = None;
+            return Err(ImapError::Renumbered);
+        }
+        Ok(())
+    }
+
     /// The open mailbox's `UIDNEXT`: as advertised, or where the server omits it one past the
     /// highest existing UID (`1` for an empty mailbox), which is asked for once.
+    ///
+    /// # Errors
+    ///
+    /// Those of the command, and [`ImapError::Incomplete`] when a mailbox not known to be empty
+    /// names no highest message: it was expunged just then, and an extent of nothing would make
+    /// the mailbox an empty one.
     pub(crate) async fn open_uid_next(&mut self) -> ImapResult<u32> {
-        let stated = self.selected.as_ref().and_then(|open| open.uid_next);
-        if let Some(uid_next) = stated {
+        if let Some(uid_next) = self.selected.as_ref().and_then(|open| open.uid_next) {
             return Ok(uid_next);
         }
-        let uid_next = if self.selected.as_ref().is_none_or(|open| open.exists == 0) {
-            1
-        } else {
-            let rows = self.uid_fetch("*", "UID").await?;
-            let highest = rows.iter().map(|row| row.uid).max();
-            highest.map_or(1, |highest| highest.saturating_add(1))
-        };
+        if self.opened_empty() {
+            return Ok(1);
+        }
+        let response = self.command("UID FETCH * (UID RFC822.SIZE)").await?;
+        self.check_numbering(response.untagged())?;
+        // The answer has the size. A row without one is of a message another client changed, which
+        // may be any.
+        let highest = parse::parse_fetch(response.untagged())?
+            .iter()
+            .filter(|row| row.size.is_some())
+            .map(|row| row.uid)
+            .max()
+            .ok_or(ImapError::Incomplete(
+                "it named no highest message of a mailbox that has some",
+            ))?;
+        let uid_next = highest.saturating_add(1);
+        // `*` is the last message the server has told of (RFC 9051 §9, `seq-number`), so a count
+        // that came with it is the one that includes it.
+        let now = response
+            .untagged()
+            .iter()
+            .filter_map(|line| parse::exists_count(line))
+            .next_back();
         if let Some(open) = &mut self.selected {
             open.uid_next = Some(uid_next);
+            open.exists = now.or(open.exists);
         }
         Ok(uid_next)
     }

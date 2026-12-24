@@ -71,7 +71,6 @@ async fn a_flag_change_to_synced_mail_costs_flags_alone() {
     .unwrap();
 
     assert_eq!(page.kind, SyncKind::Delta);
-    assert!(page.next_page.is_none());
     assert!(page.present.is_empty(), "a delta carries no present set");
     assert_eq!(page.next_cursor, next_cursor);
 
@@ -114,11 +113,13 @@ async fn an_arrival_still_comes_back_whole() {
     // Prior UIDNEXT 10, current 12: UIDs below 10 are the state half (empty here), and
     // 10 upward are new — those need the metadata a first sync stores.
     let state = "a2 OK UID FETCH completed\r\n";
+    let listed = "* SEARCH 11\r\na4 OK UID SEARCH completed\r\n";
     let arrivals = "* 5 FETCH (UID 11 FLAGS (\\Seen) \
          INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" RFC822.SIZE 20 \
          ENVELOPE (NIL \"real subject\" ((\"A\" NIL \"a\" \"h\")) NIL NIL NIL NIL NIL NIL \"<m11@h>\") BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)] \"\")\r\n\
          a3 OK UID FETCH completed\r\n";
-    let (stream, recorded) = MockStream::new(script(&[GREETING, LOGIN_OK, state, arrivals]));
+    let (stream, recorded) =
+        MockStream::new(script(&[GREETING, LOGIN_OK, state, arrivals, listed]));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
@@ -151,17 +152,15 @@ async fn an_arrival_still_comes_back_whole() {
     // The arrivals half asks from the prior UIDNEXT up, with the full item list, and
     // needs no CHANGEDSINCE — a UID that high was assigned after the baseline.
     assert!(
-        sent.contains("UID FETCH 10:* (UID FLAGS INTERNALDATE"),
+        sent.contains("UID FETCH 10:11 (UID FLAGS INTERNALDATE"),
         "{sent}"
     );
 }
 
 #[tokio::test]
 async fn an_idle_mailbox_does_not_refetch_its_newest_message() {
-    // `UID FETCH 10:*` on a mailbox whose highest UID is 9 returns UID 9 (RFC 9051
-    // §6.4.8 — `*` is the highest UID, and a range containing it matches). Unguarded,
-    // every sync of an idle mailbox would re-fetch its newest message as an arrival and
-    // rewrite that message's payload. The guard is `uid_next > synced_below`.
+    // Nothing was assigned since the last sync, and a range from there up would run backwards or
+    // name the newest message again (RFC 9051 §6.4.8).
     let state = "a2 OK UID FETCH completed\r\n";
     let (stream, recorded) = MockStream::new(script(&[GREETING, LOGIN_OK, state]));
     let mut conn = Connection::open(stream).await.unwrap();
@@ -183,7 +182,7 @@ async fn an_idle_mailbox_does_not_refetch_its_newest_message() {
     assert_eq!(page.changed, []);
     let sent = written(&recorded);
     assert!(
-        !sent.contains("10:*"),
+        !sent.contains("UID FETCH 10"),
         "no arrivals fetch when UIDNEXT has not moved: {sent}"
     );
 }
@@ -228,12 +227,13 @@ async fn an_unsolicited_flag_row_becomes_a_state_change() {
     // client changed mid-fetch (RFC 7162 §3.2). Mapping it as a message would upsert an
     // empty envelope over UID 9's good metadata; it is a state change, and now says so.
     let state = "a2 OK UID FETCH completed\r\n";
+    let listed = "* SEARCH 11\r\na4 OK UID SEARCH completed\r\n";
     let arrivals = "* 2 FETCH (UID 11 FLAGS (\\Flagged \\Seen) \
          INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" RFC822.SIZE 20 \
          ENVELOPE (NIL \"real subject\" ((\"A\" NIL \"a\" \"h\")) NIL NIL NIL NIL NIL NIL \"<m2@h>\") BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)] \"\")\r\n\
          * 9 FETCH (UID 9 FLAGS (\\Seen) MODSEQ (40))\r\n\
          a3 OK UID FETCH completed\r\n";
-    let mut conn = logged_in(script(&[GREETING, LOGIN_OK, state, arrivals])).await;
+    let mut conn = logged_in(script(&[GREETING, LOGIN_OK, state, arrivals, listed])).await;
 
     let page = delta_page(
         &mut conn,
@@ -267,18 +267,17 @@ async fn an_unsolicited_flag_row_becomes_a_state_change() {
 
 #[tokio::test]
 async fn an_arrival_that_was_also_expunged_does_not_re_upsert_the_newest_stored_message() {
-    // The half of the `n:*` trap the UIDNEXT guard cannot see. Mail arrived at UIDs 10
-    // and 11 and was expunged again before this sync, so UIDNEXT moved to 12 (the guard
-    // passes) while nothing at or above 10 survives. `UID FETCH 10:*` then answers with
-    // UID 9 — the newest *already-synced* message — because `*` is the highest UID and a
-    // range containing it matches (RFC 9051 §6.4.8). Taking that as an arrival would
-    // rewrite a good payload on a pass whose whole point is that state moves without one.
+    // Mail arrived at UIDs 10 and 11 and was expunged again before this sync, so UIDNEXT moved to
+    // 12 while nothing at or above 10 survives, and the answer to the arrivals holds a whole row
+    // for UID 9, stored already. Taking that as an arrival would rewrite a good payload on a pass
+    // whose whole point is that state moves without one.
     let state = "a2 OK UID FETCH completed\r\n";
+    let listed = "* SEARCH\r\na4 OK UID SEARCH completed\r\n";
     let arrivals = "* 9 FETCH (UID 9 FLAGS (\\Seen) \
          INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" RFC822.SIZE 20 \
          ENVELOPE (NIL \"already stored\" ((\"A\" NIL \"a\" \"h\")) NIL NIL NIL NIL NIL NIL \"<m9@h>\") BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)] \"\")\r\n\
          a3 OK UID FETCH completed\r\n";
-    let mut conn = logged_in(script(&[GREETING, LOGIN_OK, state, arrivals])).await;
+    let mut conn = logged_in(script(&[GREETING, LOGIN_OK, state, arrivals, listed])).await;
 
     let page = delta_page(
         &mut conn,
@@ -325,7 +324,6 @@ async fn a_qresync_delta_with_no_changes_is_empty() {
     assert_eq!(page.changed, []);
     assert_eq!(page.patched, []);
     assert_eq!(page.removed, []);
-    assert!(page.next_page.is_none());
 }
 
 #[tokio::test]
@@ -416,15 +414,7 @@ async fn a_delta_over_a_folder_never_reconciled_lists_it_once_within_the_window(
     .unwrap();
 
     assert_eq!(page.kind, SyncKind::Snapshot, "the pass reconciles");
-    let present: Vec<&str> = page.present.iter().map(ProviderKey::as_str).collect();
-    assert_eq!(
-        present,
-        [
-            "imap:v1000:u1@INBOX",
-            "imap:v1000:u4@INBOX",
-            "imap:v1000:u5@INBOX"
-        ]
-    );
+    assert_eq!(page.present, [1, 4, 5].into());
     assert_eq!(page.changed.len(), 1);
     assert_eq!(page.patched.len(), 1);
     assert_eq!(page.removed.len(), 1);

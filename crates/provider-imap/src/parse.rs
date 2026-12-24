@@ -27,8 +27,9 @@ pub(crate) struct SelectData {
     pub uid_validity: u32,
     /// `UIDNEXT` — the UID the next delivered message will get, if advertised.
     pub uid_next: Option<u32>,
-    /// `EXISTS` — the number of messages in the mailbox.
-    pub exists: u32,
+    /// `EXISTS` — the number of messages in the mailbox. `None` when the answer lacked the line
+    /// every `SELECT` must have (RFC 9051 §6.3.2), which is not an empty mailbox.
+    pub exists: Option<u32>,
     /// `HIGHESTMODSEQ` — the mailbox's current mod-sequence (RFC 7162 §3.1.2.1),
     /// present only when the mailbox is opened with CONDSTORE/QRESYNC enabled. It is
     /// the baseline a subsequent QRESYNC delta carries forward in its cursor.
@@ -108,9 +109,12 @@ pub(crate) struct FetchRow {
 impl FetchRow {
     /// Whether this is a solicited metadata row, a message, and not an unsolicited flag-only
     /// update the server interleaved (RFC 7162 §3.2). Every metadata item list asks for
-    /// `INTERNALDATE`, and `ENVELOPE` where it asks for that; a flag update carries neither.
+    /// `INTERNALDATE`, size and a header section, and `ENVELOPE` where it asks for that; a flag
+    /// update carries none of them. A message whose date alone is missing is still one.
     pub(crate) fn is_message(&self) -> bool {
-        self.envelope.is_some() || self.internal_date.is_some()
+        self.envelope.is_some()
+            || self.internal_date.is_some()
+            || (self.size.is_some() && self.header_fields.is_some())
     }
 }
 
@@ -139,7 +143,7 @@ fn response_code<T: std::str::FromStr>(line: &[u8], code: &str) -> Option<T> {
 }
 
 /// The message count from a `* <n> EXISTS` line, if that is what this line is.
-fn exists_count(line: &[u8]) -> Option<u32> {
+pub(crate) fn exists_count(line: &[u8]) -> Option<u32> {
     let items = items_of(line).ok()?;
     let [first, second, ..] = items.as_slice() else {
         return None;
@@ -155,11 +159,12 @@ fn exists_count(line: &[u8]) -> Option<u32> {
 
 /// Reads `SELECT`/`EXAMINE` untagged responses into a [`SelectData`]. A missing
 /// `UIDVALIDITY` is an [`ImapError::Protocol`]: the sync layer cannot key identity
-/// without it.
+/// without it. A `UIDNEXT` of 1 beside messages is none, as every one has a UID below it
+/// (RFC 9051 §2.3.1.1), and reads as left out.
 pub(crate) fn parse_select(lines: &[Vec<u8>]) -> ImapResult<SelectData> {
     let mut uid_validity = None;
     let mut uid_next = None;
-    let mut exists = 0;
+    let mut exists = None;
     let mut highest_modseq = None;
     for line in lines {
         if let Some(v) = response_code(line, "UIDVALIDITY") {
@@ -172,14 +177,14 @@ pub(crate) fn parse_select(lines: &[Vec<u8>]) -> ImapResult<SelectData> {
             highest_modseq = Some(m);
         }
         if let Some(n) = exists_count(line) {
-            exists = n;
+            exists = Some(n);
         }
     }
     let uid_validity = uid_validity
         .ok_or_else(|| ImapError::protocol("SELECT response carried no UIDVALIDITY"))?;
     Ok(SelectData {
         uid_validity,
-        uid_next,
+        uid_next: uid_next.filter(|&next| next > 1 || exists.is_none_or(|count| count == 0)),
         exists,
         highest_modseq,
         permanent: PermanentFlags::from_select(lines),
@@ -254,6 +259,33 @@ pub(crate) fn parse_fetch(lines: &[Vec<u8>]) -> ImapResult<Vec<FetchRow>> {
         }
     }
     Ok(rows)
+}
+
+/// Whether a `FETCH` line names its message by a `UID` that is no number, so that
+/// [`parse_fetch`] leaves it out: what it reported is lost, and nobody can say of which message.
+pub(crate) fn names_no_uid(lines: &[Vec<u8>]) -> bool {
+    lines.iter().any(|line| {
+        let Ok(items) = items_of(line) else {
+            return false;
+        };
+        let [_, keyword, body, ..] = items.as_slice() else {
+            return false;
+        };
+        let fetch = keyword
+            .as_atom()
+            .is_some_and(|atom| atom.eq_ignore_ascii_case("FETCH"));
+        let pairs = body.as_list().unwrap_or_default();
+        fetch
+            && pairs.chunks(2).any(|pair| {
+                pair[0]
+                    .as_atom()
+                    .is_some_and(|key| key.eq_ignore_ascii_case("UID"))
+                    && pair
+                        .get(1)
+                        .and_then(Item::as_atom)
+                        .is_none_or(|uid| uid.parse::<u32>().is_err())
+            })
+    })
 }
 
 /// Interprets a `FETCH` body's `key value` pairs into a [`FetchRow`]; `None` if no

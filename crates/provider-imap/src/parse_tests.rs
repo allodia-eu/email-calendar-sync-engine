@@ -20,7 +20,7 @@ fn select_extracts_uidvalidity_uidnext_and_exists() {
     .unwrap();
     assert_eq!(data.uid_validity, 1_234_567_890);
     assert_eq!(data.uid_next, Some(10));
-    assert_eq!(data.exists, 8);
+    assert_eq!(data.exists, Some(8));
 }
 
 #[test]

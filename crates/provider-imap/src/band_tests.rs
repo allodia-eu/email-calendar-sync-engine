@@ -249,15 +249,16 @@ async fn a_moved_uidvalidity_fetches_the_folder_afresh_under_the_wider_window() 
 
 #[tokio::test]
 async fn a_band_cut_off_at_the_message_limit_is_decided_by_each_messages_date_and_uid() {
-    // MESSAGELIMIT=2: the search returns as many as the limit, so it reads as cut off, and the
-    // band is decided from each message's INTERNALDATE, both bounds and the UID bound applied.
-    let select = select_resp("a2", 1000, 6);
+    // MESSAGELIMIT=2: the folder is above it, so a search that also bounds the UID is not asked,
+    // and the band is decided from each message's INTERNALDATE, both bounds and the UID bound
+    // applied. Its four messages are all read once the second span is.
+    let select = select_resp("a2", 1000, 6).replace("9 EXISTS", "4 EXISTS");
     let dates = "* 1 FETCH (UID 1 INTERNALDATE \"31-Dec-2025 23:59:59 +0000\")\r\n\
                  * 2 FETCH (UID 2 INTERNALDATE \" 1-Jan-2026 00:00:00 +0000\")\r\n\
-                 a4 OK done\r\n";
+                 a3 OK done\r\n";
     let more = "* 3 FETCH (UID 3 INTERNALDATE \" 1-Apr-2026 23:59:59 +0000\")\r\n\
                 * 4 FETCH (UID 4 INTERNALDATE \" 2-Apr-2026 00:00:00 +0000\")\r\n\
-                a5 OK done\r\n";
+                a4 OK done\r\n";
     let cursor = MailboxCursor {
         uid_next: 5,
         ..kept(None)
@@ -265,34 +266,30 @@ async fn a_band_cut_off_at_the_message_limit_is_decided_by_each_messages_date_an
     let (chunks, sent) = band(
         &[
             &select,
-            &search_resp("a3", &[2, 3]),
             dates,
             more,
-            &fetch_resp("a6", &[2, 3]),
-            &fetch_resp("a7", &[1]),
+            &fetch_resp("a5", &[2, 3]),
+            &fetch_resp("a6", &[1]),
         ],
         &cursor,
         &widening(),
         Some("MESSAGELIMIT=2"),
     )
     .await;
+    assert!(!sent.contains("UID SEARCH"), "{sent}");
     assert!(
-        sent.contains("a3 UID SEARCH UID 1:4 SINCE 31-Dec-2025 BEFORE 2-Apr-2026\r\n"),
+        sent.contains("a3 UID FETCH 1:2 (UID INTERNALDATE)\r\n"),
         "{sent}"
     );
     assert!(
-        sent.contains("a4 UID FETCH 1:2 (UID INTERNALDATE)\r\n"),
+        sent.contains("a4 UID FETCH 3:4 (UID INTERNALDATE)\r\n"),
         "{sent}"
     );
     assert!(
-        sent.contains("a5 UID FETCH 3:4 (UID INTERNALDATE)\r\n"),
-        "{sent}"
-    );
-    assert!(
-        !sent.contains("a6 UID FETCH 5"),
+        !sent.contains("UID FETCH 5"),
         "read past the UID bound: {sent}"
     );
-    assert!(sent.contains("a6 UID FETCH 2:3 "), "{sent}");
+    assert!(sent.contains("a5 UID FETCH 2:3 "), "{sent}");
     assert_eq!(
         chunks[0].total,
         Some(3),
@@ -334,6 +331,7 @@ async fn delta(server: &[&str], cursor: &str, capabilities: &[&str]) -> Vec<Emai
         50,
         0,
         engine_provider::MessageDetail::Full,
+        crate::unanswered::Unread::Fails,
     )
     .map(Result::unwrap)
     .collect()
@@ -358,7 +356,7 @@ async fn a_band_resumes_after_a_reconciling_delta_without_qresync() {
     // A server without QRESYNC reconciles on every delta. Asked under the depth the band widens
     // to, that reconcile lists every message the band stored, so it tombstones none of them, and
     // the watermark rides through it: the band then continues below it.
-    let select = select_resp("a2", 1000, 11);
+    let select = select_resp("a2", 1000, 11).replace("9 EXISTS", "1 EXISTS");
     let flags = "* 1 FETCH (FLAGS (\\Seen) UID 1)\r\na3 OK FETCH completed\r\n";
     let chunks = delta(&[&select, flags], "v1000;n11;g1;w9", &[]).await;
     let last = chunks.last().unwrap();
@@ -384,7 +382,7 @@ async fn a_band_resumes_after_a_reconciling_delta_without_qresync() {
     );
 
     // A UID space that moved takes the watermark with it.
-    let reset = select_resp("a2", 2000, 3);
+    let reset = select_resp("a2", 2000, 3).replace("9 EXISTS", "2 EXISTS");
     let chunks = delta(
         &[&reset, &fetch_resp("a3", &[1, 2])],
         "v1000;n11;g1;w9",

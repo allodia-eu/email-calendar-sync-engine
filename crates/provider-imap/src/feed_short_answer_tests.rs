@@ -13,14 +13,13 @@ const DATES: &str = "* 1 FETCH (UID 1 INTERNALDATE \"18-Mar-2025 10:00:00 +0000\
                      * 3 FETCH (UID 3 INTERNALDATE \"18-Mar-2026 10:00:00 +0000\")\r\n\
                      * 4 FETCH (UID 4 INTERNALDATE \"18-Mar-2026 10:00:00 +0000\")\r\n";
 const FLAGS: &str = "* 3 FETCH (UID 3 FLAGS ())\r\n* 4 FETCH (UID 4 FLAGS ())\r\n";
-/// A message the server holds, answered without its content: its row is damaged, or another
-/// client flagged it.
-const FLAGGED_3: &str = "* 3 FETCH (UID 3 FLAGS (\\Seen))\r\n";
 const RECONCILED: &str = "v1000;n5;g1;m7;r";
 
+/// The folder open, holding every UID below `uid_next`.
 fn open(uid_next: u32) -> String {
+    let exists = uid_next - 1;
     format!(
-        "* 4 EXISTS\r\n* OK [UIDVALIDITY 1000] v\r\n* OK [UIDNEXT {uid_next}] n\r\n\
+        "* {exists} EXISTS\r\n* OK [UIDVALIDITY 1000] v\r\n* OK [UIDNEXT {uid_next}] n\r\n\
          * OK [HIGHESTMODSEQ 7] m\r\n"
     )
 }
@@ -72,10 +71,6 @@ impl Read {
 
     fn present(&self) -> Vec<u32> {
         self.uids(|changes| changes.present.iter().collect())
-    }
-
-    fn changed(&self) -> Vec<u32> {
-        self.uids(|changes| changes.changed.iter().map(|m| m.id.key()).collect())
     }
 
     /// The failure of a pass that ended nothing and wrote no cursor of a folder read whole.
@@ -151,6 +146,8 @@ async fn a_window_search_not_answered_whole_is_decided_by_each_messages_date() {
             let mut bodies = vec![open.as_str()];
             bodies.extend(before);
             bodies.push(answer);
+            // A result that did not come: the opposite search does not come either.
+            bodies.extend((!answer.contains("SEARCH")).then_some(""));
             bodies.extend(by_date.then_some(DATES));
             bodies.extend((!after.is_empty()).then_some(after));
             bodies.push(&open);
@@ -188,66 +185,6 @@ async fn an_unanswered_search_of_an_empty_folder_is_an_empty_one() {
     assert!(!read.sent.contains("FETCH"), "{}", read.sent);
 }
 
-/// The host holds UID 3. The server named it, so a pass that could not read it does not say it is
-/// gone, and stores nothing in its place.
-#[tokio::test]
-async fn a_message_answered_without_its_content_is_present_and_not_stored() {
-    let open = open(5);
-    let row = [FLAGGED_3, &whole(4)].concat();
-    let older = [whole(1), whole(2)].concat();
-    // A page of one message reads on, and the next begins below the last it kept.
-    let refetched = whole(1);
-    let searched = "* SEARCH 3 4\r\n";
-    let arrived = "v1000;n3;g1;r";
-    let held = "* 1 FETCH (UID 1 FLAGS ())\r\n* 2 FETCH (UID 2 FLAGS ())\r\n";
-    let full = SyncWindow::full();
-    let reset = Some("v999;n5;g1;m7;r");
-    let year = this_year();
-    let cases: [(&[&str], _, _, Vec<&str>, &[u32]); 5] = [
-        (
-            QRESYNC,
-            None,
-            full,
-            vec![&open, &row, &older, &open],
-            &[1, 2, 3, 4],
-        ),
-        (
-            QRESYNC,
-            None,
-            year,
-            vec![&open, searched, &row, &open],
-            &[3, 4],
-        ),
-        (
-            QRESYNC,
-            reset,
-            year,
-            vec![&open, searched, &row, &open],
-            &[3, 4],
-        ),
-        (
-            QRESYNC,
-            reset,
-            full,
-            vec![&open, &row, &older, &refetched, &open],
-            &[1, 2, 3, 4],
-        ),
-        (
-            WITHOUT[1],
-            Some(arrived),
-            full,
-            vec![&open, held, &row, &open],
-            &[1, 2, 3, 4],
-        ),
-    ];
-    for (capabilities, from, window, bodies, present) in cases {
-        let read = read(capabilities, from, window, &bodies).await;
-        assert!(matches!(read.outcome(), PassOutcome::Complete { .. }));
-        assert_eq!(read.present(), present, "{from:?} {window:?}");
-        assert!(!read.changed().contains(&3), "{from:?} {window:?}");
-    }
-}
-
 /// RFC 9738 §3.1: a server that reads only part of a set says so on the completion, or in an
 /// untagged `NO` where the completion has another code to carry.
 #[tokio::test]
@@ -255,12 +192,13 @@ async fn a_fetch_the_server_cut_off_ends_no_pass() {
     let open = open(5);
     let content = whole(4);
     let flags = "* 4 FETCH (UID 4 FLAGS ())\r\n";
-    // Each pass with the replies it needs after the one that is cut. A page of one message reads
-    // on, and the next begins below the last it kept.
+    let listed = "* SEARCH 4\r\n";
+    // Each pass with the replies it needs after the one that is cut.
+    let afresh = [listed, "", &open];
     let cases: [(&[&str], _, &str, &[&str]); 4] = [
-        (QRESYNC, None, &content, &["", &open]),
-        (QRESYNC, Some("v999;n5;g1;m7;r"), &content, &["", &open]),
-        (WITHOUT[1], Some(RECONCILED), flags, &["", &open]),
+        (QRESYNC, None, &content, &afresh),
+        (QRESYNC, Some("v999;n5;g1;m7;r"), &content, &afresh),
+        (WITHOUT[1], Some(RECONCILED), flags, &["", listed, &open]),
         (QRESYNC, Some(RECONCILED), flags, &[&open]),
     ];
     for (capabilities, from, answer, rest) in cases {
@@ -298,7 +236,7 @@ async fn a_search_at_the_limit_is_doubted_without_a_uidnext_too() {
         this_year(),
         &[
             &open,
-            "* 4 FETCH (UID 4)\r\n",
+            "* 4 FETCH (UID 4 RFC822.SIZE 9)\r\n",
             "* SEARCH 4\r\n",
             dates[0],
             dates[1],
@@ -373,9 +311,10 @@ async fn a_pass_whose_last_check_is_refused_or_cut_ends_nothing() {
         "* 4 EXISTS\r\n* OK [UIDVALIDITY 1000] v\r\n%tag ",
         "* BYE going away\r\n%tag ",
     ] {
-        for (from, answer) in [(None, whole(3)), (Some(RECONCILED), String::new())] {
+        let newer = [whole(3), whole(4)].concat();
+        for (from, answer) in [(None, newer), (Some(RECONCILED), String::new())] {
             let mut bodies = vec![open.as_str(), &answer];
-            let older = whole(1);
+            let older = [whole(1), whole(2)].concat();
             bodies.extend(from.is_none().then_some(older.as_str()));
             bodies.push(check);
             let read = read(QRESYNC, from, SyncWindow::full(), &bodies).await;
