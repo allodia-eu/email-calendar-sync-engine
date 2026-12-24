@@ -80,16 +80,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         Ok(rows)
     }
 
-    /// [`uid_fetch_metadata`](Self::uid_fetch_metadata) for a caller that asks again for what
-    /// gives no row: none where the server refuses the set ([`crate::refused`]).
-    pub(crate) async fn uid_fetch_metadata_unless_refused(
+    /// [`uid_fetch_metadata`](Self::uid_fetch_metadata) of `sets`, for a caller that asks again for
+    /// what gives no row: none of a set the server refuses ([`crate::refused`]).
+    pub(crate) async fn uid_fetch_metadata_sets(
         &mut self,
-        set: &str,
+        sets: &[String],
         detail: MessageDetail,
     ) -> ImapResult<Vec<FetchRow>> {
-        let mut rows = self
-            .uid_fetch_unless_refused(set, fetch_items(detail))
-            .await?;
+        let mut rows = Vec::new();
+        for set in sets {
+            rows.extend(self.uid_fetch_set(set, fetch_items(detail)).await?);
+        }
         self.settle_attachments(&mut rows, detail).await?;
         Ok(rows)
     }

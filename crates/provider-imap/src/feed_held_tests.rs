@@ -8,7 +8,7 @@ use futures_util::StreamExt;
 use super::*;
 use crate::mock_folder::{BEFORE, Folder, Quirk, serve};
 
-const RECONCILED: &str = "v1000;n5;g1;m7;r";
+const RECONCILED: &str = "v1000;n5;g2;m7;r";
 /// Nothing bent.
 fn as_it_is() -> Quirk {
     Box::new(|_, _| None)
@@ -196,7 +196,7 @@ async fn a_folder_that_names_no_highest_message_is_not_an_empty_one() {
     for answer in ["", "* 1 FETCH (UID 1 FLAGS (\\Seen))\r\n"] {
         for (from, window) in [
             (None, SyncWindow::full()),
-            (Some("v999;n5;g1;m7;r"), SyncWindow::full()),
+            (Some("v999;n5;g2;m7;r"), SyncWindow::full()),
             (None, this_year()),
             (Some(RECONCILED), SyncWindow::full()),
         ] {
@@ -263,9 +263,9 @@ async fn a_first_sync_lists_a_folder_once_and_only_when_a_uid_is_missing() {
 async fn a_uidnext_that_goes_back_while_resuming_keeps_what_was_read() {
     let folder = Folder::of(6);
     for (from, low) in [
-        ("v1000;n9;g1;m7;x;b5", "UID FETCH 3:4 "),
+        ("v1000;n9;g2;m7;x;b5", "UID FETCH 3:4 "),
         // Below what is left to read, so it goes on from there.
-        ("v1000;n11;g1;m7;x;b9", "UID FETCH 5:6 "),
+        ("v1000;n11;g2;m7;x;b9", "UID FETCH 5:6 "),
     ] {
         let window = SyncWindow::full();
         let resumed = read(WITHOUT[1], Some(from), window, folder.clone(), as_it_is()).await;
@@ -294,7 +294,7 @@ async fn a_uidnext_that_goes_back_while_resuming_keeps_what_was_read() {
     }
 
     // A HIGHESTMODSEQ that went back too is a mailbox restored: nothing read is kept.
-    let from = Some("v1000;n9;g1;m8;x;b5");
+    let from = Some("v1000;n9;g2;m8;x;b5");
     let restored = read(WITHOUT[0], from, SyncWindow::full(), folder, as_it_is()).await;
     restored.completes_with(&[1, 2, 3, 4, 5, 6]);
 }
@@ -307,7 +307,7 @@ async fn an_empty_window_of_a_server_that_omits_the_line_reads_no_dates() {
     for uid in 1..=4 {
         folder.messages.insert(uid, BEFORE);
     }
-    for from in [None, Some(RECONCILED), Some("v999;n5;g1;r")] {
+    for from in [None, Some(RECONCILED), Some("v999;n5;g2;r")] {
         let quirk: Quirk = Box::new(|command, folder| {
             let criteria = command.strip_prefix("UID SEARCH ")?;
             folder.search(criteria).is_empty().then(String::new)
@@ -324,7 +324,7 @@ async fn an_empty_window_of_a_server_that_omits_the_line_reads_no_dates() {
 async fn dates_are_read_once_in_a_pass() {
     let mut folder = Folder::of(12);
     folder.messages.insert(1, BEFORE);
-    for from in [None, Some("v999;n5;g1;r")] {
+    for from in [None, Some("v999;n5;g2;r")] {
         let quirk: Quirk =
             Box::new(|command, _| command.starts_with("UID SEARCH").then(String::new));
         let read = read(WITHOUT[1], from, this_year(), folder.clone(), quirk).await;
@@ -342,7 +342,7 @@ async fn a_change_without_a_uid_is_found_by_reading_every_flag() {
             .contains("CHANGEDSINCE")
             .then(|| "* 3 FETCH (UID 3x FLAGS (\\Seen) MODSEQ (9))\r\n".to_owned())
     });
-    let from = Some("v1000;n5;g1;m6;r");
+    let from = Some("v1000;n5;g2;m6;r");
     let read = read(QRESYNC, from, SyncWindow::full(), Folder::of(4), quirk).await;
     read.completes_with(&[1, 2, 3, 4]);
     let patched = read.uids(|c| c.patched.iter().map(|p| uid(p.key.as_str())).collect());
@@ -354,7 +354,7 @@ async fn a_change_without_a_uid_is_found_by_reading_every_flag() {
 /// it, so it neither stores it nor calls the folder read without it.
 #[tokio::test]
 async fn a_delta_ends_below_the_uidnext_it_records() {
-    for from in ["v1000;n3;g1;m6;r", "v1000;n3;g1;m6"] {
+    for from in ["v1000;n3;g2;m6;r", "v1000;n3;g2;m6"] {
         let quirk: Quirk = Box::new(|command, folder| {
             if command.contains("CHANGEDSINCE") {
                 folder.messages.insert(5, crate::mock_folder::INSIDE);
@@ -379,3 +379,9 @@ mod count;
 
 #[path = "feed_refused_tests.rs"]
 mod refused;
+
+#[path = "feed_undated_tests.rs"]
+mod undated;
+
+#[path = "feed_recount_tests.rs"]
+mod recount;

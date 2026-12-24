@@ -28,14 +28,24 @@ fn a_day_is_read_from_a_search_date_and_from_an_internaldate() {
     assert_eq!(imap_day("garbage"), None);
 }
 
-/// The window of a mailbox of `exists` messages, up to UID 5.
 async fn searched(capabilities: &[&str], exists: u32, replies: &[&str]) -> (Vec<u32>, String) {
+    searched_beside(&[], capabilities, exists, replies).await
+}
+
+/// The window of a mailbox of `exists` messages, up to UID 5, `june` among them from before it.
+async fn searched_beside(
+    june: &[u32],
+    capabilities: &[&str],
+    exists: u32,
+    replies: &[&str],
+) -> (Vec<u32>, String) {
     let select = format!(
         "* {exists} EXISTS\r\n* OK [UIDVALIDITY 7] v\r\n* OK [UIDNEXT 6] n\r\na1 OK done\r\n"
     );
     let mut server = vec!["* OK ready\r\n", select.as_str()];
     server.extend_from_slice(replies);
-    let (stream, recorded) = MockStream::recounting(script(&server));
+    let june: Vec<_> = june.iter().map(|&uid| (uid, "30-Jun-2026")).collect();
+    let (stream, recorded) = MockStream::recounting_with(script(&server), &june);
     let mut conn = Connection::open(stream).await.unwrap();
     let capabilities: Vec<String> = capabilities.iter().map(|&c| c.to_owned()).collect();
     conn.negotiated = Negotiated::from_capabilities(&capabilities);
@@ -97,7 +107,13 @@ async fn a_search_cut_off_at_the_limit_is_decided_by_each_messages_date() {
 
 #[tokio::test]
 async fn a_search_under_the_limit_that_counts_up_is_the_answer() {
-    let (uids, sent) = searched(&["MESSAGELIMIT=4"], 5, &["* SEARCH 4 5\r\na2 OK done\r\n"]).await;
+    let (uids, sent) = searched_beside(
+        &[1, 2, 3],
+        &["MESSAGELIMIT=4"],
+        5,
+        &["* SEARCH 4 5\r\na2 OK done\r\n"],
+    )
+    .await;
     assert_eq!(uids, [4, 5]);
     assert!(!sent.contains("FETCH"), "{sent}");
 }
@@ -117,7 +133,7 @@ async fn a_search_that_would_reach_the_limit_is_not_asked() {
     )
     .await;
     assert_eq!(uids, [5]);
-    assert!(!sent.contains("NOT ("), "{sent}");
+    assert!(!sent.contains("BEFORE"), "{sent}");
 
     let select = "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] v\r\n* OK [UIDNEXT 4] n\r\na1 OK done\r\n";
     let rows = dated("a2", &[(1, june), (2, july), (3, july)]);
@@ -137,7 +153,13 @@ async fn a_search_that_would_reach_the_limit_is_not_asked() {
 
 #[tokio::test]
 async fn a_server_stating_no_limit_is_taken_at_its_count() {
-    let (uids, sent) = searched(&["IMAP4rev1"], 5, &["* SEARCH 2 3 4 5\r\na2 OK done\r\n"]).await;
+    let (uids, sent) = searched_beside(
+        &[1],
+        &["IMAP4rev1"],
+        5,
+        &["* SEARCH 2 3 4 5\r\na2 OK done\r\n"],
+    )
+    .await;
     assert_eq!(uids, [2, 3, 4, 5]);
     assert!(!sent.contains("FETCH"), "{sent}");
 }
@@ -277,7 +299,8 @@ async fn a_message_whose_date_cannot_be_read_is_in_the_window() {
 
 #[tokio::test]
 async fn an_empty_window_is_not_mistaken_for_a_cut_off_one() {
-    let (uids, sent) = searched(
+    let (uids, sent) = searched_beside(
+        &[1, 2, 3, 4, 5],
         &["MESSAGELIMIT=6", "PARTIAL"],
         5,
         &["* SEARCH\r\na2 OK done\r\n"],
@@ -297,6 +320,7 @@ fn a_dated_search_names_only_the_bounds_it_has() {
         ..DatedSearch::default()
     };
     assert_eq!(band.criteria(), "UID 1:39 BEFORE 2-Apr-2026");
+    assert_eq!(band.outside(), "OR NOT UID 1:39 SINCE 2-Apr-2026");
     assert!(
         !band.names(1, None),
         "a message nobody can date is in the window before the band"
@@ -305,6 +329,20 @@ fn a_dated_search_names_only_the_bounds_it_has() {
         since: Some("1-Jul-2026"),
         ..DatedSearch::default()
     };
+    assert_eq!(window.outside(), "BEFORE 1-Jul-2026");
+    let both = DatedSearch {
+        since: Some("1-Jul-2025"),
+        ..band
+    };
+    assert_eq!(
+        both.outside(),
+        "OR NOT UID 1:39 OR BEFORE 1-Jul-2025 SINCE 2-Apr-2026"
+    );
+    let above = DatedSearch {
+        lowest: Some(7),
+        ..DatedSearch::default()
+    };
+    assert_eq!(above.outside(), "NOT UID 7:4294967295");
     for unreadable in [None, Some("garbage"), Some("31-Jun-2026 00:00:00 +0000")] {
         assert!(window.names(1, unreadable), "{unreadable:?}");
         assert!(!band.names(1, unreadable), "{unreadable:?}");

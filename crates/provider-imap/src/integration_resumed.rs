@@ -56,14 +56,15 @@ fn account() -> AccountId {
 }
 
 /// One pass over a QRESYNC session of its own, two messages a group, answered by `replies` and
-/// then cut off.
+/// then cut off. `others` are the messages held that no reply is about.
 async fn pass(
     store: &SqliteStore<ManualClock>,
     replies: &[&str],
+    others: &[(u32, &str)],
 ) -> (MailSyncReport, Recorded, Vec<String>) {
     let mut server = OPENING.to_vec();
     server.extend_from_slice(replies);
-    let (stream, recorded) = MockStream::recounting(script(&server));
+    let (stream, recorded) = MockStream::recounting_with(script(&server), others);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.negotiated = crate::capability::Negotiated::from_capabilities(&["LIST-STATUS".to_owned()]);
@@ -108,6 +109,7 @@ async fn mail_expunged_before_a_resumed_backfill_began_leaves_the_store() {
             &messages("a4", &[3, 4]),
             &messages("a5", &[1, 2]),
         ],
+        &[],
     )
     .await;
     assert_eq!(held, keys(&[1, 2, 3, 4]));
@@ -123,13 +125,18 @@ async fn mail_expunged_before_a_resumed_backfill_began_leaves_the_store() {
     store.clear_scope_cursor(&scope).await.unwrap();
 
     // The backfill commits its first group, and the connection drops.
-    let (cut, _, held) = pass(&store, &[&select(3, 20), &messages("a4", &[3, 4])]).await;
+    let (cut, _, held) = pass(&store, &[&select(3, 20), &messages("a4", &[3, 4])], &[]).await;
     assert!(!cut.is_ok(), "the pass was cut off");
     assert_eq!(held, keys(&[1, 2, 3, 4]));
 
     // Resumed, it reads the rest and concludes nothing about what is gone.
     let gone = "* SEARCH 1\r\na5 OK UID SEARCH completed\r\n";
-    let (resumed, _, held) = pass(&store, &[&select(3, 20), &messages("a4", &[1]), gone]).await;
+    let (resumed, _, held) = pass(
+        &store,
+        &[&select(3, 20), &messages("a4", &[1]), gone],
+        &[(3, "18-Mar-2026"), (4, "18-Mar-2026")],
+    )
+    .await;
     assert!(resumed.is_ok(), "{resumed:?}");
     assert_eq!(resumed.tombstoned(), 0);
     assert_eq!(held, keys(&[1, 2, 3, 4]));
@@ -143,6 +150,7 @@ async fn mail_expunged_before_a_resumed_backfill_began_leaves_the_store() {
             "* SEARCH 1 3 4\r\na4 OK UID SEARCH completed\r\n",
             "a5 OK UID FETCH completed\r\n",
         ],
+        &[],
     )
     .await;
     assert!(reconciled.is_ok(), "{reconciled:?}");
@@ -153,8 +161,12 @@ async fn mail_expunged_before_a_resumed_backfill_began_leaves_the_store() {
     assert!(sent.contains(" UID SEARCH ALL\r\n"), "{sent}");
 
     // The folder is reconciled, so the next pass is the delta alone.
-    let (settled, recorded, held) =
-        pass(&store, &[&select(3, 20), "a4 OK UID FETCH completed\r\n"]).await;
+    let (settled, recorded, held) = pass(
+        &store,
+        &[&select(3, 20), "a4 OK UID FETCH completed\r\n"],
+        &[],
+    )
+    .await;
     assert!(settled.is_ok(), "{settled:?}");
     assert_eq!(held, keys(&[1, 3, 4]));
     assert!(!written(&recorded).contains("SEARCH"));

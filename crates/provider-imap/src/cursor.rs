@@ -14,14 +14,21 @@
 
 use engine_core::sync::SyncState;
 
-/// The version of the sync this adapter runs, recorded in every cursor it writes. A cursor
-/// of an older version is read as no cursor ([`MailboxCursor::current`]), so its folder is
-/// synced afresh once. Bump it when a sync fix leaves stored mail that only a fresh sync
-/// corrects: mail an older sync never fetched, or state it never read.
+/// The version of the sync this adapter runs, recorded in every cursor it writes.
 ///
-/// - `1`: a sync-depth window above a server's `MESSAGELIMIT` was cut to its newest messages, and a
-///   delta without QRESYNC read new arrivals only. A cursor without `;g` predates it.
-pub(crate) const CURSOR_VERSION: u32 = 1;
+/// - `2`: `;r` says that the folder was counted ([`crate::whole`]).
+/// - `1`: `;r` says only that a pass ended. A delta with QRESYNC wrote it without listing the
+///   folder, whatever the cursor before it said, so the store may hold mail expunged long ago. The
+///   position holds: such a cursor is continued without its `;r` ([`MailboxCursor::current`]), so
+///   the next delta lists the folder.
+/// - None: a sync-depth window above a server's `MESSAGELIMIT` was cut to its newest messages, and
+///   a delta without QRESYNC read new arrivals only. Such a cursor is read as no cursor.
+pub(crate) const CURSOR_VERSION: u32 = 2;
+
+/// The oldest version whose position holds. Raise it to [`CURSOR_VERSION`] when a sync fix leaves
+/// stored mail that only a fresh sync corrects: mail an older sync never fetched, or state it never
+/// read. Every folder is then synced afresh once.
+const CONTINUED_VERSION: u32 = 1;
 
 /// The decoded per-mailbox cursor: the UID space identity, the next-UID watermark
 /// new arrivals are fetched above, the `HIGHESTMODSEQ` baseline for a QRESYNC
@@ -52,7 +59,8 @@ pub(crate) struct MailboxCursor {
     /// QRESYNC delta stand on what vanished since ([`crate::qresync`]). A resumed backfill
     /// completes without reconciling, so the pass after it lists the folder once more.
     pub reconciled: bool,
-    /// The [`CURSOR_VERSION`] of the sync that wrote this cursor; `0` before there was one.
+    /// The [`CURSOR_VERSION`] of the sync that wrote this cursor; `0` before there was one. One
+    /// written now has today's, whatever this says.
     pub version: u32,
     /// **Band watermark:** while a widening's band is still descending, the lowest UID it has
     /// committed, so a band the caller resumes continues below it (`crate::band`). `None` once the
@@ -78,7 +86,7 @@ impl MailboxCursor {
 
         let mut s = format!(
             "v{};n{};g{}",
-            self.uid_validity, self.uid_next, self.version
+            self.uid_validity, self.uid_next, CURSOR_VERSION
         );
         if let Some(modseq) = self.highest_modseq {
             let _ = write!(s, ";m{modseq}");
@@ -142,10 +150,20 @@ impl MailboxCursor {
         })
     }
 
-    /// The prior cursor a pass continues from: `state` decoded, unless an older sync wrote it,
-    /// in which case the folder is synced as though for the first time ([`CURSOR_VERSION`]).
+    /// The prior cursor a pass continues from: `state` decoded, without a `;r` that an older sync
+    /// wrote uncounted. `None` where that sync's position does not hold either, and the folder is
+    /// synced as though for the first time ([`CURSOR_VERSION`]).
     pub(crate) fn current(state: &SyncState) -> Option<Self> {
-        Self::decode(state).filter(|cursor| cursor.version >= CURSOR_VERSION)
+        let cursor = Self::decode(state).filter(|cursor| cursor.version >= CONTINUED_VERSION)?;
+        Some(Self {
+            reconciled: cursor.reconciled && !cursor.is_uncounted(),
+            ..cursor
+        })
+    }
+
+    /// Whether a sync wrote this cursor that counted no folder.
+    pub(crate) fn is_uncounted(&self) -> bool {
+        self.version < CURSOR_VERSION
     }
 }
 
@@ -166,7 +184,7 @@ mod tests {
             lost: false,
         };
         let state = cursor.encode();
-        assert_eq!(state.as_str(), "v1234567890;n42;g1");
+        assert_eq!(state.as_str(), "v1234567890;n42;g2");
         assert_eq!(MailboxCursor::decode(&state), Some(cursor));
     }
 
@@ -183,7 +201,7 @@ mod tests {
             lost: false,
         };
         let state = cursor.encode();
-        assert_eq!(state.as_str(), "v1000;n42;g1;m9223372036854775807");
+        assert_eq!(state.as_str(), "v1000;n42;g2;m9223372036854775807");
         assert_eq!(MailboxCursor::decode(&state), Some(cursor));
     }
 
@@ -202,7 +220,7 @@ mod tests {
             lost: false,
         };
         let state = cursor.encode();
-        assert_eq!(state.as_str(), "v1000;n500;g1;m77;b120");
+        assert_eq!(state.as_str(), "v1000;n500;g2;m77;b120");
         assert_eq!(MailboxCursor::decode(&state), Some(cursor));
 
         let no_modseq = MailboxCursor {
@@ -216,13 +234,13 @@ mod tests {
             lost: false,
         };
         let state = no_modseq.encode();
-        assert_eq!(state.as_str(), "v1000;n500;g1;b120");
+        assert_eq!(state.as_str(), "v1000;n500;g2;b120");
         assert_eq!(MailboxCursor::decode(&state), Some(no_modseq));
     }
 
     #[test]
     fn a_backfill_that_replaced_a_cursor_roundtrips() {
-        for text in ["v7;n9;g1;m41;x;b6", "v7;n9;g1;x;b6"] {
+        for text in ["v7;n9;g2;m41;x;b6", "v7;n9;g2;x;b6"] {
             let cursor = MailboxCursor::decode(&SyncState::new(text)).unwrap();
             assert!(cursor.lost && cursor.backfill_low == Some(6));
             assert_eq!(cursor.encode().as_str(), text);
@@ -242,7 +260,7 @@ mod tests {
             lost: false,
         };
         let state = cursor.encode();
-        assert_eq!(state.as_str(), "v1000;n42;g1;m7;r;b9");
+        assert_eq!(state.as_str(), "v1000;n42;g2;m7;r;b9");
         assert_eq!(MailboxCursor::decode(&state), Some(cursor));
         // What an engine before the marker wrote on Yahoo, whose plain SELECT reports a
         // HIGHESTMODSEQ: it decodes, and does not claim a reconcile it may not have done.
@@ -261,6 +279,23 @@ mod tests {
         assert_eq!(MailboxCursor::decode(&SyncState::new("v1000;n42;gx")), None);
     }
 
+    /// Its position holds, its `;r` does not, and what is written from it is of this version.
+    #[test]
+    fn a_cursor_from_a_sync_that_counted_nothing_keeps_its_position() {
+        for (older, kept) in [
+            ("v1000;n42;g1;m7;r", "v1000;n42;g2;m7"),
+            ("v1000;n42;g1;r", "v1000;n42;g2"),
+            ("v1000;n42;g1;m7", "v1000;n42;g2;m7"),
+            ("v1000;n42;g1;m7;b9", "v1000;n42;g2;m7;b9"),
+            ("v1000;n42;g1;m7;x;b9", "v1000;n42;g2;m7;x;b9"),
+            ("v1000;n42;g1;m7;r;w9", "v1000;n42;g2;m7;w9"),
+        ] {
+            let cursor = MailboxCursor::current(&SyncState::new(older)).unwrap();
+            assert!(cursor.is_uncounted() && !cursor.reconciled, "{older}");
+            assert_eq!(cursor.encode().as_str(), kept);
+        }
+    }
+
     #[test]
     fn a_band_cursor_roundtrips_with_its_watermark() {
         let cursor = MailboxCursor {
@@ -274,7 +309,7 @@ mod tests {
             lost: false,
         };
         let state = cursor.encode();
-        assert_eq!(state.as_str(), "v1000;n500;g1;m77;r;w120");
+        assert_eq!(state.as_str(), "v1000;n500;g2;m77;r;w120");
         assert_eq!(MailboxCursor::decode(&state), Some(cursor));
         assert_eq!(
             MailboxCursor::decode(&SyncState::new("v1000;n500;wx")),

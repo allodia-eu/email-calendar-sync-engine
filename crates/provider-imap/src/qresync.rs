@@ -134,10 +134,7 @@ where
     // them are changed and `CHANGEDSINCE` would only restate that. They end below the current
     // UIDNEXT, as the cursor this pass writes does: what arrives after it is the next delta's.
     let arriving = range_sets(synced_below, uid_next, limit);
-    let mut arrivals: Vec<FetchRow> = Vec::new();
-    for set in arriving {
-        arrivals.extend(conn.uid_fetch_metadata_unless_refused(&set, detail).await?);
-    }
+    let mut arrivals: Vec<FetchRow> = conn.uid_fetch_metadata_sets(&arriving, detail).await?;
     let mut answered: BTreeSet<u32> = arrivals
         .iter()
         .filter(|row| row.is_message())
@@ -151,8 +148,8 @@ where
         .collect();
     let every_arrival = answers_every_uid(&answered, synced_below, uid_next);
     let proof = Proof::of_changes(reconciled, vanished.whole, every_arrival);
-    let (end, unread) = if let Some(proof) = proof {
-        (End::Changes(proof), BTreeSet::new())
+    let (end, unread, stopped) = if let Some(proof) = proof {
+        (End::Changes(proof), BTreeSet::new(), None)
     } else {
         // An arrival that gave nothing was expunged meanwhile, or not given.
         let mut present = match listing {
@@ -168,8 +165,9 @@ where
         arrivals.extend(again.rows);
         // What was listed before the arrivals were read does not name those that came between.
         present.uids.extend(&answered);
-        let end = End::of(present, &answered, synced_below, uid_next);
-        (end, again.unread)
+        let stopped = again.stopped;
+        let end = End::of(present, &answered, synced_below, uid_next, stopped.as_ref());
+        (end, again.unread, stopped)
     };
     // Newest UID first, so a streaming host renders the most recent arrivals first —
     // the same ordering the snapshot/new-arrivals paths use.
@@ -206,6 +204,7 @@ where
         removed,
         unread,
         total: None,
+        stopped,
         end,
     })
 }

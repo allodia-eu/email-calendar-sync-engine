@@ -183,7 +183,8 @@ where
                     yield Ok(FeedItem::Checkpoint(at(state)));
                 }
             }
-            if let Ok(Some(End::Whole { .. })) = ended
+            // A listing was counted against the folder as it is opened again, which is that check.
+            if let Ok(Some(End::Whole { listed_all: false, .. })) = ended
                 && let Err(error) = numbered_as_opened(&mut connection, &provider.mailbox).await
             {
                 ended = Err(error.into());

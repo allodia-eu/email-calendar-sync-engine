@@ -58,8 +58,16 @@ impl MockStream {
     /// [`new`](Self::new), for a pass: the script leaves out what the server answers to the count
     /// at its end ([`crate::mock_recount`]).
     pub(crate) fn recounting(server_script: impl Into<Vec<u8>>) -> (Self, Recorded) {
+        Self::recounting_with(server_script, &[])
+    }
+
+    /// [`recounting`](Self::recounting), of a mailbox that holds `outside` as well.
+    pub(crate) fn recounting_with(
+        server_script: impl Into<Vec<u8>>,
+        outside: &[(u32, &str)],
+    ) -> (Self, Recorded) {
         let script = String::from_utf8(server_script.into()).expect("a script in UTF-8");
-        let (greeting, recount) = Recount::new(&script);
+        let (greeting, recount) = Recount::new(&script, outside);
         let (mut stream, recorded) = Self::new(greeting);
         stream.recount = Some(recount);
         (stream, recorded)

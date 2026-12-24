@@ -2,9 +2,17 @@
 //! script holds only the answers its test is about.
 //!
 //! It restates its last open when the mailbox is opened again and the script has no open of its
-//! own, and to a search for what is outside a listing it names as many messages as the open stated
-//! besides those the last search named. A script whose rows do not number its `EXISTS` is therefore
-//! counted short. Every completion gets the tag of the command it answers.
+//! own: nothing moved. To a search for what is outside a listing it names the messages that are, by
+//! their UIDs and dates in the script's own `FETCH` rows and in what [`Recount::new`] is given
+//! besides. So a script is counted short unless the messages it lists and those it dates elsewhere
+//! number its `EXISTS`. Every completion gets the tag of the command it answers.
+//!
+//! What a pass makes of a server that leaves something out is for [`crate::mock_folder`], which
+//! holds a mailbox and answers any search.
+
+use std::collections::BTreeMap;
+
+use crate::mock_folder::named_by;
 
 /// The script, an answer at a time.
 #[derive(Debug)]
@@ -14,12 +22,14 @@ pub(crate) struct Recount {
     /// The client's bytes since its last whole line.
     line: String,
     opened: String,
-    named: usize,
+    /// Every message the script knows the date of.
+    dated: BTreeMap<u32, String>,
 }
 
 impl Recount {
-    /// The greeting, and the rest.
-    pub(crate) fn new(script: &str) -> (String, Self) {
+    /// The greeting, and the rest. `outside` are the messages the mailbox holds that the script has
+    /// no row for, by UID and date.
+    pub(crate) fn new(script: &str, outside: &[(u32, &str)]) -> (String, Self) {
         let mut answers = Vec::new();
         let mut answer = String::new();
         for line in script.split_inclusive("\r\n") {
@@ -32,11 +42,12 @@ impl Recount {
         answers.push(answer);
         answers.reverse();
         let greeting = answers.pop().unwrap_or_default();
+        let outside = outside.iter().map(|&(uid, day)| (uid, day.to_owned()));
         let recount = Self {
             left: answers,
             line: String::new(),
             opened: String::new(),
-            named: 0,
+            dated: script.lines().filter_map(dated).chain(outside).collect(),
         };
         (greeting, recount)
     }
@@ -58,19 +69,15 @@ impl Recount {
         let next = self.left.last().map_or("", String::as_str);
         let answer = if command.starts_with("EXAMINE") && !opens(next) {
             self.opened.clone()
-        } else if command.starts_with("UID SEARCH NOT (") && !next.contains("SEARCH") {
-            let others = number(&self.opened, "EXISTS").saturating_sub(self.named);
-            let uids: Vec<String> = (0..others).map(|n| (4_000_000 + n).to_string()).collect();
+        } else if let Some(criteria) = outside(command).filter(|_| !next.contains("SEARCH")) {
+            let uids = named_by(&self.dated, criteria);
+            let uids: Vec<String> = uids.iter().map(u32::to_string).collect();
             format!("* SEARCH {}\r\nx OK done\r\n", uids.join(" "))
         } else {
             self.left.pop().unwrap_or_default()
         };
         if answer.contains("[UIDVALIDITY") && !command.starts_with("UID ") {
             self.opened.clone_from(&answer);
-        }
-        if let Some(found) = answer.strip_prefix("* SEARCH") {
-            let uids = found.split("\r\n").next().unwrap_or_default();
-            self.named = uids.split_whitespace().count();
         }
         answer
             .split_inclusive("\r\n")
@@ -97,15 +104,21 @@ fn tagged(line: &str) -> Option<&str> {
     (ends && number.bytes().all(|byte| byte.is_ascii_digit())).then_some(rest)
 }
 
-/// The number before `word` in an untagged line.
-fn number(open: &str, word: &str) -> usize {
-    open.lines()
-        .find_map(|line| {
-            line.strip_prefix("* ")?
-                .strip_suffix(word)?
-                .trim()
-                .parse()
-                .ok()
-        })
-        .unwrap_or(0)
+/// The criteria of a search for what is outside a listing.
+fn outside(command: &str) -> Option<&str> {
+    let criteria = command.strip_prefix("UID SEARCH ")?;
+    let turned = ["BEFORE ", "NOT ", "OR NOT "];
+    turned
+        .iter()
+        .any(|word| criteria.starts_with(word))
+        .then_some(criteria)
+}
+
+/// The UID and date of a `FETCH` row that has both.
+fn dated(line: &str) -> Option<(u32, String)> {
+    let row = line.contains(" FETCH (").then_some(line)?;
+    let after = |item: &str| Some(row.split_once(item)?.1);
+    let uid = after("UID ")?.split([' ', ')']).next()?.parse().ok()?;
+    let day = after("INTERNALDATE \"")?.split('"').next()?;
+    Some((uid, day.to_owned()))
 }

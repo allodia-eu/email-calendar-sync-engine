@@ -53,12 +53,12 @@ use crate::{
     resync::quiet,
     stream_completion::Completion,
     stream_groups::{Group, full_range_groups, list_groups},
-    stream_scan::backfill_scan,
+    stream_scan::{Scanned, backfill_scan, last_chunk},
     sync::{End, delta},
     transport::Connection,
     transport_command::format_imap_date,
     transport_search::DatedSearch,
-    unanswered::{Held, Unread, keys_of},
+    unanswered::{Held, Stopped, Unread, keys_of},
     whole::{Effort, Listing},
 };
 
@@ -102,11 +102,13 @@ where
 
         // The pass before could not tell which messages the folder holds. Where it may have missed
         // one, or nothing has changed since, this one lists the folder before anything else, and
-        // goes by what that shows. A delta lists it otherwise.
+        // goes by what that shows. A delta lists it otherwise, and one from an older sync's cursor
+        // always does: no pass before it has.
         let mut listing = None;
         let unproven = prior.filter(|prior| prior.backfill_low.is_none() && !prior.reconciled);
         let quiet = unproven.is_some_and(|from| {
-            quiet(&conn.negotiated, qresync, &from, uid_next, select.highest_modseq)
+            let modseq = select.highest_modseq;
+            !from.is_uncounted() && quiet(&conn.negotiated, qresync, &from, uid_next, modseq)
         });
         if let Some(from) = unproven.filter(|from| from.lost || quiet) {
             let effort = if quiet { Effort::Light } else { Effort::Full };
@@ -155,11 +157,11 @@ where
                 // A cursor that was given and not continued is a lost one, unlike none.
                 lost: prior.map_or(cursor.is_some(), |p| p.lost),
             };
-            let (groups, mut held) = match listing {
-                Some(listed) => listed_groups(listed, high, fetch_batch),
+            let (groups, held) = match listing {
+                Some(listed) => listed_groups(listed, search, high, fetch_batch),
                 None if high > 0 && since.is_some() => {
                     let listed = conn.list_counted(search, Effort::Full).await?;
-                    listed_groups(listed, high, fetch_batch)
+                    listed_groups(listed, search, high, fetch_batch)
                 }
                 None => {
                     let whole_from = if is_fresh { Some(conn.extent().await?) } else { None };
@@ -170,7 +172,7 @@ where
             // The progress denominator: the in-window count when bounded, else the
             // mailbox's message count from SELECT.
             let total = match &held {
-                Held::Listed(listing) => Some(listing.uids.range(..=high).count()),
+                Held::Listed(listing, _) => Some(listing.uids.range(..=high).count()),
                 Held::UpTo { .. } => select.exists.and_then(|n| usize::try_from(n).ok()),
             };
             let until = high.saturating_add(1);
@@ -179,15 +181,18 @@ where
             // pass reconciles against what is listed (tombstoning every other local row); a
             // resume just completes.
             if groups.is_empty() {
-                let none = BTreeSet::new();
-                let untold = held.untold(&none, 1, until);
-                let listed = if is_fresh {
-                    let listed = held.present(conn, none).await?;
-                    Some((keys_of(listed.uids, mailbox, uid_validity), listed.proof))
-                } else {
-                    None
-                };
-                yield completion.end(Vec::new(), listed, untold, total);
+                let last = last_chunk(
+                    conn,
+                    held,
+                    Scanned::default(),
+                    completion,
+                    total,
+                    detail,
+                    mailbox,
+                    uid_validity,
+                    unread,
+                );
+                yield within(Box::pin(last).await?, window);
                 return;
             }
             let scan = backfill_scan(
@@ -224,7 +229,9 @@ where
         )
         .await?;
         let (mode, present) = match &delta.end {
-            End::Listed(present, _) => (PassMode::Reconcile, present.clone()),
+            End::Listed(present, _) if delta.stopped.is_none() => {
+                (PassMode::Reconcile, present.clone())
+            }
             _ => (PassMode::Additive, BTreeSet::new()),
         };
         let chunks = split_page(
@@ -238,6 +245,20 @@ where
         );
         for chunk in chunks {
             yield within(chunk, window);
+        }
+        if let Some(Stopped { at, refusal }) = delta.stopped {
+            unread.name(delta.unread, mailbox, uid_validity);
+            // Below `at` nothing is left to fetch. Every change since the cursor is still to be told
+            // as a whole, so the baseline stays, and the next pass lists the folder.
+            let reached = MailboxCursor {
+                uid_next: at,
+                reconciled: false,
+                lost: prior.lost || matches!(delta.end, End::Unproven { untold: true }),
+                ..prior
+            };
+            yield EmailChunk::additive(Vec::new(), Vec::new(), delta.total, reached.encode());
+            Err(refusal)?;
+            return;
         }
         unread
             .report(conn, &delta.unread, mailbox, uid_validity)
@@ -319,10 +340,17 @@ fn continued(prior: MailboxCursor, select: &SelectData, qresync: bool) -> Option
     }
 }
 
-/// The descending UID groups of a backfill that fetches what `listed` names up to `high`.
-fn listed_groups(listed: Listing, high: u32, fetch_batch: usize) -> (Vec<Group>, Held) {
+/// The descending UID groups of a backfill that fetches what `listed`, the answer to `search`,
+/// names up to `high`.
+fn listed_groups(
+    listed: Listing,
+    search: DatedSearch<'_>,
+    high: u32,
+    fetch_batch: usize,
+) -> (Vec<Group>, Held<'_>) {
     let descending: Vec<u32> = listed.uids.range(..=high).rev().copied().collect();
-    (list_groups(&descending, fetch_batch), Held::Listed(listed))
+    let groups = list_groups(&descending, fetch_batch);
+    (groups, Held::Listed(listed, search))
 }
 
 /// The IMAP `dd-Mon-yyyy` floor for a sync-depth window, or `None` for the full

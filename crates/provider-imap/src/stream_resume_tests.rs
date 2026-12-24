@@ -18,18 +18,18 @@ async fn a_backfill_resumes_below_its_watermark() {
     ]);
     let (mut conn, recorded) = logged_in(server).await;
 
-    let chunks = drain(&mut conn, Some("v1000;n9;g1;b6"), 3, 0).await;
+    let chunks = drain(&mut conn, Some("v1000;n9;g2;b6"), 3, 0).await;
     // Two group chunks (last completes); the already-synced group (6:8) is NOT refetched.
     assert_eq!(chunks.len(), 2);
     assert_eq!(key_of(&chunks[0], 0), "imap:v1000:u3@INBOX");
     assert_eq!(
         chunks[0].advance_to.as_ref().unwrap().as_str(),
-        "v1000;n9;g1;b3"
+        "v1000;n9;g2;b3"
     );
     // No `;r`: a resumed backfill did not reconcile, so the next pass may not skip the folder.
     assert_eq!(
         chunks[1].advance_to.as_ref().unwrap().as_str(),
-        "v1000;n9;g1"
+        "v1000;n9;g2"
     );
     // A resume saw only part of the set this session, so it completes additively (no
     // tombstone) rather than reconciling against a partial present set.
@@ -65,10 +65,10 @@ async fn a_resumed_backfill_remembers_the_cursor_it_replaced() {
     let (mut conn, _) = logged_in(server).await;
     let started = drain(&mut conn, Some("v1000;n9;m41"), 3, 0).await;
     let reached = started[0].advance_to.clone().unwrap();
-    assert_eq!(reached.as_str(), "v1000;n9;g1;x;b6");
+    assert_eq!(reached.as_str(), "v1000;n9;g2;x;b6");
 
     // Resumed with groups left, and with none.
-    for (cursor, groups) in [(reached.as_str(), 2), ("v1000;n9;g1;x;b1", 0)] {
+    for (cursor, groups) in [(reached.as_str(), 2), ("v1000;n9;g2;x;b1", 0)] {
         let server = script(&[
             GREETING,
             LOGIN_OK,
@@ -80,7 +80,7 @@ async fn a_resumed_backfill_remembers_the_cursor_it_replaced() {
         let chunks = drain(&mut conn, Some(cursor), 3, 0).await;
         let last = chunks.last().unwrap();
         assert_eq!(last.unproven(), Some(ListedAfter::LostCheckpoint));
-        assert_eq!(last.advance_to.as_ref().unwrap().as_str(), "v1000;n9;g1");
+        assert_eq!(last.advance_to.as_ref().unwrap().as_str(), "v1000;n9;g2");
         assert!(!last.is_reconcile_final());
         assert_eq!(written(&recorded).matches("UID FETCH").count(), groups);
     }

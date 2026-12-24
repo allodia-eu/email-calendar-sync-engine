@@ -13,7 +13,7 @@ const DATES: &str = "* 1 FETCH (UID 1 INTERNALDATE \"18-Mar-2025 10:00:00 +0000\
                      * 3 FETCH (UID 3 INTERNALDATE \"18-Mar-2026 10:00:00 +0000\")\r\n\
                      * 4 FETCH (UID 4 INTERNALDATE \"18-Mar-2026 10:00:00 +0000\")\r\n";
 const FLAGS: &str = "* 3 FETCH (UID 3 FLAGS ())\r\n* 4 FETCH (UID 4 FLAGS ())\r\n";
-const RECONCILED: &str = "v1000;n5;g1;m7;r";
+const RECONCILED: &str = "v1000;n5;g2;m7;r";
 
 /// The folder open, holding every UID below `uid_next`.
 fn open(uid_next: u32) -> String {
@@ -114,9 +114,9 @@ async fn a_window_search_not_answered_whole_is_decided_by_each_messages_date() {
     let content = [whole(3), whole(4)].concat();
     let paths = [
         (QRESYNC, None, content.as_str()),
-        (QRESYNC, Some("v999;n5;g1;m7;r"), content.as_str()),
+        (QRESYNC, Some("v999;n5;g2;m7;r"), content.as_str()),
         (WITHOUT[1], Some(RECONCILED), FLAGS),
-        (QRESYNC, Some("v1000;n5;g1;m7"), ""),
+        (QRESYNC, Some("v1000;n5;g2;m7"), ""),
     ];
     let answers = [
         ("missing", "", true),
@@ -202,7 +202,7 @@ async fn a_fetch_the_server_cut_off_ends_no_pass() {
     let afresh = [listed, "", &open];
     let cases: [(&[&str], _, &str, &[&str]); 4] = [
         (QRESYNC, None, &content, &afresh),
-        (QRESYNC, Some("v999;n5;g1;m7;r"), &content, &afresh),
+        (QRESYNC, Some("v999;n5;g2;m7;r"), &content, &afresh),
         (WITHOUT[1], Some(RECONCILED), flags, &["", listed, &open]),
         (QRESYNC, Some(RECONCILED), flags, &[&open]),
     ];
@@ -274,7 +274,7 @@ async fn a_uidnext_that_went_back_is_a_backfill_that_can_be_resumed() {
             &[&open, &newer, &whole(1), &open],
         )
         .await;
-        assert_eq!(read_whole.outcome(), &complete("v1000;n4;g1;m7;r", true));
+        assert_eq!(read_whole.outcome(), &complete("v1000;n4;g2;m7;r", true));
         assert_eq!(read_whole.present(), [1, 2, 3]);
 
         let cut = read(
@@ -287,7 +287,7 @@ async fn a_uidnext_that_went_back_is_a_backfill_that_can_be_resumed() {
         let Some(FeedItem::Checkpoint(at)) = cut.items.last() else {
             panic!("{:?}", cut.items);
         };
-        assert_eq!(at.state().as_str(), "v1000;n4;g1;m7;x;b2");
+        assert_eq!(at.state().as_str(), "v1000;n4;g2;m7;x;b2");
         let rest = read(
             capabilities,
             Some(at.state().as_str()),

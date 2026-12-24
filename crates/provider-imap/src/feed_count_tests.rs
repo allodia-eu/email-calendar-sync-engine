@@ -31,12 +31,12 @@ async fn a_search_shorter_than_the_folder_removes_nothing() {
     for capabilities in [WITHOUT[1], WITHOUT[0], &["ESEARCH"], QRESYNC] {
         for from in [
             None,
-            Some("v1000;n9;g1;m6;r"),
-            Some("v1000;n9;g1;m6"),
-            Some("v999;n9;g1;r"),
+            Some("v1000;n9;g2;m6;r"),
+            Some("v1000;n9;g2;m6"),
+            Some("v999;n9;g2;r"),
         ] {
             for window in [SyncWindow::full(), this_year()] {
-                if (capabilities, from) == (QRESYNC, Some("v1000;n9;g1;m6;r")) {
+                if (capabilities, from) == (QRESYNC, Some("v1000;n9;g2;m6;r")) {
                     continue;
                 }
                 let name = format!("{capabilities:?} {from:?} {window:?}");
@@ -57,7 +57,7 @@ async fn a_search_shorter_than_the_folder_is_settled_by_the_dates() {
         let dated = command.contains("INTERNALDATE)");
         silent_on(3, command, folder).filter(|_| !dated)
     });
-    let from = Some("v1000;n9;g1;r");
+    let from = Some("v1000;n9;g2;r");
     let read = read(WITHOUT[1], from, SyncWindow::full(), Folder::of(8), quirk).await;
     read.completes_with(&[1, 2, 3, 4, 5, 6, 7, 8]);
     assert_eq!(read.unreadable(), [3], "{}", read.sent);
@@ -76,7 +76,7 @@ async fn a_window_cut_to_one_less_than_the_limit_is_not_the_window() {
     let all: Vec<u32> = (1..=2578).collect();
     let yahoo: &[&str] = &["MESSAGELIMIT=1000", "PARTIAL"];
     for capabilities in [yahoo, WITHOUT[1]] {
-        for from in [None, Some("v1000;n2579;g1;r")] {
+        for from in [None, Some("v1000;n2579;g2;r")] {
             let quirk: Quirk = Box::new(|command, folder| newest_but_one(command, folder, 1000));
             let read = read(capabilities, from, this_year(), Folder::of(2578), quirk).await;
             read.completes_with(&all);
@@ -90,7 +90,7 @@ async fn a_window_cut_to_one_less_than_the_limit_is_not_the_window() {
 async fn a_folder_that_names_nothing_and_states_messages_is_not_empty() {
     let mut folder = Folder::of(4);
     folder.uid_next = None;
-    for from in [None, Some("v1000;n5;g1;m6;r"), Some("v999;n5;g1;r")] {
+    for from in [None, Some("v1000;n5;g2;m6;r"), Some("v999;n5;g2;r")] {
         for window in [SyncWindow::full(), this_year()] {
             for line in ["* SEARCH\r\n", ""] {
                 let quirk = || -> Quirk {
@@ -134,7 +134,7 @@ async fn an_empty_folder_is_one_that_states_no_messages() {
     ] {
         let mut folder = Folder::of(0);
         (folder.uid_next, folder.states_exists) = (uid_next, stated);
-        for from in [None, Some("v1000;n5;g1;m6;r")] {
+        for from in [None, Some("v1000;n5;g2;m6;r")] {
             for window in [SyncWindow::full(), this_year()] {
                 let name = format!("{uid_next:?} {stated} {from:?} {window:?}");
                 let read = stream(WITHOUT[1], from, window, folder.clone(), as_it_is()).await;
@@ -156,8 +156,8 @@ async fn a_folder_that_moves_while_it_is_counted_is_counted_again() {
     for (from, window) in [
         (None, SyncWindow::full()),
         (None, this_year()),
-        (Some("v1000;n9;g1;r"), SyncWindow::full()),
-        (Some("v1000;n9;g1;r"), this_year()),
+        (Some("v1000;n9;g2;r"), SyncWindow::full()),
+        (Some("v1000;n9;g2;r"), this_year()),
     ] {
         for arrives in [true, false] {
             let mut left = 1;
@@ -200,7 +200,7 @@ async fn an_expunge_does_not_make_up_for_a_message_left_out() {
         });
         let read = stream(
             WITHOUT[1],
-            Some("v1000;n9;g1;r"),
+            Some("v1000;n9;g2;r"),
             window,
             Folder::of(8),
             quirk,
@@ -219,7 +219,7 @@ async fn the_mail_outside_a_window_is_counted_where_the_server_can() {
     for capabilities in [&["ESEARCH"][..], WITHOUT[1]] {
         let read = read(capabilities, None, this_year(), folder.clone(), as_it_is()).await;
         read.completes_with(&[2, 3, 5, 6]);
-        let counted = read.asked("UID SEARCH RETURN (COUNT) NOT (SINCE 31-Dec-2025)");
+        let counted = read.asked("UID SEARCH RETURN (COUNT) BEFORE 31-Dec-2025");
         assert_eq!(
             counted,
             usize::from(capabilities == ["ESEARCH"]),
@@ -236,7 +236,7 @@ async fn a_folder_the_server_refuses_to_list_is_counted_by_its_dates() {
     let mut folder = Folder::of(8);
     folder.messages.remove(&4);
     for refusal in ["%tag NO not now\r\n", "%tag BAD what\r\n"] {
-        for from in [None, Some("v1000;n9;g1;m6;r"), Some("v1000;n9;g1;m6")] {
+        for from in [None, Some("v1000;n9;g2;m6;r"), Some("v1000;n9;g2;m6")] {
             for capabilities in [WITHOUT[1], QRESYNC] {
                 let quirk: Quirk = Box::new(move |command, _| {
                     command
@@ -245,7 +245,7 @@ async fn a_folder_the_server_refuses_to_list_is_counted_by_its_dates() {
                 });
                 let window = SyncWindow::full();
                 let read = read(capabilities, from, window, folder.clone(), quirk).await;
-                if (capabilities, from) != (QRESYNC, Some("v1000;n9;g1;m6;r")) {
+                if (capabilities, from) != (QRESYNC, Some("v1000;n9;g2;m6;r")) {
                     read.completes_with(&[1, 2, 3, 5, 6, 7, 8]);
                 }
             }
@@ -259,13 +259,13 @@ async fn a_mod_sequence_that_goes_back_is_a_mailbox_restored() {
     let mut folder = Folder::of(4);
     folder.modseq = 40;
     for capabilities in [QRESYNC, WITHOUT[0], &["XYMHIGHESTMODSEQ"]] {
-        for from in ["v1000;n5;g1;m45;r", "v1000;n5;g1;m45", "v1000;n5;g1;m45;b2"] {
+        for from in ["v1000;n5;g2;m45;r", "v1000;n5;g2;m45", "v1000;n5;g2;m45;b2"] {
             for window in [SyncWindow::full(), this_year()] {
                 let from = Some(from);
                 let read = stream(capabilities, from, window, folder.clone(), as_it_is()).await;
                 assert_eq!(read.changed, [1, 2, 3, 4], "{from:?}: {}", read.sent);
                 assert_eq!(read.present, Some(vec![1, 2, 3, 4]), "{from:?}");
-                assert_eq!(read.cursor, "v1000;n5;g1;m40;r");
+                assert_eq!(read.cursor, "v1000;n5;g2;m40;r");
             }
         }
     }
@@ -286,7 +286,7 @@ async fn a_folder_never_told_whole_costs_a_bounded_read_a_pass() {
             })
         };
         let folder = Folder::of(messages);
-        let from = format!("v1000;n{};g1;m6;r", messages + 1);
+        let from = format!("v1000;n{};g2;m6;r", messages + 1);
         let mut read = stream(
             capabilities,
             Some(&from),
@@ -338,7 +338,7 @@ async fn a_change_that_names_no_message_does_not_end_a_delta() {
     ] {
         let quirk: Quirk =
             Box::new(|command, _| command.contains("CHANGEDSINCE").then(|| row.to_owned()));
-        let from = Some("v1000;n5;g1;m6;r");
+        let from = Some("v1000;n5;g2;m6;r");
         let read = read(QRESYNC, from, SyncWindow::full(), Folder::of(4), quirk).await;
         read.completes_with(&[1, 2, 3, 4]);
     }
@@ -376,5 +376,56 @@ async fn a_message_missed_before_an_interruption_is_fetched_after_it() {
         }
         assert!(changed.contains(&7), "{window:?}: {changed:?} {cursor}");
         assert!(cursor.ends_with(";r"), "{cursor}");
+    }
+}
+
+/// A cursor of an older build over a folder too large for a quiet pass to read the dates of: it was
+/// never listed, so the first pass reads them all the same, and the ones after it do not.
+#[tokio::test]
+async fn a_large_quiet_folder_of_an_older_build_is_counted_once() {
+    let capabilities: &[&str] = &["MESSAGELIMIT=1000", "PARTIAL", "XYMHIGHESTMODSEQ"];
+    let folder = || Folder::of(12_000);
+    let cut = || -> Quirk { Box::new(|command, folder| newest_but_one(command, folder, 1000)) };
+    let from = Some("v1000;n12001;g1;m7;r");
+    let first = stream(capabilities, from, SyncWindow::full(), folder(), cut()).await;
+    assert_eq!(first.present.map(|uids| uids.len()), Some(12_000));
+    assert_eq!(first.cursor, "v1000;n12001;g2;m7;r");
+    // One that the server keeps short is not read again until something changes.
+    let short = || -> Quirk {
+        Box::new(|command, folder| {
+            newest_but_one(command, folder, 1000).or_else(|| silent_on(1, command, folder))
+        })
+    };
+    let mut from = "v1000;n12001;g1;m7;r".to_owned();
+    for pages in [12, 0] {
+        let read = stream(
+            capabilities,
+            Some(&from),
+            SyncWindow::full(),
+            folder(),
+            short(),
+        )
+        .await;
+        assert_eq!(read.sent.matches("(PARTIAL").count(), pages);
+        assert_eq!(
+            (read.present, read.cursor.as_str()),
+            (None, "v1000;n12001;g2;m7")
+        );
+        from = read.cursor;
+    }
+}
+
+/// The count opens the folder again, and the end rests on that open: the feed asks for no other.
+#[tokio::test]
+async fn an_end_opens_the_folder_again_once() {
+    for (capabilities, from, window) in [
+        (WITHOUT[1], None, SyncWindow::full()),
+        (WITHOUT[1], Some("v1000;n9;g2;r"), this_year()),
+        (QRESYNC, Some("v1000;n9;g2;m6"), SyncWindow::full()),
+        (QRESYNC, Some("v1000;n9;g2;m6;r"), SyncWindow::full()),
+    ] {
+        let read = read(capabilities, from, window, Folder::of(8), as_it_is()).await;
+        assert!(!matches!(read.outcome(), PassOutcome::Listed { .. }));
+        assert_eq!(read.asked("EXAMINE"), 1, "{from:?}: {}", read.sent);
     }
 }

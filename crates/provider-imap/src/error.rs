@@ -38,11 +38,11 @@ pub enum ImapError {
     #[error("IMAP authentication not possible: {0}")]
     AuthUnsupported(ServerReply),
 
-    /// The server refused a sign-in for now rather than judging the credential: `LOGIN`
-    /// answered `NO [LIMIT]` (RFC 5530), too many connections or logins, or SMTP `AUTH`
-    /// answered a 4xx. Retrying after a backoff can succeed; asking the user to sign in
-    /// again cannot help.
-    #[error("server is limiting sign-ins for this account: {0}")]
+    /// The server refused for now for the number of requests: a sign-in it did not judge the
+    /// credential of (`LOGIN` answered `NO [LIMIT]`, RFC 5530, too many connections or logins, or
+    /// SMTP `AUTH` answered a 4xx), or the content of a single message. Retrying after a backoff
+    /// can succeed; asking the user to sign in again cannot help.
+    #[error("server is limiting this account for now: {0}")]
     RateLimited(ServerReply),
 
     /// No credential could be had: the account's [`CredentialSource`](crate::CredentialSource)

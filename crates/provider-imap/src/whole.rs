@@ -7,8 +7,9 @@
 //! what was listed must number its `EXISTS`, with nothing expunged in between.
 //!
 //! - **The whole folder**: the UIDs listed below that open's `UIDNEXT`.
-//! - **A part of it**, a sync-depth window's or a band's: the UIDs in it, and those outside it,
-//!   which the opposite search names or counts.
+//! - **A part of it**, a sync-depth window's or a band's: the UIDs in it, and those outside it by
+//!   UID or by date, which a second search names or counts ([`DatedSearch::outside`]). A message
+//!   without a date the server can read is in neither, so where there is one the dates decide.
 //! - **An empty folder** states `EXISTS` as 0.
 //!
 //! What was counted short is counted once more, by each message's own date where a search was short
@@ -237,14 +238,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         search: DatedSearch<'_>,
         before: Extent,
     ) -> ImapResult<Option<(BTreeSet<u32>, usize)>> {
-        let criteria = search.criteria();
-        let Some(inside) = self.named_by(&criteria).await? else {
+        let Some(inside) = self.named_by(&search.criteria()).await? else {
             return Ok(None);
         };
         if search.is_everything() {
             return Ok(Some((inside, 0)));
         }
-        let opposite = format!("NOT ({criteria})");
+        let opposite = search.outside();
         // A server that does not state `UIDNEXT` leaves it to the UIDs, and a number has none.
         let stated = self.selected.as_ref().is_some_and(|open| open.states_next);
         if stated

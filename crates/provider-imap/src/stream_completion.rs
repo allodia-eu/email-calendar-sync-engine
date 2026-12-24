@@ -28,6 +28,8 @@ pub(crate) enum Completion {
     Band {
         /// The delta cursor, with no band in it.
         kept: MailboxCursor,
+        /// Whether the band's listing came short.
+        is_short: bool,
     },
 }
 
@@ -40,7 +42,7 @@ impl Completion {
     pub(crate) fn extent(self) -> u32 {
         match self {
             Self::Backfill { until, .. } => until,
-            Self::Band { kept } => kept.uid_next,
+            Self::Band { kept, .. } => kept.uid_next,
         }
     }
 
@@ -55,12 +57,20 @@ impl Completion {
                 uid_next: untold.map_or(frontier.uid_next, |uid| uid.min(frontier.uid_next)),
                 ..frontier
             },
-            Self::Band { kept } => MailboxCursor {
+            Self::Band { kept, is_short } => MailboxCursor {
                 band_low: Some(low),
-                ..kept
+                ..after_band(kept, is_short)
             },
         }
         .encode()
+    }
+
+    /// The same scan, once it is known whether its listing `is_short` after all.
+    pub(crate) fn told(self, is_short: bool) -> Self {
+        match self {
+            Self::Band { kept, .. } => Self::Band { kept, is_short },
+            backfill @ Self::Backfill { .. } => backfill,
+        }
     }
 
     /// The chunk that ends the scan, `listed` being every message the folder holds, for a scan
@@ -98,7 +108,16 @@ impl Completion {
                     ListedAfter::NoCheckpoint
                 })
             }
-            Self::Band { kept } => additive(changed, kept),
+            Self::Band { kept, is_short } => additive(changed, after_band(kept, is_short)),
         }
+    }
+}
+
+/// `kept` after a band. A message of one that came short is a message no delta will fetch either.
+fn after_band(kept: MailboxCursor, is_short: bool) -> MailboxCursor {
+    MailboxCursor {
+        reconciled: kept.reconciled && !is_short,
+        lost: kept.lost || is_short,
+        ..kept
     }
 }

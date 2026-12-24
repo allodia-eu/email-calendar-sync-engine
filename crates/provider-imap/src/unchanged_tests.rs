@@ -43,11 +43,11 @@ async fn delta(capabilities: &[&str], cursor: &str, replies: &[&str]) -> (Pass, 
 
 #[tokio::test]
 async fn an_unchanged_folder_costs_its_select() {
-    let (page, recorded) = delta(YAHOO, "v1000;n10;g1;m7;r", &[&select(10, 7)]).await;
+    let (page, recorded) = delta(YAHOO, "v1000;n10;g2;m7;r", &[&select(10, 7)]).await;
 
     assert_eq!(page.kind, SyncKind::Delta);
     assert!(page.changed.is_empty() && page.patched.is_empty() && page.present.is_empty());
-    assert_eq!(page.next_cursor.as_str(), "v1000;n10;g1;m7;r");
+    assert_eq!(page.next_cursor.as_str(), "v1000;n10;g2;m7;r");
     assert!(
         !written(&recorded).contains("FETCH"),
         "{}",
@@ -58,11 +58,11 @@ async fn an_unchanged_folder_costs_its_select() {
 #[tokio::test]
 async fn a_moved_modseq_reads_the_folder() {
     let flags = "* 1 FETCH (FLAGS (\\Flagged) UID 2)\r\na2 OK done\r\n";
-    let (page, recorded) = delta(YAHOO, "v1000;n10;g1;m7;r", &[&select(10, 8), flags]).await;
+    let (page, recorded) = delta(YAHOO, "v1000;n10;g2;m7;r", &[&select(10, 8), flags]).await;
 
     assert_eq!(page.kind, SyncKind::Snapshot, "the reconciling delta ran");
     assert_eq!(page.patched.len(), 1);
-    assert_eq!(page.next_cursor.as_str(), "v1000;n10;g1;m8;r");
+    assert_eq!(page.next_cursor.as_str(), "v1000;n10;g2;m8;r");
     assert!(written(&recorded).contains("a2 UID FETCH 1:9 (UID FLAGS)"));
 }
 
@@ -72,7 +72,7 @@ async fn a_server_that_does_not_say_its_modseq_tracks_every_change_is_read() {
     let flags = "* 1 FETCH (FLAGS () UID 2)\r\na2 OK done\r\n";
     let (page, _) = delta(
         &["IMAP4rev1"],
-        "v1000;n10;g1;m7;r",
+        "v1000;n10;g2;m7;r",
         &[&select(10, 7), flags],
     )
     .await;
@@ -85,12 +85,12 @@ async fn a_cursor_from_a_pass_that_did_not_reconcile_reads_the_folder_once() {
     // folder is read once more even though unchanged.
     let listed = "* SEARCH 2\r\na2 OK done\r\n";
     let flags = "* 1 FETCH (FLAGS (\\Seen) UID 2)\r\na2 OK done\r\n";
-    let (page, _) = delta(YAHOO, "v1000;n10;g1;m7", &[&select(10, 7), listed, flags]).await;
+    let (page, _) = delta(YAHOO, "v1000;n10;g2;m7", &[&select(10, 7), listed, flags]).await;
 
     assert_eq!(page.kind, SyncKind::Snapshot, "the reconciling delta ran");
     assert_eq!(
         page.next_cursor.as_str(),
-        "v1000;n10;g1;m7;r",
+        "v1000;n10;g2;m7;r",
         "and the next may skip"
     );
 }
@@ -99,10 +99,10 @@ async fn a_cursor_from_a_pass_that_did_not_reconcile_reads_the_folder_once() {
 fn new_mail_or_a_missing_modseq_is_a_change() {
     let yahoo =
         Negotiated::from_capabilities(&YAHOO.iter().map(|&c| c.to_owned()).collect::<Vec<_>>());
-    let prior = MailboxCursor::decode(&SyncState::new("v1000;n10;g1;m7;r")).unwrap();
+    let prior = MailboxCursor::decode(&SyncState::new("v1000;n10;g2;m7;r")).unwrap();
     assert!(unchanged(&yahoo, &prior, 10, Some(7)));
     assert!(!unchanged(&yahoo, &prior, 11, Some(7)));
     assert!(!unchanged(&yahoo, &prior, 10, None));
-    let without = MailboxCursor::decode(&SyncState::new("v1000;n10;g1;r")).unwrap();
+    let without = MailboxCursor::decode(&SyncState::new("v1000;n10;g2;r")).unwrap();
     assert!(!unchanged(&yahoo, &without, 10, Some(7)));
 }

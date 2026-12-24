@@ -191,7 +191,7 @@ async fn the_feed_of_a_bound_folder_offers_its_scope_alone_and_asks_nothing_to_s
     let newer = FeedScope::new(scopes[0].scope().clone(), RAW_STATE_FEED + 1);
     let window = || MailboxWindows::new(SyncWindow::full());
     for foreign in [&elsewhere, &newer] {
-        let from = Checkpoint::new(foreign.clone(), SyncState::new("v1000;n5;g1;r"));
+        let from = Checkpoint::new(foreign.clone(), SyncState::new("v1000;n5;g2;r"));
         for (scope, from) in [(foreign, None), (&scopes[0], Some(&from))] {
             let refused = feed.pass(scope, from, window(), TUNING).next().await;
             assert!(matches!(refused, Err(PassFailure::InvalidCursor)));
@@ -227,8 +227,8 @@ async fn a_first_sync_of_two_parts_checkpoints_the_first_and_is_complete_after_t
         };
         assert_eq!((first.changed.len(), last.changed.len()), (2, 2));
         assert_eq!(last.present.len(), 4);
-        assert_eq!(between.state().as_str(), "v1000;n5;g1;m7;b3");
-        assert_eq!(outcome, &complete("v1000;n5;g1;m7;r", false));
+        assert_eq!(between.state().as_str(), "v1000;n5;g2;m7;b3");
+        assert_eq!(outcome, &complete("v1000;n5;g2;m7;r", false));
         assert!(
             written(&recorded).contains("a4 EXAMINE \"INBOX\"\r\n"),
             "{}",
@@ -239,14 +239,14 @@ async fn a_first_sync_of_two_parts_checkpoints_the_first_and_is_complete_after_t
 
 #[tokio::test]
 async fn the_kind_of_session_decides_how_a_pass_from_a_reconciled_folder_ends() {
-    const FROM: &str = "v1000;n5;g1;m7;r";
+    const FROM: &str = "v1000;n5;g2;m7;r";
     let delta = [
         opened("a1", 1000, 5, 9),
         done("a2", "* VANISHED (EARLIER) 2\r\n"),
         opened("a3", 1000, 5, 9),
     ];
     let outcome = end(QRESYNC, Some(FROM), &delta).await.unwrap();
-    assert_eq!(outcome, exhausted(FROM, "v1000;n5;g1;m9;r"));
+    assert_eq!(outcome, exhausted(FROM, "v1000;n5;g2;m9;r"));
 
     let flags = "* 1 FETCH (UID 1 FLAGS ())\r\n* 2 FETCH (UID 3 FLAGS (\\Seen))\r\n";
     let reconcile = [
@@ -257,7 +257,7 @@ async fn the_kind_of_session_decides_how_a_pass_from_a_reconciled_folder_ends() 
     ];
     for capabilities in WITHOUT {
         let outcome = end(capabilities, Some(FROM), &reconcile).await.unwrap();
-        assert_eq!(outcome, complete("v1000;n5;g1;m9;r", true));
+        assert_eq!(outcome, complete("v1000;n5;g2;m9;r", true));
     }
 
     // Yahoo: the mod-sequence moves on every change, so one that did not ends the delta.
@@ -273,8 +273,8 @@ async fn a_session_that_gained_qresync_reads_an_older_cursors_folder_whole_once(
         messages("a2", &[1, 2]),
         opened("a3", 1000, 3, 7),
     ];
-    let outcome = end(QRESYNC, Some("v1000;n3;g1;r"), &snapshot).await;
-    assert_eq!(outcome.unwrap(), complete("v1000;n3;g1;m7;r", true));
+    let outcome = end(QRESYNC, Some("v1000;n3;g2;r"), &snapshot).await;
+    assert_eq!(outcome.unwrap(), complete("v1000;n3;g2;m7;r", true));
 }
 
 #[tokio::test]
@@ -285,7 +285,7 @@ async fn a_cursor_of_another_numbering_is_a_resync() {
         opened("a3", 1001, 3, 7),
     ];
     // A reconciled cursor, and one of a backfill that had not finished.
-    for from in ["v1000;n9;g1;m7;r", "v1000;n9;g1;m7;b4"] {
+    for from in ["v1000;n9;g2;m7;r", "v1000;n9;g2;m7;b4"] {
         for capabilities in [QRESYNC, WITHOUT[0], WITHOUT[1]] {
             let done = finished(collected(capabilities, Some(from), &snapshot).await);
             assert!(matches!(
@@ -363,7 +363,7 @@ async fn the_items_before_the_end_are_those_the_bridge_reads() {
         messages("a3", &[5]),
         opened("a4", 1000, 6, 9),
     ];
-    for (from, replies) in [(None, &first), (Some("v1000;n5;g1;m7;r"), &delta)] {
+    for (from, replies) in [(None, &first), (Some("v1000;n5;g2;m7;r"), &delta)] {
         let from = from.map(checkpoint);
         let (own, _) = provider(QRESYNC, replies).await;
         let feed = own.folder_feed(&account());

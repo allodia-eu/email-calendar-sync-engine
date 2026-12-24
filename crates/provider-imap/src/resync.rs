@@ -126,7 +126,7 @@ where
     let mut patched: Vec<MailStateChange> = Vec::new();
     let mut flagged: BTreeSet<u32> = BTreeSet::new();
     for set in &held {
-        for row in conn.uid_fetch_unless_refused(set, STATE_ITEMS).await? {
+        for row in conn.uid_fetch_set(set, STATE_ITEMS).await? {
             // A bounded set returns only what it names, but a server may interleave an
             // unsolicited row for a message another client changed; one above the
             // watermark is an arrival, fetched whole below.
@@ -137,10 +137,7 @@ where
         }
     }
 
-    let mut arrivals: Vec<FetchRow> = Vec::new();
-    for set in &arriving {
-        arrivals.extend(conn.uid_fetch_metadata_unless_refused(set, detail).await?);
-    }
+    let mut arrivals: Vec<FetchRow> = conn.uid_fetch_metadata_sets(&arriving, detail).await?;
     arrivals.retain(|row| row.uid >= synced_below);
     // Every message a row named.
     let mut named: BTreeSet<u32> = arrivals.iter().map(|row| row.uid).collect();
@@ -178,6 +175,7 @@ where
     let again = ask_again(conn, missing, detail).await?;
     arrivals.extend(again.rows);
     unread.extend(again.unread);
+    let stopped = again.stopped;
     arrivals.sort_unstable_by_key(|row| Reverse(row.uid));
     let answered: BTreeSet<u32> = arrivals.iter().map(|row| row.uid).collect();
     let changed: Vec<Message> = arrivals
@@ -191,7 +189,8 @@ where
         patched,
         removed: Vec::new(),
         unread,
-        end: End::of(present, &answered, synced_below, uid_next),
+        end: End::of(present, &answered, synced_below, uid_next, stopped.as_ref()),
+        stopped,
     })
 }
 

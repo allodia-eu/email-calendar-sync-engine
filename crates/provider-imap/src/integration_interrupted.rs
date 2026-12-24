@@ -25,22 +25,22 @@ use crate::{
 };
 
 /// The copy of a mailbox the engine keeps.
-type Mirror = SqliteStore<ManualClock>;
+pub(crate) type Mirror = SqliteStore<ManualClock>;
 
 /// With QRESYNC no later delta names the expunged message; without it every pass lists the folder.
-const SESSIONS: [&[&str]; 2] = [&["QRESYNC", "LIST-STATUS"], &["LIST-STATUS"]];
+pub(crate) const SESSIONS: [&[&str]; 2] = [&["QRESYNC", "LIST-STATUS"], &["LIST-STATUS"]];
 /// How the cursor went: cleared, written by an older sync, or by a sync before versions.
 const LOST: [Option<&str>; 3] = [None, Some("v1000;n7;g0;m7;r"), Some("v1000;n7;m7")];
 
 /// The account's one folder.
 const LISTED: &str = "* LIST () \"/\" \"INBOX\"\r\n* STATUS \"INBOX\" (UNSEEN 0)\r\n";
 
-fn account() -> AccountId {
+pub(crate) fn account() -> AccountId {
     AccountId::try_from("imap-acct").unwrap()
 }
 
 /// A session over `folder` that ends at the content fetch after the first `groups`.
-async fn session(
+pub(crate) async fn session(
     capabilities: &[&str],
     folder: &Folder,
     groups: usize,
@@ -65,7 +65,7 @@ async fn session(
 }
 
 /// One sync, two messages a group.
-async fn sync(provider: &ImapProvider<DuplexStream>, store: &Mirror) -> MailSyncReport {
+pub(crate) async fn sync(provider: &ImapProvider<DuplexStream>, store: &Mirror) -> MailSyncReport {
     sync_mail(
         core::slice::from_ref(provider),
         store,
@@ -83,14 +83,14 @@ fn uid(key: &str) -> u32 {
     uid.split_once('@').unwrap().0.parse().unwrap()
 }
 
-async fn held(provider: &ImapProvider<DuplexStream>, store: &Mirror) -> BTreeSet<u32> {
+pub(crate) async fn held(provider: &ImapProvider<DuplexStream>, store: &Mirror) -> BTreeSet<u32> {
     let scope = provider.email_scope(&account());
     let keys = store.object_keys(&scope).await.unwrap();
     keys.iter().map(|key| uid(key.as_str())).collect()
 }
 
 /// Leaves `cursor` recorded for the folder, and its rows as they are.
-async fn replace_cursor(
+pub(crate) async fn replace_cursor(
     provider: &ImapProvider<DuplexStream>,
     store: &Mirror,
     cursor: Option<&str>,

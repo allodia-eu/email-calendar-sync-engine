@@ -12,13 +12,14 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     mail::message_from_fetch,
-    metadata_fetch::{fetch_items, needs_structure, settle_across, spare_helpers},
+    metadata_fetch::{STRUCTURE_BATCH, fetch_items, needs_structure, settle_across, spare_helpers},
     parse::FetchRow,
     pool::ImapPool,
+    refused::{Apart, Order},
     stream_completion::Completion,
     stream_groups::Group,
     transport::Connection,
-    unanswered::{Held, Unread, ask_again, keys_of},
+    unanswered::{Held, Unread, keys_of, next_again},
 };
 
 /// Streams the backfill's descending UID `groups` row by row, emitting an additive
@@ -41,7 +42,7 @@ pub(crate) fn backfill_scan<'c, S>(
     mailbox: &'c MailboxId,
     uid_validity: u32,
     groups: Vec<Group>,
-    mut held: Held,
+    mut held: Held<'c>,
     completion: Completion,
     total: Option<usize>,
     chunk_size: usize,
@@ -54,11 +55,9 @@ where
     async_stream::try_stream! {
         let is_full = |buf: &[Message]| chunk_size != 0 && buf.len() >= chunk_size;
         let last_index = groups.len().saturating_sub(1);
-        // Every message whose content came.
-        let mut read: BTreeSet<u32> = BTreeSet::new();
-        // The UID the groups so far reach down to, and the lowest above it nobody can account for.
+        let mut scanned = Scanned::default();
+        // The UID the groups so far reach down to.
         let mut reached = completion.extent();
-        let mut untold: Option<u32> = None;
         for (index, group) in groups.into_iter().enumerate() {
             conn.uid_fetch_stream_start(&group.spec, fetch_items(detail)).await?;
             let mut buf: Vec<Message> = Vec::new();
@@ -104,7 +103,7 @@ where
                 };
                 let message = message_from_fetch(&row, mailbox, uid_validity);
                 if first_seen {
-                    read.insert(row.uid);
+                    scanned.read.insert(row.uid);
                     conn.lent.answered(row.uid);
                 }
                 // A correction whose first copy has not gone out yet takes its place, so one chunk
@@ -123,11 +122,12 @@ where
                     yield EmailChunk::additive_held(core::mem::take(&mut buf), Vec::new(), total);
                 }
             }
-            let missing = held.unanswered(conn, &group, &read).await?;
-            if !missing.is_empty() {
-                let again = ask_again(conn, missing, detail).await?;
-                for row in &again.rows {
-                    read.insert(row.uid);
+            let missing = held.unanswered(conn, &group, &scanned.read).await?;
+            let per_set = conn.negotiated.within_message_limit(STRUCTURE_BATCH);
+            let mut apart = Apart::new(missing, per_set, Order::NewestFirst);
+            while let Some(piece) = next_again(conn, &mut apart, detail).await? {
+                for row in &piece.rows {
+                    scanned.read.insert(row.uid);
                     buf.push(message_from_fetch(row, mailbox, uid_validity));
                     if is_full(&buf) {
                         yield EmailChunk::additive_held(
@@ -137,7 +137,7 @@ where
                         );
                     }
                 }
-                if !again.unread.is_empty() {
+                if !piece.unread.is_empty() {
                     if !buf.is_empty() {
                         yield EmailChunk::additive_held(
                             core::mem::take(&mut buf),
@@ -146,28 +146,107 @@ where
                         );
                     }
                     unread
-                        .report(conn, &again.unread, mailbox, uid_validity)
+                        .report(conn, &piece.unread, mailbox, uid_validity)
                         .await?;
+                    scanned.passed.extend(piece.unread);
+                }
+                if conn.lent.has_redialled() && !apart.is_done() {
+                    // This pass may run out of sessions before the group ends. The next one goes on
+                    // from here.
+                    let untold = held.untold(&scanned.read, piece.low, reached);
+                    scanned.untold = untold.or(scanned.untold);
+                    reached = piece.low;
+                    let checkpoint = completion.checkpoint(piece.low, scanned.untold);
+                    yield EmailChunk::additive(
+                        core::mem::take(&mut buf),
+                        Vec::new(),
+                        total,
+                        checkpoint,
+                    );
                 }
             }
             let low = if index == last_index { 1 } else { group.low };
-            untold = held.untold(&read, low, reached).or(untold);
+            scanned.untold = held.untold(&scanned.read, low, reached).or(scanned.untold);
             reached = group.low;
             if index == last_index {
-                // The completing chunk advances to the steady-state cursor and, for a fresh
-                // pass, reconciles against everything the folder holds.
-                let listed = if completion.reconciles() {
-                    let listed = held.present(conn, core::mem::take(&mut read)).await?;
-                    Some((keys_of(listed.uids, mailbox, uid_validity), listed.proof))
-                } else {
-                    None
-                };
-                yield completion.end(buf, listed, untold, total);
-            } else {
-                // An intermediate group checkpoints its lowest UID (the resume point).
-                let checkpoint = completion.checkpoint(group.low, untold);
-                yield EmailChunk::additive(buf, Vec::new(), total, checkpoint);
+                scanned.changed = buf;
+                let last = last_chunk(
+                    conn,
+                    held,
+                    scanned,
+                    completion,
+                    total,
+                    detail,
+                    mailbox,
+                    uid_validity,
+                    unread,
+                );
+                yield Box::pin(last).await?;
+                return;
             }
+            // An intermediate group checkpoints its lowest UID (the resume point).
+            let checkpoint = completion.checkpoint(group.low, scanned.untold);
+            yield EmailChunk::additive(buf, Vec::new(), total, checkpoint);
         }
     }
+}
+
+/// What a scan's groups found.
+#[derive(Debug, Default)]
+pub(crate) struct Scanned {
+    /// The messages of the last group that have not gone out.
+    changed: Vec<Message>,
+    /// Every message whose content came.
+    read: BTreeSet<u32>,
+    /// Those that gave none twice.
+    passed: BTreeSet<u32>,
+    /// The lowest UID nobody can account for.
+    untold: Option<u32>,
+}
+
+/// The chunk that ends a scan. A listing that came short is taken once more first
+/// ([`Held::list_again`]). It advances to the steady-state cursor and, for a fresh pass, reconciles
+/// against everything the folder holds.
+#[allow(clippy::too_many_arguments)] // how the scan completes, and what a fetch needs
+pub(crate) async fn last_chunk<S>(
+    conn: &mut Connection<S>,
+    mut held: Held<'_>,
+    scanned: Scanned,
+    completion: Completion,
+    total: Option<usize>,
+    detail: MessageDetail,
+    mailbox: &MailboxId,
+    uid_validity: u32,
+    unread: Unread<'_>,
+) -> ProviderResult<EmailChunk>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let Scanned {
+        mut changed,
+        mut read,
+        passed,
+        ..
+    } = scanned;
+    let highest = completion.extent().saturating_sub(1);
+    let again = held
+        .list_again(conn, &(&read | &passed), highest, detail)
+        .await?;
+    for row in &again.rows {
+        read.insert(row.uid);
+        changed.push(message_from_fetch(row, mailbox, uid_validity));
+    }
+    unread
+        .report(conn, &again.unread, mailbox, uid_validity)
+        .await?;
+    let listed = if completion.reconciles() {
+        let listed = held.present(conn, read).await?;
+        Some((keys_of(listed.uids, mailbox, uid_validity), listed.proof))
+    } else {
+        None
+    };
+    let untold = scanned.untold.filter(|_| held.is_short());
+    Ok(completion
+        .told(held.is_short())
+        .end(changed, listed, untold, total))
 }

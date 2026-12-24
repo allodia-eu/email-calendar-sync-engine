@@ -133,7 +133,7 @@ async fn a_reset_snapshot_through_the_page_path_asks_for_the_identity_items() {
     let (mut conn, recorded) =
         logged_in(&[GREETING, LOGIN_OK, &select, &identity_resp("a3", &[1, 2])]).await;
 
-    let chunks = drain(&mut conn, Some("v999;n50;g1")).await;
+    let chunks = drain(&mut conn, Some("v999;n50;g2")).await;
 
     let changed: usize = chunks.iter().map(|c| c.changed.len()).sum();
     assert_eq!(changed, 2);
@@ -151,7 +151,7 @@ async fn a_delta_without_qresync_takes_identity_arrivals_and_drops_a_flag_only_r
     );
     let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, &select, flags, &arrivals]).await;
 
-    let chunks = drain(&mut conn, Some("v1000;n3;g1")).await;
+    let chunks = drain(&mut conn, Some("v1000;n3;g2")).await;
 
     let changed: Vec<&Message> = chunks.iter().flat_map(|c| &c.changed).collect();
     assert_eq!(changed.len(), 2, "the flag-only row is not a message");

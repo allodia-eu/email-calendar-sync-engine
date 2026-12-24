@@ -3,7 +3,7 @@
 //! Some servers answer the whole `UID FETCH` with a `NO` when one message of it cannot be read, or
 //! close the session with a `BYE`. Asked for again as it was, that group would fail at every pass
 //! and stop its folder. So it is asked for in halves, down to the one message
-//! ([`Connection::uid_fetch_apart`]), on a new session where the server closed the old one.
+//! ([`Apart`]), on a new session where the server closed the old one.
 //!
 //! **A message is refused, and not its server, only while others are answered.** A server that
 //! gives nothing for now refuses each message too, and to pass over those would lose them. So every
@@ -12,15 +12,22 @@
 //! folder whose only message is refused has no witness and fails at each pass, until it has
 //! another.
 //!
+//! **Nor is it refused where the `NO` says that asking again may help**: something is in use or
+//! down, or there were too many requests. That fails the call too, for one message as for many.
+//!
 //! The cost is bounded: a group of `n` messages takes at most `2n` commands, one refused message
-//! about `2 log2(n)`, and a borrow of a connection dials at most [`MAX_REDIALS`] times.
+//! about `2 log2(n)`, and a borrow of a connection dials at most [`MAX_REDIALS`] times. **A folder
+//! with more such messages than that is got through pass by pass**: content is asked for in an
+//! order its reader can keep a position in ([`Apart`]), so what one pass settled the next does not
+//! ask for. An attachment flag or a message's state is no part of a position, so a pass that has
+//! used half its sessions leaves the rest of those as they are.
 
 use std::collections::BTreeSet;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    error::{ImapError, ImapResult},
+    error::{ImapError, ImapResult, ServerReply},
     parse::FetchRow,
     pool::Dial,
     sync::uid_set_spec,
@@ -30,6 +37,10 @@ use crate::{
 /// The most sessions one borrow opens in place of ones the server closed: enough to find six
 /// messages among five hundred.
 const MAX_REDIALS: u32 = 64;
+
+/// How many of them go to anything but asking for content apart, which takes fewer than the rest to
+/// settle its first messages.
+const SPARED_REDIALS: u32 = MAX_REDIALS / 2;
 
 /// How many messages in a row are refused before a witness is asked for.
 const REFUSED_IN_A_ROW: usize = 4;
@@ -62,6 +73,15 @@ impl<S> Lent<S> {
         }
     }
 
+    /// Whether the server closed any session of this borrow.
+    pub(crate) fn has_redialled(&self) -> bool {
+        self.redials > 0
+    }
+
+    fn has_spared(&self) -> bool {
+        self.redials >= SPARED_REDIALS
+    }
+
     /// Notes a message whose content came.
     pub(crate) fn answered(&mut self, uid: u32) {
         self.answered = Some(uid);
@@ -70,15 +90,15 @@ impl<S> Lent<S> {
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// Whether the session can go on after `refusal`, the end of a `UID FETCH`: as it is after a
-    /// `NO`, and after a `BYE` as a new one with the same mailbox open. `false` for any other
-    /// failure, and where no session can be had.
+    /// `NO`, and after a `BYE` as a new one with the same mailbox open. `false` for a `NO` that
+    /// holds only for now, for any other failure, and where no session can be had.
     ///
     /// # Errors
     ///
     /// [`ImapError::Renumbered`] when the mailbox has another `UIDVALIDITY` on the new session.
     pub(crate) async fn goes_on_after(&mut self, refusal: &ImapError) -> ImapResult<bool> {
         match refusal {
-            ImapError::No(_) => return Ok(true),
+            ImapError::No(reply) => return Ok(!holds_for_now(reply)),
             ImapError::Bye(_) => {}
             _ => return Ok(false),
         }
@@ -123,48 +143,39 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         }
     }
 
+    /// [`uid_fetch_unless_refused`](Self::uid_fetch_unless_refused), for one of many sets: not
+    /// asked at all once refusals have taken [`SPARED_REDIALS`] sessions, so that the rest are left
+    /// for asking apart.
+    pub(crate) async fn uid_fetch_set(
+        &mut self,
+        set: &str,
+        items: &str,
+    ) -> ImapResult<Vec<FetchRow>> {
+        if self.lent.has_spared() {
+            return Ok(Vec::new());
+        }
+        self.uid_fetch_unless_refused(set, items).await
+    }
+
     /// The rows of `uids`, at most `per_set` a command, a refused set asked for in halves. A
-    /// message refused on its own has no row (module docs).
+    /// message refused on its own has no row, and neither has any that is left once refusals have
+    /// taken [`SPARED_REDIALS`] sessions: this is for what a message can be stored without.
     ///
     /// # Errors
     ///
-    /// Those of the commands, and the refusal where no witness answers.
+    /// Those of [`Apart::next`].
     pub(crate) async fn uid_fetch_apart(
         &mut self,
         uids: &BTreeSet<u32>,
         items: &str,
         per_set: usize,
     ) -> ImapResult<Vec<FetchRow>> {
-        let all: Vec<u32> = uids.iter().copied().collect();
-        let mut rows: Vec<FetchRow> = Vec::new();
-        let mut sets: Vec<&[u32]> = all.chunks(per_set.max(1)).rev().collect();
-        let mut in_a_row = 0;
-        while let Some(set) = sets.pop() {
-            let refusal = match self.uid_fetch(&uid_set_spec(set), items).await {
-                Ok(answer) => {
-                    if let Some(row) = answer.iter().find(|row| uids.contains(&row.uid)) {
-                        self.lent.answered(row.uid);
-                        in_a_row = 0;
-                    }
-                    rows.extend(answer);
-                    continue;
-                }
-                Err(refusal) => refusal,
-            };
-            if !self.goes_on_after(&refusal).await? {
-                return Err(refusal);
-            }
-            if set.len() > 1 {
-                let (low, high) = set.split_at(set.len() / 2);
-                sets.extend([high, low]);
-                continue;
-            }
-            in_a_row += 1;
-            if in_a_row >= REFUSED_IN_A_ROW || sets.is_empty() {
-                if !self.answers(uids, items).await? {
-                    return Err(refusal);
-                }
-                in_a_row = 0;
+        let mut apart = Apart::new(uids.clone(), per_set, Order::OldestFirst);
+        let mut rows = Vec::new();
+        while let Some(settled) = apart.next(self, items).await? {
+            rows.extend(settled.rows);
+            if self.lent.has_spared() {
+                break;
             }
         }
         Ok(rows)
@@ -201,5 +212,163 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             self.lent.answered(uid);
         }
         Ok(came)
+    }
+}
+
+/// Whether a `NO` says that the command may pass if asked again: another session holds what it
+/// needs, or a part of the server is down (RFC 5530 §3).
+///
+/// `[SERVERBUG]` is not among them, though it is temporary elsewhere
+/// ([`opens_with_temporary_code`](crate::error::opens_with_temporary_code)): Dovecot sends it for a
+/// message it cannot read, each time. The witness tells that from a server that fails for all.
+fn holds_for_now(reply: &ServerReply) -> bool {
+    ["INUSE", "UNAVAILABLE"]
+        .iter()
+        .any(|code| reply.opens_with(code))
+}
+
+/// Which end of the messages is asked for first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Order {
+    OldestFirst,
+    NewestFirst,
+}
+
+/// Messages settled together: each was answered for, or is not given while others are.
+#[derive(Debug)]
+pub(crate) struct Settled {
+    pub(crate) uids: BTreeSet<u32>,
+    pub(crate) rows: Vec<FetchRow>,
+}
+
+/// Messages asked for apart, in order: what is settled lies on one side of all that is not, so a
+/// reader can end there.
+#[derive(Debug)]
+pub(crate) struct Apart {
+    order: Order,
+    /// Every message asked for.
+    asked: BTreeSet<u32>,
+    /// The ones not settled yet.
+    left: BTreeSet<u32>,
+    /// The sets still to be asked for, the next one last.
+    sets: Vec<Vec<u32>>,
+    /// Since the last settled ones: what came, and the last refusal with how many there were.
+    rows: Vec<FetchRow>,
+    refused: Option<ImapError>,
+    in_a_row: usize,
+}
+
+impl Apart {
+    /// Asks for `uids`, at most `per_set` of them a command.
+    pub(crate) fn new(uids: BTreeSet<u32>, per_set: usize, order: Order) -> Self {
+        let all: Vec<u32> = uids.iter().copied().collect();
+        let mut sets: Vec<Vec<u32>> = match order {
+            Order::OldestFirst => all.chunks(per_set.max(1)).map(<[u32]>::to_vec).collect(),
+            Order::NewestFirst => all.rchunks(per_set.max(1)).map(<[u32]>::to_vec).collect(),
+        };
+        sets.reverse();
+        Self {
+            order,
+            left: uids.clone(),
+            asked: uids,
+            sets,
+            rows: Vec::new(),
+            refused: None,
+            in_a_row: 0,
+        }
+    }
+
+    /// Whether every message is settled.
+    pub(crate) fn is_done(&self) -> bool {
+        self.left.is_empty()
+    }
+
+    /// The next messages to be settled, `None` after the last. A message refused on its own is
+    /// settled once another is answered (module docs).
+    ///
+    /// # Errors
+    ///
+    /// Those of the commands, and the refusal where it holds for now, no session can be had or no
+    /// witness answers. What was settled before stays so.
+    pub(crate) async fn next<S>(
+        &mut self,
+        conn: &mut Connection<S>,
+        items: &str,
+    ) -> ImapResult<Option<Settled>>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send,
+    {
+        while let Some(mut set) = self.sets.pop() {
+            let refusal = match conn.uid_fetch(&uid_set_spec(&set), items).await {
+                Ok(answer) => {
+                    if let Some(row) = answer.iter().find(|row| self.asked.contains(&row.uid)) {
+                        conn.lent.answered(row.uid);
+                        self.refused = None;
+                    }
+                    self.rows.extend(answer);
+                    if self.refused.is_none() {
+                        return Ok(Some(self.settle()));
+                    }
+                    continue;
+                }
+                Err(refusal) => refusal,
+            };
+            if !conn.goes_on_after(&refusal).await? {
+                return Err(refusal);
+            }
+            if set.len() > 1 {
+                let high = set.split_off(set.len() / 2);
+                self.sets.extend(match self.order {
+                    Order::OldestFirst => [high, set],
+                    Order::NewestFirst => [set, high],
+                });
+                continue;
+            }
+            // Of one message it is no word on the size of the set.
+            if let ImapError::No(reply) = &refusal
+                && reply.opens_with("LIMIT")
+            {
+                return Err(ImapError::RateLimited(reply.clone()));
+            }
+            self.in_a_row = if self.refused.is_some() {
+                self.in_a_row + 1
+            } else {
+                1
+            };
+            self.refused = Some(refusal);
+            if self.in_a_row >= REFUSED_IN_A_ROW {
+                break;
+            }
+        }
+        let Some(refusal) = self.refused.take() else {
+            return Ok(None);
+        };
+        if conn.answers(&self.asked, items).await? {
+            Ok(Some(self.settle()))
+        } else {
+            Err(refusal)
+        }
+    }
+
+    /// Everything on the near side of the sets still to be asked for.
+    fn settle(&mut self) -> Settled {
+        let next = self.sets.last();
+        let uids = match (
+            self.order,
+            next.and_then(|set| Some((*set.first()?, *set.last()?))),
+        ) {
+            (_, None) => core::mem::take(&mut self.left),
+            (Order::OldestFirst, Some((lowest, _))) => {
+                let left = self.left.split_off(&lowest);
+                core::mem::replace(&mut self.left, left)
+            }
+            (Order::NewestFirst, Some((_, highest))) => {
+                self.left.split_off(&highest.saturating_add(1))
+            }
+        };
+        Settled {
+            uids,
+            rows: core::mem::take(&mut self.rows),
+        }
     }
 }

@@ -21,7 +21,7 @@ use crate::{
     qresync::Baseline,
     transport::Connection,
     transport_search::DatedSearch,
-    unanswered::answers_every_uid,
+    unanswered::{Stopped, answers_every_uid},
     whole::{Listing, Proof},
 };
 
@@ -35,6 +35,8 @@ pub(crate) struct Delta {
     /// content, and stored ones no flags.
     pub(crate) unread: BTreeSet<u32>,
     pub(crate) total: Option<usize>,
+    /// Why the arrivals from a UID on are left to the next pass, whatever `end` says.
+    pub(crate) stopped: Option<Stopped>,
     pub(crate) end: End,
 }
 
@@ -54,8 +56,16 @@ pub(crate) enum End {
 
 impl End {
     /// The end of a delta that listed the folder, `present` being the listing and what the pass
-    /// read besides, and `answered` the arrivals from `low` to below `end` whose content came.
-    pub(crate) fn of(present: Listing, answered: &BTreeSet<u32>, low: u32, end: u32) -> Self {
+    /// read besides, and `answered` the arrivals from `low` to below `end` whose content came. A
+    /// pass that `stopped` says nothing of the arrivals from there on.
+    pub(crate) fn of(
+        present: Listing,
+        answered: &BTreeSet<u32>,
+        low: u32,
+        end: u32,
+        stopped: Option<&Stopped>,
+    ) -> Self {
+        let end = stopped.map_or(end, |stopped| stopped.at);
         match present.proof {
             Some(proof) => Self::Listed(present.uids, proof),
             None => Self::Unproven {
@@ -115,6 +125,7 @@ where
             removed: Vec::new(),
             unread: BTreeSet::new(),
             total: None,
+            stopped: None,
             end: End::Unchanged,
         });
     }

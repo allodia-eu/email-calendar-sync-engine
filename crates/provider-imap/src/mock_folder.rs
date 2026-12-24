@@ -2,8 +2,9 @@
 //! answers before them. A test bends one answer with a [`Quirk`] and leaves the rest true.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
+    iter::Peekable,
     sync::{Arc, Mutex},
 };
 
@@ -38,6 +39,8 @@ pub(crate) struct Folder {
 
 pub(crate) const INSIDE: &str = "18-Mar-2026";
 pub(crate) const BEFORE: &str = "18-Mar-2025";
+/// A date nobody can read.
+pub(crate) const UNDATED: &str = "00-Xxx-0000";
 
 impl Folder {
     /// UIDs 1 to `count`, all inside the window.
@@ -90,49 +93,12 @@ impl Folder {
 
     /// The UIDs held of a sequence set.
     pub(crate) fn in_set(&self, set: &str) -> Vec<u32> {
-        let newest = self.messages.keys().next_back().copied().unwrap_or(0);
-        let number = |end: &str| end.parse().unwrap_or(newest);
-        let ranges: Vec<(u32, u32)> = set
-            .split(',')
-            .map(|part| {
-                let (low, high) = part.split_once(':').unwrap_or((part, part));
-                let (low, high) = (number(low), number(high));
-                (low.min(high), low.max(high))
-            })
-            .collect();
-        let held = self.messages.keys().copied();
-        held.filter(|uid| ranges.iter().any(|(low, high)| (low..=high).contains(&uid)))
-            .collect()
+        in_set(&self.messages, set).into_iter().collect()
     }
 
     /// The UIDs `criteria` name.
     pub(crate) fn search(&self, criteria: &str) -> Vec<u32> {
-        if let Some(inner) = criteria.strip_prefix("NOT (") {
-            let inner = self.search(inner.trim_end_matches(')'));
-            let held = self.messages.keys().copied();
-            return held.filter(|uid| !inner.contains(uid)).collect();
-        }
-        let mut uids: Vec<u32> = self.messages.keys().copied().collect();
-        let mut words = criteria.split(' ');
-        while let Some(word) = words.next() {
-            match word {
-                "ALL" => {}
-                "UID" => {
-                    let set = self.in_set(words.next().unwrap());
-                    uids.retain(|uid| set.contains(uid));
-                }
-                "SINCE" => {
-                    let day = imap_day(words.next().unwrap()).unwrap();
-                    uids.retain(|uid| imap_day(self.messages[uid]).unwrap() >= day);
-                }
-                "BEFORE" => {
-                    let day = imap_day(words.next().unwrap()).unwrap();
-                    uids.retain(|uid| imap_day(self.messages[uid]).unwrap() < day);
-                }
-                other => panic!("a criterion the mailbox does not know: {other}"),
-            }
-        }
-        uids
+        named_by(&self.messages, criteria).into_iter().collect()
     }
 
     pub(crate) fn fetch(&self, arguments: &str) -> String {
@@ -192,6 +158,68 @@ impl Folder {
             return String::new();
         }
         panic!("a command the mailbox does not know: {command}");
+    }
+}
+
+fn in_set<D>(messages: &BTreeMap<u32, D>, set: &str) -> BTreeSet<u32> {
+    let newest = messages.keys().next_back().copied().unwrap_or(0);
+    let number = |end: &str| end.parse().unwrap_or(newest);
+    let ranges: Vec<(u32, u32)> = set
+        .split(',')
+        .map(|part| {
+            let (low, high) = part.split_once(':').unwrap_or((part, part));
+            let (low, high) = (number(low), number(high));
+            (low.min(high), low.max(high))
+        })
+        .collect();
+    let held = messages.keys().copied();
+    held.filter(|uid| ranges.iter().any(|(low, high)| (low..=high).contains(&uid)))
+        .collect()
+}
+
+/// The UIDs `criteria` name among `messages`, each with its arrival date. One whose date is no date
+/// is neither before a day nor since one.
+pub(crate) fn named_by<D: AsRef<str>>(
+    messages: &BTreeMap<u32, D>,
+    criteria: &str,
+) -> BTreeSet<u32> {
+    let words = criteria.replace('(', "( ").replace(')', " )");
+    let mut words = words.split_whitespace().peekable();
+    let mut uids: BTreeSet<u32> = messages.keys().copied().collect();
+    while words.peek().is_some() {
+        uids = &uids & &key(messages, &mut words);
+    }
+    uids
+}
+
+/// The UIDs the next search key names.
+fn key<'w, D: AsRef<str>>(
+    messages: &BTreeMap<u32, D>,
+    words: &mut Peekable<impl Iterator<Item = &'w str>>,
+) -> BTreeSet<u32> {
+    let all: BTreeSet<u32> = messages.keys().copied().collect();
+    let dated = |bound: &str, named: fn(time::Date, time::Date) -> bool| {
+        let bound = imap_day(bound).unwrap();
+        let days = messages.iter();
+        days.filter(|(_, day)| imap_day(day.as_ref()).is_some_and(|day| named(day, bound)))
+            .map(|(&uid, _)| uid)
+            .collect()
+    };
+    match words.next().unwrap() {
+        "ALL" => all,
+        "UID" => in_set(messages, words.next().unwrap()),
+        "SINCE" => dated(words.next().unwrap(), |day, bound| day >= bound),
+        "BEFORE" => dated(words.next().unwrap(), |day, bound| day < bound),
+        "NOT" => &all - &key(messages, words),
+        "OR" => &key(messages, words) | &key(messages, words),
+        "(" => {
+            let mut named = all;
+            while words.next_if_eq(&")").is_none() {
+                named = &named & &key(messages, words);
+            }
+            named
+        }
+        other => panic!("a criterion the mailbox does not know: {other}"),
     }
 }
 

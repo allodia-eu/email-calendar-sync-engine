@@ -29,7 +29,7 @@ async fn a_connection_lost_after_the_first_of_two_parts_does_not_end_like_a_pass
         assert_eq!(error.class(), FailureClass::Retryable);
         let reached = failed.reached.as_ref().expect("the first part is kept");
         assert_eq!(reached.seen().messages().len(), 2);
-        assert_eq!(reached.resume().state().as_str(), "v1000;n5;g1;m7;b3");
+        assert_eq!(reached.resume().state().as_str(), "v1000;n5;g2;m7;b3");
     }
 
     // Lost inside a delta, or before the folder is opened again: a failure too, never an end.
@@ -38,7 +38,7 @@ async fn a_connection_lost_after_the_first_of_two_parts_does_not_end_like_a_pass
         [&done("a2", ""), "* BYE closing\r\n"].concat(),
     ];
     for given in [1, 2] {
-        let failure = end(QRESYNC, Some("v1000;n5;g1;m7;r"), &delta[..given]).await;
+        let failure = end(QRESYNC, Some("v1000;n5;g2;m7;r"), &delta[..given]).await;
         assert!(
             matches!(failure, Err(PassFailure::Failed(_))),
             "{failure:?}"
@@ -123,6 +123,7 @@ async fn changes_between_the_parts_of_a_first_sync_all_arrive() {
             opened_holding(3, "a1", 1000, 6, 20),
             messages("a2", &[2]),
             done("a3", "* SEARCH 2\r\n"),
+            done("a4", "* SEARCH 4 5\r\n"),
         ];
         let Ok(Collected::Unfinished(rest)) = collected(capabilities, Some(&from), &rest).await
         else {
@@ -151,7 +152,7 @@ async fn changes_between_the_parts_of_a_first_sync_all_arrive() {
             .collect();
         copy.0.retain(|key, _| present.contains(&key.as_str()));
         assert_eq!(copy.uids(), [("2", false), ("4", true), ("5", false)]);
-        assert_eq!(done.to().state().as_str(), "v1000;n6;g1;m20;r");
+        assert_eq!(done.to().state().as_str(), "v1000;n6;g2;m20;r");
     }
 }
 
@@ -165,8 +166,8 @@ async fn a_pass_that_ended_holds_no_connection() {
         opened("a3", 1000, 5, 7),
     ];
     for (from, replies) in [
-        ("v1000;n5;g1;m7;b3", &rest[..]),
-        ("v1000;n5;g1;m7;r", &delta),
+        ("v1000;n5;g2;m7;b3", &rest[..]),
+        ("v1000;n5;g2;m7;r", &delta),
     ] {
         let (provider, _) = provider(QRESYNC, replies).await;
         let feed = provider.folder_feed(&account());
@@ -187,12 +188,12 @@ async fn a_pass_that_ended_holds_no_connection() {
 #[tokio::test]
 async fn a_backfill_after_a_lost_checkpoint_says_so() {
     let rest = [opened("a1", 1000, 5, 7), messages("a2", &[1, 2])];
-    let outcome = end(QRESYNC, Some("v1000;n5;g1;m7;x;b3"), &rest).await;
+    let outcome = end(QRESYNC, Some("v1000;n5;g2;m7;x;b3"), &rest).await;
     let PassOutcome::Listed { at, after } = outcome.unwrap() else {
         panic!("it listed");
     };
     assert_eq!(after, ListedAfter::LostCheckpoint);
-    assert_eq!(at.state().as_str(), "v1000;n5;g1;m7");
+    assert_eq!(at.state().as_str(), "v1000;n5;g2;m7");
 }
 
 /// The folder is deleted and made again while it is read. A session holding the old one may be
@@ -221,10 +222,10 @@ async fn a_folder_renumbered_during_a_pass_ends_no_pass() {
     ];
     let cases = [
         (QRESYNC, None, &first[..]),
-        (QRESYNC, Some("v1000;n5;g1;m7;r"), &delta[..]),
-        (QRESYNC, Some("v1000;n5;g1;m7"), &listing[..]),
-        (WITHOUT[0], Some("v1000;n5;g1;m7;r"), &flags[..]),
-        (WITHOUT[1], Some("v1000;n5;g1;m7;r"), &flags[..]),
+        (QRESYNC, Some("v1000;n5;g2;m7;r"), &delta[..]),
+        (QRESYNC, Some("v1000;n5;g2;m7"), &listing[..]),
+        (WITHOUT[0], Some("v1000;n5;g2;m7;r"), &flags[..]),
+        (WITHOUT[1], Some("v1000;n5;g2;m7;r"), &flags[..]),
     ];
     for (capabilities, from, replies) in cases {
         let failure = end(capabilities, from, replies).await;

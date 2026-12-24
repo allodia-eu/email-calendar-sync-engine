@@ -23,13 +23,10 @@ pub(crate) struct DatedSearch<'a> {
 impl DatedSearch<'_> {
     /// The `UID SEARCH` criteria. `SINCE` and `BEFORE` compare the server's own `INTERNALDATE`
     /// days (RFC 9051 §6.4.4), so a band ending `BEFORE` a day and a window starting `SINCE` it
-    /// are exact complements however the server's zone falls.
+    /// are exact complements for every message with a date, however the server's zone falls.
     pub(crate) fn criteria(&self) -> String {
         let mut criteria = Vec::new();
-        if self.lowest.is_some() || self.highest.is_some() {
-            let highest = self.highest.unwrap_or(u32::MAX);
-            criteria.push(format!("UID {}:{highest}", self.lowest.unwrap_or(1)));
-        }
+        criteria.extend(self.uids());
         if let Some(since) = self.since {
             criteria.push(format!("SINCE {since}"));
         }
@@ -42,6 +39,34 @@ impl DatedSearch<'_> {
         criteria.join(" ")
     }
 
+    /// The criteria of the messages it leaves out **by their UID or by their date**, each bound
+    /// turned round.
+    ///
+    /// `NOT (…)` would name a message without a usable date as well, and count one that a window
+    /// lacks among the mail before it. Here such a message is on neither side, so the two are short
+    /// of the folder and the dates decide.
+    pub(crate) fn outside(&self) -> String {
+        let bounds = [
+            self.uids().map(|uids| format!("NOT {uids}")),
+            self.since.map(|since| format!("BEFORE {since}")),
+            self.before.map(|before| format!("SINCE {before}")),
+        ];
+        let any = bounds.into_iter().flatten().rev();
+        any.reduce(|others, bound| format!("OR {bound} {others}"))
+            .unwrap_or_else(|| "NOT ALL".to_owned())
+    }
+
+    fn uids(&self) -> Option<String> {
+        self.has_uids().then(|| {
+            let highest = self.highest.unwrap_or(u32::MAX);
+            format!("UID {}:{highest}", self.lowest.unwrap_or(1))
+        })
+    }
+
+    fn has_uids(&self) -> bool {
+        self.lowest.is_some() || self.highest.is_some()
+    }
+
     /// Whether every message meets it.
     pub(crate) fn is_everything(&self) -> bool {
         self.since.is_none() && !self.is_narrow()
@@ -51,7 +76,7 @@ impl DatedSearch<'_> {
     /// criterion, so in a mailbox above the limit such a search may lack matches and still answer
     /// few (`docs/spec-deviations.md`, YAHOO-12 and YAHOO-13): it is not asked there.
     pub(crate) fn is_narrow(&self) -> bool {
-        self.lowest.is_some() || self.highest.is_some() || self.before.is_some()
+        self.has_uids() || self.before.is_some()
     }
 
     /// Whether a message of this UID and date is named: the UID within its two bounds, the date's

@@ -116,6 +116,24 @@ fn mail_scopes() -> Vec<(SyncScope, SyncState)> {
             .band_begun()
             .to_state(),
         ),
+        // The same forms as version 2 writes them, whose `;r` says that the folder was counted.
+        (
+            imap("Counted"),
+            SyncState::new("v1782900005;n4392;g2;m715194045007;r"),
+        ),
+        (
+            imap("Counted/Descending"),
+            SyncState::new("v1782900006;n900;g2;m715194045007;b450"),
+        ),
+        // A pass that could not count the folder, and one that may have missed a message as well.
+        (
+            imap("Uncounted"),
+            SyncState::new("v1782900007;n4392;g2;m715194045007"),
+        ),
+        (
+            imap("Uncounted/Missed"),
+            SyncState::new("v1782900008;n4392;g2;m715194045007;x"),
+        ),
         (
             SyncScope::GraphFolderList {
                 account: account("graph"),

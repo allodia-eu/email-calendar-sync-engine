@@ -14,10 +14,11 @@ use engine_provider::MessageDetail;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    error::ImapResult,
+    error::{ImapError, ImapResult},
     mail::message_key,
     metadata_fetch::{STRUCTURE_BATCH, fetch_items},
     parse::FetchRow,
+    refused::{Apart, Order},
     stream_groups::Group,
     transport::Connection,
     transport_search::DatedSearch,
@@ -26,9 +27,9 @@ use crate::{
 
 /// The messages a scan of a folder should find.
 #[derive(Debug)]
-pub(crate) enum Held {
-    /// The ones a listing named.
-    Listed(Listing),
+pub(crate) enum Held<'s> {
+    /// The ones a listing named, and the search it was made with.
+    Listed(Listing, DatedSearch<'s>),
     /// Not known yet, only that they are up to this UID. The folder is asked at the first range
     /// with a UID that answered nothing, since a range without one needs no list.
     UpTo {
@@ -40,7 +41,7 @@ pub(crate) enum Held {
     },
 }
 
-impl Held {
+impl Held<'_> {
     /// The messages of `group` that the server holds and that are not in `read`.
     pub(crate) async fn unanswered<S>(
         &mut self,
@@ -69,9 +70,17 @@ impl Held {
     /// listed. `None` where each one is known to be read, or to be no message of the scan's.
     pub(crate) fn untold(&self, read: &BTreeSet<u32>, low: u32, end: u32) -> Option<u32> {
         match self {
-            Self::Listed(Listing { proof: None, .. }) => (low..end).find(|uid| !read.contains(uid)),
+            Self::Listed(Listing { proof: None, .. }, _) => {
+                (low..end).find(|uid| !read.contains(uid))
+            }
             _ => None,
         }
+    }
+
+    /// Whether a listing came short, so that the server may hold a message of the scan's that no
+    /// one named.
+    pub(crate) fn is_short(&self) -> bool {
+        matches!(self, Self::Listed(Listing { proof: None, .. }, _))
     }
 
     /// Every message the folder holds, for a scan of the whole of it that found `read`: `read`
@@ -102,6 +111,48 @@ impl Held {
         })
     }
 
+    /// Lists the scan's messages up to `high` once more where the first listing came short: a
+    /// server that was short for a moment then costs the pass nothing else. `known` are the
+    /// messages read or asked for twice. The others the new listing names are asked for here, if
+    /// one command holds them. What it cannot settle leaves the listing short.
+    ///
+    /// # Errors
+    ///
+    /// Those of the commands, but for a refusal to list.
+    pub(crate) async fn list_again<S>(
+        &mut self,
+        conn: &mut Connection<S>,
+        known: &BTreeSet<u32>,
+        high: u32,
+        detail: MessageDetail,
+    ) -> ImapResult<Again>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send,
+    {
+        let Self::Listed(short, search) = self else {
+            return Ok(Again::default());
+        };
+        if short.proof.is_some() {
+            return Ok(Again::default());
+        }
+        let whole = conn.list_counted(*search, Effort::Full).await?;
+        let late: BTreeSet<u32> = whole
+            .uids
+            .range(..=high)
+            .filter(|uid| !known.contains(uid))
+            .copied()
+            .collect();
+        let per_set = conn.negotiated.within_message_limit(STRUCTURE_BATCH);
+        if whole.proof.is_none() || late.len() > per_set {
+            return Ok(Again::default());
+        }
+        let again = ask_again(conn, late, detail).await?;
+        if again.stopped.is_none() {
+            *short = whole;
+        }
+        Ok(again)
+    }
+
     async fn listed<S>(&mut self, conn: &mut Connection<S>) -> ImapResult<&Listing>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -115,10 +166,11 @@ impl Held {
                 highest: whole_from.is_none().then_some(highest),
                 ..DatedSearch::default()
             };
-            *self = Self::Listed(conn.list_counted(search, Effort::Full).await?);
+            let listing = conn.list_counted(search, Effort::Full).await?;
+            *self = Self::Listed(listing, search);
         }
         match self {
-            Self::Listed(listing) => Ok(listing),
+            Self::Listed(listing, _) => Ok(listing),
             Self::UpTo { .. } => unreachable!("listed above"),
         }
     }
@@ -137,10 +189,55 @@ pub(crate) struct Again {
     pub(crate) rows: Vec<FetchRow>,
     /// Those that gave nothing twice, held or gone.
     pub(crate) unread: BTreeSet<u32>,
+    pub(crate) stopped: Option<Stopped>,
 }
 
-/// Asks once more for the content of `missing`, apart where the server refuses them together
-/// ([`crate::refused`]).
+/// Where the server stopped answering, part way through the messages asked for: more of them close
+/// the session than one pass opens sessions for, or it refuses for now ([`crate::refused`]).
+#[derive(Debug)]
+pub(crate) struct Stopped {
+    /// The lowest message that is not settled. Every one below it is.
+    pub(crate) at: u32,
+    pub(crate) refusal: ImapError,
+}
+
+/// The next messages that a second look settled.
+#[derive(Debug)]
+pub(crate) struct Piece {
+    /// Those answered, whole.
+    pub(crate) rows: Vec<FetchRow>,
+    /// Those that gave nothing.
+    pub(crate) unread: BTreeSet<u32>,
+    /// The lowest of them all.
+    pub(crate) low: u32,
+}
+
+/// The next messages of `apart` to be settled, `None` after the last.
+pub(crate) async fn next_again<S>(
+    conn: &mut Connection<S>,
+    apart: &mut Apart,
+    detail: MessageDetail,
+) -> ImapResult<Option<Piece>>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let Some(settled) = apart.next(conn, fetch_items(detail)).await? else {
+        return Ok(None);
+    };
+    let mut unread = settled.uids;
+    let low = unread.first().copied().unwrap_or(1);
+    let mut rows = settled.rows;
+    rows.retain(|row| row.is_message() && unread.remove(&row.uid));
+    conn.settle_attachments(&mut rows, detail).await?;
+    Ok(Some(Piece { rows, unread, low }))
+}
+
+/// Asks once more for the content of `missing`, the oldest first, apart where the server refuses
+/// them together ([`crate::refused`]).
+///
+/// # Errors
+///
+/// Those of the commands. A refusal is one only where nothing was settled before it.
 pub(crate) async fn ask_again<S>(
     conn: &mut Connection<S>,
     mut missing: BTreeSet<u32>,
@@ -151,17 +248,28 @@ where
 {
     let mut again = Again::default();
     let per_set = conn.negotiated.within_message_limit(STRUCTURE_BATCH);
-    for row in conn
-        .uid_fetch_apart(&missing, fetch_items(detail), per_set)
-        .await?
-    {
-        if row.is_message() && missing.remove(&row.uid) {
-            again.rows.push(row);
+    let mut apart = Apart::new(missing.clone(), per_set, Order::OldestFirst);
+    let asked = missing.len();
+    loop {
+        match next_again(conn, &mut apart, detail).await {
+            Ok(None) => return Ok(again),
+            Ok(Some(mut piece)) => {
+                missing.retain(|uid| !piece.unread.contains(uid));
+                for row in &piece.rows {
+                    missing.remove(&row.uid);
+                }
+                again.rows.append(&mut piece.rows);
+                again.unread.append(&mut piece.unread);
+            }
+            Err(refusal @ (ImapError::No(_) | ImapError::Bye(_) | ImapError::RateLimited(_)))
+                if missing.len() < asked =>
+            {
+                again.stopped = missing.first().map(|&at| Stopped { at, refusal });
+                return Ok(again);
+            }
+            Err(err) => return Err(err),
         }
     }
-    conn.settle_attachments(&mut again.rows, detail).await?;
-    again.unread = missing;
-    Ok(again)
 }
 
 /// [`ask_again`] for the flags of messages already stored.
@@ -224,9 +332,9 @@ impl Unread<'_> {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send,
     {
-        let Self::NamedIn(named) = self else {
+        if matches!(self, Self::PassedOver) {
             return Ok(());
-        };
+        }
         let (Some(&lowest), Some(&highest)) = (uids.first(), uids.last()) else {
             return Ok(());
         };
@@ -240,10 +348,22 @@ impl Unread<'_> {
             Some(_) => &listing.uids & uids,
             None => uids.clone(),
         };
-        named
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend(keys_of(held, mailbox, uid_validity));
+        self.name(held, mailbox, uid_validity);
         Ok(())
+    }
+
+    /// Reports `uids`, held or gone, for a pass with no session left to ask on.
+    pub(crate) fn name(
+        self,
+        uids: impl IntoIterator<Item = u32>,
+        mailbox: &MailboxId,
+        uid_validity: u32,
+    ) {
+        if let Self::NamedIn(named) = self {
+            named
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(keys_of(uids, mailbox, uid_validity));
+        }
     }
 }

@@ -58,7 +58,7 @@ use crate::{
     stream::imap_date,
     stream_completion::Completion,
     stream_groups::list_groups,
-    stream_scan::backfill_scan,
+    stream_scan::{Scanned, backfill_scan, last_chunk},
     transport::Connection,
     transport_search::DatedSearch,
     unanswered::{Held, Unread},
@@ -93,10 +93,10 @@ where
             // The UID space moved, or the cursor is not one this sync wrote: it holds nothing a
             // band could continue from, so the folder is fetched afresh under the wider window.
             let window = widening.to().window_for(mailbox);
-            let fresh = crate::stream::stream_email(
+            let fresh = Box::pin(crate::stream::stream_email(
                 conn, pool, mailbox, None, window, fetch_batch, chunk_size, detail,
                 Unread::PassedOver,
-            );
+            ));
             for await chunk in fresh {
                 yield chunk?;
             }
@@ -132,29 +132,39 @@ where
         } else {
             conn.list_counted(search, Effort::Full).await?
         };
-        // A message of the band nobody named is one no delta will fetch either.
-        let untold = highest > 0 && listed.proof.is_none();
-        let kept = MailboxCursor {
-            reconciled: kept.reconciled && !untold,
-            lost: kept.lost || untold,
-            ..kept
-        };
         listed.uids.retain(|&uid| uid <= highest);
         let uids: Vec<u32> = listed.uids.iter().rev().copied().collect();
         let total = Some(uids.len());
-        if uids.is_empty() {
-            yield EmailChunk::additive(Vec::new(), Vec::new(), total, kept.encode());
+        let is_short = highest > 0 && listed.proof.is_none();
+        let completion = Completion::Band { kept, is_short };
+        if uids.is_empty() && !is_short {
+            yield completion.end(Vec::new(), None, None, total);
             return;
         }
         let groups = list_groups(&uids, fetch_batch);
-        let completion = Completion::Band { kept };
+        let held = Held::Listed(listed, search);
+        if groups.is_empty() {
+            let last = last_chunk(
+                conn,
+                held,
+                Scanned::default(),
+                completion,
+                total,
+                detail,
+                mailbox,
+                select.uid_validity,
+                Unread::PassedOver,
+            );
+            yield Box::pin(last).await?;
+            return;
+        }
         let scan = backfill_scan(
             conn,
             pool,
             mailbox,
             select.uid_validity,
             groups,
-            Held::Listed(listed),
+            held,
             completion,
             total,
             chunk_size,

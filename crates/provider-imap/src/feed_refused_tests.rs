@@ -48,10 +48,10 @@ const REFUSALS: [&str; 3] = [
 const PASSES: [(&[&str], Option<&str>); 6] = [
     (QRESYNC, None),
     (WITHOUT[1], None),
-    (QRESYNC, Some("v1000;n9;g1;m6;r")),
-    (QRESYNC, Some("v1000;n11;g1;m6")),
-    (WITHOUT[1], Some("v1000;n9;g1;r")),
-    (WITHOUT[1], Some("v1000;n17;g1;b13")),
+    (QRESYNC, Some("v1000;n9;g2;m6;r")),
+    (QRESYNC, Some("v1000;n11;g2;m6")),
+    (WITHOUT[1], Some("v1000;n9;g2;r")),
+    (WITHOUT[1], Some("v1000;n17;g2;b13")),
 ];
 
 async fn streamed(
@@ -122,9 +122,9 @@ async fn one_refused_message_does_not_stop_its_folder() {
 async fn a_server_that_gives_no_content_for_now_has_no_message_passed_over() {
     for (capabilities, from) in [
         (QRESYNC, None),
-        (QRESYNC, Some("v1000;n16;g1;m6;r")),
-        (QRESYNC, Some("v1000;n9;g1;m6;r")),
-        (WITHOUT[1], Some("v1000;n16;g1;r")),
+        (QRESYNC, Some("v1000;n16;g2;m6;r")),
+        (QRESYNC, Some("v1000;n9;g2;m6;r")),
+        (WITHOUT[1], Some("v1000;n16;g2;r")),
     ] {
         for refusal in REFUSALS {
             let refuses = move |command: &str, _: &[u32]| {
@@ -192,3 +192,6 @@ async fn a_folder_renumbered_behind_a_closed_session_ends_no_pass() {
     );
     assert!(stream.next().await.is_none());
 }
+
+#[path = "feed_converges_tests.rs"]
+mod converges;

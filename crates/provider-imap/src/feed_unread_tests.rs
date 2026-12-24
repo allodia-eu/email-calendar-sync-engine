@@ -13,11 +13,11 @@ pub(super) fn passes() -> Vec<(&'static [&'static str], Option<&'static str>, Sy
         passes.extend([
             (QRESYNC, None, window),
             (WITHOUT[1], None, window),
-            (QRESYNC, Some("v999;n5;g1;m7;r"), window),
-            (WITHOUT[1], Some("v1000;n3;g1;r"), window),
-            (QRESYNC, Some("v1000;n3;g1;m6;r"), window),
-            (QRESYNC, Some("v1000;n3;g1;m6"), window),
-            (WITHOUT[0], Some("v1000;n5;g1;m7;b5"), window),
+            (QRESYNC, Some("v999;n5;g2;m7;r"), window),
+            (WITHOUT[1], Some("v1000;n3;g2;r"), window),
+            (QRESYNC, Some("v1000;n3;g2;m6;r"), window),
+            (QRESYNC, Some("v1000;n3;g2;m6"), window),
+            (WITHOUT[0], Some("v1000;n5;g2;m7;b5"), window),
         ]);
     }
     passes
@@ -67,8 +67,8 @@ async fn a_message_the_server_holds_and_does_not_give_is_present_and_named() {
                 PassOutcome::Complete { .. } => {
                     assert_eq!(read.present(), [1, 2, 3, 4], "{name}: {}", read.sent);
                 }
-                PassOutcome::Exhausted { .. } => assert_eq!(from, Some("v1000;n3;g1;m6;r")),
-                PassOutcome::Listed { .. } => assert_eq!(from, Some("v1000;n5;g1;m7;b5")),
+                PassOutcome::Exhausted { .. } => assert_eq!(from, Some("v1000;n3;g2;m6;r")),
+                PassOutcome::Listed { .. } => assert_eq!(from, Some("v1000;n5;g2;m7;b5")),
                 other => panic!("{name}: {other:?}"),
             }
         }
@@ -102,8 +102,8 @@ async fn above_a_message_limit_a_message_not_given_is_named_and_one_expunged_is_
     for (from, window) in [
         (None, SyncWindow::full()),
         (None, this_year()),
-        (Some("v1000;n3;g1;r"), SyncWindow::full()),
-        (Some("v1000;n3;g1;r"), this_year()),
+        (Some("v1000;n3;g2;r"), SyncWindow::full()),
+        (Some("v1000;n3;g2;r"), this_year()),
     ] {
         for expunged in [false, true] {
             let quirk: Quirk = Box::new(move |command, folder| {
@@ -136,7 +136,7 @@ async fn a_message_filed_meanwhile_does_not_hide_one_left_out() {
     let quirk: Quirk = Box::new(|command, folder| {
         without_content(command, folder, "* 5 FETCH (UID 5 FLAGS ())\r\n")
     });
-    let from = Some("v1000;n3;g1;r");
+    let from = Some("v1000;n3;g2;r");
     let read = read(WITHOUT[1], from, SyncWindow::full(), Folder::of(4), quirk).await;
     assert_eq!(read.unreadable(), [3], "{}", read.sent);
     read.completes_with(&[1, 2, 3, 4, 5]);
