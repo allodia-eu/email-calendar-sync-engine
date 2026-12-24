@@ -161,9 +161,12 @@ async fn a_message_mentioned_beside_a_page_of_dates_does_not_move_the_next_page(
 #[tokio::test]
 async fn dates_that_stay_short_of_the_folder_end_no_pass() {
     for capabilities in SHORT {
-        let quirk: Quirk = Box::new(move |command, folder| short(capabilities, command, folder));
-        let read = read(capabilities, None, this_year(), Folder::of(9), quirk).await;
-        read.refuses_for_now();
+        for from in [None, Some(RECONCILED)] {
+            let quirk: Quirk =
+                Box::new(move |command, folder| short(capabilities, command, folder));
+            let read = read(capabilities, from, this_year(), Folder::of(9), quirk).await;
+            read.refuses_for_now();
+        }
     }
 }
 

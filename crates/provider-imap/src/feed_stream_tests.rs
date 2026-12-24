@@ -145,6 +145,27 @@ async fn a_stream_that_cannot_list_a_folder_reads_on_and_removes_nothing() {
     }
 }
 
+/// Every date read is before the window, and the one that is not told may be in it.
+#[tokio::test]
+async fn a_window_that_only_seems_empty_removes_nothing() {
+    let mut folder = Folder::of(9);
+    for date in folder.messages.values_mut() {
+        *date = BEFORE;
+    }
+    for capabilities in SHORT {
+        let quirk: Quirk = Box::new(move |command, folder| {
+            // Yahoo names as many as its limit, so that its search is doubted.
+            if capabilities != WITHOUT[1] && command.starts_with("UID SEARCH") {
+                return Some("* SEARCH 1 2 3\r\n".to_owned());
+            }
+            short(capabilities, command, folder)
+        });
+        let read = stream(capabilities, None, this_year(), folder.clone(), quirk).await;
+        assert_eq!(read.present, None, "{capabilities:?}: {}", read.sent);
+        assert_eq!(read.cursor, "v1000;n10;g1;m7", "{capabilities:?}");
+    }
+}
+
 /// A QRESYNC delta asks for the arrivals that gave nothing, and a cursor never reconciled for the
 /// folder. Neither list comes whole.
 #[tokio::test]
