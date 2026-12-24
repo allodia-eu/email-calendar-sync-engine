@@ -176,6 +176,10 @@ impl Message {
     /// What this message carries beside its bytes and placement, as a write asks for it: the
     /// one mapping from a message read at a source to the metadata stored with it at a target
     /// ([`MessageMetadata`]).
+    ///
+    /// ⚠️ Call it on a message a **provider** returned. One read back from a store may carry this
+    /// device's date as its [`received_at`](Self::received_at), where the server gave none, and a
+    /// target would keep that as when the message arrived.
     #[must_use]
     pub fn metadata(&self) -> MessageMetadata {
         let metadata = MessageMetadata::default().with_keywords(self.keywords.clone());

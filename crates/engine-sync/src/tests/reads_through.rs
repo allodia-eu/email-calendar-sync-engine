@@ -1,6 +1,7 @@
 //! The read half of a store double that wraps a real store: every read is the wrapped store's own.
 
-/// Implements `StoreRead` for `$wrapper<S>` by asking its field `$inner`.
+/// Implements `StoreRead` for `$wrapper<S>` by asking its field `$inner`, except that a wrapper
+/// whose `HIDES_ARRIVALS` is `true` fails to say when a message arrived.
 macro_rules! reads_through {
     ($wrapper:ident, $inner:tt) => {
         const _: () = {
@@ -67,6 +68,17 @@ macro_rules! reads_through {
                     keys: &[ProviderKey],
                 ) -> Result<Vec<(ProviderKey, Value)>> {
                     self.$inner.object_payloads(scope, keys).await
+                }
+
+                async fn mail_arrivals(
+                    &self,
+                    scope: &SyncScope,
+                    keys: &[ProviderKey],
+                ) -> Result<BTreeMap<ProviderKey, UtcDateTime>> {
+                    if Self::HIDES_ARRIVALS {
+                        return Err(StoreError::Backend("disk full".to_owned()));
+                    }
+                    self.$inner.mail_arrivals(scope, keys).await
                 }
 
                 async fn scope_objects(

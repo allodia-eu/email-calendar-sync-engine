@@ -33,6 +33,7 @@
 //! blob area (`blob.rs`) — never in SQLite — while the extracted body text and its
 //! own lease-free FTS index live in `message_body`/`message_body_fts` (`source_ops.rs`).
 
+mod arrival;
 mod backfill;
 mod blob;
 mod contact_ops;
@@ -155,6 +156,7 @@ impl<C: Clock> SqliteStore<C> {
         pool::tune(&conn, path.is_some())?;
         let schema = migrations::migrate(&mut conn)?;
         reconcile_normalizer_version(&mut conn, engine_store::NORMALIZER_VERSION)?;
+        arrival::bring_back(&conn, clock.now())?;
         // After the migration, so a reader never sees a schema mid-step.
         let readers = match path {
             Some(path) => pool::open_readers(path)?,

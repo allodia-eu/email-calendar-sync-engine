@@ -11,7 +11,7 @@ use crate::{convert, sql};
 
 /// Keys bound per statement, with the scope in the first parameter: far under SQLite's limit of
 /// 32 766 variables, and enough that a page of search hits is one statement.
-const KEYS_PER_STATEMENT: usize = 500;
+pub(crate) const KEYS_PER_STATEMENT: usize = 500;
 
 /// The live objects of `scope_key` named by `keys`, ascending by key, each key once.
 ///

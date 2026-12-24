@@ -267,3 +267,21 @@ fn the_bands_have_the_shape_the_rule_names() {
         "nothing to widen"
     );
 }
+
+#[test]
+fn what_a_widening_adds_arrived_before_every_window_it_was_outside_of() {
+    let (a, b, other) = (mailbox("a"), mailbox("b"), mailbox("other"));
+    let from = MailboxWindows::new(window(Some(20)))
+        .deepen(a.clone(), window(Some(10)))
+        .deepen(b.clone(), window(None));
+    let widening = Widening::new(from, window(None).into()).unwrap();
+    let last_second_of = |n: u8| UtcDateTime::new(2026, 1, n, 23, 59, 59).ok();
+    assert_eq!(widening.latest_arrival([]), last_second_of(19));
+    assert_eq!(widening.latest_arrival([&other]), last_second_of(19));
+    assert_eq!(widening.latest_arrival([&other, &a]), last_second_of(9));
+    assert_eq!(
+        widening.latest_arrival([&a, &b]),
+        None,
+        "all of `b` was held"
+    );
+}

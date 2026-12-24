@@ -211,6 +211,21 @@ pub trait StoreRead: Send + Sync {
         keys: &[ProviderKey],
     ) -> Result<Vec<(ProviderKey, Value)>>;
 
+    /// The stored date of each message of `scope` named by `keys`: when it arrived
+    /// ([`MailRow::date_utc`]). A key the scope holds no dated message for is absent.
+    ///
+    /// Asked of one scope, because two of an account's scopes can hold one key while a message
+    /// moves between their folders, each with a date of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn mail_arrivals(
+        &self,
+        scope: &SyncScope,
+        keys: &[ProviderKey],
+    ) -> Result<BTreeMap<ProviderKey, UtcDateTime>>;
+
     /// Every live (non-tombstoned) object in a scope as `(provider key, normalized
     /// payload)` pairs, in ascending key order. A batch read for building per-account
     /// views, so a host need not make an N+1 [`object_payload`](StoreRead::object_payload)

@@ -203,6 +203,12 @@ where
     scope_cases::a_message_without_an_arrival_is_dated_by_the_start_of_its_pass(&store, &clock)
         .await;
     let (store, clock) = make();
+    scope_cases::a_date_ahead_of_the_pass_that_reads_it_comes_back(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::a_latest_arrival_bounds_only_a_message_stored_anew(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::arrivals_are_read_from_the_scope_asked(&store, &clock).await;
+    let (store, clock) = make();
     scope_cases::a_reply_joins_its_original_across_scopes(&store, &clock).await;
     scope_cases::a_smaller_owned_id_rekeys_every_member(&store, &clock).await;
     scope_cases::one_page_that_shares_an_id_is_one_thread(&store, &clock).await;

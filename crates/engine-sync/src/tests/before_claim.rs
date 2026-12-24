@@ -179,4 +179,8 @@ impl<S: Store + StoreRead> Store for BeforeClaim<S> {
     }
 }
 
+impl<S> BeforeClaim<S> {
+    const HIDES_ARRIVALS: bool = false;
+}
+
 reads_through!(BeforeClaim, inner);

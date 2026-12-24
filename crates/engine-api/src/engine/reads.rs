@@ -199,9 +199,8 @@ impl Engine {
     ///
     /// It returns the projected [`MailListRow`], not the normalized object: sender, subject, date,
     /// flags, preview and folder membership, straight out of an ordered index. So a list costs the
-    /// rows it shows rather than the mail it is drawn from, whether the account holds seven
-    /// thousand messages or four hundred thousand. Reading a body or an attachment list still goes
-    /// to the object, on demand, for the one message being opened.
+    /// rows it shows rather than the mail it is drawn from. A body or an attachment list is read
+    /// from the object, on demand, for the one message being opened.
     ///
     /// Several accounts in one call is the point: a unified inbox is one ordered answer, not one
     /// answer per account merged by the host. Pair with [`Engine::mail_on_threads`] to pull a shown

@@ -173,6 +173,27 @@ impl Widening {
         bands(Some(&self.from), &self.to)
     }
 
+    /// The latest instant a message filed in `mailboxes` can have arrived if this widening is what
+    /// newly admits it: the last second before the day the covered windows reach back to for it,
+    /// or `None` where they reach over the whole history.
+    ///
+    /// It is what the server vouched for by listing the message as older than what was held, for
+    /// a message whose arrival it gives in a form nobody can read.
+    #[must_use]
+    pub fn latest_arrival<'a>(
+        &self,
+        mailboxes: impl IntoIterator<Item = &'a MailboxId>,
+    ) -> Option<UtcDateTime> {
+        // The widest of the windows it was outside of: the account's, and each mailbox's own.
+        let mut floor = self.from.account().floor()?;
+        for mailbox in mailboxes {
+            floor = floor.min(self.from.window_for(mailbox).floor()?);
+        }
+        UtcDateTime::new(floor.year(), floor.month(), floor.day(), 0, 0, 0)
+            .ok()?
+            .checked_sub(core::time::Duration::from_secs(1))
+    }
+
     /// The one band a scope bound to `mailbox` fetches (IMAP, Graph), or `None` when that
     /// mailbox's window gains nothing: `[to.window_for(mailbox), from.window_for(mailbox))`.
     #[must_use]

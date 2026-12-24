@@ -1,8 +1,9 @@
 //! A store that cannot record an op's outcome, and what each write tells its caller then.
 //!
-//! Every method delegates to a real store except `mark_pending_op`, which fails as a full
+//! Every other method delegates to a real store. `mark_pending_op` fails as a full
 //! disk would. That is the moment after the provider answered: whatever the caller is told
-//! must still be what the provider said, not "the store failed".
+//! must still be what the provider said, not "the store failed". It cannot say when a message
+//! arrived either, for a pass's commits (`arrival.rs`).
 
 use async_trait::async_trait;
 use engine_core::{
@@ -21,8 +22,12 @@ use crate::SyncError;
 
 type Result<T> = core::result::Result<T, StoreError>;
 
-/// `inner`, except that no outcome can be recorded.
+/// The store it wraps, except that no outcome can be recorded and no arrival read.
 pub(super) struct Unrecordable<S>(pub(super) S);
+
+impl<S> Unrecordable<S> {
+    const HIDES_ARRIVALS: bool = true;
+}
 
 reads_through!(Unrecordable, 0);
 

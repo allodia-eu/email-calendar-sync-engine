@@ -2,12 +2,13 @@
 //! dated by the device, once.
 
 use core::time::Duration;
+use std::collections::BTreeMap;
 
 use engine_core::{
-    ids::AccountId,
+    ids::{AccountId, MailboxId},
     mail::MailFlags,
     search_index::{MailRow, MailStateRow},
-    sync::{SyncState, SyncUpdate},
+    sync::{SyncScope, SyncState, SyncUpdate},
     time::UtcDateTime,
     version::RevisionTokens,
 };
@@ -29,7 +30,7 @@ fn at(text: &str) -> UtcDateTime {
     text.parse().unwrap()
 }
 
-/// Applies one update carrying `rows`, read by a pass that began at `began` where one is named.
+/// Applies one update to the account's email scope ([`apply_in`]).
 async fn apply<S: Store + StoreRead>(
     store: &S,
     account: &AccountId,
@@ -38,8 +39,20 @@ async fn apply<S: Store + StoreRead>(
     began: Option<UtcDateTime>,
 ) {
     let scope = email_scope(account);
+    apply_in(store, account, &scope, update, derived, began).await;
+}
+
+/// Applies one update to `scope`, read by a pass that began at `began` where one is named.
+async fn apply_in<S: Store + StoreRead>(
+    store: &S,
+    account: &AccountId,
+    scope: &SyncScope,
+    update: SyncUpdate<TestObject>,
+    derived: DerivedWrite,
+    began: Option<UtcDateTime>,
+) {
     let claim = store
-        .claim_sync_scope(account.clone(), &scope, lease_request("worker", 300))
+        .claim_sync_scope(account.clone(), scope, lease_request("worker", 300))
         .await
         .unwrap();
     let cursor = SyncState::new("arrival");
@@ -165,4 +178,108 @@ pub(in crate::contract) async fn a_message_without_an_arrival_is_dated_by_the_st
     let (update, derived) = whole(row("m1", None, None));
     apply(store, &account, update, derived, Some(began)).await;
     assert_eq!(arrived(store, &account, "m1").await, Some(began));
+}
+
+/// A message the server gives no arrival for cannot have arrived after a pass that reads it
+/// began, so a date later than that (a device clock that ran ahead when the message was first
+/// stored) comes back to the pass's start. An arrival the server gives stands wherever it lies.
+pub(in crate::contract) async fn a_date_ahead_of_the_pass_that_reads_it_comes_back<
+    S: Store + StoreRead,
+>(
+    store: &S,
+    clock: &ManualClock,
+) {
+    let account = acct("acct-arrival-ahead");
+    let ahead = at("2031-01-01T00:00:00Z");
+    let (update, derived) = whole(row("m1", None, None));
+    apply(store, &account, update, derived, Some(ahead)).await;
+    let (update, derived) = whole(row("m2", Some("2031-01-01T00:00:00Z"), None));
+    apply(store, &account, update, derived, None).await;
+    assert_eq!(arrived(store, &account, "m1").await, Some(ahead));
+
+    for later in [HOUR, HOUR] {
+        clock.advance(later);
+        let (update, derived) = whole(row("m1", None, None));
+        apply(store, &account, update, derived, None).await;
+        assert_eq!(
+            arrived(store, &account, "m1").await,
+            Some(at("2026-01-01T01:00:00Z")),
+            "brought back once, and kept from then on"
+        );
+    }
+    let (update, derived) = whole(row("m2", Some("2031-01-01T00:00:00Z"), None));
+    apply(store, &account, update, derived, None).await;
+    assert_eq!(arrived(store, &account, "m2").await, Some(ahead));
+}
+
+/// Where the reader knows the latest a message can have arrived, one stored for the first time is
+/// dated no later; one already held keeps its date, and an arrival the server gives stands.
+pub(in crate::contract) async fn a_latest_arrival_bounds_only_a_message_stored_anew<
+    S: Store + StoreRead,
+>(
+    store: &S,
+    clock: &ManualClock,
+) {
+    let account = acct("acct-arrival-latest");
+    let latest = at("2025-03-31T23:59:59Z");
+    let (update, derived) = whole(row("held", None, None));
+    apply(store, &account, update, derived, None).await;
+
+    clock.advance(HOUR);
+    for (key, given, by, expected) in [
+        ("held", None, latest, "2026-01-01T00:00:00Z"),
+        ("new", None, latest, "2025-03-31T23:59:59Z"),
+        (
+            "given",
+            Some("2025-06-01T09:00:00Z"),
+            latest,
+            "2025-06-01T09:00:00Z",
+        ),
+        // A bound later than the pass's start says nothing the start does not.
+        (
+            "late",
+            None,
+            at("2031-01-01T00:00:00Z"),
+            "2026-01-01T01:00:00Z",
+        ),
+    ] {
+        let (update, mut derived) = whole(row(key, given, None));
+        derived.arrived_by.push((pk(key), by));
+        apply(store, &account, update, derived, None).await;
+        assert_eq!(
+            arrived(store, &account, key).await,
+            Some(at(expected)),
+            "{key}"
+        );
+    }
+}
+
+/// Two of an account's scopes can hold one key, each with a date of its own: a message moved
+/// between folders, until the folder it left has said so.
+pub(in crate::contract) async fn arrivals_are_read_from_the_scope_asked<S: Store + StoreRead>(
+    store: &S,
+    clock: &ManualClock,
+) {
+    let account = acct("acct-arrival-scopes");
+    let folder = |id: &str| SyncScope::GraphFolder {
+        account: account.clone(),
+        folder: MailboxId::try_from(id).unwrap(),
+    };
+    for id in ["left", "entered"] {
+        let (update, derived) = whole(row("m1", None, None));
+        apply_in(store, &account, &folder(id), update, derived, None).await;
+        clock.advance(HOUR);
+    }
+    let keys = [pk("m1"), pk("absent")];
+    for (id, expected) in [
+        ("left", "2026-01-01T00:00:00Z"),
+        ("entered", "2026-01-01T01:00:00Z"),
+    ] {
+        let read = store.mail_arrivals(&folder(id), &keys).await.unwrap();
+        assert_eq!(read, BTreeMap::from([(pk("m1"), at(expected))]), "{id}");
+    }
+    let unknown = store.mail_arrivals(&folder("unknown"), &keys).await;
+    assert!(unknown.unwrap().is_empty());
+    let none = store.mail_arrivals(&folder("left"), &[]).await;
+    assert!(none.unwrap().is_empty());
 }

@@ -17,6 +17,8 @@
 // The full-text and occurrence row types are defined in engine-core, beside the other
 // derived rows; they are re-exported here so the store's `DerivedWrite` vocabulary stays
 // discoverable in one place.
+use std::collections::BTreeMap;
+
 pub use engine_core::search_index::{FtsField, FtsRow, OccurrenceRow};
 // The release an occurrence and its scope's window were expanded under; engine-core owns it
 // so `ExpansionWindow` can carry it.
@@ -52,6 +54,13 @@ pub struct DerivedWrite {
     pub occurrences: Vec<OccurrenceRow>,
     /// Mail rows to upsert.
     pub messages: Vec<MailRow>,
+    /// The latest instant a message can have arrived, for those the reader knows one for although
+    /// the server gave no arrival that can be read: a widening adds only mail older than what the
+    /// store covered ([`Widening::latest_arrival`](engine_core::sync::Widening::latest_arrival)).
+    ///
+    /// A message **stored for the first time** is dated no later than this. One already held keeps
+    /// its date, and an arrival the server gives stands.
+    pub arrived_by: Vec<(ProviderKey, UtcDateTime)>,
     /// Keyword-only mail changes: each rewrites its message row's `flags` and replaces that
     /// message's `keyword`-kind memberships, and touches nothing else — no other column, no
     /// full-text document, no address junction, and **not the normalized payload**.
@@ -140,6 +149,17 @@ impl DerivedWrite {
     /// Adds a keyword-only change ([`engine_core::search_index::project_state_change`]).
     pub fn push_state_change(&mut self, row: MailStateRow) {
         self.state_changes.push(row);
+    }
+
+    /// The dates for a message this write stores with no arrival from the server, read by a pass
+    /// that began at `began`: the one a message stored for the first time gets, by key where that
+    /// is not `began` ([`arrived_by`](Self::arrived_by)).
+    #[must_use]
+    pub fn first_dates(&self, began: UtcDateTime) -> BTreeMap<&ProviderKey, UtcDateTime> {
+        self.arrived_by
+            .iter()
+            .map(|(key, latest)| (key, began.min(*latest)))
+            .collect()
     }
 
     /// The messages whose state this write reports, each with the axes of it the server spoke
@@ -313,8 +333,10 @@ pub struct ApplyBatch<'a, T: SyncObject> {
     /// just before the change landed would undo it on screen until the next pass.
     ///
     /// It is also the arrival of a message first stored by this pass that the server gave none
-    /// for ([`MailRow::date_utc`]). Mail the server takes in while the pass runs is read by the
-    /// next one, and must not be older than what this one dated.
+    /// for ([`MailRow::date_utc`]), unless [`arrived_by`](DerivedWrite::arrived_by) says it is
+    /// older. Mail the server takes in while the pass runs is read by the next one, and must not
+    /// be older than what this one dated. A date such a message already has and that lies after
+    /// this instant comes back to it: what a pass read had arrived when it began.
     pub observed_from: Option<UtcDateTime>,
     /// The collection's [`CollectionTag`] as the listing read it **before** this pass fetched
     /// its members, recorded with `next_state` and only with it: a streaming page leaves the
