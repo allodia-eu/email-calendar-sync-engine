@@ -235,9 +235,9 @@ is authoritative for the `provider-caldav` calendar client.
   captured when the backfill first started, so mail arriving during it is caught by the
   first delta afterwards). A resumed backfill saw only the rest of the keys, so its last chunk
   is additive and marked `with_unproven`: the store tombstones nothing by it, and a feed ends as
-  `Listed` (`providers.md`). A backfill that replaced a cursor of an older sync carries `;x` beside
-  `;b`, so that end says what was lost: with QRESYNC the deltas after it name what vanished since
-  the backfill began, and nothing before. Previews are **not** hydrated on this path (reading bodies
+  `Listed` (`providers.md`). Its cursor carries no `;r`, which makes the next pass reconcile, with
+  QRESYNC or without. A backfill that replaced a cursor of an older sync carries `;x` beside
+  `;b`, so that end says a checkpoint was lost. Previews are **not** hydrated on this path (reading bodies
   would defeat fast metadata streaming); a host fetches bodies on demand. The
   connection **self-heals** a dropped mid-command streamed fetch: an abandoned tag is
   recorded in `pending_tag` and drained by the next command (`drain_pending`), except in the three
@@ -258,7 +258,7 @@ is authoritative for the `provider-caldav` calendar client.
   extended `* ESEARCH … ALL`) yields the in-window UIDs, and the sync starts at the **lowest** of
   them (older mail is never fetched), reporting their count as the `total` progress
   denominator. No matches yields an empty snapshot that still tombstones stale rows
-  below the window. A **QRESYNC delta** issues no `SEARCH`, so the fetch is unbounded; the
+  below the window. A **QRESYNC delta** bounds nothing it fetches; the
   orchestrator drops any arrival the window does not admit, which is what stops an old
   message *filed* into the folder (a fresh UID, since IMAP has no in-place edit) from
   re-entering. With no cutoff (the default) the whole mailbox
@@ -369,7 +369,14 @@ is authoritative for the `provider-caldav` calendar client.
 
   `* VANISHED (EARLIER) <set>` rides the first command and lists the UIDs expunged since the baseline, which become
   the page's `removed` keys (the store tombstones them inline — `store-and-sync.md`
-  `Delta { changed, removed }`). The set is expanded per UID and bounded by a cap so a
+  `Delta { changed, removed }`). It names nothing that was gone before the baseline. A cursor without
+  `;r` may stand over such mail: a resumed backfill saw part of the folder, so a message expunged
+  before it began, and held from an earlier sync, is in no answer. A delta from that cursor
+  therefore ends with one `UID SEARCH` of the window (`ALL` without one) and reconciles against it:
+  what the server no longer lists is tombstoned, no message is fetched again, and the cursor it
+  writes carries `;r`, so the pass after it is the delta alone. An import cursor carries `;r` from
+  the start: it stands for what is stored after it, and a delta from it lists exactly that. The set
+  is expanded per UID and bounded by a cap so a
   hostile range cannot exhaust memory. The pass is a single page (the changed set is
   bounded to what moved since the last sync); the new baseline is the SELECT-time
   `HIGHESTMODSEQ`. So a host "refresh" that must reflect server-side flag/move/delete
@@ -1579,8 +1586,9 @@ it does not re-root.
 - **No permanent delete without `UID EXPUNGE`** (UIDPLUS, RFC 4315, or IMAP4rev2). The plain
   `EXPUNGE` of an older server destroys every `\Deleted` message in the mailbox, whoever marked
   it, so `Delete` is refused there instead (above).
-- **`SEARCH` for sync is only the sync-depth window and a widening's band**
-  (`UID SEARCH SINCE`, and `UID SEARCH UID 1:n SINCE … BEFORE …`; see above). `UID SEARCH SINCE`
+- **`SEARCH` for sync is only the sync-depth window, a widening's band, and the one listing a
+  QRESYNC delta makes of a folder no pass has reconciled** (`UID SEARCH SINCE`, `UID SEARCH UID 1:n
+  SINCE … BEFORE …`, and `UID SEARCH ALL` without a window; see above). `UID SEARCH SINCE`
   is parsed for both the classic `* SEARCH` and extended `* ESEARCH … ALL` replies. A search
   that answers a person's query on the server is a separate path, `MailSearch` ("Searching on
   the server" below); the `search-coverage.md` provider-search fallback is not wired to it yet.
@@ -1738,7 +1746,9 @@ behaviour broke; if the answer is none, the test is not proving what it claims.
   roundtrip (incl. the pre-QRESYNC `;m`-less form), `qresync::delta_page`, and an
   engine-sync integration that snapshot-syncs then delta-syncs into a real
   `SqliteStore`, asserting the flag change *and* the expunge tombstone land with no
-  re-snapshot.
+  re-snapshot. `integration_resumed.rs` runs a lost cursor, an interrupted backfill and its resumption
+  into the same store, and holds the pass after them to removing the mail expunged before they
+  began, and nothing else.
 - **Live (gated on `STALWART_IMAP_ADDR`, skips otherwise):** `tests/live_imap.rs` —
   connects over implicit TLS (trusting the self-signed cert via a test-only
   no-verify verifier, never a host store), and asserts the INBOX seed, the

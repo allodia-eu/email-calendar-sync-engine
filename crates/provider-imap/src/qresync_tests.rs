@@ -24,6 +24,15 @@ fn system(keyword: SystemKeyword) -> Keyword {
     Keyword::system(keyword)
 }
 
+/// The baseline of a folder the prior pass left reconciled.
+fn since(modseq: u64, synced_below: u32) -> Baseline {
+    Baseline {
+        modseq,
+        synced_below,
+        reconciled: true,
+    }
+}
+
 const GREETING: &str = "* OK ready\r\n";
 const LOGIN_OK: &str = "a1 OK LOGIN ok\r\n";
 
@@ -53,9 +62,9 @@ async fn a_flag_change_to_synced_mail_costs_flags_alone() {
         &inbox(),
         2_021_165_119,
         next_cursor.clone(),
-        225,
+        since(225, 69),
         69,
-        69,
+        None,
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -118,9 +127,9 @@ async fn an_arrival_still_comes_back_whole() {
         &inbox(),
         1000,
         SyncState::new("v1000;n12;g1;m40"),
-        9,
-        10,
+        since(9, 10),
         12,
+        None,
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -163,9 +172,9 @@ async fn an_idle_mailbox_does_not_refetch_its_newest_message() {
         &inbox(),
         1000,
         SyncState::new("v1000;n10;g1;m40"),
-        9,
+        since(9, 10),
         10,
-        10,
+        None,
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -197,9 +206,9 @@ async fn a_mailbox_with_nothing_synced_yet_asks_only_for_arrivals() {
         &inbox(),
         1000,
         SyncState::new("v1000;n2;g1;m4"),
-        1,
-        1,
+        since(1, 1),
         2,
+        None,
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -231,9 +240,9 @@ async fn an_unsolicited_flag_row_becomes_a_state_change() {
         &inbox(),
         1000,
         SyncState::new("v1000;n12;g1;m40"),
-        9,
-        10,
+        since(9, 10),
         12,
+        None,
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -276,9 +285,9 @@ async fn an_arrival_that_was_also_expunged_does_not_re_upsert_the_newest_stored_
         &inbox(),
         1000,
         SyncState::new("v1000;n12;g1;m40"),
-        9,
-        10,
+        since(9, 10),
         12,
+        None,
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -305,9 +314,9 @@ async fn a_qresync_delta_with_no_changes_is_empty() {
         &inbox(),
         1000,
         SyncState::new("v1000;n5;g1;m9"),
-        9,
+        since(9, 5),
         5,
-        5,
+        None,
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -330,9 +339,9 @@ async fn a_qresync_delta_surfaces_a_fetch_error() {
         &inbox(),
         1000,
         SyncState::new("v1000;n5;g1;m9"),
-        9,
+        since(9, 5),
         5,
-        5,
+        None,
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -355,9 +364,9 @@ async fn a_vanished_range_expands_to_every_removed_key() {
         &inbox(),
         1000,
         SyncState::new("v1000;n10;g1;m20"),
-        7,
+        since(7, 10),
         10,
-        10,
+        None,
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -373,4 +382,55 @@ async fn a_vanished_range_expands_to_every_removed_key() {
         ]
     );
     assert_eq!(page.changed, []);
+}
+
+#[tokio::test]
+async fn a_delta_over_a_folder_never_reconciled_lists_it_once_within_the_window() {
+    // UID 2 went before the baseline, so no VANISHED names it; UID 3 since. The listing leaves
+    // both out, and holds the arrival and the flagged message as well as the untouched one.
+    let state = "* VANISHED (EARLIER) 3\r\n\
+         * 1 FETCH (UID 1 FLAGS (\\Flagged) MODSEQ (12))\r\na2 OK done\r\n";
+    let arrivals = "* 3 FETCH (UID 5 FLAGS () INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" \
+         RFC822.SIZE 20 ENVELOPE (NIL \"new\" NIL NIL NIL NIL NIL NIL NIL \"<m5@h>\") \
+         BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)] \"\")\r\na3 OK done\r\n";
+    let listing = "* SEARCH 1 4 5\r\na4 OK done\r\n";
+    let (stream, recorded) =
+        MockStream::new(script(&[GREETING, LOGIN_OK, state, arrivals, listing]));
+    let mut conn = Connection::open(stream).await.unwrap();
+    conn.login("alice", "pw").await.unwrap();
+
+    let page = delta_page(
+        &mut conn,
+        &inbox(),
+        1000,
+        SyncState::new("v1000;n6;g1;m12;r"),
+        Baseline {
+            reconciled: false,
+            ..since(9, 5)
+        },
+        6,
+        Some("1-Jan-2026"),
+        engine_provider::MessageDetail::Full,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(page.kind, SyncKind::Snapshot, "the pass reconciles");
+    let present: Vec<&str> = page.present.iter().map(ProviderKey::as_str).collect();
+    assert_eq!(
+        present,
+        [
+            "imap:v1000:u1@INBOX",
+            "imap:v1000:u4@INBOX",
+            "imap:v1000:u5@INBOX"
+        ]
+    );
+    assert_eq!(page.changed.len(), 1);
+    assert_eq!(page.patched.len(), 1);
+    assert_eq!(page.removed.len(), 1);
+    let sent = written(&recorded);
+    assert!(
+        sent.contains("a4 UID SEARCH SINCE 1-Jan-2026\r\n"),
+        "{sent}"
+    );
 }

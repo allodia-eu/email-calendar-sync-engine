@@ -155,6 +155,8 @@ mod detail_tests;
 #[cfg(test)]
 mod integration;
 #[cfg(test)]
+mod integration_resumed;
+#[cfg(test)]
 mod mail_write_outcome_tests;
 #[cfg(test)]
 mod mock;

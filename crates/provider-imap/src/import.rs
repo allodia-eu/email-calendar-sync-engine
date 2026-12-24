@@ -133,7 +133,9 @@ where
         uid_next,
         highest_modseq: select.highest_modseq,
         backfill_low: None,
-        reconciled: false,
+        // It stands for what is stored after it, so nothing before it is left to reconcile, and
+        // a QRESYNC delta from it lists the imports alone.
+        reconciled: true,
         version: CURSOR_VERSION,
         band_low: None,
         lost: false,

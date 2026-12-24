@@ -27,6 +27,7 @@ use crate::{
     mail::message_from_fetch,
     metadata_fetch::fetch_items,
     parse::{FetchRow, SelectData},
+    qresync::Baseline,
     transport::Connection,
 };
 
@@ -128,17 +129,21 @@ where
     // mail — not just new arrivals. A session without QRESYNC reads the same two facts
     // the long way (`crate::resync`). `low_bound` is the prior UIDNEXT, which splits the
     // already-synced mail from the arrivals.
-    if let (SyncKind::Delta, true, Some(modseq)) =
-        (kind, qresync, prior.and_then(|p| p.highest_modseq))
+    if let (SyncKind::Delta, true, Some(prior)) = (kind, qresync, prior)
+        && let Some(modseq) = prior.highest_modseq
     {
         return crate::qresync::delta_page(
             conn,
             mailbox,
             uid_validity,
             next_cursor,
-            modseq,
-            low_bound,
+            Baseline {
+                modseq,
+                synced_below: prior.uid_next,
+                reconciled: prior.reconciled,
+            },
             uid_next,
+            since,
             detail,
         )
         .await;

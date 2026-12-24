@@ -332,7 +332,7 @@ async fn a_qresync_delta_reconciles_flag_changes_and_expunges() {
     conn.login("alice", "pw").await.unwrap();
     conn.force_enabled("QRESYNC");
 
-    let cursor = SyncState::new("v1000;n5;g1;m9");
+    let cursor = SyncState::new("v1000;n5;g1;m9;r");
     let page = sync_page(&mut conn, &inbox(), Some(&cursor), None, 50, None)
         .await
         .unwrap();

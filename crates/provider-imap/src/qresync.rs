@@ -21,6 +21,14 @@
 //! space an expunge can remove something we hold from; those UIDs become the page's
 //! `removed` keys, so the store tombstones them inline.
 //!
+//! **That names what was expunged since the baseline, never what was gone by then.** A cursor
+//! whose pass did not leave the folder reconciled
+//! ([`MailboxCursor::reconciled`](crate::cursor::MailboxCursor::reconciled); a resumed backfill,
+//! which saw only its own part of the folder) may therefore stand over stored mail no delta will
+//! ever name. From such a cursor the delta also lists the folder's UIDs, one `UID SEARCH` within
+//! the window, and **reconciles** against them: a stored message the server no longer has is
+//! tombstoned, nothing is fetched again, and the cursor it ends on needs no second listing.
+//!
 //! The pass is a **single page** — for periodic sync the changed set is what moved
 //! since the last sync, but a bulk server-side change returns every changed message in
 //! one response, so this does **not** honor the `limit`/paging the snapshot path uses
@@ -47,6 +55,7 @@ use crate::{
     mail::{flags_to_keywords, message_from_fetch, message_key},
     parse::FetchRow,
     transport::Connection,
+    transport_search::DatedSearch,
 };
 
 /// The `FETCH` items a state-only row needs: the identity and the whole flag set.
@@ -55,36 +64,49 @@ use crate::{
 /// [`MailStateChange`] idempotent on replay.
 const STATE_ITEMS: &str = "UID FLAGS";
 
-/// Fetches the QRESYNC delta since `since_modseq` over the bound mailbox: state changes
+/// What the prior cursor says a delta may build on.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Baseline {
+    /// The `HIGHESTMODSEQ` changes are asked since.
+    pub modseq: u64,
+    /// The prior `UIDNEXT`: every UID under it was already synced.
+    pub synced_below: u32,
+    /// Whether the prior pass left the folder reconciled, so what vanished since is all that can
+    /// be gone. Without it the delta lists the folder (module docs).
+    pub reconciled: bool,
+}
+
+/// Fetches the QRESYNC delta since `baseline` over the bound mailbox: state changes
 /// for already-synced mail, full metadata for new arrivals, and the vanished UIDs
 /// (expunges) as `removed` keys.
 ///
-/// `synced_below` is the **prior** cursor's `UIDNEXT` — every UID under it was already
-/// synced — and `uid_next` the one this `SELECT` reported. `next_cursor` already carries
-/// the new `HIGHESTMODSEQ` baseline; `uid_validity` keys the objects.
+/// `uid_next` is the one this `SELECT` reported, and `next_cursor` already carries the new
+/// `HIGHESTMODSEQ` baseline; `uid_validity` keys the objects. `since` is the sync-depth floor the
+/// listing of an unreconciled folder keeps to; the delta itself takes no date.
 #[allow(clippy::too_many_arguments)] // the listing inputs are all distinct
 pub(crate) async fn delta_page<S>(
     conn: &mut Connection<S>,
     mailbox: &MailboxId,
     uid_validity: u32,
     next_cursor: SyncState,
-    since_modseq: u64,
-    synced_below: u32,
+    baseline: Baseline,
     uid_next: u32,
+    since: Option<&str>,
     detail: MessageDetail,
 ) -> ImapResult<SyncPage<Message>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
+    let Baseline {
+        modseq,
+        synced_below,
+        reconciled,
+    } = baseline;
     // Nothing was synced below UID 1, so there is no state half and nothing an expunge
     // could remove — the whole mailbox is new arrivals.
     let (state_rows, vanished) = if synced_below > 1 {
-        conn.uid_fetch_changedsince(
-            &format!("1:{}", synced_below - 1),
-            STATE_ITEMS,
-            since_modseq,
-        )
-        .await?
+        conn.uid_fetch_changedsince(&format!("1:{}", synced_below - 1), STATE_ITEMS, modseq)
+            .await?
     } else {
         (Vec::new(), Vec::new())
     };
@@ -136,12 +158,28 @@ where
         .iter()
         .map(|&uid| message_key(mailbox.as_str(), uid_validity, uid))
         .collect();
+    // Listed last, so every message the pass stores is in it unless it went meanwhile.
+    let (kind, present) = if reconciled {
+        (SyncKind::Delta, Vec::new())
+    } else {
+        let listed = conn
+            .uid_search_dated(DatedSearch {
+                since,
+                ..DatedSearch::default()
+            })
+            .await?;
+        let present = listed
+            .into_iter()
+            .map(|uid| message_key(mailbox.as_str(), uid_validity, uid))
+            .collect();
+        (SyncKind::Snapshot, present)
+    };
     Ok(SyncPage {
-        kind: SyncKind::Delta,
+        kind,
         changed,
         patched,
         removed,
-        present: Vec::new(),
+        present,
         next_page: None,
         next_cursor,
         total: None,

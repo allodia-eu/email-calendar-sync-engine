@@ -50,9 +50,9 @@ pub(crate) struct MailboxCursor {
     pub backfill_low: Option<u32>,
     /// Whether the pass that wrote this cursor left the folder reconciled: every stored
     /// message's flags read and every message the server no longer holds tombstoned. Only
-    /// such a cursor lets an unchanged folder be skipped ([`crate::resync::unchanged`]). A
-    /// resumed backfill completes without reconciling, so the pass after it reads the folder
-    /// once more.
+    /// such a cursor lets an unchanged folder be skipped ([`crate::resync::unchanged`]), or a
+    /// QRESYNC delta stand on what vanished since ([`crate::qresync`]). A resumed backfill
+    /// completes without reconciling, so the pass after it lists the folder once more.
     pub reconciled: bool,
     /// The [`CURSOR_VERSION`] of the sync that wrote this cursor; `0` before there was one.
     pub version: u32,

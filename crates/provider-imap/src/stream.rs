@@ -13,8 +13,7 @@
 //!   prior watermark) sees the whole in-window set in one run, so its completing chunk
 //!   **reconciles** against the accumulated present set — tombstoning local rows the server no
 //!   longer has (the `reset`/`clear`/normalizer contract); a *resumed* pass completes additively
-//!   (its present set is partial). Without QRESYNC the next pass reconciles; with it no later delta
-//!   names what was expunged before the backfill began, so the last chunk is marked unproven.
+//!   (its present set is partial), its last chunk marked unproven, and the next pass reconciles.
 //! - A **delta** (new arrivals, or a QRESYNC flag/expunge reconcile) or a **`UIDVALIDITY`-reset
 //!   re-snapshot** is delegated to the battle-tested [`crate::sync::sync_page`] and re-chunked with
 //!   [`split_page`]. These are small (a delta) or rare (a reset), so fetching a page whole before
@@ -105,7 +104,7 @@ where
             // tombstones local rows the server no longer has (the `reset`/`clear`/
             // normalizer contract). A *resumed* backfill only saw part of the set this
             // session, so it completes additively, with no tombstone (`Completion::end`).
-            // Without QRESYNC the next pass reconciles, which its cursor therefore may not skip.
+            // The next pass reconciles, which its cursor, not `reconciled`, therefore asks for.
             let is_fresh = prior.is_none();
             let frontier = MailboxCursor {
                 uid_validity,
@@ -349,8 +348,7 @@ impl Completion {
     /// The chunk that ends the scan, `present` being every key it saw.
     ///
     /// A resumed backfill is the rest of a listing whose start an earlier pass read, so it cannot
-    /// say which messages are gone. No later pass may either: a QRESYNC delta tells what vanished
-    /// since the backfill began, not what was gone by then.
+    /// say which messages are gone. The pass after it does ([`MailboxCursor::reconciled`]).
     fn end(
         self,
         changed: Vec<Message>,

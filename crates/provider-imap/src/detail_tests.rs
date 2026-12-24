@@ -11,7 +11,7 @@ use futures_util::StreamExt;
 
 use crate::{
     mock::{MockStream, Recorded, script, written},
-    qresync::delta_page,
+    qresync::{Baseline, delta_page},
     resync::resync_page,
     stream::stream_email,
     transport::Connection,
@@ -202,9 +202,13 @@ async fn a_qresync_delta_takes_identity_arrivals_and_routes_a_flag_only_row_to_p
         &inbox(),
         1000,
         SyncState::new("v1000;n13;g1;m40"),
-        40,
-        10,
+        Baseline {
+            modseq: 40,
+            synced_below: 10,
+            reconciled: true,
+        },
         13,
+        None,
         MessageDetail::Identity,
     )
     .await
