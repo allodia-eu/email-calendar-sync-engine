@@ -56,7 +56,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SmtpStream<S> {
     /// so a server emitting an endless stream of `NNN-...` lines cannot hang the
     /// submission or grow the reply without bound, and each line is awaited for at most
     /// [`Deadlines::reply`](engine_provider::Deadlines::reply), so neither can a server that
-    /// stops answering.
+    /// stops answering. A reply whose lines disagree in their code is an error.
     pub(crate) async fn read_reply_lines(&mut self) -> ImapResult<(u16, Vec<String>)> {
         self.read_reply_lines_within(BOUNDS.reply()).await
     }
@@ -68,6 +68,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SmtpStream<S> {
     ) -> ImapResult<(u16, Vec<String>)> {
         const MAX_REPLY_LINES: usize = 256;
         let mut lines = Vec::new();
+        let mut first = None;
         for _ in 0..MAX_REPLY_LINES {
             let mut line = String::new();
             let reading = self.inner.read_line(&mut line);
@@ -87,6 +88,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> SmtpStream<S> {
                         crate::error_cause::echoed(trimmed)
                     ))
                 })?;
+            // Each line's code MUST be the same (RFC 5321 §4.2.1): of two, neither is the answer.
+            if *first.get_or_insert(code) != code {
+                return Err(ImapError::protocol(
+                    "the lines of an SMTP reply disagree in their code",
+                ));
+            }
             lines.push(trimmed.get(4..).unwrap_or("").to_owned());
             if trimmed.as_bytes().get(3) != Some(&b'-') {
                 return Ok((code, lines));

@@ -790,12 +790,12 @@ credential.
   drops the connection mid-`DATA` with nothing queued (RFC 5321 §4.1.1.4), and the send is
   retried; a `.` that could not be written is as ambiguous as a lost reply.
 - **Post-`DATA` disposition.** `2xx` → delivered; `5xx` → permanent rejection;
-  `4xx` → transient (retryable — the message was not queued); any **unreadable
-  acknowledgement once the message bytes are on the wire** — a dropped connection,
-  a reply that did not come within the `submission` bound, a malformed final reply, *or* one that
-  neither accepts nor refuses the message (`1xx`, a stray second `354`, a code outside `2xx`–`5xx`) —
-  → **ambiguous** (never a plain transport error, so
-  an already-sent message is never reported as a clean failure). The
+  `4xx` → transient (retryable: the message was not queued). Anything else once the message bytes
+  are on the wire is **ambiguous**, never a plain transport error, so an already-sent message is
+  never reported as a clean failure: a dropped connection, a reply that did not come within the
+  `submission` bound, a malformed final reply, one whose lines disagree in their code (RFC 5321
+  §4.2.1 requires the same on each), or one that neither accepts nor refuses the message (`1xx`, a
+  stray second `354`, a code outside `2xx`–`5xx`). The
   ambiguous case becomes `ProviderError::needs_confirmation`, which
   `engine_sync::submit_mail` routes to `PendingOutcome::NeedsConfirmation` rather
   than `Failed` — so the outbox never blind-retries and risks a double-send
