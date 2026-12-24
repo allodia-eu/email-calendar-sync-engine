@@ -43,8 +43,9 @@ where
     cases::two_accounts_take_turns(&answer).await;
     cases::two_mailboxes_of_one_account(&answer).await;
     cases::an_account_comes_back(&answer).await;
+    cases::an_account_comes_back_with_pages_of_newer_mail(&answer).await;
     cases::a_continuation_of_something_else(&answer).await;
-    8
+    9
 }
 
 /// What a page is expected to be.

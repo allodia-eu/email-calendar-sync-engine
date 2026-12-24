@@ -26,7 +26,7 @@
 //!   store-agnostic and generic over the candidate key.
 //! - [`coverage`] — assemble per-scope coverage facts into one answer's
 //!   [`engine_core::coverage::SearchCoverage`].
-//! - [`page`] — a list of mail asked for a page at a time ([`MailListQuery`], [`PageRequest`],
+//! - [`page`]: a list of mail asked for a page at a time ([`MailListQuery`], [`PageRequest`],
 //!   [`QueryPage`]), its opaque [`Continuation`], and [`merge`], which puts a page together from
 //!   what each mailbox answered. Every answerer goes through it, so they answer alike; the
 //!   `conformance` feature has the suite that holds them to it.

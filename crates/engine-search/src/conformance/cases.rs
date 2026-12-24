@@ -248,6 +248,48 @@ where
     assert!(!page.more && next.is_some());
 }
 
+/// Every page of what came back is flagged for as long as it is above **any** row given, and not
+/// only the page before.
+pub(super) async fn an_account_comes_back_with_pages_of_newer_mail<F>(answer: &F)
+where
+    F: AsyncFn(&World, &MailListQuery, &PageRequest) -> Answer,
+{
+    let query = inboxes(&["a", "b"]);
+    let world = World::default()
+        .with(
+            "a",
+            &[
+                ("a08", "2026-03-08T09:00:00Z"),
+                ("a10", "2026-03-10T09:00:00Z"),
+                ("a09", "2026-03-09T09:00:00Z"),
+            ],
+        )
+        .with(
+            "b",
+            &[
+                ("b17", "2026-03-17T09:00:00Z"),
+                ("b19", "2026-03-19T09:00:00Z"),
+                ("b07", "2026-03-07T09:00:00Z"),
+                ("b20", "2026-03-20T09:00:00Z"),
+                ("b18", "2026-03-18T09:00:00Z"),
+            ],
+        );
+    let without = world.clone().with_away("b");
+    let (_, next) = check(answer, &without, &query, &first(2), rows(&["a10", "a09"])).await;
+    walk(
+        answer,
+        &world,
+        &query,
+        first(2).after(next.expect("more")),
+        [
+            rows(&["b20", "b19"]).above(),
+            rows(&["b18", "b17"]).above(),
+            rows(&["a08", "b07"]).last(),
+        ],
+    )
+    .await;
+}
+
 /// A continuation goes only with the list, the authority and the time it was made for.
 pub(super) async fn a_continuation_of_something_else<F>(answer: &F)
 where

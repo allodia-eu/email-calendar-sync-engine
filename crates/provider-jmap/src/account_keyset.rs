@@ -152,18 +152,15 @@ impl JmapAccount {
 
         let mut request = Request::new([capability::CORE, capability::MAIL]);
         let tied = ask.list(&mut request, Span::within(last)?, a_second);
-        let beyond = Span {
-            from: None,
-            before: Some(last),
-        };
-        let beyond = ask.query(&mut request, beyond, 1);
         let response = executor.execute(&request).await?;
         let tied = self.read(&response, &tied)?;
         if tied.is_cut() {
             return Ok(stop(page, last, &tied));
         }
         add(&mut page, tied);
-        page.more = !keys(response.result(&beyond)?, "ids")?.is_empty();
+        // The second goes on past the page, or it would not have been read. Should its messages
+        // have gone in between, the next page says whether that was the end.
+        page.more = true;
         Ok(SourceAnswer::Rows(page))
     }
 

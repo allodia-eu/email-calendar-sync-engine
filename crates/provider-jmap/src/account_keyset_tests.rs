@@ -119,7 +119,7 @@ fn three() -> TieBound {
 
 #[tokio::test]
 async fn a_jmap_server_answers_as_the_rule_says() {
-    assert_eq!(run_all(from_jmap).await, 8);
+    assert_eq!(run_all(from_jmap).await, 9);
 }
 
 #[tokio::test]
@@ -237,8 +237,7 @@ async fn a_page_is_one_request_and_two_only_where_it_ends_inside_a_second() {
     let (second, next) = ("2026-03-05T09:00:00Z", "2026-03-05T09:00:01Z");
     let within = json!({ "inMailbox": "inbox", "after": second, "before": next });
     assert_eq!(read[0].1, query(within, 257));
-    let before = json!({ "inMailbox": "inbox", "before": second });
-    assert_eq!(read[2].1, query(before, 1));
+    assert_eq!(read.len(), 2);
 
     let page = ask(&server, &inbox(), &first(9).after(page.next.unwrap())).await;
     assert_eq!(listed(&page), ["d05", "d04", "d03", "d02", "d01"]);

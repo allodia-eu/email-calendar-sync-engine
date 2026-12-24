@@ -76,12 +76,12 @@ async fn from_sqlite(
 
 #[tokio::test]
 async fn the_memory_store_answers_as_the_rule_says() {
-    assert_eq!(run_all(from_memory).await, 8);
+    assert_eq!(run_all(from_memory).await, 9);
 }
 
 #[tokio::test]
 async fn the_sqlite_store_answers_as_the_rule_says() {
-    assert_eq!(run_all(from_sqlite).await, 8);
+    assert_eq!(run_all(from_sqlite).await, 9);
 }
 
 /// Each store hands a list on to the other, which has the same mail without the end.

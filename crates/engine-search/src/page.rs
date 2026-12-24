@@ -171,7 +171,8 @@ pub struct QueryPage {
     /// asked for, or none, and still have more after it.
     pub more: bool,
     /// Whether this page has a row that belongs above one an earlier page gave: a source that did
-    /// not answer then has answered now. The rows of this page are in order among themselves, and
+    /// not answer then has answered now, or a message was filed since in the part of its source
+    /// not yet read. The rows of this page are in order among themselves, and
     /// no row is missing or given twice, but the pages together are not one sorted list.
     pub reaches_above: bool,
     /// What each source of the query answered.
