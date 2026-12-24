@@ -6,7 +6,7 @@
 
 use engine_core::{ids::MailboxId, sync::MailboxWindows, time::UtcDateTime};
 
-use super::{Coverage, Stopped, conclude, elsewhere};
+use super::{Asked, Coverage, Stopped, conclude};
 use crate::{
     Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope, FeedTuning, MailFeed,
     PassFailure, SyncKind,
@@ -50,9 +50,10 @@ use crate::{
 pub struct PagedPass<'a> {
     pass: FeedPass<'a>,
     guarantee: FeedGuarantee,
-    scope: &'a FeedScope,
-    from: Option<&'a Checkpoint>,
+    asked: Asked<'a>,
     unreadable: bool,
+    /// What the pass failed with. It has no further step.
+    failed: Option<PassFailure>,
 }
 
 /// One step of a [`PagedPass`].
@@ -158,11 +159,15 @@ impl<'a> PagedPass<'a> {
         tuning: FeedTuning,
     ) -> Self {
         Self {
-            pass: feed.pass(scope, from, window, tuning),
+            pass: feed.pass(scope, from, window.clone(), tuning),
             guarantee: feed.guarantee(),
-            scope,
-            from,
+            asked: Asked {
+                scope,
+                from,
+                window,
+            },
             unreadable: false,
+            failed: None,
         }
     }
 
@@ -172,19 +177,32 @@ impl<'a> PagedPass<'a> {
     ///
     /// The pass's failure: what came before it stands, up to the last checkpoint handed on.
     /// [`PassFailure::Interrupted`] only when no checkpoint was; a permanent failure when the feed
-    /// answers for another scope or baseline than asked.
+    /// answers for another scope, baseline or window than asked. It is the pass's last word: every
+    /// further call returns it again, without its source chain.
     pub async fn next(&mut self) -> Result<PagedStep, PassFailure> {
+        if let Some(failure) = &self.failed {
+            return Err(again(failure));
+        }
+        let step = self.step().await;
+        if let Err(failure) = &step {
+            self.failed = Some(again(failure));
+        }
+        step
+    }
+
+    async fn step(&mut self) -> Result<PagedStep, PassFailure> {
         let outcome = match self.pass.next().await {
             Ok(FeedItem::Changes(kind, changes)) => {
                 self.unreadable |= !changes.unreadable.is_empty();
                 return Ok(PagedStep::Changes(kind, changes));
             }
             Ok(FeedItem::Checkpoint(at)) => {
-                self.check_scope(&at)?;
+                self.asked.check(&at, None)?;
                 return Ok(PagedStep::Checkpoint(at));
             }
             Ok(FeedItem::End(outcome)) => outcome,
             Err(PassFailure::Interrupted { last: Some(resume) }) => {
+                self.asked.check(&resume, None)?;
                 let why = Stopped::Interrupted;
                 return Ok(PagedStep::Unfinished(UnfinishedPages { resume, why }));
             }
@@ -192,10 +210,7 @@ impl<'a> PagedPass<'a> {
         };
         match conclude(outcome, self.guarantee) {
             Ok((coverage, to)) => {
-                self.check_scope(&to)?;
-                if matches!(&coverage, Coverage::Since(since) if Some(since) != self.from) {
-                    return Err(elsewhere());
-                }
+                self.asked.check(&to, Some(&coverage))?;
                 Ok(PagedStep::Finished(FinishedPages {
                     coverage,
                     to,
@@ -203,18 +218,19 @@ impl<'a> PagedPass<'a> {
                 }))
             }
             Err((resume, why)) => {
-                self.check_scope(&resume)?;
+                self.asked.check(&resume, None)?;
                 Ok(PagedStep::Unfinished(UnfinishedPages { resume, why }))
             }
         }
     }
+}
 
-    fn check_scope(&self, at: &Checkpoint) -> Result<(), PassFailure> {
-        if at.scope() == self.scope {
-            Ok(())
-        } else {
-            Err(elsewhere())
-        }
+/// `failure`, to be returned once more: everything a caller branches on, but not its source.
+fn again(failure: &PassFailure) -> PassFailure {
+    match failure {
+        PassFailure::InvalidCursor => PassFailure::InvalidCursor,
+        PassFailure::Failed(error) => PassFailure::Failed(error.reworded(error.detail())),
+        PassFailure::Interrupted { last } => PassFailure::Interrupted { last: last.clone() },
     }
 }
 

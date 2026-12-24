@@ -62,7 +62,16 @@ pub(crate) async fn read(
     scope: &FeedScope,
     from: Option<&Checkpoint>,
 ) -> Result<Collected, PassFailure> {
-    let window = MailboxWindows::new(SyncWindow::full());
+    read_within(feed, scope, from, MailboxWindows::new(SyncWindow::full())).await
+}
+
+/// A whole pass of `feed` over `scope` within `window`.
+pub(crate) async fn read_within(
+    feed: &dyn MailFeed,
+    scope: &FeedScope,
+    from: Option<&Checkpoint>,
+    window: MailboxWindows,
+) -> Result<Collected, PassFailure> {
     Collected::read(feed, scope, from, window, FeedTuning::default())
         .await
         .map_err(|stopped| stopped.failure)

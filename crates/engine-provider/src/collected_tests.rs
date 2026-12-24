@@ -8,7 +8,7 @@ use engine_core::{
 use super::*;
 use crate::{
     FeedStream, ListedAfter, RAW_STATE_FEED, SyncKind,
-    feed_test_support::{at, flagged, folder, key, message, moved, read, scope},
+    feed_test_support::{at, flagged, folder, key, message, moved, read, read_within, scope},
 };
 
 /// A feed that replays `items` whatever it is asked, and lists the mail of one folder.
@@ -33,7 +33,12 @@ impl Replayed {
     }
 
     pub(super) fn throttled_after(items: Vec<FeedItem>) -> Self {
-        let failure = || PassFailure::Failed(ProviderError::rate_limited("429", None));
+        Self::failing_after(items, || {
+            PassFailure::Failed(ProviderError::rate_limited("429", None))
+        })
+    }
+
+    pub(super) fn failing_after(items: Vec<FeedItem>, failure: fn() -> PassFailure) -> Self {
         Self {
             failure: Some(failure),
             ..Self::explicit(items)
@@ -297,10 +302,10 @@ async fn a_snapshot_covers_no_message_from_before_its_window() {
     let finish = async |window: MailboxWindows| {
         let feed = Replayed::explicit(vec![FeedItem::End(PassOutcome::Complete {
             to: at("s9"),
-            window,
+            window: window.clone(),
             fell_back: true,
         })]);
-        match read(&feed, &scope(), Some(&at("s1"))).await {
+        match read_within(&feed, &scope(), Some(&at("s1")), window).await {
             Ok(Collected::Finished(finished)) => (feed, finished),
             other => panic!("a complete snapshot finishes: {other:?}"),
         }

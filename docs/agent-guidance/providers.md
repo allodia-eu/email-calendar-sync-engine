@@ -293,6 +293,10 @@ one request or guarantee with a typed answer.
   as it arrives, for a host that records page by page and must not hold a first sync in memory. It
   ends in `FinishedPages` or `UnfinishedPages`, by the same rule, and only a `FinishedPages` permits
   a deletion for being absent. It holds no changes, because they were handed on before it.
+  - Both refuse an answer for another scope, baseline or window than asked, with a permanent
+    failure. An adapter's `Complete` names the `MailboxWindows` it was given, unchanged: a present
+    set of a narrower window would have the older mail deleted.
+  - A `PagedPass` that failed stays failed: every further call returns that failure.
 - **A feed states its scopes without asking the server.** `MailFeed::scopes` is synchronous, and a
   pass over a scope it does not list is refused, so the scopes are fixed when the feed is made:
   - A protocol with one state for the account's mail (JMAP, Gmail) lists that one scope, and

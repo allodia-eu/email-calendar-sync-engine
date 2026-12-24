@@ -188,7 +188,8 @@ pub enum PassOutcome {
     Complete {
         /// The cursor to continue with.
         to: Checkpoint,
-        /// The coverage the present set is complete for.
+        /// The coverage the present set is complete for: the window the pass was asked for, as it
+        /// was asked. A reader refuses any other.
         window: MailboxWindows,
         /// Whether a baseline was given, and this lists everything instead of a delta from it.
         fell_back: bool,
