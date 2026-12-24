@@ -149,8 +149,10 @@ is authoritative for the `provider-caldav` calendar client.
   between two rows is the exception: nothing of it is lost, so its connection is parked and the
   next command reads the rest to the abandoned tag (`pending_tag`). Three cases of it still
   close: a drop inside a row, a line that is neither a row nor the fetch's own completion, and
-  whole bodies still to come (`fetch_batch`, `GmailMail::sources`; up to 24 messages, which cost
-  more to read than a dial). `Connection::completion` recognises a command's end and clears the
+  whole bodies still asked for (`fetch_batch`, `GmailMail::sources`). Up to 24 messages can be
+  left in the first and 49 in the second, usually dearer to read than a dial. The size of what is
+  left is not known, so one small body, or a completion that only says the rest were expunged,
+  closes the connection too. `Connection::completion` recognises a command's end and clears the
   mark, so a new command waits for its end there; `myrights`, whose tags complete in any order,
   clears it itself. Offline: `pool_cancel_tests.rs`, and `pool_reuse_tests.rs` for each way of
   sending a command, whose connection the next borrower must get.
@@ -164,9 +166,12 @@ is authoritative for the `provider-caldav` calendar client.
   dropped socket or desynchronised reply does not, and telling them apart at every call
   site is more fragile than one extra dial after a rare refusal), and
   `ImapAccount::invalidate` drops every resting connection for a host that has seen the
-  network change. A stream dropped at an item parks its connection, with the exceptions
-  above; one that failed gives it up before it yields the error, so a caller that stops there
-  hands nothing on.
+  network change. **A folder pass or band does tell them apart** (`PooledConnection::end_failed`):
+  one that ended in a `NO` or `BAD` read to its completion parks its connection, because a server
+  that refuses folder after folder (`[INUSE]`, a throttle, a folder that is gone) would otherwise
+  be asked for a login after each; any other failure closes it. Either way that happens before the
+  error is yielded, so a caller that stops there hands on nothing unusable. A stream dropped at an
+  item parks its connection, with the exceptions above.
 - **A dial refused beside working connections waits, and lowers the ceiling.** Five is our
   number, and the server's limit is shared with every other client of the user's. A caller
   whose dial fails while another *worker* holds a connection waits for one to come back
@@ -235,8 +240,8 @@ is authoritative for the `provider-caldav` calendar client.
   the backfill began, and nothing before. Previews are **not** hydrated on this path (reading bodies
   would defeat fast metadata streaming); a host fetches bodies on demand. The
   connection **self-heals** a dropped mid-command streamed fetch: an abandoned tag is
-  recorded in `pending_tag` and drained by the next command (`drain_pending`), unless the drop
-  fell inside a row, which closes the connection. A
+  recorded in `pending_tag` and drained by the next command (`drain_pending`), except in the three
+  cases that close the connection ("A dropped command closes its connection", above). A
   **delta** (new arrivals, or a QRESYNC flag/expunge reconcile) or a `UIDVALIDITY`-reset
   **re-snapshot** instead delegates to the tested `sync_page_selected` (reusing the one
   `SELECT`) and re-chunks each page with `split_page` — small (a delta) or rare (a

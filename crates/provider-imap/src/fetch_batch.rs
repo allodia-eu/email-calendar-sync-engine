@@ -7,8 +7,9 @@
 //! is handed on as it parses off the wire, never collected, so a batch holds one message in
 //! memory at a time.
 //!
-//! A batch dropped with bodies still to come closes its connection: they would be read for the
-//! next borrower's command, which costs more than a dial.
+//! A batch dropped with bodies still asked for closes its connection: they would be read for the
+//! next borrower's command. How large they are is not known, so that holds for one small body too,
+//! where a dial costs more.
 
 use std::sync::Arc;
 

@@ -111,9 +111,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         }
     }
 
-    /// Says whether whole bodies are still to come of the streamed fetch in flight: dropped now,
-    /// the connection is closed, because reading them for the next command costs more than a
-    /// dial. With only the completion left it is kept.
+    /// Says whether whole bodies are still asked for of the streamed fetch in flight: dropped now,
+    /// the connection is closed, because reading them for the next command usually costs more than
+    /// a dial. Their size is not known, nor whether the server still has them. With a body handed
+    /// on for each UID the connection is kept.
     pub(crate) fn bodies_remain(&mut self, remain: bool) {
         self.mid_exchange = remain;
     }

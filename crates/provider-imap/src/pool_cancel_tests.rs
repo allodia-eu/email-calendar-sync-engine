@@ -8,7 +8,7 @@ use engine_core::{
     sync::{MailboxWindows, SyncState, SyncWindow, Widening},
     time::CalendarDate,
 };
-use engine_provider::Provider;
+use engine_provider::{Capabilities, ConnectionInfo, Provider};
 use futures_util::{FutureExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 
@@ -181,28 +181,78 @@ async fn a_streamed_fetch_that_met_a_line_of_no_command_closes_its_connection() 
     }
 }
 
-/// A pass gives up its connection before it yields its error: whoever reads the stream may drop
-/// it there.
-#[tokio::test]
-async fn a_pass_dropped_at_its_error_has_given_up_its_connection() {
+/// What a pass over `reply`, the answer to its `SELECT`, leaves resting in the pool when its
+/// consumer drops the stream at the error.
+async fn left_by_a_pass(reply: &'static str, widens: bool) -> usize {
     let account = AccountId::try_from("acct-1").unwrap();
     let cursor = SyncState::new("v7;n3;g1");
     let widening = Widening::new(since(2026).into(), since(2025).into()).expect("wider");
+    let (stream, _) = MockStream::new(script(&["* OK ready\r\n", reply]));
+    let connection = Connection::open(stream).await.unwrap();
+    let inbox = MailboxId::try_from("INBOX").unwrap();
+    let provider = ImapProvider::with_connection(connection, inbox);
+    let mut pass = if widens {
+        provider.widen_email(&account, &cursor, &widening, 2, 0)
+    } else {
+        provider.stream_email(&account, None, MailboxWindows::default(), 2, 0)
+    };
+    assert!(pass.next().await.expect("the failure").is_err(), "{reply}");
+    drop(pass);
+    provider.pool.parked.lock().unwrap().len()
+}
+
+/// A refusal read to its end leaves a session as good as before, so the next pass needs no
+/// login: a server that is refusing is not dialled once more for each folder it refuses.
+#[tokio::test]
+async fn a_pass_the_server_refused_leaves_its_connection_to_the_next() {
     for widens in [false, true] {
-        let (stream, _) = MockStream::new(script(&["* OK ready\r\n", "a1 NO gone\r\n"]));
-        let connection = Connection::open(stream).await.unwrap();
-        let inbox = MailboxId::try_from("INBOX").unwrap();
-        let provider = ImapProvider::with_connection(connection, inbox);
-        let mut pass = if widens {
-            provider.widen_email(&account, &cursor, &widening, 2, 0)
-        } else {
-            let window = MailboxWindows::default();
-            provider.stream_email(&account, None, window, 2, 0)
-        };
-        assert!(pass.next().await.expect("the refusal").is_err());
-        drop(pass);
-        assert_eq!(provider.pool.parked.lock().unwrap().len(), 0, "{widens}");
+        for reply in [
+            "a1 NO [INUSE] later\r\n",
+            "a1 NO gone\r\n",
+            "a1 BAD what\r\n",
+        ] {
+            assert_eq!(left_by_a_pass(reply, widens).await, 1, "{reply} {widens}");
+        }
     }
+}
+
+/// A pass that failed any other way has given up its connection before it yields the error:
+/// whoever reads the stream may drop it there. The second reply is whole and unreadable, the
+/// third is cut off.
+#[tokio::test]
+async fn a_pass_that_lost_its_place_closes_its_connection() {
+    for widens in [false, true] {
+        for reply in [
+            "stray\r\na1 OK done\r\n",
+            "a1 OK no uidvalidity\r\n",
+            "* 1 EXI",
+        ] {
+            assert_eq!(left_by_a_pass(reply, widens).await, 0, "{reply} {widens}");
+        }
+    }
+}
+
+/// Two folder passes over one pool, the first refused: one dial.
+#[tokio::test]
+async fn the_pass_after_a_refused_one_makes_no_second_dial() {
+    let server = dialled();
+    let account = AccountId::try_from("acct-1").unwrap();
+    let provider = ImapProvider::new(
+        Arc::clone(&server.pool),
+        MailboxId::try_from("Gone").unwrap(),
+        None,
+        None,
+        ConnectionInfo::new(Capabilities::none().with_mail()),
+        None,
+        Arc::default(),
+    );
+    let mut pass = provider.stream_email(&account, None, MailboxWindows::default(), 2, 0);
+    assert!(pass.next().now_or_never().is_none(), "the SELECT is out");
+    server.says(0, "a1 NO [NONEXISTENT] gone\r\n").await;
+    assert!(pass.next().await.expect("the refusal").is_err());
+    drop(pass);
+    server.next_borrower().await.expect("the same connection");
+    assert_eq!(server.dials(), 1);
 }
 
 fn since(year: i32) -> SyncWindow {

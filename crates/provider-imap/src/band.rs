@@ -183,8 +183,8 @@ where
                     return;
                 }
             };
-            // Handed back only if every item was good, and given up before the error, as
-            // `folder_stream`'s.
+            // Its borrow ends as `folder_stream`'s does: before the error, and parked only after
+            // a refusal.
             let mut failed = None;
             {
                 let band = widen_email(
@@ -209,7 +209,7 @@ where
                 }
             }
             if let Some(err) = failed {
-                connection.discard();
+                connection.end_failed(&err);
                 yield Err(err);
             }
         })
