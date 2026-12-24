@@ -277,6 +277,40 @@ one request or guarantee with a typed answer.
   `collected.rs` pin it. `Finished::covers` says whether the pass reports a message of that date in
   that folder at all: a delta the server could not calculate becomes a snapshot of the window, and
   a message from before the window is then missing from it whether it exists or not.
+- **What a feed's ends prove is its `FeedGuarantee`**, and a level a reader does not know proves
+  nothing (the enum is `#[non_exhaustive]`; ask `proves_absence`, or compare with the level needed).
+  - `EndsExplicitly`: `Exhausted` and `Complete` mean what they say.
+  - `ProgressOnly`: the adapter cannot tell a whole delta from one that stopped early. Its snapshots
+    still say when they are whole.
+  - `MayLag`: the adapter knows where the server's answer ended, and the server documents that an
+    answer may lag behind what it has accepted. Such a feed is good enough to copy from: what it
+    reports is true and a later pass reports the rest. It never judges whether a write landed, so
+    neither kind of end makes a `Finished`: an exhausted delta stops as `Stopped::MayLag`, and a
+    complete snapshot reads as `Stopped::Listed`, whose keys are no present set. No adapter says so
+    yet.
+- **A pass is read whole or step by step.** `Collected` holds it all. `PagedPass` hands on each item
+  as it arrives, for a host that records page by page and must not hold a first sync in memory. It
+  ends in `FinishedPages` or `UnfinishedPages`, by the same rule, and only a `FinishedPages` permits
+  a deletion for being absent. It holds no changes, because they were handed on before it.
+- **A feed states its scopes without asking the server.** `MailFeed::scopes` is synchronous, and a
+  pass over a scope it does not list is refused, so the scopes are fixed when the feed is made:
+  - A protocol with one state for the account's mail (JMAP, Gmail) lists that one scope, and
+    `scope_for` answers it for every folder.
+  - A protocol that syncs mail per folder (IMAP, Graph) is bound to its folders. The feed of a
+    `Provider` bound to one folder lists that folder's scope alone, which is the provider's
+    `email_scope`. The feed of a whole account is made with the folder list its host last read, and
+    lists one scope for each, in that order. `scope_for` answers `None` for any other folder: a
+    folder that appears later takes a new feed, and one that is gone fails its own pass, with the
+    server's answer.
+  - A feed never lists a scope it has not been given, nor accepts one it does not list.
+- **`Provider::mail_feed` is how a sync host finds the feed** of an adapter it holds as a
+  `Provider`: `None` by default. The feed offers the provider's `email_scope` at `RAW_STATE_FEED`,
+  so its cursors are the ones `stream_email` stores, and a host goes from one to the other and back
+  without a new sync. A wrapper that forwards `Provider` by hand forwards this too, or its mail
+  stays on `stream_email`.
+- **A total is for a progress display** (`FeedChanges::total`): how many messages the pass expects,
+  where the adapter knows. It rides on each item, says nothing about the end, and an item that holds
+  only a total holds no change (`FeedChanges::is_empty`).
 - **A pass that fails late keeps its progress.** `Collected::read` fails with a `ReadFailure`: the
   failure, and beside it what had arrived up to the last checkpoint, to record and resume from.
 - **A large pass is read for what the host keeps of it.** `Collected::read` holds every message:

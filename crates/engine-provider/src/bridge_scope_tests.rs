@@ -39,7 +39,7 @@ fn every_stored_scope_and_cursor_comes_back_from_the_feed_types_unchanged() {
 /// stored one without the depth the sync layer stamps on it.
 #[tokio::test]
 async fn a_bridged_feed_continues_every_stored_mail_scope() {
-    let mut continued = 0;
+    let mut continued = std::collections::BTreeSet::new();
     for (stored_key, cursor) in stored() {
         let sync_scope: SyncScope = serde_json::from_str(&stored_key).unwrap();
         let holds_mail = matches!(
@@ -69,7 +69,8 @@ async fn a_bridged_feed_continues_every_stored_mail_scope() {
         let pass = read(feed, offered, Some(&from)).await;
         assert!(matches!(pass, Ok(Collected::Unfinished(_))), "{pass:?}");
         assert_eq!(*bridged.provider.given.lock().unwrap(), [Some(own)]);
-        continued += 1;
+        continued.insert(stored_key.split('"').nth(1).unwrap().to_owned());
     }
-    assert_eq!(continued, 15);
+    let shapes = ["GmailMessages", "GraphFolder", "ImapMailbox", "JmapType"];
+    assert!(continued.iter().eq(shapes), "{continued:?}");
 }

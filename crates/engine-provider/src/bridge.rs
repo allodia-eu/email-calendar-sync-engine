@@ -131,6 +131,7 @@ fn bridge_stream(
     async_stream::stream! {
         let mut last: Option<Checkpoint> = None;
         let mut cut_short = false;
+        let mut said = None;
         while let Some(chunk) = stream.next().await {
             let chunk = match chunk {
                 Ok(chunk) => chunk,
@@ -151,8 +152,11 @@ fn bridge_stream(
                 removed: chunk.removed,
                 present: chunk.present,
                 unreadable: Vec::new(),
+                total: chunk.total,
             };
-            if changes != FeedChanges::default() {
+            // A chunk that only marks a checkpoint repeats the pass's total.
+            if !changes.is_empty() || changes.total != said {
+                said = changes.total;
                 yield Ok(FeedItem::Changes(kind, changes));
             }
             if let Some(state) = chunk.advance_to {

@@ -1,32 +1,47 @@
 //! A cursor an earlier engine stored still reads: one this adapter cannot read makes the folder
 //! start over (`store-sqlite/tests/fixtures/README.md`).
 
-use engine_core::sync::{SyncScope, SyncState};
+use engine_core::sync::{StampedCursor, SyncScope, SyncState};
 
 use crate::cursor::MailboxCursor;
 
-/// The cursors recorded for the scopes `reads` picks, as an earlier engine stored them.
-fn recorded(reads: impl Fn(&SyncScope) -> bool) -> Vec<SyncState> {
+/// Every folder's cursor an earlier engine stored, with the folder's name, as this adapter is
+/// handed it: without the depth the sync layer stamps on it.
+fn recorded() -> Vec<(String, SyncState)> {
     include_str!("../../store-sqlite/tests/fixtures/stored_scopes.jsonl")
         .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a row"))
-        .filter(|row| {
+        .filter_map(|line| {
+            let row: serde_json::Value = serde_json::from_str(line).expect("a row");
             let key = row["scope_key"].as_str().expect("a scope key");
-            reads(&serde_json::from_str(key).expect("a scope"))
+            let SyncScope::ImapMailbox { mailbox, .. } = serde_json::from_str(key).ok()? else {
+                return None;
+            };
+            let stored = SyncState::new(row["cursor"].as_str().expect("a cursor"));
+            let cursor = StampedCursor::parse(stored).into_cursor();
+            Some((mailbox.as_str().to_owned(), cursor))
         })
-        .map(|row| SyncState::new(row["cursor"].as_str().expect("a cursor")))
         .collect()
+}
+
+/// The cursor recorded for `folder`.
+fn cursor_of(folder: &str) -> SyncState {
+    let mut rows = recorded().into_iter();
+    rows.find(|(name, _)| name == folder).expect("recorded").1
+}
+
+/// What it reads as.
+fn read(folder: &str) -> MailboxCursor {
+    MailboxCursor::current(&cursor_of(folder)).expect("read, and of the current version")
 }
 
 #[test]
 fn the_recorded_folder_cursors_are_continued() {
-    let cursors: Vec<_> = recorded(|scope| matches!(scope, SyncScope::ImapMailbox { .. }))
-        .iter()
-        .map(|state| MailboxCursor::current(state).expect("read, and of the current version"))
-        .collect();
-    let [done, descending, restarted, no_modseq] = &cursors[..] else {
-        panic!("{cursors:?}");
-    };
+    for (folder, cursor) in recorded() {
+        assert!(MailboxCursor::current(&cursor).is_some(), "{folder}");
+    }
+    let done = read("INBOX");
+    let descending = read("Projets/Été \"2026\"\\Überblick");
+    let (restarted, no_modseq) = (read("Restarted"), read("Restarted/No modseq"));
     assert_eq!((done.uid_validity, done.uid_next), (1_782_900_000, 4392));
     assert_eq!(done.highest_modseq, Some(715_194_045_007));
     assert!(done.reconciled && done.backfill_low.is_none());
@@ -41,6 +56,9 @@ fn the_recorded_folder_cursors_are_continued() {
         assert_eq!((cursor.uid_next, cursor.highest_modseq), (900, modseq));
         assert!(cursor.lost && cursor.backfill_low == Some(450));
     }
+    let widening = read("Widening");
+    assert_eq!((widening.uid_next, widening.band_low), (4392, Some(120)));
+    assert!(widening.reconciled && widening.backfill_low.is_none());
 }
 
 /// A build from before a backfill could be marked took `;b`, then `;r`, off the end, and read what
@@ -59,12 +77,14 @@ fn a_build_that_knows_no_mark_starts_a_marked_backfill_over() {
         let modseq_reads = modseq.is_none_or(|modseq| modseq.parse::<u64>().is_ok());
         (modseq_reads && version.parse::<u32>().is_ok()).then_some(())
     };
-    let mut marked = 0;
-    for cursor in recorded(|scope| matches!(scope, SyncScope::ImapMailbox { .. })) {
-        let lost = MailboxCursor::current(&cursor).expect("read").lost;
-        let before = read_before_the_mark(cursor.as_str());
-        assert_eq!(before.is_none(), lost, "{cursor:?}");
-        marked += usize::from(lost);
+    for (folder, marked) in [
+        ("INBOX", false),
+        ("Projets/Été \"2026\"\\Überblick", false),
+        ("Restarted", true),
+        ("Restarted/No modseq", true),
+    ] {
+        assert_eq!(read(folder).lost, marked, "{folder}");
+        let before = read_before_the_mark(cursor_of(folder).as_str());
+        assert_eq!(before.is_none(), marked, "{folder}");
     }
-    assert_eq!(marked, 2);
 }

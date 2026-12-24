@@ -159,6 +159,7 @@ impl MailFeed for JmapAccount {
                         removed: page.removed,
                         present: Vec::new(),
                         unreadable,
+                        total: None,
                     };
                     for item in items(SyncKind::Delta, changes, tuning.chunk_size) {
                         yield item;
@@ -192,6 +193,7 @@ impl MailFeed for JmapAccount {
                     changed: read(page.changed, &mut unreadable),
                     present: page.present,
                     unreadable,
+                    total: page.total,
                     ..FeedChanges::default()
                 };
                 for item in items(SyncKind::Snapshot, changes, tuning.chunk_size) {

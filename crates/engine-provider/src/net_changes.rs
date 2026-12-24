@@ -34,6 +34,7 @@ pub struct NetChanges<T = Message> {
     removed: Latest<ProviderKey>,
     present: Vec<ProviderKey>,
     unreadable: Latest<ProviderKey>,
+    total: Option<usize>,
 }
 
 impl Default for NetChanges {
@@ -58,6 +59,7 @@ impl<T> NetChanges<T> {
             removed: Latest::default(),
             present: Vec::new(),
             unreadable: Latest::default(),
+            total: None,
         }
     }
 
@@ -92,6 +94,7 @@ impl<T> NetChanges<T> {
             self.unreadable.put(key.clone(), key);
         }
         self.present.extend(later.present);
+        self.total = later.total.or(self.total);
     }
 
     /// The whole pass as one set of changes, each entry in the place it was last said.
@@ -103,6 +106,7 @@ impl<T> NetChanges<T> {
             removed: self.removed.into_vec(),
             present: self.present,
             unreadable: self.unreadable.into_vec(),
+            total: self.total,
         }
     }
 }
