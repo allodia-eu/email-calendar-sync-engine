@@ -50,11 +50,16 @@ impl Engine {
     /// every window), non-mail data, account metadata, and every other account; each removed
     /// message takes its derived search/thread/occurrence rows with it (the same
     /// tombstone a sync applies) **and its cached body and raw source**, which are the bulk
-    /// of what the mail occupied. An unbounded `window` is a no-op. It advances no cursor,
-    /// so a later network sync resumes normally; follow it with
+    /// of what the mail occupied. An unbounded `window` is a no-op. Follow it with
     /// [`sweep_unreferenced_blobs`](Self::sweep_unreferenced_blobs) and
     /// [`vacuum`](Self::vacuum) to reclaim the freed files and pages. Returns a
     /// [`PruneReport`](engine_store::PruneReport) with the count removed.
+    ///
+    /// The store claims no more than it kept: the depth recorded with each mail scope is lowered in
+    /// the same step. So [`query_mail`](Self::query_mail) says the account's mail ends at `window`,
+    /// and a later sync under a wider window fetches the pruned mail again, with no cursor to
+    /// clear. A sync under this one goes on from the cursor it had. A mail sync running meanwhile
+    /// is stopped at its next commit, as by [`clear_mail_cursors`](Self::clear_mail_cursors).
     ///
     /// # Errors
     ///

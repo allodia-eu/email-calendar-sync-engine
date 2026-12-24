@@ -54,8 +54,8 @@ fn calendar_scope(account: &str) -> SyncScope {
     }
 }
 
-/// Inserts the `sync_scope` row (with a cursor, so the prune must leave the cursor
-/// untouched) and returns the canonical scope key the store enumerates it by.
+/// Inserts the `sync_scope` row, with a cursor that covers the whole history, and returns the
+/// canonical scope key the store enumerates it by.
 fn seed_scope(conn: &Connection, scope: &SyncScope) -> String {
     let scope_key = convert::scope_key(scope);
     conn.execute(
@@ -240,7 +240,7 @@ fn removes_only_mail_dated_before_the_floor() {
             "{kept} index dropped"
         );
     }
-    // The cursor is untouched — a prune advances no sync state.
+    // The provider's cursor is kept, and says it covers no more than was kept.
     let cursor: Option<String> = conn
         .query_row(
             "SELECT cursor FROM sync_scope WHERE scope_key = ?1",
@@ -248,7 +248,7 @@ fn removes_only_mail_dated_before_the_floor() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(cursor.as_deref(), Some("cur"));
+    assert_eq!(cursor.as_deref(), Some("since=2026-04-01\ncur"));
 }
 
 #[test]

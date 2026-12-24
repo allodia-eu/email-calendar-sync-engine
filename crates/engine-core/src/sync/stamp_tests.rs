@@ -184,3 +184,39 @@ fn a_provider_cursor_that_only_looks_stamped_is_kept_whole() {
         assert_eq!(stamped.target(), None);
     }
 }
+
+#[test]
+fn narrowing_lowers_each_depth_to_the_later_floor_and_never_deepens_one() {
+    let stamped = |windows| StampedCursor::new(SyncState::new("c1"), windows);
+    let whole = MailboxWindows::default();
+    let april = account(since(4)).deepen(mailbox("sent"), years_back(2020));
+    // A bare cursor covers everything, so it covers what was asked for and no more.
+    assert_eq!(
+        stamped(whole.clone()).narrowed_to(&april).to_state(),
+        stamped(april.clone()).to_state()
+    );
+    // Narrowed to more than it covers, it stays as it is.
+    assert_eq!(stamped(april.clone()).narrowed_to(&whole).covered(), &april);
+
+    // Each mailbox by itself: Sent's own floor is the earlier window's, Archive's the later's.
+    let march = account(since(3))
+        .deepen(mailbox("sent"), years_back(2022))
+        .deepen(mailbox("archive"), SyncWindow::full());
+    let narrowed = stamped(april).narrowed_to(&march);
+    let covered = narrowed.covered();
+    assert_eq!(covered.account(), since(4));
+    assert_eq!(covered.window_for(&mailbox("sent")), years_back(2022));
+    assert_eq!(covered.window_for(&mailbox("archive")), since(4));
+    assert_eq!(narrowed.cursor().as_str(), "c1");
+}
+
+/// What a running widening fetched below the new floor is gone with it, so it begins afresh.
+#[test]
+fn narrowing_ends_a_running_widening() {
+    let widening = StampedCursor::new(SyncState::new("c1"), account(since(4)))
+        .widening_to(MailboxWindows::default())
+        .band_begun();
+    let narrowed = widening.narrowed_to(&account(since(3)));
+    assert_eq!(narrowed.covered(), &account(since(4)));
+    assert_eq!((narrowed.target(), narrowed.is_band_begun()), (None, false));
+}

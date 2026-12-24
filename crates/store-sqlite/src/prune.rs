@@ -22,9 +22,15 @@
 //! message is kept when the window of any mailbox it is filed in admits it, the same rule a sync
 //! admits it by, so a depth-reduction prune never deletes what a deeper pass fetched.
 //!
-//! Like [`forget_account`](crate::SqliteStore::forget_account) it is not lease-gated —
-//! the store's single connection serializes it atomically against any in-flight sync,
-//! and it advances no cursor, so a later delta sync resumes unaffected. It reuses the
+//! **What the store claims to hold is lowered in the same transaction.** Each mail scope's cursor
+//! is stored with the depth it covers ([`StampedCursor`]), which is what a widening starts from and
+//! what a read of the store vouches for; left as it was, it would claim the mail removed here. The
+//! provider's own cursor is kept, so a later delta sync goes on from it.
+//!
+//! Like [`forget_account`](crate::SqliteStore::forget_account) it is not lease-gated: the store's
+//! single connection serializes it atomically against any in-flight sync. It takes each mail scope
+//! from a pass that holds it, as [`clear_scope_cursor`](crate::SqliteStore::clear_scope_cursor)
+//! does, since that pass would write its own depth back with its next commit. It reuses the
 //! scope tombstone ([`scope_ops::tombstone`]), so the derived search/thread/occurrence
 //! rows and the two lease-free content caches go with each object — the caches being the
 //! bulk of what the mail occupied. The blob each source row named is content-addressed and
@@ -33,7 +39,7 @@
 
 use engine_core::{
     ids::AccountId,
-    sync::{MailboxWindows, SearchDomain},
+    sync::{MailboxWindows, SearchDomain, StampedCursor, SyncScope, SyncState},
 };
 use engine_store::{Clock, PruneReport, Result};
 use rusqlite::{Connection, Transaction};
@@ -55,8 +61,12 @@ impl<C: Clock> SqliteStore<C> {
     /// An unbounded account window (`SyncWindow::full`) has no floor, so nothing is outside
     /// it and this is a no-op. Each removed message takes its derived search/thread/
     /// occurrence rows with it (the same tombstone a snapshot reconciliation applies);
-    /// the lease-free cached body and raw-source blob are left to eviction/`vacuum`. No
-    /// sync cursor is touched, so the next network sync resumes normally.
+    /// the lease-free cached body and raw-source blob are left to eviction/`vacuum`.
+    ///
+    /// The depth recorded with each mail scope is lowered to `window` with it, so the store claims
+    /// no mail it dropped, and a later sync under a wider window fetches that mail again. The next
+    /// sync under this one goes on from the cursor it had. A mail sync running meanwhile is
+    /// refused at its next commit ([`engine_store::StoreError::StaleLease`]) and is run again.
     ///
     /// # Errors
     ///
@@ -103,9 +113,41 @@ fn prune_account_mail(
                 messages_removed += 1;
             }
         }
+        narrow_depth(&tx, &scope, &scope_key, windows)?;
     }
     tx.commit().map_err(convert::backend)?;
     Ok(PruneReport { messages_removed })
+}
+
+/// Lowers the depth recorded with `scope`'s cursor to `windows`, and takes the scope from a pass
+/// that holds it. A scope of one folder records that folder's own window.
+fn narrow_depth(
+    tx: &Transaction<'_>,
+    scope: &SyncScope,
+    scope_key: &str,
+    windows: &MailboxWindows,
+) -> Result<()> {
+    let folder = scope.folder();
+    let own = folder.map(|folder| MailboxWindows::new(windows.window_for(folder)));
+    let cursor: Option<String> = tx
+        .query_row(
+            "SELECT cursor FROM sync_scope WHERE scope_key = ?1",
+            [scope_key],
+            |row| row.get(0),
+        )
+        .map_err(convert::backend)?;
+    let narrowed = cursor.map(|cursor| {
+        StampedCursor::parse(SyncState::new(cursor))
+            .narrowed_to(own.as_ref().unwrap_or(windows))
+            .to_state()
+    });
+    tx.execute(
+        "UPDATE sync_scope SET cursor = ?2, token = token + 1, lease_expiry = NULL
+          WHERE scope_key = ?1",
+        (scope_key, narrowed.as_ref().map(SyncState::as_str)),
+    )
+    .map_err(convert::backend)?;
+    Ok(())
 }
 
 /// The provider keys of a scope's mail dated strictly before the account's `floor` (a
@@ -156,3 +198,5 @@ fn out_of_window_keys(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_depth;

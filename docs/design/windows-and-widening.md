@@ -2,7 +2,8 @@
 
 Status: slice 1 implemented (§10, item 1): the vocabulary, `Widening` and `Band`, the stamp and
 its decision table, `Provider::widen_email` (this change); the IMAP and JMAP bands (the two
-stacked on it). Slices 2 to 5 are not.
+stacked on it). Slice 3's narrowing is implemented in the store (§5): a prune lowers the recorded
+depth itself. Slices 2, 4 and 5 are not.
 Direction approved by the owner: **windows are neutral and widen without a re-read**
 (`north-star.md`, principle 8). The owner settled the open questions on 2026-11-23 (§11); what is
 still undecided waits on a live test, not on a choice. Where slice 1's live runs proved the body
@@ -364,10 +365,10 @@ the recorded depth say so. It needs no provider and no cursor cleared.
    (the narrower of the two), any widening target is dropped, and a running pass is fenced as
    `clear_scope_cursor` fences one, so it cannot write a deeper stamp back after the prune.
 
-Step 2 is the missing half today. Without it, a cursor still records the deeper depth after its
-mail is pruned, so the next deepening resumes as if it held that mail and fetches nothing. That is
-why the sync host clears every cursor and re-syncs after releasing older Sent mail. With step 2,
-narrowing is a prune, and widening back later is a band.
+Without step 2, a cursor would still record the deeper depth after its mail is pruned, so the next
+deepening would resume as if it held that mail and fetch nothing, and a read that vouches for the
+depth would present the rest as whole. With it, narrowing is a prune, and widening back later is a
+band: a host has no cursor to clear after a prune.
 
 The covered depth may claim **less** than the store holds (a floor moving forward daily records a
 later floor while the older mail stays until a prune). That is safe: a later widening re-lists a
@@ -391,8 +392,7 @@ narrowing stamps it with `windows`.
 
 In slice 1 the type exists as `StampedCursor` (`crates/engine-core/src/sync/stamp.rs`) with the
 covered and target depths, whether the target's band has begun, `parse`, `to_state`, `covered`,
-`target`, `is_band_begun` and `into_cursor`;
-`narrowed_to` lands with the prune that needs it (slice 3).
+`target`, `is_band_begun` and `into_cursor`; `narrowed_to` came with the prune (slice 3).
 
 The other option, the prune taking each scope's new stamp from its caller, was rejected: the
 caller would have to read every cursor first, and a pass can commit between that read and the
@@ -641,7 +641,7 @@ Each item changed the body above in the same change; this is the list a reviewer
    a widening resumes (`Widening::resuming`) only when it has and the stored target covers the
    asked depth, so a daily-moving floor keeps its band. The covered depth becomes the target in a
    commit of its own once the band stream ends.
-5. **The stamp type is `StampedCursor`**, without `narrowed_to` until slice 3 (§5).
+5. **The stamp type is `StampedCursor`**; `narrowed_to` came with slice 3 (§5).
 6. **Progress and completion surface as `SyncCommit::widening` and `FolderSync::reached_window`**
    (§7.1), and recipient coverage moves to a wider account floor only when every folder reached it
    (§4.4); a narrower or first record is written as before.

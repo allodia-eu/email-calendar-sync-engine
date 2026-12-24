@@ -99,6 +99,32 @@ impl StampedCursor {
         self
     }
 
+    /// Records that the store dropped the mail `windows` does not admit: each mailbox is covered by
+    /// the narrower of what it was and what `windows` holds it to, and never deeper than before.
+    ///
+    /// A running widening is dropped, since what it had fetched may be among that mail: the next
+    /// one starts from the depth covered now.
+    #[must_use]
+    pub fn narrowed_to(self, windows: &MailboxWindows) -> Self {
+        let later = |ours: SyncWindow, theirs: SyncWindow| {
+            if ours.covers(theirs) { theirs } else { ours }
+        };
+        let account = later(self.covered.account(), windows.account());
+        let deepened = self.covered.deepened().chain(windows.deepened());
+        let covered = deepened.fold(MailboxWindows::new(account), |narrowed, (mailbox, _)| {
+            let window = later(
+                self.covered.window_for(mailbox),
+                windows.window_for(mailbox),
+            );
+            if window == account {
+                narrowed
+            } else {
+                narrowed.deepen(mailbox.clone(), window)
+            }
+        });
+        Self::new(self.cursor, covered)
+    }
+
     /// Reads a stored cursor. A bare cursor, or one that only looks stamped, covers the whole
     /// history and has no widening running.
     #[must_use]
