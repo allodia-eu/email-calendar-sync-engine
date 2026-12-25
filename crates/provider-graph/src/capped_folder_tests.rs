@@ -425,6 +425,22 @@ async fn a_message_the_delta_takes_back_is_not_counted_as_listed() {
     assert!(synced.server().list_requests() > 0);
 }
 
+/// A message taken back and then named again on one page is listed: nothing is missing from the
+/// window, so it is not read a second time, and only what the server deleted is removed.
+#[tokio::test]
+async fn a_message_a_page_takes_back_and_names_again_is_listed() {
+    let synced = Synced::new(hourly(30));
+    synced.pass().await;
+    synced.server().expire();
+    synced.server().delete("m3");
+    let again = (FLOOR + 29 * 3_600) * 1000;
+    synced.server().before_second_round =
+        vec![Change::Leaves("m29"), Change::Arrives("m29", again)];
+    assert_eq!(synced.pass().await.tombstoned(), 1);
+    synced.assert_whole().await;
+    assert_eq!(synced.server().list_requests(), 0);
+}
+
 /// A message without the property is counted by the server and not by the comparison. The listing
 /// names it, so it is known for mail, and the window is proven whole.
 #[tokio::test]

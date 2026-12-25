@@ -258,7 +258,15 @@ each over its own `GraphClient` on the same token. The mail layers:
   If it ever stops, the store keeps the stored token rather than blanking it
   (`RevisionTokens::or`, `store-and-sync.md`), so the failure degrades to a stale
   guard instead of to none. A
-  removal is `{ id, @removed: { reason } }` → an inline tombstone. (JMAP differs
+  removal is `{ id, @removed: { reason } }` → an inline tombstone. An answer may name one
+  message several times ([delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview)),
+  which also says to assume no order. Entries are read in the order they came, and a page is
+  netted before it is split into chunks (`fetch_net.rs`): removed and then whole again is only a
+  change, whole and then removed only a removal, whole twice is the later one, and a state change
+  after a whole entry is read into it. Pages are not netted against each other. The sync applies
+  them one after the other, which is enough but for one case: ⚠️ a message removed on one page and
+  named on a later one only by a state change stays removed, since the row the state belongs to is
+  gone. The merged update of `sync_email` is not netted across pages at all. (JMAP differs
   again: `Foo/changes`→`Foo/get` always yields full objects.) The rest of the flow
   follows the doc verbatim: initial `messages/delta` with `$select`, drain
   `@odata.nextLink` to the terminal `@odata.deltaLink` (the persisted cursor),

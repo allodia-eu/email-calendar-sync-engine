@@ -10,7 +10,7 @@
 //!   [`MESSAGE_STATE_SELECT`] rather than re-fetched whole. `@removed` tombstones apply inline.
 //!   Multi-page passes follow `@odata.nextLink`.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use engine_core::{
     ids::{MailboxId, MessageId, ProviderKey},
@@ -254,9 +254,13 @@ pub(crate) async fn listed_page(
     let mut removed = Vec::new();
     let mut present = Vec::new();
     let mut without_id = Vec::new();
+    // The messages whose last entry so far is no `@removed`.
+    let mut standing = HashSet::new();
     for entry in value_array(&doc, "messages delta")? {
         if entry.get("@removed").is_some() {
-            removed.push(entry_key(entry)?);
+            let key = entry_key(entry)?;
+            standing.remove(&key);
+            removed.push(key);
             continue;
         }
         // Per the delta-query-messages docs a changed entry is a FULL object — and it
@@ -274,7 +278,12 @@ pub(crate) async fn listed_page(
         {
             let key = entry_key(entry)?;
             match message_state(client, &key, names).await {
-                Ok(state) => patched.push(MailStateChange::new(key, state)),
+                Ok(state) => {
+                    standing.insert(key.clone());
+                    let change = MailStateChange::new(key, state);
+                    net::read_into_whole(&mut changed, &change);
+                    patched.push(change);
+                }
                 // Deleted/moved in the race since the delta → skip; a later delta
                 // reports the removal, so the pass is not wedged.
                 Err(GraphError::Status { status: 404, .. }) => {}
@@ -292,6 +301,7 @@ pub(crate) async fn listed_page(
                 Err(other) => return Err(other),
             }
         };
+        standing.insert(full.id.key().clone());
         if kind == SyncKind::Snapshot {
             present.push(full.id.key().clone());
             // Read from the entry: an empty `<>` is no `Message-ID` to the message, and is one
@@ -320,7 +330,7 @@ pub(crate) async fn listed_page(
         next_cursor,
         total: None,
     };
-    Ok((page, without_id))
+    Ok((net::as_last_named(page, &standing), without_id))
 }
 
 /// The page alone.
@@ -425,6 +435,9 @@ fn odata_link(doc: &Value, key: &str) -> Option<String> {
     doc.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
+#[path = "fetch_net.rs"]
+mod net;
+
 #[path = "fetch_window.rs"]
 pub(crate) mod window;
 
@@ -447,3 +460,7 @@ mod page_size_tests;
 #[cfg(test)]
 #[path = "fetch_detail_tests.rs"]
 mod detail_tests;
+
+#[cfg(test)]
+#[path = "fetch_named_twice_tests.rs"]
+mod named_twice_tests;
