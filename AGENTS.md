@@ -102,6 +102,36 @@ whether the other providers have the same hole.
 - Every bug fix needs a failing test first.
 - Every provider behavior needs a fixture or integration test tied to primary docs or an observed provider transcript.
 
+## Handle what was observed, fail safe on the rest
+
+**Code that handles a server's misbehaviour needs evidence that the misbehaviour happens.** Evidence
+is a transcript from a real server (recorded as a fixture or reproduced by a live test), a
+provider's own documentation, or a "MAY" or "SHOULD" in the governing specification that a named
+server is known to use.
+
+- **A fault that is only imagined gets the simplest safe ending, not a recovery.** Remove nothing,
+  keep the cursor where it was or mark the pass unproven, and let the next pass try again. No retry
+  ladder, no second strategy, no new cursor state for it.
+- **Safety is one rule in one place.** Where an answer could be incomplete, one check decides
+  whether a pass may remove local data, and everything else goes through it. A second guard for a
+  case that check already makes harmless is not added.
+- **A review finding of the kind "a server could answer X" is weighed the same way.** If X would
+  lose or corrupt data, the fix is the fail-safe ending above, with one test. If X only costs a
+  later pass, it is written down in the provider's guidance page and left.
+- **A change that adds a second path for a job says in the same change when the first one goes**,
+  and removes it there when it can. Two readers of one folder mean every rule is written twice.
+- **Say what a recovery costs before writing it:** the lines, the states it adds to a cursor, and
+  what a person loses without it. If that last answer is "one more pass", do not write it.
+- **Two independent reviews at most for one change.** The first reviews the work, the second the
+  fixes. If the second still finds something that would lose or corrupt data, stop adding guards:
+  either the design is wrong (go back to it and make the rule one check in one place), or the
+  findings are imagined faults (apply the bullets above). A third review is the owner's decision.
+- **Watch the size.** Before filing, state the source lines the change adds and removes, tests and
+  docs apart, and the functions whose cognitive complexity it raises above 25
+  (`cargo clippy -- -W clippy::cognitive_complexity`, or `rust-code-analysis-cli -m` per function).
+  A function over 25 is split or justified in the pull request. Per-function numbers do not show
+  everything: new cursor states, new files and a second path are counted and named too.
+
 ## Test against the real server — non-negotiable
 
 **Do not ship a provider feature or fix until it has run against that provider's real server.**
