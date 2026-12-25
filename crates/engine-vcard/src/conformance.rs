@@ -14,6 +14,11 @@ use engine_core::contact::{ContactCard, ContactProperty, NameComponentKind, Vcar
 /// from its organisation or email address. A field with no value is absent, so two projections
 /// compare equal exactly when every carried value matches.
 #[must_use]
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a flat projection with one block per field of a card; splitting would hide which \
+              fields are compared"
+)]
 pub fn carried(
     card: &ContactCard,
     version: VcardVersion,

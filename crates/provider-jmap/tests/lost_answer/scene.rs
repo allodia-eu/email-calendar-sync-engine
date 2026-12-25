@@ -238,6 +238,10 @@ impl<S: Site> Scene<'_, S> {
     }
 
     /// Checks that the server made `verb`'s change, then undoes it as another client.
+    #[allow(
+        clippy::cognitive_complexity,
+        reason = "one match with an arm per verb, each the check and undo of that verb's change"
+    )]
     pub(super) async fn undo(&self, verb: Verb, key: &ProviderKey, name: &str) {
         match verb {
             Verb::Flag | Verb::FlagAndUnflag => {

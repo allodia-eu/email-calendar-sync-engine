@@ -128,6 +128,11 @@ where
 }
 
 /// The scope half: claim, apply, reconcile, maintenance, release, and the reads over them.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a flat list of conformance cases, one call each; the count comes from the awaits, \
+              not from branching"
+)]
 async fn run_scope_cases<S, F>(make: &F)
 where
     S: Store + StoreRead,
@@ -291,6 +296,11 @@ where
 }
 
 /// The hand-over record and what the recovery of a dead send turns on.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a flat list of conformance cases, one call each; the count comes from the awaits, \
+              not from branching"
+)]
 async fn run_hand_over_cases<S, F>(make: &F)
 where
     S: Store + StoreRead,

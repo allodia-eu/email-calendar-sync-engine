@@ -293,6 +293,11 @@ async fn made_with_a_role(provider: &LiveProvider, raw: &mut Raw, label: &str) {
 /// Where the server does not advertise it: the adapter refuses and makes nothing. Then the
 /// `USE` the adapter withholds is sent raw, for a held and an unheld role, and what the server
 /// does with it is recorded; on Dovecot it is asserted (DOVECOT-1).
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live probe: the refusal, then a control and the raw command it is compared with, \
+              in that order"
+)]
 async fn refused_and_proven_unsupported(
     provider: &LiveProvider,
     raw: &mut Raw,

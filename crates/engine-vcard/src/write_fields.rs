@@ -14,6 +14,10 @@ use crate::{
 };
 
 /// The lines that carry `field` of `card` in `version`.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one match with an arm per contact field; each arm is that field's mapping"
+)]
 pub(crate) fn field_lines(
     card: &ContactCard,
     field: ContactField,

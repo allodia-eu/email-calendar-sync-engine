@@ -82,6 +82,11 @@ async fn sent_mailbox(direct: &JmapProvider) -> MailboxId {
 }
 
 /// A send whose answer is lost goes once, waits for confirmation, and its copy settles it.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one live scenario from a lost answer to the settled send; the order of its checks \
+              is what it proves"
+)]
 async fn a_send_goes_once(instead: Instead) {
     let Some(harness) = harness() else { return };
     let _turn = TURNS[0].lock().await;

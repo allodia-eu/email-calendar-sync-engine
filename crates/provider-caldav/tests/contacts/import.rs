@@ -109,6 +109,11 @@ pub(crate) async fn import_round_trip(
     }
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn steps(
     provider: &CardDavProvider,
     account: &AccountId,

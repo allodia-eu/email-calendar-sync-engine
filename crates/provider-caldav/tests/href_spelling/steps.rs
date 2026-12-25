@@ -51,6 +51,11 @@ pub fn stem(id: &str, card: bool) -> String {
 }
 
 /// Step 10: behind a proxy that `404`s every member path but the listed spelling.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one step of the live scenario: a proxy, then the writes through it that are \
+              compared with each other"
+)]
 pub async fn verified_delete(
     server: &Server,
     card: bool,

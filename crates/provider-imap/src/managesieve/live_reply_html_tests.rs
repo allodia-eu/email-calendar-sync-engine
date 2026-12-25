@@ -77,6 +77,11 @@ async fn an_html_reply_round_trips_on_both_servers_and_stalwart_sends_both_parts
     }
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn run(label: &str, config: &ImapConfig, marker: &str) {
     let account = ImapAccount::connect(config, connector()).await.unwrap();
     let provider = account.provider(MailboxId::try_from("INBOX").unwrap());

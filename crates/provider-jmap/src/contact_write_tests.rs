@@ -206,6 +206,11 @@ fn raw_jscontact_carries_extensions_forward_but_never_overrides_edits() {
 }
 
 #[test]
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a flat list of assertions on one written card; the count comes from the macros, \
+              not from branching"
+)]
 fn programmatic_cards_map_all_populated_jscontact_fields() {
     let object = writable_object(&card());
     assert_eq!(object["uid"], "urn:uuid:card-1");

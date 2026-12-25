@@ -169,6 +169,11 @@ async fn live_the_reply_is_written_guarded_and_says_what_it_did_to_the_user_s_ru
     restored.expect("Carol is left as she was found");
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn exercise(vacation: &dyn Vacation, client: &JmapClient, prior: &[(String, String, bool)]) {
     assert!(
         prior.iter().all(|(_, _, active)| !active),
