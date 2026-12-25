@@ -367,42 +367,6 @@ pub(crate) async fn listed_page(
     })
 }
 
-/// The page of a pass that removed nothing before it.
-#[cfg(test)]
-pub(crate) async fn one_page(
-    client: &GraphClient,
-    folder: &MailboxId,
-    cursor: Option<&SyncState>,
-    page: Option<&PageToken>,
-    floor: Option<CalendarDate>,
-    reading: Reading<'_>,
-    fetch_batch: usize,
-) -> Result<ListedPage, GraphError> {
-    let asked = Asked {
-        folder,
-        cursor,
-        floor,
-        fetch_batch,
-        unreadable: reading.unreadable,
-    };
-    listed_page(client, asked, page, reading, &mut HashSet::new()).await
-}
-
-/// Its messages alone.
-#[cfg(test)]
-pub(crate) async fn messages_page(
-    client: &GraphClient,
-    folder: &MailboxId,
-    cursor: Option<&SyncState>,
-    page: Option<&PageToken>,
-    floor: Option<CalendarDate>,
-    reading: Reading<'_>,
-    fetch_batch: usize,
-) -> Result<SyncPage<Message>, GraphError> {
-    let listed = one_page(client, folder, cursor, page, floor, reading, fetch_batch).await?;
-    Ok(listed.page)
-}
-
 /// The most messages one delta page is asked for, and what a `fetch_batch` of `0` asks for.
 ///
 /// Exchange Online's own ceiling, measured: asked for 1,000 it answers 512 a page and says
@@ -490,6 +454,12 @@ mod net;
 
 #[path = "fetch_window.rs"]
 pub(crate) mod window;
+
+#[cfg(test)]
+#[path = "fetch_page_tests.rs"]
+mod page_tests;
+#[cfg(test)]
+pub(crate) use page_tests::{messages_page, one_page};
 
 #[cfg(test)]
 #[path = "fetch_tests.rs"]
