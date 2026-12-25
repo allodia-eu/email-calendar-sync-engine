@@ -1,12 +1,17 @@
 //! A delta page that names one message several times, brought to what its entries say in order.
 //!
-//! Microsoft documents that an answer may
-//! (<https://learn.microsoft.com/en-us/graph/delta-query-overview>), and not in what order. The
+//! Microsoft documents that an answer may name an item several times
+//! (<https://learn.microsoft.com/en-us/graph/delta-query-overview>), and promises no order. The
 //! entries are read in the order they came.
 //!
-//! A page's removals and state changes ride on its first chunk, and a store applies a chunk's whole
-//! messages before both. So two entries of one message, handed on as they came, would end by where
-//! the page is split.
+//! Handed on as they came, two entries of one message would not end as the later one says:
+//!
+//! - A page's removals ride on its first chunk, and a store applies a chunk's whole messages before
+//!   its removals. So whether a removal or a whole entry wins would depend on where the page is
+//!   split.
+//! - A state change is dropped when its message is whole in the same chunk, and overwritten when
+//!   the whole entry comes in a later one. So a state change after a whole entry would be lost at
+//!   every split, which is why it is read into the whole entry here.
 
 use std::collections::HashSet;
 
