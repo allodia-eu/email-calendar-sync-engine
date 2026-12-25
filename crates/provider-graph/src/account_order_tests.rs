@@ -27,21 +27,27 @@ fn state_change(id: &str) -> Value {
     json!({ "id": id, "isRead": true })
 }
 
-/// The items of a delta over `pages`, in items of `size` messages.
-async fn delta(pages: [&[Value]; 2], size: usize) -> Vec<FeedItem> {
+/// The account of a server whose delta is `pages`, and which answers for `m1` by its id.
+fn serving(pages: [&[Value]; 2]) -> GraphAccount {
     let first = if pages[1].is_empty() {
         ending(pages[0])
     } else {
         continued(pages[0])
     };
-    let account = answering(vec![
+    answering(vec![
         ("skiptoken=2", Ok(ending(pages[1]))),
         ("deltatoken=A", Ok(first)),
         (
-            "$select=id,isRead",
+            "$select=id,isRead,isDraft",
             Ok(json!({ "id": "m1", "isRead": true })),
         ),
-    ]);
+        ("/me/messages/m1?", Ok(message("m1"))),
+    ])
+}
+
+/// The items of a delta over `pages`, in items of `size` messages.
+async fn delta(pages: [&[Value]; 2], size: usize) -> Vec<FeedItem> {
+    let account = serving(pages);
     let (from, all) = (at(&account, STORED), SyncWindow::full().into());
     let tuning = FeedTuning {
         fetch_batch: 0,
@@ -55,7 +61,7 @@ async fn delta(pages: [&[Value]; 2], size: usize) -> Vec<FeedItem> {
 /// `m2` is listed first, so that an item of one message does not hold what follows it.
 #[tokio::test]
 async fn a_message_named_twice_is_reported_as_it_last_was() {
-    let cases: [(&str, Value, Value, [&[&str]; 4]); 7] = [
+    let cases: [(&str, Value, Value, [&[&str]; 4]); 9] = [
         (
             "back",
             removed("m1"),
@@ -96,7 +102,19 @@ async fn a_message_named_twice_is_reported_as_it_last_was() {
             "back, state",
             removed("m1"),
             state_change("m1"),
-            [&["m2"], &["m1"], &[], &[]],
+            [&["m2", "m1"], &[], &[], &[]],
+        ),
+        (
+            "state, unread",
+            state_change("m1"),
+            unreadable("m1"),
+            [&["m2"], &["m1"], &[], &["m1"]],
+        ),
+        (
+            "unread, state",
+            unreadable("m1"),
+            state_change("m1"),
+            [&["m2"], &["m1"], &[], &["m1"]],
         ),
     ];
     for (case, earlier, later, expected) in cases {
@@ -119,37 +137,93 @@ async fn a_message_named_twice_is_reported_as_it_last_was() {
     }
 }
 
-/// Across pages the items keep the order, and a reader that follows it arrives at the same.
+/// Across pages the items keep the order, and a reader that follows it arrives at the same. Only a
+/// message read and then not is told of twice: its page is gone by, so it stays as it was read.
 #[tokio::test]
 async fn a_message_named_on_two_pages_is_reported_in_their_order() {
-    for (earlier, later, expected) in [
-        (
-            removed("m1"),
-            message("m1"),
-            [&["m2", "m1"][..], &[], &[], &[]],
-        ),
-        (message("m1"), removed("m1"), [&["m2"], &[], &["m1"], &[]]),
-        (
-            unreadable("m1"),
-            message("m1"),
-            [&["m2", "m1"], &[], &[], &[]],
-        ),
-        (
-            unreadable("m1"),
-            removed("m1"),
-            [&["m2"], &[], &["m1"], &[]],
-        ),
-    ] {
+    let (whole, gone, unread) = (message("m1"), removed("m1"), unreadable("m1"));
+    let state = state_change("m1");
+    let cases: [(&Value, &Value, [&[&str]; 4]); 9] = [
+        (&gone, &whole, [&["m2", "m1"], &[], &[], &[]]),
+        (&whole, &gone, [&["m2"], &[], &["m1"], &[]]),
+        (&unread, &whole, [&["m2", "m1"], &[], &[], &[]]),
+        (&unread, &gone, [&["m2"], &[], &["m1"], &[]]),
+        (&whole, &unread, [&["m2", "m1"], &[], &[], &["m1"]]),
+        (&state, &gone, [&["m2"], &[], &["m1"], &[]]),
+        (&gone, &state, [&["m2", "m1"], &[], &[], &[]]),
+        (&state, &unread, [&["m2"], &["m1"], &[], &["m1"]]),
+        (&unread, &state, [&["m2"], &["m1"], &[], &["m1"]]),
+    ];
+    for (earlier, later, expected) in cases {
         for size in [0, 1] {
             let first = [message("m2"), earlier.clone()];
-            let items = delta([&first, core::slice::from_ref(&later)], size).await;
+            let items = delta([&first, core::slice::from_ref(later)], size).await;
             assert_eq!(
                 ids(&netted(items).0),
                 expected.map(owned),
-                "{later}, by {size}"
+                "{earlier}, {later}, by {size}"
             );
         }
     }
+}
+
+/// A reader that applies page by page has dropped a message by the time its state changes, so the
+/// message comes whole. Once it has, a change of state is only that.
+#[tokio::test]
+async fn a_message_that_came_back_is_sent_whole_once() {
+    let (gone, state) = (removed("m1"), state_change("m1"));
+    let first = [gone.clone(), state.clone()];
+    let items = delta([&first, core::slice::from_ref(&state)], 0).await;
+    let said: Vec<Net> = (items.iter())
+        .filter_map(|item| match item {
+            FeedItem::Changes(_, changes) => Some(ids(changes)),
+            _ => None,
+        })
+        .collect();
+    let whole = [&["m1"][..], &[], &[], &[]].map(owned);
+    let patch = [&[][..], &["m1"], &[], &[]].map(owned);
+    assert_eq!(said, [whole, patch.clone()]);
+
+    // Named whole before it was removed, it was not handed on.
+    let first = [message("m1"), gone.clone()];
+    let items = delta([&first, core::slice::from_ref(&state)], 0).await;
+    let (changes, _) = netted(items);
+    assert_eq!(ids(&changes), [&["m1"][..], &[], &[], &[]].map(owned));
+
+    let same = [gone, message("m1"), state];
+    let (changes, _) = netted(delta([&same, &[]], 0).await);
+    assert_eq!(ids(&changes), [&["m1"][..], &["m1"], &[], &[]].map(owned));
+}
+
+/// One that is gone when it is asked for stays removed.
+#[tokio::test]
+async fn a_removed_message_that_answers_404_stays_removed() {
+    let account = answering(vec![
+        ("skiptoken=2", Ok(ending(&[state_change("m1")]))),
+        ("deltatoken=A", Ok(continued(&[removed("m1")]))),
+        ("/me/messages/m1?", Err((404, json!({})))),
+    ]);
+    let (changes, _) = pass(&account, Some(STORED)).await;
+    assert_eq!(ids(&changes), [&[][..], &[], &["m1"], &[]].map(owned));
+}
+
+/// The stream hands on both entries as they came.
+#[tokio::test]
+async fn the_stream_reports_a_state_change_after_a_removal_as_one() {
+    let account = serving([&[removed("m1")], &[state_change("m1")]]);
+    let (host, from) = (host(), SyncState::new(STORED));
+    let all = SyncWindow::full().into();
+    let mut stream = (account.provider).stream_email(&host, Some(&from), all, 0, 0);
+    let mut said = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.unwrap();
+        said.push((
+            chunk.changed.len(),
+            chunk.patched.len(),
+            chunk.removed.len(),
+        ));
+    }
+    assert_eq!(said, [(0, 0, 1), (0, 1, 0), (0, 0, 0)]);
 }
 
 /// A message read and then not: the older reading would hide, in a later item, that it is out of
@@ -172,4 +246,14 @@ async fn a_listing_that_takes_a_message_back_does_not_name_it_present() {
     assert_eq!(names(&changes.present), ["m2"]);
     assert_eq!(changed(&changes), ["m2"]);
     assert_eq!(names(&changes.removed), ["m1"]);
+}
+
+/// A listing's older reading goes too, and the server still holds the message.
+#[tokio::test]
+async fn a_listing_whose_last_entry_for_a_message_is_unreadable_names_it_so() {
+    let entries = [message("m2"), message("m1"), unreadable("m1")];
+    let account = answering(vec![("messages/delta", Ok(ending(&entries)))]);
+    let (changes, _) = pass(&account, None).await;
+    assert_eq!(ids(&changes), [&["m2"][..], &[], &[], &["m1"]].map(owned));
+    assert!(names(&changes.present).contains(&"m1"));
 }

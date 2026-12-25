@@ -266,8 +266,8 @@ pub(crate) async fn listed_page(
     let mut standing = HashSet::new();
     let entries = value_array(&doc, "messages delta")?;
     for entry in entries {
+        let key = entry_key(entry)?;
         if entry.get("@removed").is_some() {
-            let key = entry_key(entry)?;
             unreadable.retain(|named| *named != key);
             standing.remove(&key);
             removed.push(key);
@@ -283,10 +283,16 @@ pub(crate) async fn listed_page(
         // (importance, a draft's subject) changed content, and is read whole below
         // (`names_only_state`). A **snapshot** never takes this branch: its entries are
         // always full, and a state change carries no key into `present`, so one here would
-        // be tombstoned at the end of the pass.
-        if kind == SyncKind::Delta && entry.get("@odata.etag").is_none() && names_only_state(entry)
+        // be tombstoned at the end of the pass. Nor does a message that the pass has removed,
+        // where the reader needs it whole (`Reading::gone`).
+        let came_back = |gone: &HashSet<_>| {
+            !standing.contains(&key) && (gone.contains(&key) || removed.contains(&key))
+        };
+        if kind == SyncKind::Delta
+            && entry.get("@odata.etag").is_none()
+            && names_only_state(entry)
+            && !reading.gone.is_some_and(came_back)
         {
-            let key = entry_key(entry)?;
             match message_state(client, &key, names).await {
                 Ok(state) => {
                     standing.insert(key.clone());
@@ -304,7 +310,7 @@ pub(crate) async fn listed_page(
         let read = if entry.get("@odata.etag").is_some() {
             reading.message(entry, entry)?
         } else {
-            let id = MessageId::new(entry_key(entry)?);
+            let id = MessageId::new(key);
             match message(client, &id, reading.detail).await {
                 Ok(full) => reading.message(entry, &full)?,
                 Err(GraphError::Status { status: 404, .. }) => continue,

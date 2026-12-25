@@ -4,6 +4,8 @@
 //! ([`FeedChanges::unreadable`](engine_provider::FeedChanges::unreadable)) has it named; one that
 //! cannot (`stream_email`, whose store would pass over the message for good) has the page fail.
 
+use std::collections::HashSet;
+
 use engine_core::{ids::ProviderKey, mail::Message};
 use engine_provider::{KeywordName, MessageDetail};
 use serde_json::Value;
@@ -21,6 +23,10 @@ pub(crate) struct Reading<'a> {
     pub(crate) detail: MessageDetail,
     pub(crate) names: &'a [KeywordName],
     pub(crate) unreadable: Unreadable,
+    /// The messages that earlier pages of the pass removed and none has handed on whole since, for
+    /// a reader that applies page by page and holds them no more. A state change of one of them is
+    /// read as the whole message. `None` for a reader that takes the state change as it is.
+    pub(crate) gone: Option<&'a HashSet<ProviderKey>>,
 }
 
 /// What becomes of a listed message that cannot be read.

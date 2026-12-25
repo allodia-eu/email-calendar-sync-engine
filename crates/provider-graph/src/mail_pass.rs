@@ -44,6 +44,9 @@ pub(crate) struct Asked<'a> {
     pub(crate) fetch_batch: usize,
     /// What becomes of a message that cannot be read.
     pub(crate) unreadable: Unreadable,
+    /// Whether a message that the pass removed and that comes back by a change of its state alone
+    /// is read whole ([`Reading::gone`]).
+    pub(crate) back_whole: bool,
 }
 
 /// One step of a pass.
@@ -94,6 +97,7 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
         folder,
         floor,
         fetch_batch,
+        back_whole,
         ..
     } = asked;
     let client = provider.client();
@@ -106,6 +110,8 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
         // What a listing under a `$filter` has named.
         let mut listed = Listed::default();
         let mut entries = 0;
+        // What the pass removed and has not handed on whole since ([`Reading::gone`]).
+        let mut gone = HashSet::new();
         // Shadowed, so an aged-out deltaLink can be dropped and the pass restarted below. A
         // cursor taken at another detail is dropped here: its link would go on reading the
         // fields it was opened with (`mail_cursor`).
@@ -118,7 +124,7 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
                 cursor,
                 page_token.as_ref(),
                 floor,
-                reading,
+                Reading { gone: back_whole.then_some(&gone), ..reading },
                 fetch_batch,
             )
             .await;
@@ -152,6 +158,14 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
             entries += named;
             if floor.is_some() && page.kind == SyncKind::Snapshot {
                 listed.add(&page, without_id);
+            }
+            if back_whole {
+                gone.extend(page.removed.iter().cloned());
+                for key in page.changed.iter().map(|message| message.id.key()) {
+                    if standing.contains(key) {
+                        gone.remove(key);
+                    }
+                }
             }
             let changes = FeedChanges {
                 changed: page.changed,

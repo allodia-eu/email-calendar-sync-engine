@@ -122,6 +122,7 @@ impl MailFeed for GraphAccount {
             floor: window.window_for(folder).floor(),
             fetch_batch: tuning.fetch_batch,
             unreadable: Unreadable::Named,
+            back_whole: true,
         };
         let mut steps = mail_pass::steps(&self.provider, asked);
         FeedPass::new(Box::pin(async_stream::try_stream! {

@@ -201,7 +201,8 @@ each over its own `GraphClient` on the same token. The mail layers:
   placeholder. A request for a string that is no URL fails before it is sent, as retryable, so
   Graph can never answer `410` and the listing would fail on every pass
   (`tests/live_cursor_without_link.rs`). The cost: a folder or calendar that never gets a link is
-  listed whole on every pass, and nothing reports that to the host. A contact pass that ends
+  listed whole on every pass, and the mail stream and the calendar sync do not report that to the
+  host. The mail feed fails such a listing ("The Graph `Account`"), and a contact pass that ends
   without a link is an error.
 - **An expired cursor restarts a pass once.** A snapshot that is itself answered `410` ends the
   pass as `NeedsResync`, for mail, contacts and calendars (`delta_link_tests.rs`, one test each).
@@ -389,11 +390,19 @@ cap cut from a round, and `Progress` is how the feed says that this may have hap
   between attempts as after any retryable failure. If the same baseline keeps failing, it may drop
   it and list the folder, as after a lost checkpoint. `stream_email` ends such a delta at the
   cursor it began from, and such a listing at a placeholder.
+- **A folder whose listing never gets a link can be read, not followed.** `Collected::read` hands
+  over nothing of a pass that fails without a checkpoint. A host copies the folder with
+  `PagedPass`, which hands on every page before the failure, or through `stream_email`. Either way
+  it has no checkpoint to go on from, and lists the whole folder again to see what changed.
 - **Its cursors are those of `stream_email`**, both ways. It reads that placeholder as a checkpoint
   it cannot continue, and hands on none itself.
 - **A message is reported as a page last named it.** Graph may name one several times in an answer:
   removed and then whole again is only `changed`, and whole and then removed is only `removed`.
-  Items keep the order of the pages.
+  Items keep the order of the pages. Read and then unreadable is only `unreadable` within a page;
+  across pages it is `changed` and then `unreadable`, since the first was handed on.
+- **A message the pass removed comes back whole.** Where Graph names it again by a change of state
+  alone, the feed reads the whole message, because `patched` is for messages a reader has, and one
+  that applies page by page has dropped this one. A `404` to that read leaves it removed.
 - **A window bounds a listing alone.** A link keeps the window it was opened under, so a host that
   wants more drops its checkpoint and lists the folder again.
 - **A move is two passes' news.** The key stays the same (immutable ids): the folder left names it

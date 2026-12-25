@@ -14,6 +14,7 @@ const FULL: Reading<'static> = Reading {
     detail: MessageDetail::Full,
     names: &[],
     unreadable: Unreadable::Fails,
+    gone: None,
 };
 
 const SNAPSHOT: &str = include_str!("../tests/fixtures/mail/messages_delta_snapshot.json");

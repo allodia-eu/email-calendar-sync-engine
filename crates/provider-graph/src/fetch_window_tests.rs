@@ -34,6 +34,7 @@ fn listing<'a>(client: &'a GraphClient, folder: &'a MailboxId) -> WindowListing<
         detail: MessageDetail::Identity,
         names: &[],
         unreadable: Unreadable::Fails,
+        gone: None,
     };
     let floor = CalendarDate::new(2026, 4, 1).unwrap();
     WindowListing::new(client, folder, floor, reading, 2)

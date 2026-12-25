@@ -78,19 +78,35 @@ async fn a_round_that_ends_without_a_link_fails_each_time_and_may_be_asked_again
         assert_eq!(changed(&changes), ["m1", "m2"]);
         assert_eq!(end.checkpoint(), &at(&mended, FRESH));
     }
+}
 
-    // Read step by step, both pages are handed on before the failure.
-    let (scope, from) = (broken.scopes().remove(0), at(&broken, STORED));
-    let (all, tuning) = (SyncWindow::full().into(), FeedTuning::default());
-    let mut paged = PagedPass::start(&broken, &scope, Some(&from), all, tuning);
-    for expected in ["m1", "m2"] {
-        let Ok(PagedStep::Changes(_, changes)) = paged.next().await else {
-            panic!("a page's changes");
+/// A folder that never gets a link can still be copied: a reader that goes step by step has every
+/// page before the pass fails, of a listing as of a delta.
+#[tokio::test]
+async fn a_reader_that_goes_step_by_step_keeps_what_a_round_without_a_link_named() {
+    let account = answering(vec![
+        ("skiptoken=2", Ok(json!({ "value": [message("m2")] }))),
+        ("messages/delta", Ok(continued(&[message("m1")]))),
+    ]);
+    for from in [None, Some(STORED)] {
+        let (scope, from) = (
+            account.scopes().remove(0),
+            from.map(|state| at(&account, state)),
+        );
+        let (all, tuning) = (SyncWindow::full().into(), FeedTuning::default());
+        let mut paged = PagedPass::start(&account, &scope, from.as_ref(), all, tuning);
+        let mut kept = Vec::new();
+        let failed = loop {
+            match paged.next().await {
+                Ok(PagedStep::Changes(_, changes)) => kept.extend(changes.changed),
+                Ok(step) => panic!("no end and no checkpoint: {step:?}"),
+                Err(failed) => break failed,
+            }
         };
-        assert_eq!(changed(&changes), [expected]);
+        let kept: Vec<_> = kept.iter().map(|m| m.id.key().as_str()).collect();
+        assert_eq!(kept, ["m1", "m2"], "{from:?}");
+        assert!(matches!(failed, PassFailure::Failed(_)), "{failed:?}");
     }
-    let failed = paged.next().await;
-    assert!(matches!(failed, Err(PassFailure::Failed(_))), "{failed:?}");
 }
 
 /// A folder deleted since the host read the list answers `404`: its scope fails, from a link and

@@ -285,10 +285,11 @@ one request or guarantee with a typed answer.
     still say when they are whole.
   - `MayLag`: the adapter knows where the server's answer ended, and the server documents that an
     answer may lag behind what it has accepted. Such a feed is good enough to copy from: what it
-    reports is true and a later pass reports the rest. It never judges whether a write landed, so
-    neither kind of end makes a `Finished`: an exhausted delta stops as `Stopped::MayLag`, and a
-    complete snapshot reads as `Stopped::Listed`, whose keys are no present set. `GraphAccount`
-    says so (`graph.md`, "The Graph `Account`").
+    reports is true and a later pass reports what was late. A delta that may also have been cut
+    ends as `Progress`: what was cut is in no later pass, and takes a new listing. The feed never
+    judges whether a write landed, so neither kind of end makes a `Finished`: an exhausted delta
+    stops as `Stopped::MayLag`, and a complete snapshot reads as `Stopped::Listed`, whose keys are
+    no present set. `GraphAccount` says so (`graph.md`, "The Graph `Account`").
 - **A pass is read whole or step by step.** `Collected` holds it all. `PagedPass` hands on each item
   as it arrives, for a host that records page by page and must not hold a first sync in memory. It
   ends in `FinishedPages` or `UnfinishedPages`, by the same rule, and only a `FinishedPages` permits

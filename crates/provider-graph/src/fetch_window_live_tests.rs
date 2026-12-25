@@ -23,6 +23,7 @@ const READING: Reading<'static> = Reading {
     detail: MessageDetail::Identity,
     names: &[],
     unreadable: Unreadable::Fails,
+    gone: None,
 };
 
 fn client() -> Option<GraphClient> {

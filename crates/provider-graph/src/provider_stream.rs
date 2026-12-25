@@ -32,6 +32,7 @@ pub(super) fn email<'a>(
         // The store has no place to say that a message is missing, so a cursor stored past one
         // would lose it for good.
         unreadable: Unreadable::Fails,
+        back_whole: false,
     };
     // A listing in a cursor's place lost what was deleted since.
     let after = match cursor {
