@@ -159,6 +159,11 @@ async fn exercise(
 }
 
 /// The rules: the account's own first, then the import after them.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn import_rules(
     carol: &JmapProvider,
     raw: &JmapClient,

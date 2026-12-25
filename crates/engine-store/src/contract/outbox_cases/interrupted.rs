@@ -39,6 +39,11 @@ pub(super) async fn claim<S: Store>(
 /// confirmation, which no claim takes. Anything else may have been made and is let go. The
 /// dead workers are fenced, except the right of the attempt that handed a send over to say what
 /// became of it, and an op nobody held is untouched.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one scenario: ops left in several states, then one recovery checked against each \
+              of them"
+)]
 pub(in crate::contract) async fn an_op_the_previous_process_left_in_flight_is_recovered<
     S: Store + StoreRead,
 >(

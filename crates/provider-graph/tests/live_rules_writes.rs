@@ -239,6 +239,11 @@ async fn live_rules_are_written_and_every_rule_the_test_did_not_create_stays_byt
     );
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn rule_cycle(token: String, marker: String, count: usize) {
     let graph = provider(&token);
     let rules = graph.mail_rules().unwrap();

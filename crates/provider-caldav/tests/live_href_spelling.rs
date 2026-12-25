@@ -92,6 +92,10 @@ async fn finish(server: &Server, card: bool, raw: &Raw) {
 }
 
 /// Steps 1 to 5 and 10 for one `UID`.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "the numbered steps of one object's life, each depending on the one before"
+)]
 async fn lifecycle(
     server: &Server,
     card: bool,

@@ -107,6 +107,10 @@ async fn never_runs<S: Store + StoreRead>(store: &S, account: &AccountId, op: Pe
 /// A flag that waits while its opposite is sent. However the later one ended, short
 /// of a refusal, and whatever the server has said since, the flag does not run, and it stops being
 /// shown.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one scenario: a table of outcomes, then the interrupted and refused cases, in order"
+)]
 pub(in crate::contract) async fn an_older_change_never_runs_over_a_newer_one<
     S: Store + StoreRead,
 >(

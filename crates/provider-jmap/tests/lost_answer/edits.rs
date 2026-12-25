@@ -193,6 +193,11 @@ pub(crate) async fn check<S: Site>(site: &S) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one lost-answer case from setup to verdict; the verbs differ only at the points \
+              branched on here"
+)]
 async fn one<S: Site>(scene: &Scene<'_, S>, verb: Verb, name: &str) -> Became {
     let direct = scene.site.direct(&scene.folder).await;
     let drafting = matches!(verb, Verb::DraftSave | Verb::DraftSaveAgain);

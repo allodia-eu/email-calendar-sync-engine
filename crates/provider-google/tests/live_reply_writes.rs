@@ -64,6 +64,11 @@ async fn live_reply_is_written_and_put_back_byte_for_byte() {
     }
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn cycle(token: String) {
     let gmail = provider(&token);
     let vacation = gmail.vacation().unwrap();

@@ -93,6 +93,10 @@ pub(in crate::contract) async fn a_renewed_lease_keeps_a_slow_attempt_its_own<
 
 /// A send the outbox could not deliver stays in front of the user, payload and all, until
 /// they send it again or withdraw it; a transient failure never settles one on a count.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one scenario following a failed send through each thing the host may do, in order"
+)]
 pub(in crate::contract) async fn a_send_that_failed_stays_listed_until_the_host_acts<
     S: Store + StoreRead,
 >(

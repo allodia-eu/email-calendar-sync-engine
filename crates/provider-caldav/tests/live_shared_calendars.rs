@@ -123,6 +123,11 @@ fn store<'a>(listed: &'a [SharedAccount], address: &str) -> &'a SharedAccount {
 /// What both servers must agree on: dave's and the group's stores are listed, as calendars,
 /// and nobody else's; dave's opens read-only on his one calendar, the group's writable on its
 /// own, each naming its owner and answering for that owner alone.
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "one read-only check of every shared store; the count comes from awaits and \
+              assertions, not from branching"
+)]
 async fn the_shared_stores_are_found_and_open_as_their_owners(server: Server) {
     let own = server.own().await;
     assert_eq!(

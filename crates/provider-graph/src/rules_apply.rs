@@ -189,14 +189,7 @@ impl Write<'_> {
         let unchanged = self.now.rule(index).as_ref() == Some(rule);
         if read_only(old) {
             // Never sent. In its place where its position is already right.
-            if !unchanged {
-                self.failed(source, Cost::Rule, refused(source));
-            } else if at != self.placed {
-                self.failed(source, Cost::Place, refused(source));
-            }
-            if at == self.placed {
-                self.placed += 1;
-            }
+            self.leave(source, unchanged, at);
             return;
         }
         if name_kept && !read_only(old) {
@@ -204,14 +197,7 @@ impl Write<'_> {
         }
         let Some(url) = self.rule_url(index) else {
             // An id Graph would split into two path segments is not sent until proven live.
-            if !unchanged {
-                self.failed(source, Cost::Rule, refused(source));
-            } else if at != self.placed {
-                self.failed(source, Cost::Place, refused(source));
-            }
-            if at == self.placed {
-                self.placed += 1;
-            }
+            self.leave(source, unchanged, at);
             return;
         };
         let mut patch = Map::new();
@@ -272,6 +258,19 @@ impl Write<'_> {
                     self.placed += 1;
                 }
             }
+        }
+    }
+
+    /// Leaves the rule at `at` unsent: a change to it is refused, and so is its move where it
+    /// is not already at the next position.
+    fn leave(&mut self, source: usize, unchanged: bool, at: usize) {
+        if !unchanged {
+            self.failed(source, Cost::Rule, refused(source));
+        } else if at != self.placed {
+            self.failed(source, Cost::Place, refused(source));
+        }
+        if at == self.placed {
+            self.placed += 1;
         }
     }
 

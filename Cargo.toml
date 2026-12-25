@@ -281,3 +281,8 @@ too_many_lines = "allow"
 # not documented API behavior a caller can act on, so a uniform "# Panics" note is noise.
 # (`missing_errors_doc` stays denied — a fallible result IS part of the contract.)
 missing_panics_doc = "allow"
+# Counts the branches of one function (each `if`, each `match` with more than one arm, each arm
+# guard), at Clippy's default threshold of 25. It is a tripwire for a function that has grown, not
+# a measure of how hard it is to read. It is in the `restriction` group, so `pedantic` does not
+# bring it.
+cognitive_complexity = "deny"

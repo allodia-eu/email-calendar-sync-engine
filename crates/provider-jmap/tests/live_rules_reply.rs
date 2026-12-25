@@ -154,6 +154,11 @@ async fn live_rules_and_the_reply_run_together() {
     restored.expect("Carol is left as she was found");
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn exercise(run: &Run<'_>, prior: &[sieve_common::Listed]) {
     assert!(
         prior.is_empty(),

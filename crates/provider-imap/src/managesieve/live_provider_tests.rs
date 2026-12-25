@@ -107,6 +107,11 @@ async fn rules_and_the_reply_round_trip_guarded_on_both_servers() {
     }
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn run(label: &str, imap: &str, sieve: &str, user: &str, password: &str) {
     let marker = format!(
         "zlive-rules-{}",

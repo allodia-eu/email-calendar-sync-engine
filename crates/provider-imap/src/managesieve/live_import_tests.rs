@@ -113,6 +113,11 @@ fn graph_rules(marker: &str) -> Vec<MailRule> {
     ]
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn run(label: &str, imap: &str, sieve: &str, user: &str, password: &str) {
     let marker = format!(
         "zlive-import-{}",

@@ -46,6 +46,8 @@ Read the matching doc in `docs/agent-guidance/` before the work it covers:
   fold that splits a parameter name must still split it) and replace only the identifiers. A real
   domain that is structurally required (Google's `<opaque>@google.com` iCalUID) goes in `exempt()`
   in that script, with its reason.
+- Clippy's `cognitive_complexity` is an error at its default threshold of 25: a function over it is
+  split, or carries an `allow` with its reason beside it.
 - Prefer small, testable modules over broad abstractions.
 - Do not add speculative features, knobs, or provider shortcuts.
 - Do not refactor unrelated code. Mention unrelated issues in the final answer instead.

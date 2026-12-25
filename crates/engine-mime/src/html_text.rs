@@ -76,6 +76,30 @@ enum Head {
     After,
 }
 
+/// Keeps one white space byte of preformatted text; `next` is the byte after it, so that the CR
+/// of a CRLF leaves the break to its LF.
+fn keep_white_space(text: &mut Text, byte: u8, next: Option<u8>) {
+    match byte {
+        b'\n' => text.hard_break(),
+        b'\r' if next != Some(b'\n') => text.hard_break(),
+        b'\r' => {}
+        b'\t' => text.literal("\t"),
+        _ => text.literal(" "),
+    }
+}
+
+/// Where the document's head stands once the tag `name` has been read; `close` for an end tag.
+fn head_after_tag(head: Head, name: &str, close: bool) -> Head {
+    match (name, close, head) {
+        ("head", false, Head::Before) => Head::In,
+        // The head's end tag, or one a parser lets end it.
+        ("head" | "body" | "html" | "br", true, Head::In) => Head::After,
+        ("head", ..) | ("html", false, _) => head,
+        (_, false, Head::Before | Head::In) if !HEAD.contains(&name) => Head::After,
+        _ => head,
+    }
+}
+
 /// `html` as text: what a reader sees of it, as lines.
 ///
 /// Tags are removed, entities decoded and white space collapsed. A block element (`<p>`, `<div>`,
@@ -125,16 +149,7 @@ pub fn html_to_text(html: &str) -> String {
                 if templates > 0 {
                     continue;
                 }
-                match (name, tag.close, head) {
-                    ("head", false, Head::Before) => head = Head::In,
-                    // The head's end tag, or one a parser lets end it.
-                    ("head" | "body" | "html" | "br", true, Head::In) => head = Head::After,
-                    ("head", ..) | ("html", false, _) => {}
-                    (_, false, Head::Before | Head::In) if !HEAD.contains(&name) => {
-                        head = Head::After;
-                    }
-                    _ => {}
-                }
+                head = head_after_tag(head, name, tag.close);
                 if head == Head::In {
                     continue;
                 }
@@ -168,13 +183,7 @@ pub fn html_to_text(html: &str) -> String {
                 if pre == 0 {
                     text.space();
                 } else if head != Head::In && templates == 0 {
-                    match byte {
-                        b'\n' => text.hard_break(),
-                        b'\r' if bytes.get(pos) != Some(&b'\n') => text.hard_break(),
-                        b'\r' => {}
-                        b'\t' => text.literal("\t"),
-                        _ => text.literal(" "),
-                    }
+                    keep_white_space(&mut text, byte, bytes.get(pos).copied());
                 }
             }
             b'&' => {

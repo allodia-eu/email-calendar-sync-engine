@@ -132,6 +132,11 @@ async fn live_rules_are_written_guarded_read_back_typed_and_refused_whole() {
     restored.expect("Carol is left as she was found");
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn exercise(rules: &dyn MailRules, raw: &JmapClient, prior: &[sieve_common::Listed]) {
     assert!(
         prior.is_empty(),

@@ -85,6 +85,11 @@ async fn live_folder_tree_writes_round_trip() {
     outcome.unwrap();
 }
 
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a live scenario: each step builds on the server state the one before it left, and \
+              splitting would hide that order"
+)]
 async fn exercise(
     provider: &GraphProvider,
     parent: &MailboxId,
