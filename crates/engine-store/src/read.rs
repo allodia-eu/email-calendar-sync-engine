@@ -114,8 +114,9 @@ pub enum MailSelector<'a> {
     /// Each mailbox is matched **within its own account only**: a mailbox id is the provider's
     /// own, so the same one on two accounts (`INBOX`) names two folders. A pair whose account is
     /// not among the accounts the read is given selects nothing. A message filed in several of
-    /// the named mailboxes is one row. In the order of [`MailPlace`]; undated mail is selected,
-    /// and last. An empty slice selects nothing. With a place, only the rows that follow it.
+    /// the named mailboxes, or held in two scopes, is one row. In the order of [`MailPlace`];
+    /// undated mail is selected, and last. An empty slice selects nothing. With a place, only the
+    /// rows that follow it.
     FiledIn(&'a [(AccountId, MailboxId)], Option<&'a MailPlace>),
 }
 
@@ -295,7 +296,8 @@ pub trait StoreRead: Send + Sync {
     /// The whole scope is filtered and ranked before the cap, so the window is the true top of the
     /// order and not a re-ranking of the newest rows. With no filter and
     /// [`MailOrder::newest_first`] it returns what [`list_mail`](Self::list_mail) does, but for a
-    /// date tied between two scopes of one account ([`MailPlace`]). An empty scope returns nothing.
+    /// date tied between two scopes of one account and a message held in both
+    /// ([`MailPlace`]). An empty scope returns nothing.
     ///
     /// # Errors
     ///

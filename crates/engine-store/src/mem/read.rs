@@ -201,6 +201,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         if let MailSelector::FiledIn(_, after) = select {
             rows.retain(|row| after.is_none_or(|after| row.place() < *after));
             rows.sort_by_key(|row| Reverse(row.place()));
+            rows.dedup_by_key(|row| row.place());
         }
         rows.truncate(limit);
         Ok(rows)

@@ -12,7 +12,8 @@ use crate::read::MailListRow;
 ///
 /// The list runs from the greatest place to the least: newest first, undated last, ties broken on
 /// account, then key. A place holds whether or not its message is still stored. Two copies of one
-/// key in two scopes of an account share a place, so a page that starts after it has neither.
+/// message in two scopes of an account (a move that only one folder's sync has seen) share a place
+/// and are listed once; the copy kept may name the old folder until the next sync.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MailPlace {
     /// The row's date, `None` when the message has none.

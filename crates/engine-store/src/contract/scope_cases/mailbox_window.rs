@@ -180,8 +180,7 @@ pub(in crate::contract) async fn the_newest_mail_filed_in_chosen_mailboxes_is_on
 
 /// One account with several mail scopes (the IMAP shape: a scope per folder), the same key in two
 /// of them, and dates that tie: `FiledIn` orders this mail as `Newest` does (the later scope also
-/// has the greater keys), keeps the key held in two scopes as two rows, and takes a repeated pair
-/// once.
+/// has the greater keys), lists the key held in two scopes once, and takes a repeated pair once.
 pub(in crate::contract) async fn filed_in_reads_the_scopes_of_an_account_as_one_list<
     S: Store + StoreRead,
 >(
@@ -230,7 +229,7 @@ pub(in crate::contract) async fn filed_in_reads_the_scopes_of_an_account_as_one_
         .list_mail(&accounts, MailSelector::Newest, usize::MAX)
         .await
         .unwrap();
-    let expected: Vec<_> = keys(&newest)
+    let mut expected: Vec<_> = keys(&newest)
         .into_iter()
         .filter(|key| key.as_str() != "elsewhere")
         .collect();
@@ -239,7 +238,8 @@ pub(in crate::contract) async fn filed_in_reads_the_scopes_of_an_account_as_one_
         ["dup", "dup", "y1", "x2", "x1", "oldest"].map(pk),
         "ties break on scope then key, descending; dup is held in both scopes"
     );
-    for limit in [usize::MAX, 6, 4, 1] {
+    expected.dedup();
+    for limit in [usize::MAX, 5, 4, 1] {
         let rows = store
             .list_mail(&accounts, MailSelector::FiledIn(&pairs, None), limit)
             .await

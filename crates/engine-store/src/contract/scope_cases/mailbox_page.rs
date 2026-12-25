@@ -66,9 +66,9 @@ async fn delete<S: Store + StoreRead>(store: &S, scope: &SyncScope, key: &str) {
 }
 
 /// Two accounts' inboxes as one list, one of them kept in two scopes, most of it in one second:
-/// pages of any length give every row once and in the list's order (date, account, then key,
-/// descending). Mail that arrives above a place, or goes there, the place's own message included,
-/// changes nothing after it.
+/// pages of any length give every message once, one held in both scopes included, and in the list's
+/// order (date, account, then key, descending). Mail that arrives above a place, or goes there, the
+/// place's own message included, changes nothing after it.
 pub(in crate::contract) async fn pages_after_a_place_join_into_the_list_whatever_changes_above_it<
     S: Store + StoreRead,
 >(
@@ -82,7 +82,7 @@ pub(in crate::contract) async fn pages_after_a_place_join_into_the_list_whatever
     };
     let second = Some("2026-04-01T00:00:00Z");
     let (inbox, older): (&[&str], _) = (&["inbox"], Some("2026-03-01T00:00:00Z"));
-    // The keys of the two scopes interleave.
+    // The keys of the two scopes interleave, and `k4` is in both.
     let first = [
         ("k1", second, inbox),
         ("k4", second, inbox),
@@ -91,7 +91,7 @@ pub(in crate::contract) async fn pages_after_a_place_join_into_the_list_whatever
         ("a-old", older, inbox),
     ];
     apply_in(store, &a, &folder(&a, "f1"), "p-1", &first).await;
-    let other_scope = [("k2", second, inbox), ("k3", second, inbox)];
+    let other_scope = ["k2", "k3", "k4"].map(|key| (key, second, inbox));
     apply_in(store, &a, &folder(&a, "f2"), "p-1", &other_scope).await;
     let of_b = [
         ("b-new", Some("2026-05-01T00:00:00Z"), inbox),

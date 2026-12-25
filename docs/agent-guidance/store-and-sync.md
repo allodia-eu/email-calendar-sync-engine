@@ -98,10 +98,12 @@ mailbox list is built from. Five selectors, one projection:
   them once: **a folder's list, and a unified inbox**. Its order is `MailPlace`'s, date, account,
   key, all descending, so a tie between two scopes of one account breaks on the key where `Newest`
   breaks it on the scope. A row therefore names its own place, and `after` starts the read below
-  one, whether or not that message is still stored. The SQLite read walks the partial index
+  one, whether or not that message is still stored. A message held in two scopes (a move that
+  only one folder's sync has seen) is listed once; the copy kept may name its old folder until the
+  next sync. The SQLite read walks the partial index
   `membership_mailbox_date (value, scope_key, date_utc, provider_key) WHERE kind = 'mailbox'`
   newest-first, key-only and covering, one seek per mailbox and account scope; the walks are merged,
-  de-duplicated on `(account, key, scope)` and cut at `limit`, and only then are the survivors
+  de-duplicated on `(date, account, key)` and cut at `limit`, and only then are the survivors
   projected. No sort, and it costs the rows returned, not the folder, the account or how far down
   `after` is.
   The index needs the message's date on the junction row, `membership.date_utc` (v24), a copy of

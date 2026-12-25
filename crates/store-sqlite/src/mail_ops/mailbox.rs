@@ -165,10 +165,10 @@ struct Candidate {
 /// rows returned and not for every walk's `limit`. First one key-only walk per pair and per scope
 /// of the pair's account ([`walk`]; an account has a handful, looked up once, and scopes that
 /// file no mail seek to nothing), each cut at `limit`; they are merged in the order
-/// `(date, account, key, scope)` descending, de-duplicated on `(account, scope, key)` (a
-/// message filed in several named mailboxes is found by each walk; the same key in two scopes of
-/// an account is two rows, as in `Newest`) and cut at `limit`. Then the survivors are projected
-/// by primary key.
+/// `(date, account, key, scope)` descending, de-duplicated on `(date, account, key)`, their
+/// [`MailPlace`] (a message filed in several named mailboxes is found by each walk, and one held in
+/// two scopes of an account by the walk of each), and cut at `limit`. Then the survivors are
+/// projected by primary key.
 ///
 /// # Errors
 ///
@@ -205,7 +205,7 @@ pub(crate) fn newest_filed_in(
         }
     }
     found.sort_by(|a, b| b.cmp(a));
-    found.dedup();
+    found.dedup_by(|a, b| (&a.date, &a.account, &a.key) == (&b.date, &b.account, &b.key));
     found.truncate(limit);
     let sql = one_row_sql();
     let mut rows = Vec::with_capacity(found.len());
