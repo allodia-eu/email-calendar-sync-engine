@@ -36,7 +36,6 @@ use crate::{
     error::ImapError,
     mail::message_key,
     store_message::{FolderKeywords, store_message},
-    sync::effective_uid_next,
     transport::Connection,
     transport_append::AppendFailure,
 };
@@ -127,13 +126,15 @@ where
     } else {
         session.select(mailbox.as_str()).await?
     };
-    let uid_next = effective_uid_next(session, &select).await?;
+    let uid_next = session.open_uid_next().await?;
     Ok(MailboxCursor {
         uid_validity: select.uid_validity,
         uid_next,
         highest_modseq: select.highest_modseq,
         backfill_low: None,
-        reconciled: false,
+        // It stands for what is stored after it, so nothing before it is left to reconcile, and
+        // a QRESYNC delta from it lists the imports alone.
+        reconciled: true,
         version: CURSOR_VERSION,
         band_low: None,
         lost: false,

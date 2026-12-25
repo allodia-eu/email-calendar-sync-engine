@@ -20,7 +20,7 @@ fn select_extracts_uidvalidity_uidnext_and_exists() {
     .unwrap();
     assert_eq!(data.uid_validity, 1_234_567_890);
     assert_eq!(data.uid_next, Some(10));
-    assert_eq!(data.exists, 8);
+    assert_eq!(data.exists, Some(8));
 }
 
 #[test]
@@ -110,56 +110,6 @@ fn a_completion_line_is_not_a_list_row() {
     .unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].name, "INBOX");
-}
-
-#[test]
-fn search_collects_matched_uids() {
-    assert_eq!(parse_search(&lines(&["SEARCH 3 7 9"])), vec![3, 7, 9]);
-}
-
-#[test]
-fn search_with_no_matches_is_empty() {
-    assert_eq!(parse_search(&lines(&["SEARCH"])), Vec::<u32>::new());
-}
-
-#[test]
-fn search_reads_the_extended_esearch_all_set() {
-    // An IMAP4rev2 server always answers the extended ESEARCH form, and compacts the `ALL`
-    // set into ranges. Every UID in a range matched: a backfill fetches this list, so a
-    // parser that kept only the endpoints synced two messages of a window that matched a
-    // whole folder.
-    assert_eq!(
-        parse_search(&lines(&[r#"ESEARCH (TAG "a3") UID ALL 5:8"#])),
-        vec![5, 6, 7, 8]
-    );
-    assert_eq!(
-        parse_search(&lines(&[r#"ESEARCH (TAG "a3") UID ALL 1:3,7"#])),
-        vec![1, 2, 3, 7]
-    );
-    // A range may name its ends in either order (RFC 9051 `seq-range`).
-    assert_eq!(
-        parse_search(&lines(&[r#"ESEARCH (TAG "a3") UID ALL 9:7"#])),
-        vec![7, 8, 9]
-    );
-}
-
-#[test]
-fn a_hostile_esearch_range_is_bounded() {
-    // A server announcing every UID there could be must not make the client allocate
-    // for them.
-    let uids = parse_search(&lines(&[r#"ESEARCH (TAG "a3") UID ALL 1:4294967295"#]));
-    assert_eq!(uids.len(), super::MAX_SEARCH_UIDS);
-}
-
-#[test]
-fn search_skips_unrelated_lines_and_zero_match_esearch() {
-    // A non-search untagged line is ignored, and an ESEARCH carrying no `ALL` (zero
-    // matches) yields nothing.
-    assert_eq!(parse_search(&lines(&["OK noted"])), Vec::<u32>::new());
-    assert_eq!(
-        parse_search(&lines(&[r#"ESEARCH (TAG "a3") UID"#])),
-        Vec::<u32>::new()
-    );
 }
 
 #[test]
@@ -417,4 +367,20 @@ fn envelope_handles_all_nil_addresses() {
     assert!(env.from.is_empty() && env.to.is_empty());
     assert_eq!(env.subject, None);
     assert_eq!(env.message_id, None);
+}
+
+/// A sender chooses how deep a message nests, and servers describe a hundred levels (Dovecot's
+/// own bound). One such message must not stop its folder.
+#[test]
+fn a_structure_a_hundred_parts_deep_is_read() {
+    let part = r#"("APPLICATION" "PDF" NIL NIL NIL "BASE64" 3)"#;
+    let row = format!(
+        "1 FETCH (UID 1 BODYSTRUCTURE {}{part}{})",
+        "(".repeat(100),
+        " \"MIXED\")".repeat(100)
+    );
+    assert_eq!(
+        parse_fetch(&lines(&[&row])).unwrap()[0].has_attachment,
+        Some(true)
+    );
 }

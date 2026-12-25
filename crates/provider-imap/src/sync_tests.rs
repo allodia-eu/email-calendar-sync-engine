@@ -1,16 +1,23 @@
-//! Offline tests for the IMAP snapshot/delta UID-window paging, over a mock stream.
+//! Offline tests of whole passes over the bound mailbox, over a mock stream: a first sync, one that
+//! replaces a cursor nothing can continue, and a QRESYNC delta.
 
+use engine_core::{
+    sync::{SyncState, SyncWindow},
+    time::CalendarDate,
+};
 use engine_provider::SyncKind;
 
-use super::*;
-use crate::{
-    cursor::page_high,
-    mock::{MockStream, script, written},
-};
+use super::{test_support::sync_page, *};
+use crate::mock::{MockStream, script, written};
+
+/// The window whose search names the first day of `month`: it asks from the day before its floor.
+fn since(month: u8) -> SyncWindow {
+    SyncWindow::since(CalendarDate::new(2026, month, 2).unwrap())
+}
 
 /// Opens a connection over `server` and logs in (consuming the greeting + `a1`).
 async fn logged_in(server: Vec<u8>) -> Connection<MockStream> {
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn
@@ -53,29 +60,28 @@ const LOGIN_OK: &str = "a1 OK LOGIN ok\r\n";
 
 #[tokio::test]
 async fn first_sync_snapshots_a_uid_window_newest_first() {
-    // 8 messages, UIDNEXT 9 (UIDs 1..=8). With limit 3 the first window is the
-    // newest three: 6:8.
+    // 8 messages, UIDNEXT 9 (UIDs 1..=8), in parts of 3: the newest three, 6:8, come first.
     let select = select_resp("a2", 1000, 9, 8);
-    let fetch = fetch_resp("a3", &[6, 7, 8]);
-    let server = script(&[GREETING, LOGIN_OK, &select, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let parts = [
+        fetch_resp("a3", &[6, 7, 8]),
+        fetch_resp("a4", &[3, 4, 5]),
+        fetch_resp("a5", &[1, 2]),
+    ]
+    .concat();
+    let server = script(&[GREETING, LOGIN_OK, &select, &parts]);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
-    let page = sync_page(&mut conn, &inbox(), None, None, 3, None)
+    let page = sync_page(&mut conn, &inbox(), None, 3, SyncWindow::full())
         .await
         .unwrap();
     assert_eq!(page.kind, SyncKind::Snapshot);
     assert_eq!(page.total, Some(8));
-    assert_eq!(page.changed.len(), 3);
-    // Newest-first within the page.
-    assert_eq!(page.changed[0].id.as_str(), "imap:v1000:u8@INBOX");
-    assert_eq!(page.changed[2].id.as_str(), "imap:v1000:u6@INBOX");
-    assert_eq!(page.present.len(), 3);
+    assert_eq!(page.changed.len(), 8);
+    assert_eq!(page.present.len(), 8);
     assert_eq!(page.removed, []);
-    assert_eq!(page.next_cursor.as_str(), "v1000;n9;g1;r");
-    // The next window ends just below this one.
-    assert_eq!(page_high(page.next_page.as_ref().unwrap()), Some(5));
+    assert_eq!(page.next_cursor.as_str(), "v1000;n9;g2;r");
     // The client fetched exactly the newest window, including the References and importance
     // headers.
     assert!(written(&recorded).contains(
@@ -83,55 +89,6 @@ async fn first_sync_snapshots_a_uid_window_newest_first() {
          BODY.PEEK[HEADER.FIELDS (REFERENCES IMPORTANCE X-MSMAIL-PRIORITY X-PRIORITY CONTENT-TYPE \
          CONTENT-DISPOSITION)])"
     ));
-}
-
-#[tokio::test]
-async fn a_page_fills_to_the_limit_over_uid_gaps() {
-    // 8 messages but the UID space is sparse near the top: UID 9 is a gap (UIDNEXT
-    // runs ahead to 10). A limit-3 page must still return 3 *messages*, widening the
-    // window downward over the gap instead of under-filling to 2.
-    let select = select_resp("a2", 1000, 10, 8);
-    let fetch_top = fetch_resp("a3", &[7, 8]); // window 7:9 → only 7,8 (9 is a gap)
-    let fetch_next = fetch_resp("a4", &[4, 5, 6]); // widened window 4:6
-    let server = script(&[GREETING, LOGIN_OK, &select, &fetch_top, &fetch_next]);
-    let (stream, recorded) = MockStream::new(server);
-    let mut conn = Connection::open(stream).await.unwrap();
-    conn.login("alice", "pw").await.unwrap();
-
-    let page = sync_page(&mut conn, &inbox(), None, None, 3, None)
-        .await
-        .unwrap();
-    // Filled to the limit despite the gap, newest-first.
-    assert_eq!(page.changed.len(), 3);
-    assert_eq!(page.changed[0].id.as_str(), "imap:v1000:u8@INBOX");
-    assert_eq!(page.changed[1].id.as_str(), "imap:v1000:u7@INBOX");
-    assert_eq!(page.changed[2].id.as_str(), "imap:v1000:u6@INBOX");
-    assert_eq!(page.present.len(), 3);
-    // The next page resumes just below the lowest kept UID (6).
-    assert_eq!(page_high(page.next_page.as_ref().unwrap()), Some(5));
-    // The client widened the window: it fetched 7:9, then 4:6.
-    let sent = written(&recorded);
-    assert!(sent.contains("UID FETCH 7:9"), "{sent}");
-    assert!(sent.contains("UID FETCH 4:6"), "{sent}");
-}
-
-#[tokio::test]
-async fn a_continuation_page_fetches_the_next_window_down() {
-    let select = select_resp("a2", 1000, 10, 8);
-    let fetch = fetch_resp("a3", &[4, 5, 6]);
-    let server = script(&[GREETING, LOGIN_OK, &select, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
-    let mut conn = Connection::open(stream).await.unwrap();
-    conn.login("alice", "pw").await.unwrap();
-
-    // Resume from boundary 6 (what the first page handed back) with limit 3 → 4:6.
-    let token = crate::cursor::page_token(6);
-    let page = sync_page(&mut conn, &inbox(), None, Some(&token), 3, None)
-        .await
-        .unwrap();
-    assert_eq!(page.changed.len(), 3);
-    assert_eq!(page_high(page.next_page.as_ref().unwrap()), Some(3));
-    assert!(written(&recorded).contains("UID FETCH 4:6"));
 }
 
 #[tokio::test]
@@ -143,38 +100,38 @@ async fn a_uidvalidity_reset_forces_a_snapshot() {
     let server = script(&[GREETING, LOGIN_OK, &select, &fetch]);
     let mut conn = logged_in(server).await;
 
-    let stale = SyncState::new("v111;n9;g1");
-    let page = sync_page(&mut conn, &inbox(), Some(&stale), None, 50, None)
+    let stale = SyncState::new("v111;n9;g2");
+    let page = sync_page(&mut conn, &inbox(), Some(&stale), 50, SyncWindow::full())
         .await
         .unwrap();
     assert_eq!(page.kind, SyncKind::Snapshot);
     assert_eq!(page.changed.len(), 3);
     // Keys embed the NEW validity, so every old-validity row tombstones.
-    assert_eq!(page.changed[0].id.as_str(), "imap:v222:u3@INBOX");
+    assert_eq!(page.changed[0].id.as_str(), "imap:v222:u1@INBOX");
     assert_eq!(page.present.len(), 3);
-    assert_eq!(page.next_cursor.as_str(), "v222;n4;g1;r");
+    assert_eq!(page.next_cursor.as_str(), "v222;n4;g2;r");
 }
 
 #[tokio::test]
 async fn uid_next_is_derived_when_the_server_omits_it() {
     // SELECT advertises no UIDNEXT, so the client fetches the highest UID (`*`) to
-    // derive the watermark before paging.
+    // derive the watermark before paging, and again when the folder is counted.
     let select = "* 3 EXISTS\r\n* OK [UIDVALIDITY 100] v\r\na2 OK [READ-WRITE] done\r\n";
-    let derive = "* 3 FETCH (UID 3)\r\na3 OK FETCH done\r\n";
+    let derive = "* 3 FETCH (UID 3 RFC822.SIZE 10)\r\na3 OK FETCH done\r\n";
     let fetch = fetch_resp("a4", &[1, 2, 3]);
-    let server = script(&[GREETING, LOGIN_OK, select, derive, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let server = script(&[GREETING, LOGIN_OK, select, derive, &fetch, derive]);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
-    let page = sync_page(&mut conn, &inbox(), None, None, 50, None)
+    let page = sync_page(&mut conn, &inbox(), None, 50, SyncWindow::full())
         .await
         .unwrap();
     assert_eq!(page.kind, SyncKind::Snapshot);
     assert_eq!(page.changed.len(), 3);
     // Derived UIDNEXT = highest UID (3) + 1.
-    assert_eq!(page.next_cursor.as_str(), "v100;n4;g1;r");
-    assert!(written(&recorded).contains("UID FETCH * (UID)"));
+    assert_eq!(page.next_cursor.as_str(), "v100;n4;g2;r");
+    assert!(written(&recorded).contains("UID FETCH * (UID RFC822.SIZE)"));
 }
 
 #[tokio::test]
@@ -183,7 +140,7 @@ async fn an_empty_mailbox_snapshots_to_nothing() {
     let server = script(&[GREETING, LOGIN_OK, &select]);
     let mut conn = logged_in(server).await;
 
-    let page = sync_page(&mut conn, &inbox(), None, None, 50, None)
+    let page = sync_page(&mut conn, &inbox(), None, 50, SyncWindow::full())
         .await
         .unwrap();
     assert_eq!(page.kind, SyncKind::Snapshot);
@@ -191,7 +148,12 @@ async fn an_empty_mailbox_snapshots_to_nothing() {
     // An empty present set tombstones every local row — the mailbox was emptied.
     assert_eq!(page.present, []);
     assert_eq!(page.total, Some(0));
-    assert_eq!(page.next_cursor.as_str(), "v1000;n1;g1;r");
+    assert_eq!(page.next_cursor.as_str(), "v1000;n1;g2;r");
+}
+
+/// A message from before March.
+fn before(uid: u32) -> (u32, &'static str) {
+    (uid, "28-Feb-2026")
 }
 
 #[tokio::test]
@@ -203,18 +165,16 @@ async fn a_windowed_snapshot_starts_at_the_lowest_in_window_uid() {
     let search = "* SEARCH 5 6 7 8\r\na3 OK SEARCH done\r\n";
     let fetch = fetch_resp("a4", &[5, 6, 7, 8]);
     let server = script(&[GREETING, LOGIN_OK, &select, search, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting_with(server, &[1, 2, 3, 4].map(before));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
-    let page = sync_page(&mut conn, &inbox(), None, None, 0, Some("1-Mar-2026"))
+    let page = sync_page(&mut conn, &inbox(), None, 0, since(3))
         .await
         .unwrap();
     assert_eq!(page.kind, SyncKind::Snapshot);
     assert_eq!(page.total, Some(4));
     assert_eq!(page.changed.len(), 4);
-    assert_eq!(page.changed[0].id.as_str(), "imap:v1000:u8@INBOX");
-    assert_eq!(page.changed[3].id.as_str(), "imap:v1000:u5@INBOX");
     assert_eq!(page.present.len(), 4);
     let sent = written(&recorded);
     assert!(sent.contains("UID SEARCH SINCE 1-Mar-2026"), "{sent}");
@@ -229,18 +189,19 @@ async fn a_windowed_snapshot_with_no_matches_fetches_nothing() {
     let select = select_resp("a2", 1000, 9, 8);
     let search = "* SEARCH\r\na3 OK SEARCH done\r\n";
     let server = script(&[GREETING, LOGIN_OK, &select, search]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) =
+        MockStream::recounting_with(server, &[1, 2, 3, 4, 5, 6, 7, 8].map(before));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
-    let page = sync_page(&mut conn, &inbox(), None, None, 0, Some("1-Jun-2026"))
+    let page = sync_page(&mut conn, &inbox(), None, 0, since(6))
         .await
         .unwrap();
     assert_eq!(page.kind, SyncKind::Snapshot);
     assert_eq!(page.changed, []);
     assert_eq!(page.present, []);
     assert_eq!(page.total, Some(0));
-    assert_eq!(page.next_cursor.as_str(), "v1000;n9;g1;r");
+    assert_eq!(page.next_cursor.as_str(), "v1000;n9;g2;r");
     assert!(!written(&recorded).contains("UID FETCH"));
 }
 
@@ -254,17 +215,16 @@ async fn a_windowed_snapshot_fetches_only_the_in_window_uids_not_the_range() {
     let search = "* SEARCH 2 50 51\r\na3 OK SEARCH done\r\n";
     let fetch = fetch_resp("a4", &[2, 50, 51]);
     let server = script(&[GREETING, LOGIN_OK, &select, search, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let outside: Vec<_> = (3..50).chain(52..62).map(before).collect();
+    let (stream, recorded) = MockStream::recounting_with(server, &outside);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
-    let page = sync_page(&mut conn, &inbox(), None, None, 0, Some("1-Mar-2026"))
+    let page = sync_page(&mut conn, &inbox(), None, 0, since(3))
         .await
         .unwrap();
     assert_eq!(page.total, Some(3));
     assert_eq!(page.changed.len(), 3); // not the ~50 of the 2:51 range
-    assert_eq!(page.changed[0].id.as_str(), "imap:v1000:u51@INBOX"); // newest first
-    assert_eq!(page.changed[2].id.as_str(), "imap:v1000:u2@INBOX");
     let sent = written(&recorded);
     // The exact compacted set — never the spanning range or "from UID 1".
     assert!(sent.contains("UID FETCH 2,50:51"), "{sent}");
@@ -272,31 +232,6 @@ async fn a_windowed_snapshot_fetches_only_the_in_window_uids_not_the_range() {
         !sent.contains("2:51"),
         "must not fetch the spanning range: {sent}"
     );
-}
-
-#[tokio::test]
-async fn a_windowed_snapshot_pages_the_in_window_set_newest_first() {
-    // 4 in-window UIDs (10,20,30,40), limit 2: page one fetches the newest two as an exact
-    // set, and hands back a boundary the next page resumes below.
-    let select = select_resp("a2", 1000, 50, 40);
-    let search = "* SEARCH 10 20 30 40\r\na3 OK SEARCH done\r\n";
-    let fetch = fetch_resp("a4", &[30, 40]);
-    let server = script(&[GREETING, LOGIN_OK, &select, search, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
-    let mut conn = Connection::open(stream).await.unwrap();
-    conn.login("alice", "pw").await.unwrap();
-
-    let page = sync_page(&mut conn, &inbox(), None, None, 2, Some("1-Mar-2026"))
-        .await
-        .unwrap();
-    assert_eq!(page.total, Some(4)); // the full in-window count, across pages
-    assert_eq!(page.changed.len(), 2);
-    assert_eq!(page.changed[0].id.as_str(), "imap:v1000:u40@INBOX");
-    assert_eq!(page.changed[1].id.as_str(), "imap:v1000:u30@INBOX");
-    // The next page resumes below the lowest kept UID (30).
-    assert_eq!(page_high(page.next_page.as_ref().unwrap()), Some(30));
-    // 30 and 40 aren't contiguous, so the set is the comma form, not a range.
-    assert!(written(&recorded).contains("UID FETCH 30,40"));
 }
 
 /// A `SELECT (CONDSTORE)` response, advertising a `HIGHESTMODSEQ` alongside the UID
@@ -320,23 +255,27 @@ async fn a_qresync_delta_reconciles_flag_changes_and_expunges() {
     // Prior cursor carries a modseq baseline (9) and a UIDNEXT of 5; the QRESYNC
     // session opens CONDSTORE (modseq now 20, UIDNEXT 8). The prior UIDNEXT splits the
     // pass: `1:4` is already-synced mail, reconciled as state and carrying the expunged
-    // UID 3, and `5:*` is the arrival UID 6, which needs whole-object metadata.
-    let select = select_condstore_resp("a2", 1000, 8, 7, 20);
+    // UID 3, and `5:7` is the arrival UID 6, which needs whole-object metadata.
+    let select = select_condstore_resp("a2", 1000, 8, 2, 20);
     let state = "* VANISHED (EARLIER) 3\r\n\
          * 1 FETCH (UID 1 FLAGS (\\Seen) MODSEQ (18))\r\n\
          a3 OK UID FETCH completed\r\n";
     let arrivals = fetch_resp("a4", &[6]);
-    let server = script(&[GREETING, LOGIN_OK, &select, state, &arrivals]);
-    let (stream, recorded) = MockStream::new(server);
+    // 5 and 7 gave nothing, so the server is asked which messages there are.
+    let listed = "* SEARCH 1 6\r\na5 OK SEARCH done\r\n";
+    let server = script(&[GREETING, LOGIN_OK, &select, state, &arrivals, listed]);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.force_enabled("QRESYNC");
 
-    let cursor = SyncState::new("v1000;n5;g1;m9");
-    let page = sync_page(&mut conn, &inbox(), Some(&cursor), None, 50, None)
+    let cursor = SyncState::new("v1000;n5;g2;m9;r");
+    let page = sync_page(&mut conn, &inbox(), Some(&cursor), 50, SyncWindow::full())
         .await
         .unwrap();
-    assert_eq!(page.kind, SyncKind::Delta);
+    // An arrival that gave nothing has the folder listed, which counts up, so it reconciles.
+    assert_eq!(page.kind, SyncKind::Snapshot);
+    assert_eq!(page.present.len(), 2);
     assert_eq!(page.changed.len(), 1);
     assert_eq!(page.changed[0].id.as_str(), "imap:v1000:u6@INBOX");
     assert_eq!(page.patched.len(), 1);
@@ -344,7 +283,7 @@ async fn a_qresync_delta_reconciles_flag_changes_and_expunges() {
     assert_eq!(page.removed.len(), 1);
     assert_eq!(page.removed[0].as_str(), "imap:v1000:u3@INBOX");
     // The new modseq baseline rides the cursor forward.
-    assert_eq!(page.next_cursor.as_str(), "v1000;n8;g1;m20;r");
+    assert_eq!(page.next_cursor.as_str(), "v1000;n8;g2;m20;r");
 
     let sent = written(&recorded);
     assert!(sent.contains("SELECT \"INBOX\" (CONDSTORE)"), "{sent}");
@@ -353,7 +292,7 @@ async fn a_qresync_delta_reconciles_flag_changes_and_expunges() {
         "{sent}"
     );
     assert!(
-        sent.contains("UID FETCH 5:* (UID FLAGS INTERNALDATE"),
+        sent.contains("UID FETCH 5:7 (UID FLAGS INTERNALDATE"),
         "{sent}"
     );
 }
@@ -365,17 +304,17 @@ async fn a_qresync_snapshot_records_the_modseq_baseline() {
     let select = select_condstore_resp("a2", 1000, 4, 3, 12);
     let fetch = fetch_resp("a3", &[1, 2, 3]);
     let server = script(&[GREETING, LOGIN_OK, &select, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.force_enabled("QRESYNC");
 
-    let page = sync_page(&mut conn, &inbox(), None, None, 50, None)
+    let page = sync_page(&mut conn, &inbox(), None, 50, SyncWindow::full())
         .await
         .unwrap();
     assert_eq!(page.kind, SyncKind::Snapshot);
     assert_eq!(page.changed.len(), 3);
-    assert_eq!(page.next_cursor.as_str(), "v1000;n4;g1;m12;r");
+    assert_eq!(page.next_cursor.as_str(), "v1000;n4;g2;m12;r");
     assert!(written(&recorded).contains("SELECT \"INBOX\" (CONDSTORE)"));
 }
 
@@ -384,18 +323,18 @@ async fn the_first_sync_after_upgrade_re_snapshots_to_establish_the_baseline() {
     // A QRESYNC session inherits a pre-QRESYNC cursor (no `;m`): there is no baseline
     // to run `CHANGEDSINCE` from, and a plain new-arrivals delta would silently skip
     // flag/expunge changes to already-synced mail (then record a modseq that hides the
-    // gap forever). So this one pass re-snapshots — reconciling the whole mailbox and
-    // recording the fresh modseq — and the *next* sync is an incremental delta.
+    // gap forever). So this one pass reads the folder afresh, reconciling the whole mailbox and
+    // recording the fresh modseq, and the *next* sync is an incremental delta.
     let select = select_condstore_resp("a2", 1000, 8, 7, 20);
     let fetch = fetch_resp("a3", &[1, 2, 3, 4, 5, 6, 7]);
     let server = script(&[GREETING, LOGIN_OK, &select, &fetch]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.force_enabled("QRESYNC");
 
-    let cursor = SyncState::new("v1000;n5;g1"); // pre-QRESYNC: no modseq
-    let page = sync_page(&mut conn, &inbox(), Some(&cursor), None, 50, None)
+    let cursor = SyncState::new("v1000;n5;g2"); // pre-QRESYNC: no modseq
+    let page = sync_page(&mut conn, &inbox(), Some(&cursor), 50, SyncWindow::full())
         .await
         .unwrap();
     assert_eq!(
@@ -413,7 +352,7 @@ async fn the_first_sync_after_upgrade_re_snapshots_to_establish_the_baseline() {
         7,
         "a snapshot tombstones against the full set"
     );
-    assert_eq!(page.next_cursor.as_str(), "v1000;n8;g1;m20;r");
+    assert_eq!(page.next_cursor.as_str(), "v1000;n8;g2;m20;r");
     let sent = written(&recorded);
     assert!(!sent.contains("CHANGEDSINCE"), "no baseline yet: {sent}");
     assert!(

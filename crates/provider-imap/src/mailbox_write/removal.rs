@@ -65,7 +65,7 @@ where
             continue;
         }
         let selected = connection.select(&folder.path).await?;
-        if selected.exists == 0 {
+        if selected.exists == Some(0) {
             continue;
         }
         let moved = connection.uid_move("1:*", trash).await;

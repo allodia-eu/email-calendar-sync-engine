@@ -10,6 +10,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::{
     deadline::BOUNDS,
     error::{ImapError, ImapResult},
+    message_limit::{completion_says_cut_off, cut_off, line_says_cut_off},
     parse::{self, FetchRow},
     transport::{Connection, strip_ascii_prefix},
 };
@@ -48,6 +49,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         items: &str,
     ) -> ImapResult<()> {
         self.drain_pending().await?;
+        self.note_read();
         let tag = self.next_tag();
         // The item list must be parenthesized (RFC 9051 `fetch`); an unparenthesized
         // multi-item list makes a lenient server (Stalwart) parse only the first att.
@@ -67,7 +69,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// # Errors
     ///
     /// [`ImapError::No`]/[`ImapError::Bad`] if the command completed with a failure,
-    /// [`ImapError::Protocol`] on an unexpected line, or [`ImapError::Io`] on transport.
+    /// [`ImapError::Protocol`] on an unexpected line or an answer the server says it cut off,
+    /// [`ImapError::Renumbered`] when the mailbox's
+    /// `UIDVALIDITY` moved meanwhile, or [`ImapError::Io`] on transport.
     pub(crate) async fn next_fetch_row(&mut self) -> ImapResult<Option<FetchRow>> {
         let Some(tag) = self.pending_tag.clone() else {
             return Ok(None);
@@ -76,7 +80,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             let line = self.read_line().await?;
             if let Some(body) = strip_ascii_prefix(&line, b"* ") {
                 // Parse this one untagged line; a non-FETCH response yields no row.
-                if let Some(row) = parse::parse_fetch(&[body.to_vec()])?.into_iter().next() {
+                let body = [body.to_vec()];
+                self.check_numbering(&body)?;
+                if line_says_cut_off(&body[0]) {
+                    return Err(cut_off());
+                }
+                if let Some(row) = parse::parse_fetch(&body)?.into_iter().next() {
                     return Ok(Some(row));
                 }
                 continue;
@@ -102,7 +111,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         loop {
             let line = self.read_line_within(Some(BOUNDS.stall())).await?;
             if let Some(body) = strip_ascii_prefix(&line, b"* ") {
-                if let Some(row) = crate::parse_body::parse_any_fetch_body(body) {
+                if line_says_cut_off(body) {
+                    return Err(cut_off());
+                }
+                if let Some(row) = crate::parse_body::parse_any_fetch_body(body)? {
                     return Ok(Some(row));
                 }
                 continue;
@@ -119,8 +131,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.mid_exchange = remain;
     }
 
-    /// Ends the streamed fetch on `line`, its tagged completion: `OK` is the end, `NO`/`BAD` a
-    /// failure of the command. Any other line belongs to no command, and puts the connection out
+    /// Ends the streamed fetch on `line`, its tagged completion: `OK` is the end unless it says the
+    /// server read only part of the set ([`crate::message_limit`]), `NO`/`BAD` a failure of the
+    /// command. Any other line belongs to no command, and puts the connection out
     /// of step.
     fn end_stream(&mut self, line: &[u8], tag: &str) -> ImapResult<()> {
         let text = String::from_utf8_lossy(line);
@@ -135,6 +148,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         let status = parts.next().unwrap_or_default();
         let detail = parts.next().unwrap_or_default().to_owned();
         match status.to_ascii_uppercase().as_str() {
+            "OK" if completion_says_cut_off(&detail) => Err(cut_off()),
             "OK" => Ok(()),
             "NO" => Err(ImapError::no(&detail)),
             "BAD" => Err(ImapError::bad(&detail)),

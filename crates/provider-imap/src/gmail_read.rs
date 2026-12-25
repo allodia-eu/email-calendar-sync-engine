@@ -49,7 +49,7 @@ where
         uid_validity: data.uid_validity,
         uid_next: data.uid_next.unwrap_or(1),
         highest_modseq: data.highest_modseq.unwrap_or(0),
-        exists: data.exists,
+        exists: data.exists.unwrap_or(0),
     })
 }
 

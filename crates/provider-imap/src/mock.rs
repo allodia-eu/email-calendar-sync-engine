@@ -17,6 +17,8 @@ use std::{
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+use crate::mock_recount::Recount;
+
 /// A handle to the bytes the client wrote, for asserting the commands it issued.
 pub(crate) type Recorded = Arc<Mutex<Vec<u8>>>;
 
@@ -33,6 +35,8 @@ pub(crate) struct MockStream {
     breaks_after: Option<&'static str>,
     /// How many times the client wrote, for a test of what goes out in one write.
     writes: Arc<AtomicUsize>,
+    /// Answers each command as it comes, in place of a script sent at once.
+    recount: Option<Recount>,
 }
 
 impl MockStream {
@@ -46,7 +50,26 @@ impl MockStream {
             silent: false,
             breaks_after: None,
             writes: Arc::default(),
+            recount: None,
         };
+        (stream, recorded)
+    }
+
+    /// [`new`](Self::new), for a pass: the script leaves out what the server answers to the count
+    /// at its end ([`crate::mock_recount`]).
+    pub(crate) fn recounting(server_script: impl Into<Vec<u8>>) -> (Self, Recorded) {
+        Self::recounting_with(server_script, &[])
+    }
+
+    /// [`recounting`](Self::recounting), of a mailbox that holds `outside` as well.
+    pub(crate) fn recounting_with(
+        server_script: impl Into<Vec<u8>>,
+        outside: &[(u32, &str)],
+    ) -> (Self, Recorded) {
+        let script = String::from_utf8(server_script.into()).expect("a script in UTF-8");
+        let (greeting, recount) = Recount::new(&script, outside);
+        let (mut stream, recorded) = Self::new(greeting);
+        stream.recount = Some(recount);
         (stream, recorded)
     }
 
@@ -106,6 +129,10 @@ impl AsyncWrite for MockStream {
     ) -> Poll<io::Result<usize>> {
         let me = self.get_mut();
         me.writes.fetch_add(1, Ordering::SeqCst);
+        if let Some(recount) = &mut me.recount {
+            let answers = recount.answers(buf);
+            me.to_client.get_mut().extend(answers.into_bytes());
+        }
         me.from_client
             .lock()
             .expect("mock write lock")

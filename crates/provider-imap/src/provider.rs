@@ -54,7 +54,7 @@ pub struct ImapProvider<S> {
     pub(crate) smtp: Option<Arc<SmtpSender>>,
     /// The sync-depth window floor: when set, a snapshot fetches only mail delivered
     /// on or after this date (`ImapConfig::with_since`). `None` syncs the whole mailbox.
-    since: Option<time::Date>,
+    pub(crate) since: Option<time::Date>,
     /// How much of each message a listing reads
     /// ([`with_message_detail`](Self::with_message_detail)).
     pub(crate) detail: MessageDetail,
@@ -287,16 +287,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> Provider for Ima
         fetch_batch: usize,
         chunk_size: usize,
     ) -> EmailStream<'a> {
-        // The bound mailbox fetches under its own window. An unbounded one falls back to the
-        // construction cutoff (`with_since`), so a provider built with a depth still windows
-        // its streamed backfill; an explicit per-sync window overrides it.
-        let window = window.window_for(&self.mailbox);
-        let window = if window.is_bounded() {
-            window
-        } else {
-            self.default_sync_window()
-        };
-        self.folder_stream(cursor, window, fetch_batch, chunk_size)
+        self.folder_stream(cursor, self.own_window(&window), fetch_batch, chunk_size)
     }
 
     /// Fetches the bound folder's band of `widening` (`crate::band`): only the older mail the

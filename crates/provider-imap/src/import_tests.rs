@@ -280,7 +280,7 @@ async fn the_import_cursor_is_the_folder_as_a_delta_baseline() {
         .unwrap();
 
     assert!(written(&recorded).contains("a3 SELECT \"Archive\""));
-    assert_eq!(cursor, SyncState::new("v7;n12;g1"));
+    assert_eq!(cursor, SyncState::new("v7;n12;g2;r"));
 }
 
 #[tokio::test]
@@ -383,7 +383,7 @@ async fn under_qresync_the_import_cursor_carries_the_highest_modseq() {
         "{}",
         written(&recorded)
     );
-    assert_eq!(cursor, SyncState::new("v7;n12;g1;m99"));
+    assert_eq!(cursor, SyncState::new("v7;n12;g2;m99;r"));
 }
 
 fn importer_of<P: engine_provider::Provider + ?Sized>(provider: &P) -> Option<&dyn MailImporter> {

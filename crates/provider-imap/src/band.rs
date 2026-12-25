@@ -20,7 +20,11 @@
 //!   a message arriving during the band has a higher UID and comes through the delta, judged by the
 //!   wider window.
 //! - A server that cuts a search off at its `MESSAGELIMIT` is answered from each message's own
-//!   `INTERNALDATE`, with both bounds ([`Connection::uid_search_dated`]).
+//!   `INTERNALDATE`, with both bounds ([`crate::transport_dates`]).
+//!
+//! What the server does not give is passed over, as in a stream ([`crate::withheld`]). A band
+//! removes nothing, so it needs no proof that it was listed whole ([`crate::whole`]), and a message
+//! it did not find is not fetched until the folder is read afresh.
 //!
 //! The UIDs are fetched in the cold backfill's descending groups ([`backfill_scan`]), as
 //! [`PassMode::Additive`](engine_provider::PassMode::Additive) chunks that tombstone nothing.
@@ -30,7 +34,7 @@
 //! **The band continues below a watermark only when the caller says the widening resumes**
 //! ([`Widening::resumes`]): only the caller knows whether a pass under a narrower window ran in
 //! between and dropped mail the band had not reached. Otherwise the watermark is ignored and the
-//! band starts afresh. The watermark rides through every delta on the same UID space ([`carried`]),
+//! band starts afresh. The watermark rides through every delta on the same UID space,
 //! a reconciling one included: asked under the depth the band widens to, as the orchestrator asks
 //! it, the reconcile lists every message the band stored and tombstones none of them, so a band on
 //! a server without QRESYNC, which reconciles on every pass, still continues. A `UIDVALIDITY` that
@@ -50,26 +54,13 @@ use crate::{
     cursor::MailboxCursor,
     pool::ImapPool,
     provider::ImapProvider,
-    stream::{Completion, backfill_scan, imap_date, list_groups},
+    stream::imap_date,
+    stream_completion::Completion,
+    stream_groups::list_groups,
+    stream_scan::{Scan, backfill_scan},
     transport::Connection,
     transport_search::DatedSearch,
 };
-
-/// `next`, the cursor a delta ends on, with `prior`'s band watermark carried when both name one
-/// UID space, so the band it records can still be continued.
-pub(crate) fn carried(next: SyncState, prior: Option<MailboxCursor>) -> SyncState {
-    let Some(prior) = prior.filter(|prior| prior.band_low.is_some()) else {
-        return next;
-    };
-    match MailboxCursor::decode(&next) {
-        Some(cursor) if cursor.uid_validity == prior.uid_validity => MailboxCursor {
-            band_low: prior.band_low,
-            ..cursor
-        }
-        .encode(),
-        _ => next,
-    }
-}
 
 /// Streams the bound folder's band of `widening`, keeping `cursor`. See the module docs.
 #[allow(clippy::too_many_arguments)] // the band's inputs are all distinct
@@ -99,9 +90,9 @@ where
             // The UID space moved, or the cursor is not one this sync wrote: it holds nothing a
             // band could continue from, so the folder is fetched afresh under the wider window.
             let window = widening.to().window_for(mailbox);
-            let fresh = crate::stream::stream_email(
+            let fresh = Box::pin(crate::stream::stream_email(
                 conn, pool, mailbox, None, window, fetch_batch, chunk_size, detail,
-            );
+            ));
             for await chunk in fresh {
                 yield chunk?;
             }
@@ -126,35 +117,29 @@ where
             .map(|since| imap_date(since.checked_add_days(-1).unwrap_or(since)))
             .transpose()?;
         let before_text = imap_date(before.checked_add_days(1).unwrap_or(before))?;
-        let mut uids = if highest == 0 {
-            Vec::new()
-        } else {
-            conn.uid_search_dated(DatedSearch {
-                since: since_text.as_deref(),
-                before: Some(&before_text),
-                highest: Some(highest),
-            })
-            .await?
+        let search = DatedSearch {
+            since: since_text.as_deref(),
+            before: Some(&before_text),
+            highest: Some(highest),
         };
-        uids.retain(|&uid| uid <= highest);
-        uids.sort_unstable_by(|a, b| b.cmp(a));
-        let total = Some(uids.len());
-        if uids.is_empty() {
-            yield EmailChunk::additive(Vec::new(), Vec::new(), total, kept.encode());
+        let completion = Completion::Band { kept };
+        if highest == 0 {
+            yield completion.end(Vec::new(), Vec::new(), None, Some(0));
             return;
         }
-        let groups = list_groups(&uids, fetch_batch);
-        let completion = Completion::Band { kept };
+        let before = conn.extent().await?;
+        let listed = conn.list_counted(search).await?;
+        let uids: Vec<u32> = listed.uids.iter().rev().copied().collect();
+        let scan = Scan {
+            groups: list_groups(&uids, fetch_batch),
+            high: highest,
+            search,
+            listing: Some(listed),
+            before,
+            total: Some(uids.len()),
+        };
         let scan = backfill_scan(
-            conn,
-            pool,
-            mailbox,
-            select.uid_validity,
-            groups,
-            completion,
-            total,
-            chunk_size,
-            detail,
+            conn, pool, mailbox, select.uid_validity, scan, completion, chunk_size, detail,
         );
         for await chunk in scan {
             yield chunk?;

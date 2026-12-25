@@ -185,7 +185,7 @@ async fn a_streamed_fetch_that_met_a_line_of_no_command_closes_its_connection() 
 /// consumer drops the stream at the error.
 async fn left_by_a_pass(reply: &'static str, widens: bool) -> usize {
     let account = AccountId::try_from("acct-1").unwrap();
-    let cursor = SyncState::new("v7;n3;g1");
+    let cursor = SyncState::new("v7;n3;g2");
     let widening = Widening::new(since(2026).into(), since(2025).into()).expect("wider");
     let (stream, _) = MockStream::new(script(&["* OK ready\r\n", reply]));
     let connection = Connection::open(stream).await.unwrap();

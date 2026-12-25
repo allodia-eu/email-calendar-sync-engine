@@ -44,7 +44,7 @@ fn the_recorded_folder_cursors_are_continued() {
     let (restarted, no_modseq) = (read("Restarted"), read("Restarted/No modseq"));
     assert_eq!((done.uid_validity, done.uid_next), (1_782_900_000, 4392));
     assert_eq!(done.highest_modseq, Some(715_194_045_007));
-    assert!(done.reconciled && done.backfill_low.is_none());
+    assert!(done.backfill_low.is_none());
     assert_eq!(
         (descending.uid_validity, descending.uid_next),
         (1_782_900_001, 900)
@@ -58,7 +58,62 @@ fn the_recorded_folder_cursors_are_continued() {
     }
     let widening = read("Widening");
     assert_eq!((widening.uid_next, widening.band_low), (4392, Some(120)));
-    assert!(widening.reconciled && widening.backfill_low.is_none());
+    assert!(widening.backfill_low.is_none());
+    // Nothing of version 1 was counted, so each of these folders is listed before its `;r` holds.
+    for cursor in [done, descending, restarted, no_modseq, widening] {
+        assert!(cursor.version == 1 && !cursor.reconciled);
+    }
+
+    let (counted, descending) = (read("Counted"), read("Counted/Descending"));
+    let (uncounted, missed) = (read("Uncounted"), read("Uncounted/Missed"));
+    assert!(counted.reconciled && counted.backfill_low.is_none());
+    assert_eq!(descending.backfill_low, Some(450));
+    assert!(missed.lost && missed.backfill_low.is_none());
+    for cursor in [descending, uncounted, missed] {
+        assert!(!cursor.reconciled);
+    }
+    let (widening, restarted) = (read("Counted/Widening"), read("Counted/Restarted"));
+    assert!(widening.reconciled && widening.band_low == Some(120));
+    assert!(!restarted.reconciled && restarted.lost && restarted.backfill_low == Some(450));
+    let no_modseq = read("Counted/No modseq");
+    assert!(no_modseq.reconciled && no_modseq.highest_modseq.is_none());
+    assert_eq!((no_modseq.uid_next, no_modseq.version), (900, 2));
+    for (cursor, next) in [
+        (widening, 4392),
+        (restarted, 900),
+        (counted, 4392),
+        (descending, 900),
+        (uncounted, 4392),
+        (missed, 4392),
+    ] {
+        assert_eq!(cursor.version, 2);
+        assert_eq!(cursor.uid_next, next);
+        assert_eq!(cursor.highest_modseq, Some(715_194_045_007));
+    }
+}
+
+/// A build of version 1 took any cursor of version 1 or later for one it could continue, `;r` and
+/// all, so it goes on from these. What a pass of it then writes is a version 1 cursor, whose `;r`
+/// this build does not take for a count. A widening of it hands back the cursor it was given,
+/// version and all: the `;r` there is the one this build counted, from the mod-sequence it was
+/// counted at.
+#[test]
+fn a_build_of_version_1_goes_on_from_a_cursor_of_version_2_and_is_checked_after() {
+    for folder in [
+        "Counted",
+        "Counted/Descending",
+        "Uncounted",
+        "Uncounted/Missed",
+        "Counted/Widening",
+        "Counted/Restarted",
+        "Counted/No modseq",
+    ] {
+        let cursor = MailboxCursor::decode(&cursor_of(folder)).expect("every part of it is known");
+        assert!(cursor.version >= 1, "{folder}");
+    }
+    let written = SyncState::new("v1782900005;n4400;g1;m715194045010;r");
+    let back = MailboxCursor::current(&written).expect("its position holds");
+    assert!(!back.reconciled && back.uid_next == 4400);
 }
 
 /// A build from before a backfill could be marked took `;b`, then `;r`, off the end, and read what

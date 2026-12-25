@@ -13,7 +13,7 @@ use engine_core::ids::ProviderKey;
 use engine_provider::{ProviderError, ProviderResult};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{mail::parse_message_key, parse::SelectData, transport::Connection};
+use crate::{error::ImapResult, mail::parse_message_key, parse::SelectData, transport::Connection};
 
 /// Parses `key`, rejects a control-char mailbox, `SELECT`s that mailbox, guards its
 /// `UIDVALIDITY`, and returns the borrowed mailbox name, the UID and what the `SELECT` read.
@@ -58,13 +58,28 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let (mailbox, uid, selected) = select_target(connection, key).await?;
-    let held = connection.uid_search(&format!("UID {uid}")).await?;
-    if !held.contains(&uid) {
+    if !holds(connection, uid).await? {
         return Err(ProviderError::conflict(format!(
             "the message is no longer in {mailbox}: re-sync before retrying"
         )));
     }
     Ok((mailbox, uid, selected))
+}
+
+/// Whether the open mailbox holds `uid`. A search is one line however large the message. In a
+/// mailbox above the server's message limit it may be cut off without a word
+/// ([`crate::transport_search`]), so there one that does not name the UID is followed by a `FETCH`
+/// of it.
+async fn holds<S>(connection: &mut Connection<S>, uid: u32) -> ImapResult<bool>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let found = connection.uid_search_any(&format!("UID {uid}")).await?;
+    if found.contains(&uid) || !connection.exceeds_message_limit() {
+        return Ok(found.contains(&uid));
+    }
+    let rows = connection.uid_fetch(&uid.to_string(), "UID").await?;
+    Ok(rows.iter().any(|row| row.uid == uid))
 }
 
 /// [`select_target`] for a read: the mailbox is opened read-only (`EXAMINE`), so the peek takes

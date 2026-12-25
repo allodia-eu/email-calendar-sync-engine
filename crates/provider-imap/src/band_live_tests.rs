@@ -1,5 +1,5 @@
 //! Gated live: the `MESSAGELIMIT` fallback with both bounds and a UID bound, through its own
-//! entry point ([`Connection::uid_search_dated`]), against every configured harness server.
+//! entry point ([`Connection::list_counted`]), against every configured harness server.
 //!
 //! No harness server advertises `MESSAGELIMIT`, so the session is told one of 2 after it
 //! connects, and the fallback's own requests (`UID FETCH <span> (UID INTERNALDATE)`, and the
@@ -7,6 +7,9 @@
 //! server's own `UID SEARCH UID 1:n SINCE … BEFORE …` over the same folder is the answer it must
 //! match, so neither side's reading of the dates is taken on trust. Yahoo, the server that cuts
 //! searches off, runs the same code through `live_imap_password.rs` when the owner runs it.
+//!
+//! It also holds each server to what the count of a window rests on: the search and its outside
+//! ([`DatedSearch::outside`]) name every dated message once, on the days beside a bound as well.
 //!
 //! Each run plants five dated messages in a folder of its own, deleted afterwards; on Stalwart
 //! as the scratch account `carol@`. Skips per server when its address variable is unset.
@@ -140,12 +143,43 @@ async fn compare(
         ..search
     };
     let own = session
-        .uid_search_dated(search)
+        .list_counted(search)
         .await
         .expect("the server's search");
-    let own_all = session.uid_search_dated(unbounded).await.expect("search");
-    assert_eq!(own_all.len(), 3, "{label}: the server's days, {own_all:?}");
-    assert_eq!(own.len(), 2, "{label}: the UID bound left the newest out");
+    let own_all = session.list_counted(unbounded).await.expect("search");
+    assert_eq!(
+        own_all.uids.len(),
+        3,
+        "{label}: the server's days, {own_all:?}"
+    );
+    assert_eq!(
+        own.uids.len(),
+        2,
+        "{label}: the UID bound left the newest out"
+    );
+
+    // Every message is on one side of each day, those planted at its first and last second too.
+    let mut sides = vec![search, unbounded];
+    sides.extend(
+        ["31-Dec-2025", "1-Jan-2026", "31-Mar-2026", "1-Apr-2026"].map(|day| DatedSearch {
+            since: Some(day),
+            ..DatedSearch::default()
+        }),
+    );
+    let all = session.uid_search("ALL").await.expect("the folder");
+    assert_eq!(all.len(), PLANTED.len(), "{label}");
+    for side in sides {
+        let inside = session.uid_search(&side.criteria()).await.expect("inside");
+        let mut both = session.uid_search(&side.outside()).await.expect("outside");
+        eprintln!(
+            "{label}: {} has {inside:?}, {} has {both:?}",
+            side.criteria(),
+            side.outside()
+        );
+        both.extend(inside);
+        both.sort_unstable();
+        assert_eq!(both, all, "{label}: {side:?}");
+    }
 
     // Told of a limit of 2, the search returns as many as the limit and reads as cut off.
     let mut told = vec!["MESSAGELIMIT=2".to_owned()];
@@ -153,14 +187,8 @@ async fn compare(
         told.push("PARTIAL".to_owned());
     }
     session.negotiated = Negotiated::from_capabilities(&told);
-    let fallback = session
-        .uid_search_dated(search)
-        .await
-        .expect("the fallback");
-    let fallback_all = session
-        .uid_search_dated(unbounded)
-        .await
-        .expect("the fallback");
+    let fallback = session.list_counted(search).await.expect("the fallback");
+    let fallback_all = session.list_counted(unbounded).await.expect("the fallback");
     eprintln!("{label}: own {own_all:?}, fallback {fallback_all:?}, PARTIAL {partial}");
     assert_eq!(fallback, own, "{label}: with the UID bound");
     assert_eq!(fallback_all, own_all, "{label}: both bounds");

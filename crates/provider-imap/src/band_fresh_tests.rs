@@ -4,14 +4,15 @@ use super::*;
 
 /// A fresh pass since 19 February over the one message `fetched` answers with.
 async fn fresh_since_19_february(fetched: &str) -> (Vec<EmailChunk>, String) {
-    let select = select_resp("a2", 1000, 6);
-    let (stream, recorded) = MockStream::new(script(&[
+    let select = select_resp("a2", 1000, 6).replace("9 EXISTS", "2 EXISTS");
+    let server = script(&[
         GREETING,
         LOGIN_OK,
         &select,
         &search_resp("a3", &[5]),
         fetched,
-    ]));
+    ]);
+    let (stream, recorded) = MockStream::recounting_with(server, &[(4, "17-Feb-2026")]);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     let mailbox = MailboxId::try_from("INBOX").unwrap();

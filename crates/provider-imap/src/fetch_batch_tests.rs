@@ -34,7 +34,7 @@ fn pool_over(scripts: Vec<String>) -> (Arc<ImapPool<MockStream>>, Arc<Mutex<Vec<
     let sessions = Arc::clone(&recordings);
     let dial: Dial<MockStream> = Arc::new(move || {
         let next = queue.lock().unwrap().pop_front().unwrap_or_default();
-        let (stream, recorded) = MockStream::new(script(&[GREETING, &next]));
+        let (stream, recorded) = MockStream::recounting(script(&[GREETING, &next]));
         sessions.lock().unwrap().push(recorded);
         Box::pin(async move { Connection::open(stream).await })
     });

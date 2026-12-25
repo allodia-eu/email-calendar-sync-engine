@@ -31,6 +31,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             mid_exchange: false,
             selected: None,
             socket: None,
+            withheld: Vec::new(),
         }
     }
 

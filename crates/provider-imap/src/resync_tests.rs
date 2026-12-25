@@ -2,17 +2,29 @@
 //! synced and the set still on the server, beside the arrivals. The flag rows are shaped like
 //! Yahoo's (`FLAGS` before `UID`, `$NotJunk` on everything), a server that offers no QRESYNC.
 
-use engine_core::mail::{Keyword, SystemKeyword};
+use engine_core::{
+    mail::{Keyword, SystemKeyword},
+    sync::{SyncState, SyncWindow},
+    time::CalendarDate,
+};
 use engine_provider::SyncKind;
 
-use super::*;
+use super::{test_support::sync_page, *};
 use crate::mock::{MockStream, Recorded, script, written};
 
 const GREETING: &str = "* OK ready\r\n";
 const LOGIN_OK: &str = "a1 OK LOGIN ok\r\n";
 
 async fn logged_in(server: Vec<u8>) -> (Connection<MockStream>, Recorded) {
-    let (stream, recorded) = MockStream::new(server);
+    logged_in_beside(&[], server).await
+}
+
+/// [`logged_in`], over a mailbox that holds `outside` as well.
+async fn logged_in_beside(
+    outside: &[(u32, &str)],
+    server: Vec<u8>,
+) -> (Connection<MockStream>, Recorded) {
+    let (stream, recorded) = MockStream::recounting_with(server, outside);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     (conn, recorded)
@@ -76,8 +88,8 @@ async fn without_new_mail_the_delta_reconciles_the_flags_of_what_is_stored() {
     );
     let (mut conn, recorded) = logged_in(script(&[GREETING, LOGIN_OK, &select, &flags])).await;
 
-    let cursor = SyncState::new("v1000;n10;g1");
-    let page = sync_page(&mut conn, &inbox(), Some(&cursor), None, 0, None)
+    let cursor = SyncState::new("v1000;n10;g2");
+    let page = sync_page(&mut conn, &inbox(), Some(&cursor), 0, SyncWindow::full())
         .await
         .unwrap();
 
@@ -96,8 +108,7 @@ async fn without_new_mail_the_delta_reconciles_the_flags_of_what_is_stored() {
             .contains(&Keyword::system(SystemKeyword::Flagged))
     );
     assert_eq!(page.patched.len(), 3);
-    assert_eq!(page.next_cursor.as_str(), "v1000;n10;g1;r");
-    assert!(page.next_page.is_none());
+    assert_eq!(page.next_cursor.as_str(), "v1000;n10;g2;r");
     assert!(written(&recorded).contains("UID FETCH 1:9 (UID FLAGS)"));
 }
 
@@ -110,8 +121,8 @@ async fn new_mail_comes_whole_and_the_mail_already_held_comes_as_its_flags() {
     let (mut conn, recorded) =
         logged_in(script(&[GREETING, LOGIN_OK, &select, &flags, &full])).await;
 
-    let cursor = SyncState::new("v1000;n5;g1");
-    let page = sync_page(&mut conn, &inbox(), Some(&cursor), None, 0, None)
+    let cursor = SyncState::new("v1000;n5;g2");
+    let page = sync_page(&mut conn, &inbox(), Some(&cursor), 0, SyncWindow::full())
         .await
         .unwrap();
 
@@ -121,7 +132,7 @@ async fn new_mail_comes_whole_and_the_mail_already_held_comes_as_its_flags() {
     assert_eq!(page.patched.len(), 2);
     assert_eq!(page.present.len(), 5);
     assert_eq!(page.total, Some(3));
-    assert_eq!(page.next_cursor.as_str(), "v1000;n8;g1;r");
+    assert_eq!(page.next_cursor.as_str(), "v1000;n8;g2;r");
     let sent = written(&recorded);
     assert!(sent.contains("UID FETCH 1:4 (UID FLAGS)"), "{sent}");
     assert!(
@@ -137,19 +148,17 @@ async fn the_sync_depth_window_bounds_both_halves() {
     let search = "* SEARCH 3 4 6 7\r\na3 OK SEARCH completed\r\n";
     let flags = flags_resp("a4", &[(3, "\\Seen"), (4, "")]);
     let full = full_resp("a5", &[6, 7]);
-    let (mut conn, recorded) = logged_in(script(&[
-        GREETING, LOGIN_OK, &select, search, &flags, &full,
-    ]))
-    .await;
+    let older = [1, 2, 5].map(|uid| (uid, "28-Feb-2026"));
+    let server = script(&[GREETING, LOGIN_OK, &select, search, &flags, &full]);
+    let (mut conn, recorded) = logged_in_beside(&older, server).await;
 
-    let cursor = SyncState::new("v1000;n5;g1");
+    let cursor = SyncState::new("v1000;n5;g2");
     let page = sync_page(
         &mut conn,
         &inbox(),
         Some(&cursor),
-        None,
         0,
-        Some("1-Mar-2026"),
+        SyncWindow::since(CalendarDate::new(2026, 3, 2).unwrap()),
     )
     .await
     .unwrap();
@@ -171,7 +180,7 @@ async fn the_sync_depth_window_bounds_both_halves() {
 async fn each_fetch_names_no_more_messages_than_one_batch() {
     // A server may cap how many messages one command touches (RFC 9738 `MESSAGELIMIT`;
     // Yahoo's is 1000), so both halves go out in batches of `limit` UIDs.
-    let select = select_resp(1000, 12, 10);
+    let select = select_resp(1000, 12, 6);
     let first = flags_resp("a3", &[(1, ""), (2, "")]);
     let second = flags_resp("a4", &[(5, "")]);
     let third = flags_resp("a5", &[(9, "")]);
@@ -181,8 +190,8 @@ async fn each_fetch_names_no_more_messages_than_one_batch() {
     ]))
     .await;
 
-    let cursor = SyncState::new("v1000;n10;g1");
-    let page = sync_page(&mut conn, &inbox(), Some(&cursor), None, 4, None)
+    let cursor = SyncState::new("v1000;n10;g2");
+    let page = sync_page(&mut conn, &inbox(), Some(&cursor), 4, SyncWindow::full())
         .await
         .unwrap();
 

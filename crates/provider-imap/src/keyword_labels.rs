@@ -61,7 +61,9 @@ where
     let batch = connection.negotiated.within_message_limit(STORE_BATCH);
     let mut previous: Vec<u32> = Vec::new();
     loop {
-        let mut uids = connection.uid_search(&format!("KEYWORD {flag}")).await?;
+        let mut uids = connection
+            .uid_search_any(&format!("KEYWORD {flag}"))
+            .await?;
         uids.sort_unstable();
         if uids.is_empty() {
             return Ok(());

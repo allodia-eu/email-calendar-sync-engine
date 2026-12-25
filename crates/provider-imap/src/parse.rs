@@ -27,8 +27,9 @@ pub(crate) struct SelectData {
     pub uid_validity: u32,
     /// `UIDNEXT` — the UID the next delivered message will get, if advertised.
     pub uid_next: Option<u32>,
-    /// `EXISTS` — the number of messages in the mailbox.
-    pub exists: u32,
+    /// `EXISTS`: the number of messages in the mailbox. `None` when the answer lacked the line
+    /// every `SELECT` must have (RFC 9051 §6.3.2), which is not an empty mailbox.
+    pub exists: Option<u32>,
     /// `HIGHESTMODSEQ` — the mailbox's current mod-sequence (RFC 7162 §3.1.2.1),
     /// present only when the mailbox is opened with CONDSTORE/QRESYNC enabled. It is
     /// the baseline a subsequent QRESYNC delta carries forward in its cursor.
@@ -108,9 +109,12 @@ pub(crate) struct FetchRow {
 impl FetchRow {
     /// Whether this is a solicited metadata row, a message, and not an unsolicited flag-only
     /// update the server interleaved (RFC 7162 §3.2). Every metadata item list asks for
-    /// `INTERNALDATE`, and `ENVELOPE` where it asks for that; a flag update carries neither.
+    /// `INTERNALDATE`, size and a header section, and `ENVELOPE` where it asks for that; a flag
+    /// update carries none of them. A message whose date alone is missing is still one.
     pub(crate) fn is_message(&self) -> bool {
-        self.envelope.is_some() || self.internal_date.is_some()
+        self.envelope.is_some()
+            || self.internal_date.is_some()
+            || (self.size.is_some() && self.header_fields.is_some())
     }
 }
 
@@ -139,7 +143,7 @@ fn response_code<T: std::str::FromStr>(line: &[u8], code: &str) -> Option<T> {
 }
 
 /// The message count from a `* <n> EXISTS` line, if that is what this line is.
-fn exists_count(line: &[u8]) -> Option<u32> {
+pub(crate) fn exists_count(line: &[u8]) -> Option<u32> {
     let items = items_of(line).ok()?;
     let [first, second, ..] = items.as_slice() else {
         return None;
@@ -155,11 +159,12 @@ fn exists_count(line: &[u8]) -> Option<u32> {
 
 /// Reads `SELECT`/`EXAMINE` untagged responses into a [`SelectData`]. A missing
 /// `UIDVALIDITY` is an [`ImapError::Protocol`]: the sync layer cannot key identity
-/// without it.
+/// without it. A `UIDNEXT` of 1 beside messages is none, as every one has a UID below it
+/// (RFC 9051 §2.3.1.1), and reads as left out.
 pub(crate) fn parse_select(lines: &[Vec<u8>]) -> ImapResult<SelectData> {
     let mut uid_validity = None;
     let mut uid_next = None;
-    let mut exists = 0;
+    let mut exists = None;
     let mut highest_modseq = None;
     for line in lines {
         if let Some(v) = response_code(line, "UIDVALIDITY") {
@@ -172,14 +177,14 @@ pub(crate) fn parse_select(lines: &[Vec<u8>]) -> ImapResult<SelectData> {
             highest_modseq = Some(m);
         }
         if let Some(n) = exists_count(line) {
-            exists = n;
+            exists = Some(n);
         }
     }
     let uid_validity = uid_validity
         .ok_or_else(|| ImapError::protocol("SELECT response carried no UIDVALIDITY"))?;
     Ok(SelectData {
         uid_validity,
-        uid_next,
+        uid_next: uid_next.filter(|&next| next > 1 || exists.is_none_or(|count| count == 0)),
         exists,
         highest_modseq,
         permanent: PermanentFlags::from_select(lines),
@@ -225,61 +230,9 @@ pub(crate) fn parse_list(lines: &[Vec<u8>]) -> ImapResult<Vec<ListRow>> {
     Ok(rows)
 }
 
-/// Reads a `UID SEARCH` result into its matched UIDs. Handles both the classic
-/// untagged `SEARCH <n> <n> …` response (RFC 9051 §7.3.4) and the extended
-/// `ESEARCH … ALL <sequence-set>` form a server may return instead: in both, the
-/// numeric tokens are collected (an `ESEARCH` range like `1:3` contributes its
-/// endpoints, which is enough for the lowest/highest UID the caller needs). Lines
-/// that are not a search result are skipped; an absent or zero-match result yields an
-/// empty vec.
-pub(crate) fn parse_search(lines: &[Vec<u8>]) -> Vec<u32> {
-    for line in lines {
-        let text = String::from_utf8_lossy(line);
-        let mut tokens = text.split_whitespace();
-        let Some(head) = tokens.next() else { continue };
-        if head.eq_ignore_ascii_case("SEARCH") {
-            // `SEARCH 3 7 9` — every remaining token is a matched UID.
-            return tokens.filter_map(|token| token.parse().ok()).collect();
-        }
-        if head.eq_ignore_ascii_case("ESEARCH") {
-            // `ESEARCH (TAG "a3") UID ALL 1:3,7` — the set follows the `ALL` label.
-            return esearch_all_uids(tokens);
-        }
-    }
-    Vec::new()
-}
-
-/// The most UIDs one search result is expanded to. A bound on what a hostile server's
-/// `ALL 1:4294967295` can make the client allocate, far above any mailbox a window covers.
-pub(crate) const MAX_SEARCH_UIDS: usize = 4_000_000;
-
-/// Collects every UID an `ESEARCH` response's `ALL <sequence-set>` names: the set after
-/// `ALL`, split on `,`, each `a:b` range expanded in full. Every UID in a range matched,
-/// and the caller fetches the list, so a range must not be read as its two ends.
-fn esearch_all_uids<'a>(mut tokens: impl Iterator<Item = &'a str>) -> Vec<u32> {
-    let found_all = tokens
-        .by_ref()
-        .any(|token| token.eq_ignore_ascii_case("ALL"));
-    if !found_all {
-        return Vec::new();
-    }
-    let Some(set) = tokens.next() else {
-        return Vec::new();
-    };
-    let mut uids = Vec::new();
-    for range in set.split(',') {
-        let (first, last) = range.split_once(':').unwrap_or((range, range));
-        let (Ok(first), Ok(last)) = (first.parse::<u32>(), last.parse::<u32>()) else {
-            continue;
-        };
-        let room = MAX_SEARCH_UIDS.saturating_sub(uids.len());
-        uids.extend((first.min(last)..=first.max(last)).take(room));
-    }
-    uids
-}
-
 /// Reads `UID FETCH` untagged responses into [`FetchRow`]s. Rows without a `UID`
-/// (e.g. an unsolicited flag-only `FETCH`) are skipped, never errored.
+/// (e.g. an unsolicited flag-only `FETCH`) are skipped, never errored. What is there and cannot be
+/// read is an error, or its message would read as one the server did not give.
 ///
 /// Once UIDONLY is enabled the server answers `<uid> UIDFETCH (…)` instead (RFC 9586), and
 /// the number in front is the UID whether or not the body repeats it.
@@ -296,22 +249,60 @@ pub(crate) fn parse_fetch(lines: &[Vec<u8>]) -> ImapResult<Vec<FetchRow>> {
             Some(atom) if atom.eq_ignore_ascii_case("UIDFETCH") => true,
             _ => continue,
         };
-        let Some(pairs) = body.as_list() else {
-            continue;
-        };
+        let pairs = body.as_list().ok_or_else(|| unreadable("FETCH row"))?;
         let leading_uid = numbered_by_uid
             .then(|| number.as_atom().and_then(|a| a.parse().ok()))
             .flatten();
-        if let Some(row) = fetch_row(pairs, leading_uid) {
+        if let Some(row) = fetch_row(pairs, leading_uid)? {
             rows.push(row);
         }
     }
     Ok(rows)
 }
 
+fn unreadable(what: &str) -> ImapError {
+    ImapError::protocol(format!(
+        "the {what} the server sent for a message cannot be read"
+    ))
+}
+
+/// The list `value` is, `None` for `NIL`.
+fn list_of<'i>(value: &'i Item, what: &str) -> ImapResult<Option<&'i [Item]>> {
+    match value {
+        Item::Nil => Ok(None),
+        Item::List(items) => Ok(Some(items)),
+        _ => Err(unreadable(what)),
+    }
+}
+
+/// Whether a `FETCH` line has no `UID`, so that [`parse_fetch`] leaves it out: what it reported is
+/// lost, and nobody can say of which message.
+pub(crate) fn names_no_uid(lines: &[Vec<u8>]) -> bool {
+    lines.iter().any(|line| {
+        let Ok(items) = items_of(line) else {
+            return false;
+        };
+        let [_, keyword, body, ..] = items.as_slice() else {
+            return false;
+        };
+        let fetch = keyword
+            .as_atom()
+            .is_some_and(|atom| atom.eq_ignore_ascii_case("FETCH"));
+        let pairs = body.as_list().unwrap_or_default();
+        let uid = pairs
+            .chunks(2)
+            .find(|pair| {
+                let key = pair[0].as_atom();
+                key.is_some_and(|key| key.eq_ignore_ascii_case("UID"))
+            })
+            .and_then(|pair| pair.get(1)?.as_atom()?.parse::<u32>().ok());
+        fetch && uid.is_none()
+    })
+}
+
 /// Interprets a `FETCH` body's `key value` pairs into a [`FetchRow`]; `None` if no
 /// `UID` is present there or in `leading_uid`.
-fn fetch_row(pairs: &[Item], leading_uid: Option<u32>) -> Option<FetchRow> {
+fn fetch_row(pairs: &[Item], leading_uid: Option<u32>) -> ImapResult<Option<FetchRow>> {
     let mut uid = leading_uid;
     let mut flags = Vec::new();
     let mut internal_date = None;
@@ -334,20 +325,22 @@ fn fetch_row(pairs: &[Item], leading_uid: Option<u32>) -> Option<FetchRow> {
             header_fields = value.and_then(Item::as_nstring);
             continue;
         }
-        let Some(value) = iter.next() else { break };
+        let value = iter.next().ok_or_else(|| unreadable("FETCH row"))?;
         match key.to_ascii_uppercase().as_str() {
-            "UID" => uid = value.as_atom().and_then(|a| a.parse().ok()),
+            "UID" => {
+                let number = value.as_atom().and_then(|a| a.parse().ok());
+                uid = Some(number.ok_or_else(|| unreadable("UID"))?);
+            }
             "FLAGS" => {
-                flags = value
-                    .as_list()
-                    .unwrap_or(&[])
+                flags = list_of(value, "FLAGS")?
+                    .unwrap_or_default()
                     .iter()
                     .filter_map(|i| i.as_atom().map(str::to_owned))
                     .collect();
             }
             "INTERNALDATE" => internal_date = value.as_nstring(),
             "RFC822.SIZE" => size = value.as_atom().and_then(|a| a.parse().ok()),
-            "ENVELOPE" => envelope = value.as_list().map(envelope_of),
+            "ENVELOPE" => envelope = list_of(value, "ENVELOPE")?.map(envelope_of),
             "BODYSTRUCTURE" => structure = Some(has_downloadable_part(value)),
             "MODSEQ" => modseq = crate::parse_gmail::single_number(value),
             other => gmail.read(other, value),
@@ -359,7 +352,7 @@ fn fetch_row(pairs: &[Item], leading_uid: Option<u32>) -> Option<FetchRow> {
             .is_some_and(|headers| engine_mime::is_single_text_body(headers.as_bytes()))
             .then_some(false)
     });
-    uid.map(|uid| FetchRow {
+    Ok(uid.map(|uid| FetchRow {
         uid,
         flags,
         internal_date,
@@ -369,7 +362,7 @@ fn fetch_row(pairs: &[Item], leading_uid: Option<u32>) -> Option<FetchRow> {
         header_fields,
         modseq,
         gmail,
-    })
+    }))
 }
 
 /// Consumes the remainder of a `BODY[...]` section spec and returns the body value

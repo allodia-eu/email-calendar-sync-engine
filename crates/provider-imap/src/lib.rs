@@ -60,6 +60,7 @@
 //!   as a failed sign-in.
 //! - `pool` / `account` — the account's bounded, reusable connections, and [`ImapAccount`], the one
 //!   handle per account that every folder's provider and watcher is made from.
+//! - `feed`: [`ImapFeed`], the bound folder's mail as a feed whose passes end explicitly.
 //! - `provider` — [`ImapProvider`], the [`Provider`](engine_provider::Provider) impl.
 //! - `idle` / `watch` — push via `IDLE` (RFC 2177): [`ImapWatcher`] holds a dedicated standing
 //!   connection and turns the `IDLE`/`DONE` keep-alive loop into a
@@ -84,6 +85,7 @@ mod drafts;
 mod endpoint;
 mod error;
 mod error_cause;
+mod feed;
 mod fetch;
 mod fetch_batch;
 mod fetch_stream;
@@ -102,12 +104,14 @@ mod mail_search;
 mod mail_search_read;
 mod mailbox_write;
 mod managesieve;
+mod message_limit;
 mod metadata_fetch;
 mod mutate;
 mod parse;
 mod parse_body;
 mod parse_gmail;
 mod parse_qresync;
+mod parse_search;
 mod parse_sort;
 mod permanent;
 mod place;
@@ -130,6 +134,9 @@ mod smtp_stream;
 mod store;
 mod store_message;
 mod stream;
+mod stream_completion;
+mod stream_groups;
+mod stream_scan;
 mod sync;
 mod target;
 mod tls_info;
@@ -138,6 +145,7 @@ mod transport;
 mod transport_append;
 mod transport_auth;
 mod transport_command;
+mod transport_dates;
 mod transport_pipeline;
 mod transport_read;
 mod transport_search;
@@ -145,19 +153,34 @@ mod transport_select;
 mod transport_session;
 mod transport_starttls;
 mod transport_store;
+mod transport_uid_search;
 mod transport_write;
 mod unseen;
 mod utf7;
 mod watch;
+mod whole;
+mod withheld;
 
 #[cfg(test)]
 mod detail_tests;
 #[cfg(test)]
 mod integration;
 #[cfg(test)]
+mod integration_interrupted;
+#[cfg(test)]
+mod integration_resumed;
+#[cfg(test)]
+mod integration_upgraded;
+#[cfg(test)]
 mod mail_write_outcome_tests;
 #[cfg(test)]
 mod mock;
+#[cfg(test)]
+mod mock_folder;
+#[cfg(test)]
+mod mock_recount;
+#[cfg(test)]
+mod partial_answer_tests;
 #[cfg(test)]
 mod process_kill_tests;
 #[cfg(test)]
@@ -184,6 +207,7 @@ pub use engine_provider::CredentialSource;
 pub type Credentials = engine_provider::Credential;
 pub use endpoint::{ImapBinding, ImapEndpoint, ImapLimits};
 pub use error::{ImapError, ServerReply};
+pub use feed::ImapFeed;
 pub use gmail::{
     GmailFolder, GmailFolderState, GmailMail, GmailMessage, GmailQuery, GmailSources, GmailState,
 };

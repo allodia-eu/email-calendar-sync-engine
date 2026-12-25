@@ -3,17 +3,35 @@
 //! `providers.md`).
 
 use engine_core::mail::{Keyword, SystemKeyword};
-use engine_provider::SyncKind;
 
 use super::*;
 use crate::mock::{MockStream, script, written};
 
 /// Opens a connection over `server` and logs in (consuming the greeting + `a1`).
 async fn logged_in(server: Vec<u8>) -> Connection<MockStream> {
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn
+}
+
+/// A connection with a folder of `exists` messages open, and what was written to it.
+async fn opened(
+    exists: u32,
+    uid_next: u32,
+    replies: &[&str],
+) -> (Connection<MockStream>, crate::mock::Recorded) {
+    let select = format!(
+        "* {exists} EXISTS\r\n* OK [UIDVALIDITY 1000] v\r\n* OK [UIDNEXT {uid_next}] n\r\n\
+         a2 OK done\r\n"
+    );
+    let mut server = vec![GREETING, LOGIN_OK, select.as_str()];
+    server.extend_from_slice(replies);
+    let (stream, recorded) = MockStream::recounting(script(&server));
+    let mut conn = Connection::open(stream).await.unwrap();
+    conn.login("alice", "pw").await.unwrap();
+    conn.select("INBOX").await.unwrap();
+    (conn, recorded)
 }
 
 fn inbox() -> MailboxId {
@@ -22,6 +40,15 @@ fn inbox() -> MailboxId {
 
 fn system(keyword: SystemKeyword) -> Keyword {
     Keyword::system(keyword)
+}
+
+/// The baseline of a folder the prior pass left reconciled.
+fn since(modseq: u64, synced_below: u32) -> Baseline {
+    Baseline {
+        modseq,
+        synced_below,
+        reconciled: true,
+    }
 }
 
 const GREETING: &str = "* OK ready\r\n";
@@ -41,30 +68,25 @@ const STATE_HALF: &str = "* VANISHED (EARLIER) 68\r\n\
 #[tokio::test]
 async fn a_flag_change_to_synced_mail_costs_flags_alone() {
     let server = script(&[GREETING, LOGIN_OK, STATE_HALF]);
-    let (stream, recorded) = MockStream::new(server);
+    let (stream, recorded) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
-    let next_cursor = SyncState::new("v2021165119;n69;g1;m227");
     // Prior UIDNEXT 69 == this SELECT's, so nothing arrived: the state half is the
     // whole pass.
     let page = delta_page(
         &mut conn,
         &inbox(),
         2_021_165_119,
-        next_cursor.clone(),
-        225,
+        since(225, 69),
         69,
-        69,
+        DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap();
 
-    assert_eq!(page.kind, SyncKind::Delta);
-    assert!(page.next_page.is_none());
-    assert!(page.present.is_empty(), "a delta carries no present set");
-    assert_eq!(page.next_cursor, next_cursor);
+    assert!(matches!(page.end, End::Changes(_)), "{:?}", page.end);
 
     // The flag change is a state change, not a message — nothing here can rewrite the
     // stored subject, sender or preview.
@@ -105,22 +127,20 @@ async fn an_arrival_still_comes_back_whole() {
     // Prior UIDNEXT 10, current 12: UIDs below 10 are the state half (empty here), and
     // 10 upward are new — those need the metadata a first sync stores.
     let state = "a2 OK UID FETCH completed\r\n";
+    let listed = "* SEARCH 11\r\na4 OK UID SEARCH completed\r\n";
     let arrivals = "* 5 FETCH (UID 11 FLAGS (\\Seen) \
          INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" RFC822.SIZE 20 \
          ENVELOPE (NIL \"real subject\" ((\"A\" NIL \"a\" \"h\")) NIL NIL NIL NIL NIL NIL \"<m11@h>\") BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)] \"\")\r\n\
          a3 OK UID FETCH completed\r\n";
-    let (stream, recorded) = MockStream::new(script(&[GREETING, LOGIN_OK, state, arrivals]));
-    let mut conn = Connection::open(stream).await.unwrap();
-    conn.login("alice", "pw").await.unwrap();
+    let (mut conn, recorded) = opened(1, 12, &[state, arrivals, listed]).await;
 
     let page = delta_page(
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n12;g1;m40"),
-        9,
-        10,
+        since(9, 10),
         12,
+        DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -142,19 +162,17 @@ async fn an_arrival_still_comes_back_whole() {
     // The arrivals half asks from the prior UIDNEXT up, with the full item list, and
     // needs no CHANGEDSINCE — a UID that high was assigned after the baseline.
     assert!(
-        sent.contains("UID FETCH 10:* (UID FLAGS INTERNALDATE"),
+        sent.contains("UID FETCH 10:11 (UID FLAGS INTERNALDATE"),
         "{sent}"
     );
 }
 
 #[tokio::test]
 async fn an_idle_mailbox_does_not_refetch_its_newest_message() {
-    // `UID FETCH 10:*` on a mailbox whose highest UID is 9 returns UID 9 (RFC 9051
-    // §6.4.8 — `*` is the highest UID, and a range containing it matches). Unguarded,
-    // every sync of an idle mailbox would re-fetch its newest message as an arrival and
-    // rewrite that message's payload. The guard is `uid_next > synced_below`.
+    // Nothing was assigned since the last sync, and a range from there up would run backwards or
+    // name the newest message again (RFC 9051 §6.4.8).
     let state = "a2 OK UID FETCH completed\r\n";
-    let (stream, recorded) = MockStream::new(script(&[GREETING, LOGIN_OK, state]));
+    let (stream, recorded) = MockStream::recounting(script(&[GREETING, LOGIN_OK, state]));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
@@ -162,10 +180,9 @@ async fn an_idle_mailbox_does_not_refetch_its_newest_message() {
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n10;g1;m40"),
-        9,
+        since(9, 10),
         10,
-        10,
+        DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -174,7 +191,7 @@ async fn an_idle_mailbox_does_not_refetch_its_newest_message() {
     assert_eq!(page.changed, []);
     let sent = written(&recorded);
     assert!(
-        !sent.contains("10:*"),
+        !sent.contains("UID FETCH 10"),
         "no arrivals fetch when UIDNEXT has not moved: {sent}"
     );
 }
@@ -188,7 +205,7 @@ async fn a_mailbox_with_nothing_synced_yet_asks_only_for_arrivals() {
          INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" RFC822.SIZE 20 \
          ENVELOPE (NIL \"first\" ((\"A\" NIL \"a\" \"h\")) NIL NIL NIL NIL NIL NIL \"<m1@h>\") BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)] \"\")\r\n\
          a2 OK UID FETCH completed\r\n";
-    let (stream, recorded) = MockStream::new(script(&[GREETING, LOGIN_OK, arrivals]));
+    let (stream, recorded) = MockStream::recounting(script(&[GREETING, LOGIN_OK, arrivals]));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
 
@@ -196,10 +213,9 @@ async fn a_mailbox_with_nothing_synced_yet_asks_only_for_arrivals() {
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n2;g1;m4"),
-        1,
-        1,
+        since(1, 1),
         2,
+        DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -219,21 +235,21 @@ async fn an_unsolicited_flag_row_becomes_a_state_change() {
     // client changed mid-fetch (RFC 7162 §3.2). Mapping it as a message would upsert an
     // empty envelope over UID 9's good metadata; it is a state change, and now says so.
     let state = "a2 OK UID FETCH completed\r\n";
+    let listed = "* SEARCH 9 11\r\na4 OK UID SEARCH completed\r\n";
     let arrivals = "* 2 FETCH (UID 11 FLAGS (\\Flagged \\Seen) \
          INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" RFC822.SIZE 20 \
          ENVELOPE (NIL \"real subject\" ((\"A\" NIL \"a\" \"h\")) NIL NIL NIL NIL NIL NIL \"<m2@h>\") BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)] \"\")\r\n\
          * 9 FETCH (UID 9 FLAGS (\\Seen) MODSEQ (40))\r\n\
          a3 OK UID FETCH completed\r\n";
-    let mut conn = logged_in(script(&[GREETING, LOGIN_OK, state, arrivals])).await;
+    let (mut conn, _) = opened(2, 12, &[state, arrivals, listed]).await;
 
     let page = delta_page(
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n12;g1;m40"),
-        9,
-        10,
+        since(9, 10),
         12,
+        DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -258,27 +274,25 @@ async fn an_unsolicited_flag_row_becomes_a_state_change() {
 
 #[tokio::test]
 async fn an_arrival_that_was_also_expunged_does_not_re_upsert_the_newest_stored_message() {
-    // The half of the `n:*` trap the UIDNEXT guard cannot see. Mail arrived at UIDs 10
-    // and 11 and was expunged again before this sync, so UIDNEXT moved to 12 (the guard
-    // passes) while nothing at or above 10 survives. `UID FETCH 10:*` then answers with
-    // UID 9 — the newest *already-synced* message — because `*` is the highest UID and a
-    // range containing it matches (RFC 9051 §6.4.8). Taking that as an arrival would
-    // rewrite a good payload on a pass whose whole point is that state moves without one.
+    // Mail arrived at UIDs 10 and 11 and was expunged again before this sync, so UIDNEXT moved to
+    // 12 while nothing at or above 10 survives, and the answer to the arrivals holds a whole row
+    // for UID 9, stored already. Taking that as an arrival would rewrite a good payload on a pass
+    // whose whole point is that state moves without one.
     let state = "a2 OK UID FETCH completed\r\n";
+    let listed = "* SEARCH 9\r\na4 OK UID SEARCH completed\r\n";
     let arrivals = "* 9 FETCH (UID 9 FLAGS (\\Seen) \
          INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" RFC822.SIZE 20 \
          ENVELOPE (NIL \"already stored\" ((\"A\" NIL \"a\" \"h\")) NIL NIL NIL NIL NIL NIL \"<m9@h>\") BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)] \"\")\r\n\
          a3 OK UID FETCH completed\r\n";
-    let mut conn = logged_in(script(&[GREETING, LOGIN_OK, state, arrivals])).await;
+    let (mut conn, _) = opened(1, 12, &[state, arrivals, listed]).await;
 
     let page = delta_page(
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n12;g1;m40"),
-        9,
-        10,
+        since(9, 10),
         12,
+        DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -304,19 +318,17 @@ async fn a_qresync_delta_with_no_changes_is_empty() {
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n5;g1;m9"),
-        9,
+        since(9, 5),
         5,
-        5,
+        DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
     .await
     .unwrap();
-    assert_eq!(page.kind, SyncKind::Delta);
+    assert!(matches!(page.end, End::Changes(_)), "{:?}", page.end);
     assert_eq!(page.changed, []);
     assert_eq!(page.patched, []);
     assert_eq!(page.removed, []);
-    assert!(page.next_page.is_none());
 }
 
 #[tokio::test]
@@ -329,10 +341,9 @@ async fn a_qresync_delta_surfaces_a_fetch_error() {
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n5;g1;m9"),
-        9,
+        since(9, 5),
         5,
-        5,
+        DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -354,10 +365,9 @@ async fn a_vanished_range_expands_to_every_removed_key() {
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n10;g1;m20"),
-        7,
+        since(7, 10),
         10,
-        10,
+        DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
     .await
@@ -373,4 +383,45 @@ async fn a_vanished_range_expands_to_every_removed_key() {
         ]
     );
     assert_eq!(page.changed, []);
+}
+
+#[tokio::test]
+async fn a_delta_over_a_folder_never_reconciled_lists_it_once_within_the_window() {
+    // UID 2 went before the baseline, so no VANISHED names it; UID 3 since. The listing leaves
+    // both out, and holds the arrival and the flagged message as well as the untouched one.
+    let state = "* VANISHED (EARLIER) 3\r\n\
+         * 1 FETCH (UID 1 FLAGS (\\Flagged) MODSEQ (12))\r\na2 OK done\r\n";
+    let arrivals = "* 3 FETCH (UID 5 FLAGS () INTERNALDATE \"18-Mar-2026 10:00:00 +0000\" \
+         RFC822.SIZE 20 ENVELOPE (NIL \"new\" NIL NIL NIL NIL NIL NIL NIL \"<m5@h>\") \
+         BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE CONTENT-DISPOSITION)] \"\")\r\na3 OK done\r\n";
+    let listing = "* SEARCH 1 4 5\r\na4 OK done\r\n";
+    let (mut conn, recorded) = opened(3, 6, &[state, arrivals, listing]).await;
+
+    let page = delta_page(
+        &mut conn,
+        &inbox(),
+        1000,
+        Baseline {
+            reconciled: false,
+            ..since(9, 5)
+        },
+        6,
+        DatedSearch {
+            since: Some("1-Jan-2026"),
+            ..DatedSearch::default()
+        },
+        engine_provider::MessageDetail::Full,
+    )
+    .await
+    .unwrap();
+
+    let End::Listed(present, _) = page.end else {
+        panic!("the pass reconciles: {:?}", page.end);
+    };
+    assert_eq!(present, [1, 4, 5].into());
+    assert_eq!(page.changed.len(), 1);
+    assert_eq!(page.patched.len(), 1);
+    assert_eq!(page.removed.len(), 1);
+    let sent = written(&recorded);
+    assert!(sent.contains(" UID SEARCH SINCE 1-Jan-2026\r\n"), "{sent}");
 }

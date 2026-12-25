@@ -65,9 +65,10 @@ pub(crate) fn parse_enabled(lines: &[Vec<u8>]) -> Vec<String> {
 /// `CHANGEDSINCE`/QRESYNC `VANISHED (EARLIER)`) remove the named UIDs locally, so the
 /// optional `(EARLIER)` marker is ignored. The sequence set is expanded
 /// (`1:3,5` → 1,2,3,5); expansion is bounded by [`MAX_VANISHED`] so an adversarial
-/// range cannot drive an unbounded allocation (`north-star.md` security).
-pub(crate) fn parse_vanished(lines: &[Vec<u8>]) -> Vec<u32> {
-    let mut out = Vec::new();
+/// range cannot drive an unbounded allocation (`north-star.md` security). A set cut at that
+/// bound, one with a part that is no UID, and a `VANISHED` with no set answer `whole: false`.
+pub(crate) fn parse_vanished(lines: &[Vec<u8>]) -> Vanished {
+    let mut out = Vanished::default();
     for line in lines {
         let text = String::from_utf8_lossy(line);
         let mut tokens = text.split_whitespace();
@@ -78,11 +79,39 @@ pub(crate) fn parse_vanished(lines: &[Vec<u8>]) -> Vec<u32> {
             continue;
         }
         // The set is the first token that is not a `(…)` modifier list (`(EARLIER)`).
-        if let Some(set) = tokens.find(|token| !token.starts_with('(')) {
-            expand_uid_set(set, &mut out);
-        }
+        out.whole &= tokens
+            .find(|token| !token.starts_with('('))
+            .is_some_and(|set| expand_uid_set(set, &mut out.uids));
     }
     out
+}
+
+/// The answer to a `CHANGEDSINCE … VANISHED` (RFC 7162 §3.2.6).
+pub(crate) struct Changed {
+    pub rows: Vec<crate::parse::FetchRow>,
+    pub vanished: Vanished,
+    /// Whether the server says it read only part of the set ([`crate::message_limit`]).
+    pub cut: bool,
+    /// Whether a row named its message by a `UID` that is no number, so that a change is lost.
+    pub unplaced: bool,
+}
+
+/// What `VANISHED` responses named.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Vanished {
+    pub uids: Vec<u32>,
+    /// Whether `uids` is everything the responses named. Otherwise the caller lists the folder
+    /// to learn what is gone ([`crate::qresync`]).
+    pub whole: bool,
+}
+
+impl Default for Vanished {
+    fn default() -> Self {
+        Self {
+            uids: Vec::new(),
+            whole: true,
+        }
+    }
 }
 
 /// The most UIDs a single `VANISHED` response is allowed to expand to — generous for
@@ -93,26 +122,25 @@ const MAX_VANISHED: usize = 1 << 20;
 /// Expands one IMAP sequence-set (`5,7,10:12`) into `out`, capped at
 /// [`MAX_VANISHED`] total. A bare UID is a one-element range; an unparseable part
 /// (a non-numeric endpoint, an empty token) is skipped. The single cap check inside
-/// the push loop bounds both a hostile range and a hostile comma-list.
-fn expand_uid_set(set: &str, out: &mut Vec<u32>) {
+/// the push loop bounds both a hostile range and a hostile comma-list. Answers whether every UID
+/// the set names is in `out`.
+fn expand_uid_set(set: &str, out: &mut Vec<u32>) -> bool {
+    let mut whole = true;
     for part in set.split(',') {
-        let (lo, hi) = match part.split_once(':') {
-            Some((lo, hi)) => match (lo.parse::<u32>(), hi.parse::<u32>()) {
-                (Ok(lo), Ok(hi)) => (lo.min(hi), lo.max(hi)),
-                _ => continue,
-            },
-            None => match part.parse::<u32>() {
-                Ok(uid) => (uid, uid),
-                Err(_) => continue,
-            },
+        let (lo, hi) = part.split_once(':').unwrap_or((part, part));
+        let (Ok(lo), Ok(hi)) = (lo.parse::<u32>(), hi.parse::<u32>()) else {
+            whole = false;
+            continue;
         };
+        let (lo, hi) = (lo.min(hi), lo.max(hi));
         for uid in lo..=hi {
             if out.len() >= MAX_VANISHED {
-                return;
+                return false;
             }
             out.push(uid);
         }
     }
+    whole
 }
 
 #[cfg(test)]
@@ -169,16 +197,16 @@ mod tests {
     #[test]
     fn vanished_parses_both_forms_and_expands_ranges() {
         // The `CHANGEDSINCE` form carries `(EARLIER)`; the synchronous form does not.
-        assert_eq!(parse_vanished(&lines(&["VANISHED (EARLIER) 7"])), [7]);
-        assert_eq!(parse_vanished(&lines(&["VANISHED 41"])), [41]);
+        assert_eq!(parse_vanished(&lines(&["VANISHED (EARLIER) 7"])).uids, [7]);
+        assert_eq!(parse_vanished(&lines(&["VANISHED 41"])).uids, [41]);
         // A sequence set expands every UID (each is its own removal key).
         assert_eq!(
-            parse_vanished(&lines(&["VANISHED (EARLIER) 3:5,9,12:13"])),
+            parse_vanished(&lines(&["VANISHED (EARLIER) 3:5,9,12:13"])).uids,
             [3, 4, 5, 9, 12, 13]
         );
         // Non-VANISHED lines are ignored.
         assert_eq!(
-            parse_vanished(&lines(&["2 FETCH (UID 2 FLAGS ())"])),
+            parse_vanished(&lines(&["2 FETCH (UID 2 FLAGS ())"])).uids,
             [] as [u32; 0]
         );
     }
@@ -187,12 +215,12 @@ mod tests {
     fn vanished_skips_unparseable_parts() {
         // A non-numeric range endpoint or bare token is dropped; the valid UIDs survive.
         assert_eq!(
-            parse_vanished(&lines(&["VANISHED (EARLIER) 3:x,bad,5,7:8"])),
+            parse_vanished(&lines(&["VANISHED (EARLIER) 3:x,bad,5,7:8"])).uids,
             [5, 7, 8]
         );
         // An empty set (just the marker, no UIDs) yields nothing, never panics.
         assert_eq!(
-            parse_vanished(&lines(&["VANISHED (EARLIER)"])),
+            parse_vanished(&lines(&["VANISHED (EARLIER)"])).uids,
             [] as [u32; 0]
         );
     }
@@ -200,11 +228,21 @@ mod tests {
     #[test]
     fn a_hostile_vanished_range_cannot_exhaust_memory() {
         // An adversarial `1:4294967295` must be bounded, not expanded to 4 billion UIDs.
-        let huge = parse_vanished(&lines(&["VANISHED (EARLIER) 1:4294967295"]));
+        let huge = parse_vanished(&lines(&["VANISHED (EARLIER) 1:4294967295"])).uids;
         assert_eq!(
             huge.len(),
             MAX_VANISHED,
             "expansion is capped at MAX_VANISHED"
         );
+    }
+
+    #[test]
+    fn a_vanished_set_not_read_whole_says_so() {
+        let whole = |line: &str| parse_vanished(&lines(&[line])).whole;
+        assert!(whole("VANISHED (EARLIER) 3:5,9"));
+        assert!(whole("2 FETCH (UID 2 FLAGS ())"), "nothing was named");
+        assert!(!whole("VANISHED (EARLIER) 1:4294967295"));
+        assert!(!whole("VANISHED (EARLIER) 3:x,5"));
+        assert!(!whole("VANISHED (EARLIER) bad"));
     }
 }

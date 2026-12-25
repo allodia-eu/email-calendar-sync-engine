@@ -4,12 +4,15 @@
 //! Without `CHANGEDSINCE`/`VANISHED` the server cannot say what moved, so this asks for the
 //! current flags of every message below the prior `UIDNEXT` (one short line each) and fetches
 //! the arrivals at or above it whole. The flags become [`MailStateChange`]s, which the store
-//! writes to the state columns of the rows it holds and ignores for any it does not. Everything
-//! the two halves returned is the page's `present` set, so the pass **reconciles**: a stored
-//! message the server no longer returned (expunged, or moved by this or another client) is
-//! tombstoned at the end of the pass. Yahoo takes this path because it advertises no QRESYNC,
-//! and its CONDSTORE could not stand in: it confirms `ENABLE CONDSTORE` unadvertised, then
-//! refuses `CHANGEDSINCE` (`docs/spec-deviations.md`, YAHOO-14).
+//! writes to the state columns of the rows it holds and ignores for any it does not. The pass
+//! **reconciles** against every message the server holds ([`Connection::held`]): a stored one it no
+//! longer has (expunged, or moved by this or another client) is tombstoned at the end of the pass.
+//! An arrival that gave no content is asked for once more ([`crate::withheld`]). Flags that did not
+//! come are left as they are: the next pass reads them all again. Without a proof that it knows
+//! every message, the pass removes nothing ([`End::Unproven`]).
+//! Yahoo takes this path because it advertises no QRESYNC, and its CONDSTORE could not stand in: it
+//! confirms `ENABLE CONDSTORE` unadvertised, then refuses `CHANGEDSINCE`
+//! (`docs/spec-deviations.md`, YAHOO-14).
 //!
 //! A sync-depth window bounds both halves through `UID SEARCH SINCE`, so mail outside it is
 //! neither fetched nor counted present. Each `UID FETCH` names at most `limit` UIDs, because a
@@ -22,25 +25,25 @@
 //! pass costs its `SELECT`. Mail that has aged out of a sync-depth window is then dropped on the
 //! next pass that finds a change, as on the QRESYNC path.
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BTreeSet};
 
 use engine_core::{
-    ids::{MailboxId, ProviderKey},
+    ids::MailboxId,
     mail::{MailStateChange, Message},
-    sync::SyncState,
 };
-use engine_provider::{MessageDetail, SyncKind, SyncPage};
+use engine_provider::MessageDetail;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     capability::{Extension, Negotiated},
     cursor::MailboxCursor,
     error::ImapResult,
-    mail::{message_from_fetch, message_key},
+    mail::message_from_fetch,
     parse::FetchRow,
     qresync::state_change,
-    sync::uid_set_spec,
+    sync::{Delta, End, uid_set_spec},
     transport::Connection,
+    transport_search::DatedSearch,
 };
 
 /// The `FETCH` items for a message already stored: its identity and its whole flag set.
@@ -64,90 +67,94 @@ pub(crate) fn unchanged(
 }
 
 /// Builds the reconciling delta page for the bound mailbox. `synced_below` is the prior
-/// cursor's `UIDNEXT`, `uid_next` the one this `SELECT` reported, `since` the window floor if
-/// any, and `limit` the most UIDs one `FETCH` may name (`0` for no cap).
+/// cursor's `UIDNEXT`, `uid_next` the one this `SELECT` reported, `search` the window, and `limit`
+/// the most UIDs one `FETCH` may name (`0` for no cap).
 #[allow(clippy::too_many_arguments)] // the post-SELECT page inputs are all distinct
 pub(crate) async fn resync_page<S>(
     conn: &mut Connection<S>,
     mailbox: &MailboxId,
     uid_validity: u32,
-    next_cursor: SyncState,
     synced_below: u32,
     uid_next: u32,
-    since: Option<&str>,
+    search: DatedSearch<'_>,
     limit: usize,
     detail: MessageDetail,
-) -> ImapResult<SyncPage<Message>>
+) -> ImapResult<Delta>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    let (held, arriving) = match since {
-        Some(date) => {
-            let mut in_window = conn.uid_search_since(date).await?;
-            in_window.sort_unstable();
-            let split = in_window.partition_point(|&uid| uid < synced_below);
-            let arriving: Vec<u32> = in_window[split..]
-                .iter()
-                .copied()
-                .filter(|&uid| uid < uid_next)
-                .collect();
-            (
-                listed_sets(&in_window[..split], limit),
-                listed_sets(&arriving, limit),
-            )
+    let before = conn.extent().await?;
+    let listing = if search.is_everything() {
+        None
+    } else {
+        Some(conn.list_counted(search).await?)
+    };
+    let held = match &listing {
+        Some(listed) => listed_sets(&listed.uids, 1, synced_below, limit),
+        None => range_sets(1, synced_below, limit),
+    };
+    let arriving = match &listing {
+        Some(listed) if listed.proof.is_some() => {
+            listed_sets(&listed.uids, synced_below, uid_next, limit)
         }
-        None => (
-            range_sets(1, synced_below, limit),
-            range_sets(synced_below, uid_next, limit),
-        ),
+        // An arrival nobody listed is asked for too, since no later pass would. One from before
+        // the window is the caller's to drop.
+        _ => range_sets(synced_below, uid_next, limit),
     };
 
     let mut patched: Vec<MailStateChange> = Vec::new();
-    let mut present: Vec<ProviderKey> = Vec::new();
+    // Every message a row named.
+    let mut read: BTreeSet<u32> = BTreeSet::new();
     for set in &held {
         for row in conn.uid_fetch(set, STATE_ITEMS).await? {
             // A bounded set returns only what it names, but a server may interleave an
             // unsolicited row for a message another client changed; one above the
             // watermark is an arrival, fetched whole below.
             if row.uid < synced_below {
-                present.push(key_of(&row, mailbox, uid_validity));
+                read.insert(row.uid);
                 patched.push(state_change(&row, mailbox, uid_validity));
             }
         }
     }
 
-    let mut arrivals: Vec<FetchRow> = Vec::new();
-    for set in &arriving {
-        arrivals.extend(conn.uid_fetch_metadata(set, detail).await?);
-    }
-    // Anything but a solicited metadata row is an unsolicited flag-only row, not a message.
-    arrivals.retain(|row| row.is_message() && row.uid >= synced_below);
+    let mut arrivals: Vec<FetchRow> = conn
+        .uid_fetch_metadata_sets(&arriving, &read, detail)
+        .await?;
+    arrivals.retain(|row| row.uid >= synced_below && row.is_message());
+    read.extend(arrivals.iter().map(|row| row.uid));
+
+    let mut present = conn.held(search, listing, before, &read).await?;
+    let missing: BTreeSet<u32> = between(&present.uids, synced_below, uid_next)
+        .filter(|uid| !read.contains(uid))
+        .collect();
+    let again = conn
+        .ask_again(missing, &read, mailbox, uid_validity, detail)
+        .await?;
+    arrivals.extend(again);
+    present.uids.append(&mut read);
     arrivals.sort_unstable_by_key(|row| Reverse(row.uid));
     let changed: Vec<Message> = arrivals
         .iter()
         .map(|row| message_from_fetch(row, mailbox, uid_validity))
         .collect();
-    present.extend(changed.iter().map(|message| message.id.key().clone()));
 
-    Ok(SyncPage {
-        kind: SyncKind::Snapshot,
+    Ok(Delta {
         total: Some(changed.len()),
         changed,
         patched,
         removed: Vec::new(),
-        present,
-        next_page: None,
-        next_cursor,
+        end: End::of(present, !conn.withheld.is_empty()),
     })
 }
 
-fn key_of(row: &FetchRow, mailbox: &MailboxId, uid_validity: u32) -> ProviderKey {
-    message_key(mailbox.as_str(), uid_validity, row.uid)
+/// The `uids` from `low` to below `end`.
+fn between(uids: &BTreeSet<u32>, low: u32, end: u32) -> impl Iterator<Item = u32> {
+    uids.range(low..end.max(low)).copied()
 }
 
 /// `low..high` as UID ranges of at most `limit` UIDs each (`0` = one range). A range can hold
 /// no more messages than UIDs, so this respects a message cap whatever the gaps.
-fn range_sets(low: u32, high: u32, limit: usize) -> Vec<String> {
+pub(crate) fn range_sets(low: u32, high: u32, limit: usize) -> Vec<String> {
     if high <= low {
         return Vec::new();
     }
@@ -157,12 +164,14 @@ fn range_sets(low: u32, high: u32, limit: usize) -> Vec<String> {
         .unwrap_or(high - low);
     (low..high)
         .step_by(step as usize)
-        .map(|start| format!("{start}:{}", (start + step - 1).min(high - 1)))
+        .map(|start| format!("{start}:{}", start.saturating_add(step - 1).min(high - 1)))
         .collect()
 }
 
-/// Ascending `uids` as compact sets of at most `limit` UIDs each (`0` = one set).
-fn listed_sets(uids: &[u32], limit: usize) -> Vec<String> {
+/// The `uids` from `low` to below `end` as compact sets of at most `limit` UIDs each (`0` = one
+/// set).
+fn listed_sets(uids: &BTreeSet<u32>, low: u32, end: u32, limit: usize) -> Vec<String> {
+    let uids: Vec<u32> = between(uids, low, end).collect();
     if uids.is_empty() {
         return Vec::new();
     }

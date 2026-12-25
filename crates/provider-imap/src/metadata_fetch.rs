@@ -13,15 +13,19 @@
 //! sessions as over one. A spare connection is one nobody is waiting for, so the sharing never
 //! holds up another folder's pass.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use engine_provider::MessageDetail;
 use futures_util::future::{join, join_all};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    error::ImapResult, parse::FetchRow, pool::ImapPool, pool_lease::PooledConnection,
-    sync::uid_set_spec, transport::Connection,
+    error::{ImapError, ImapResult},
+    parse::FetchRow,
+    pool::ImapPool,
+    pool_lease::PooledConnection,
+    sync::uid_set_spec,
+    transport::Connection,
 };
 
 /// The most spare connections one pass borrows to share a structure fetch. Yahoo's throughput
@@ -80,9 +84,31 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         Ok(rows)
     }
 
+    /// [`uid_fetch_metadata`](Self::uid_fetch_metadata) of `sets`, a set the server refuses asked
+    /// for one message at a time ([`crate::withheld`]). `read` is what it answered for before.
+    pub(crate) async fn uid_fetch_metadata_sets(
+        &mut self,
+        sets: &[String],
+        read: &BTreeSet<u32>,
+        detail: MessageDetail,
+    ) -> ImapResult<Vec<FetchRow>> {
+        let items = fetch_items(detail);
+        let mut rows = Vec::new();
+        for set in sets {
+            rows.extend(match self.uid_fetch(set, items).await {
+                Err(ImapError::No(refusal)) => {
+                    self.uid_fetch_rest(set, items, read, refusal).await?
+                }
+                answer => answer?,
+            });
+        }
+        self.settle_attachments(&mut rows, detail).await?;
+        Ok(rows)
+    }
+
     /// Settles the attachment flag of each row that [`needs_structure`], with a
-    /// `UID FETCH` of [`STRUCTURE_ITEMS`] per [`structure_sets`] group of those rows. A row
-    /// the server returns no structure for (expunged meanwhile) keeps `None`.
+    /// `UID FETCH` of [`STRUCTURE_ITEMS`] per [`STRUCTURE_BATCH`] of those rows. A row
+    /// the server returns no structure for (expunged meanwhile, or refused) keeps `None`.
     pub(crate) async fn settle_attachments(
         &mut self,
         rows: &mut [FetchRow],
@@ -93,17 +119,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             .filter(|row| needs_structure(row, detail))
             .map(|row| row.uid)
             .collect();
-        for set in structure_sets(open, self.negotiated.within_message_limit(STRUCTURE_BATCH)) {
-            for answer in self.uid_fetch(&set, STRUCTURE_ITEMS).await? {
-                let Some(found) = answer.has_attachment else {
-                    continue;
-                };
-                if let Some(row) = rows
-                    .iter_mut()
-                    .find(|row| row.uid == answer.uid && needs_structure(row, detail))
-                {
-                    row.has_attachment = Some(found);
-                }
+        let per_set = self.negotiated.within_message_limit(STRUCTURE_BATCH);
+        for answer in fetch_structures(self, &open, per_set).await? {
+            let Some(found) = answer.has_attachment else {
+                continue;
+            };
+            if let Some(row) = rows
+                .iter_mut()
+                .find(|row| row.uid == answer.uid && needs_structure(row, detail))
+            {
+                row.has_attachment = Some(found);
             }
         }
         Ok(())
@@ -115,15 +140,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
 /// promises no attachment flag, so it leaves none open.
 pub(crate) fn needs_structure(row: &FetchRow, detail: MessageDetail) -> bool {
     detail != MessageDetail::Identity && row.has_attachment.is_none() && row.is_message()
-}
-
-/// The UID sets naming `uids`, at most `per_set` UIDs each, so neither the server's message
-/// limit nor its command-line length is exceeded: the open rows are scattered, so a set names
-/// most of them one by one.
-pub(crate) fn structure_sets(mut uids: Vec<u32>, per_set: usize) -> Vec<String> {
-    uids.sort_unstable();
-    uids.dedup();
-    uids.chunks(per_set.max(1)).map(uid_set_spec).collect()
 }
 
 /// Spare connections, at most one for every [`MIN_SHARE`] of `open` rows, each with `mailbox`
@@ -216,7 +232,9 @@ pub(crate) fn take_settled(open: &mut Vec<FetchRow>, answer: &FetchRow) -> Optio
     Some(row)
 }
 
-/// The structures of `uids`, one [`STRUCTURE_ITEMS`] command per [`structure_sets`] set.
+/// The structures of `uids`, one [`STRUCTURE_ITEMS`] command per `per_set` of them. A set the
+/// server refuses is asked for one message at a time, their headers being the others it answered
+/// ([`crate::withheld`]).
 async fn fetch_structures<S>(
     conn: &mut Connection<S>,
     uids: &[u32],
@@ -225,9 +243,19 @@ async fn fetch_structures<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
+    let uids: BTreeSet<u32> = uids.iter().copied().collect();
+    let uids: Vec<u32> = uids.into_iter().collect();
     let mut answers = Vec::new();
-    for set in structure_sets(uids.to_vec(), per_set) {
-        answers.extend(conn.uid_fetch(&set, STRUCTURE_ITEMS).await?);
+    for uids in uids.chunks(per_set.max(1)) {
+        let set = uid_set_spec(uids);
+        answers.extend(match conn.uid_fetch(&set, STRUCTURE_ITEMS).await {
+            Err(ImapError::No(refusal)) => {
+                let uids = uids.iter().copied();
+                conn.uid_fetch_each(uids, STRUCTURE_ITEMS, true, refusal)
+                    .await?
+            }
+            answer => answer?,
+        });
     }
     Ok(answers)
 }

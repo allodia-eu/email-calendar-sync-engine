@@ -106,7 +106,7 @@ async fn streamed_imap_sync_lands_in_the_store_with_progress() {
         &f6,
     ]);
 
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.negotiated = crate::capability::Negotiated::from_capabilities(&["LIST-STATUS".to_owned()]);
@@ -186,6 +186,8 @@ async fn a_cleared_cursor_resync_reconciles_expunged_mail() {
     let l5 = list_frag("a5");
     let s6 = select_frag("a6", 100, 4, 2);
     let f7 = fetch_frag("a7", &[1, 2]);
+    // Nothing answered for UID 3, so the server is asked which messages there are.
+    let s8 = "* SEARCH 1 2\r\na8 OK SEARCH done\r\n";
     let server = script(&[
         "* OK ready\r\n",
         "a1 OK LOGIN ok\r\n",
@@ -195,8 +197,9 @@ async fn a_cleared_cursor_resync_reconciles_expunged_mail() {
         &l5,
         &s6,
         &f7,
+        s8,
     ]);
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.negotiated = crate::capability::Negotiated::from_capabilities(&["LIST-STATUS".to_owned()]);
@@ -261,7 +264,7 @@ async fn body_fetch_extracts_and_caches_through_the_engine() {
     );
     let server = script(&["* OK ready\r\n", "a1 OK LOGIN ok\r\n", &select, &fetch]);
 
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     let provider = ImapProvider::with_connection(conn, MailboxId::try_from("INBOX").unwrap());
@@ -327,7 +330,7 @@ async fn a_qresync_delta_reconciles_flags_and_expunges_in_the_store() {
         delta_changes,
     ]);
 
-    let (stream, _) = MockStream::new(server);
+    let (stream, _) = MockStream::recounting(server);
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     conn.negotiated = crate::capability::Negotiated::from_capabilities(&["LIST-STATUS".to_owned()]);

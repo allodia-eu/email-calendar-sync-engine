@@ -11,10 +11,11 @@ use futures_util::StreamExt;
 
 use crate::{
     mock::{MockStream, Recorded, script, written},
-    qresync::delta_page,
+    qresync::{Baseline, delta_page},
     resync::resync_page,
     stream::stream_email,
     transport::Connection,
+    transport_search::DatedSearch,
 };
 
 const GREETING: &str = "* OK ready\r\n";
@@ -27,7 +28,7 @@ fn inbox() -> MailboxId {
 }
 
 async fn logged_in(parts: &[&str]) -> (Connection<MockStream>, Recorded) {
-    let (stream, recorded) = MockStream::new(script(parts));
+    let (stream, recorded) = MockStream::recounting(script(parts));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     (conn, recorded)
@@ -131,7 +132,7 @@ async fn a_reset_snapshot_through_the_page_path_asks_for_the_identity_items() {
     let (mut conn, recorded) =
         logged_in(&[GREETING, LOGIN_OK, &select, &identity_resp("a3", &[1, 2])]).await;
 
-    let chunks = drain(&mut conn, Some("v999;n50;g1")).await;
+    let chunks = drain(&mut conn, Some("v999;n50;g2")).await;
 
     let changed: usize = chunks.iter().map(|c| c.changed.len()).sum();
     assert_eq!(changed, 2);
@@ -142,14 +143,14 @@ async fn a_reset_snapshot_through_the_page_path_asks_for_the_identity_items() {
 async fn a_delta_without_qresync_takes_identity_arrivals_and_drops_a_flag_only_row() {
     // UIDNEXT 3 -> 5: UIDs 3 and 4 arrived. The server also interleaves a flag-only row.
     let select = select_resp(5, 4);
-    let flags = "* 1 FETCH (FLAGS (\\Seen) UID 1)\r\na3 OK FETCH completed\r\n";
+    let flags = "* 1 FETCH (FLAGS (\\Seen) UID 1)\r\n* 2 FETCH (FLAGS () UID 2)\r\na3 OK FETCH completed\r\n";
     let arrivals = format!(
         "* 9 FETCH (UID 2 FLAGS (\\Seen))\r\n{}",
         identity_resp("a4", &[3, 4])
     );
     let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, &select, flags, &arrivals]).await;
 
-    let chunks = drain(&mut conn, Some("v1000;n3;g1")).await;
+    let chunks = drain(&mut conn, Some("v1000;n3;g2")).await;
 
     let changed: Vec<&Message> = chunks.iter().flat_map(|c| &c.changed).collect();
     assert_eq!(changed.len(), 2, "the flag-only row is not a message");
@@ -162,21 +163,30 @@ async fn a_delta_without_qresync_takes_identity_arrivals_and_drops_a_flag_only_r
 
 #[tokio::test]
 async fn a_resync_page_takes_identity_arrivals_and_drops_a_flag_only_row() {
-    let flags = "a2 OK FETCH completed\r\n";
+    let flags = "* 1 FETCH (UID 2 FLAGS ())\r\na2 OK FETCH completed\r\n";
     let arrivals = format!(
         "* 9 FETCH (UID 2 FLAGS (\\Seen))\r\n{}",
         identity_resp("a3", &[3])
     );
-    let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, flags, &arrivals]).await;
+    let listed = "* SEARCH 2 3\r\na4 OK SEARCH completed\r\n";
+    let (mut conn, recorded) = logged_in(&[
+        GREETING,
+        LOGIN_OK,
+        &select_resp(4, 2),
+        flags,
+        &arrivals,
+        listed,
+    ])
+    .await;
+    conn.select("INBOX").await.unwrap();
 
     let page = resync_page(
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n4;g1"),
         3,
         4,
-        None,
+        DatedSearch::default(),
         0,
         MessageDetail::Identity,
     )
@@ -195,16 +205,29 @@ async fn a_qresync_delta_takes_identity_arrivals_and_routes_a_flag_only_row_to_p
         "* 8 FETCH (UID 11 FLAGS (\\Seen) MODSEQ (50))\r\n{}",
         identity_resp("a3", &[12])
     );
-    let (mut conn, recorded) = logged_in(&[GREETING, LOGIN_OK, state, &arrivals]).await;
+    let listed = "* SEARCH 12\r\na4 OK SEARCH completed\r\n";
+    let (mut conn, recorded) = logged_in(&[
+        GREETING,
+        LOGIN_OK,
+        &select_resp(13, 1),
+        state,
+        &arrivals,
+        listed,
+    ])
+    .await;
+    conn.select("INBOX").await.unwrap();
 
     let page = delta_page(
         &mut conn,
         &inbox(),
         1000,
-        SyncState::new("v1000;n13;g1;m40"),
-        40,
-        10,
+        Baseline {
+            modseq: 40,
+            synced_below: 10,
+            reconciled: true,
+        },
         13,
+        DatedSearch::default(),
         MessageDetail::Identity,
     )
     .await
@@ -213,6 +236,6 @@ async fn a_qresync_delta_takes_identity_arrivals_and_routes_a_flag_only_row_to_p
     assert_eq!(page.changed.len(), 1);
     assert_identity(&page.changed[0], 12);
     assert_eq!(page.patched.len(), 1);
-    assert!(written(&recorded).contains(&IDENTITY_FETCH.replace("{}", "10:*")));
+    assert!(written(&recorded).contains(&IDENTITY_FETCH.replace("{}", "10:12")));
     assert!(!written(&recorded).contains("ENVELOPE"));
 }

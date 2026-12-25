@@ -41,7 +41,7 @@ fn pool_of(budget: usize, scripts: Vec<String>) -> RecordingPool {
     let dial: Dial<MockStream> = Arc::new(move || {
         counter.fetch_add(1, Ordering::SeqCst);
         let next = scripts.lock().unwrap().pop_front().unwrap_or_default();
-        let (stream, recorded) = MockStream::new(script(&[GREETING, &next]));
+        let (stream, recorded) = MockStream::recounting(script(&[GREETING, &next]));
         recordings.lock().unwrap().push(recorded);
         Box::pin(async move { Connection::open(stream).await })
     });
@@ -79,7 +79,7 @@ fn structures(tag: &str, uids: &[u32]) -> String {
 }
 
 async fn own_connection(server: &[&str]) -> (Connection<MockStream>, Recorded) {
-    let (stream, recorded) = MockStream::new(script(server));
+    let (stream, recorded) = MockStream::recounting(script(server));
     let mut conn = Connection::open(stream).await.unwrap();
     conn.login("alice", "pw").await.unwrap();
     (conn, recorded)
@@ -212,7 +212,7 @@ async fn helpers_are_dialled_at_once() {
     )));
     let dial: Dial<MockStream> = Arc::new(move || {
         let next = scripts.lock().unwrap().pop_front().unwrap_or_default();
-        let (stream, _) = MockStream::new(script(&[GREETING, &next]));
+        let (stream, _) = MockStream::recounting(script(&[GREETING, &next]));
         Box::pin(async move {
             tokio::time::sleep(Duration::from_secs(1)).await;
             Connection::open(stream).await

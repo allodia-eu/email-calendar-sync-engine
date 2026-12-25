@@ -16,9 +16,12 @@ use crate::{
     capability::Negotiated,
     deadline::{self, BOUNDS},
     error::{ImapError, ImapResult},
+    message_limit::{cut_off, says_cut_off},
     parse::{self, FetchRow, ListRow},
+    parse_qresync::{Changed, parse_enabled, parse_vanished},
     secret_line::{Part, secret_line},
     transport_command::{ListReturn, list_command},
+    transport_select::bye_in,
 };
 
 /// A connected IMAP session over a generic async byte stream.
@@ -55,6 +58,8 @@ pub(crate) struct Connection<S> {
     /// ([`crate::endpoint`]): a connection parked, borrowed or watching counts against the
     /// endpoint's ceiling for as long as it lives.
     pub(crate) socket: Option<tokio::sync::OwnedSemaphorePermit>,
+    /// The messages the server holds and did not give the pass under way ([`crate::withheld`]).
+    pub(crate) withheld: Vec<engine_core::ids::ProviderKey>,
 }
 
 impl<S> core::fmt::Debug for Connection<S> {
@@ -91,6 +96,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             mid_exchange: false,
             selected: None,
             socket: None,
+            withheld: Vec::new(),
         };
         connection.read_greeting().await?;
         Ok(connection)
@@ -161,7 +167,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     }
 
     /// Reads untagged responses until this command's tagged completion, each line bounded by
-    /// [`Deadlines::reply`](engine_provider::Deadlines::reply).
+    /// [`Deadlines::reply`](engine_provider::Deadlines::reply). A failure after a `BYE` is the
+    /// server closing the session, whichever way it did.
     pub(crate) async fn read_response(&mut self, tag: &str) -> ImapResult<Response> {
         self.read_response_within(tag, BOUNDS.reply()).await
     }
@@ -172,6 +179,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         stall: Duration,
     ) -> ImapResult<Response> {
         let mut untagged = Vec::new();
+        let read = self.read_to_completion(tag, stall, &mut untagged).await;
+        match (read, bye_in(&untagged)) {
+            (Ok(detail), _) => Ok(Response { untagged, detail }),
+            (Err(_), Some(bye)) => Err(bye),
+            (Err(err), None) => Err(err),
+        }
+    }
+
+    async fn read_to_completion(
+        &mut self,
+        tag: &str,
+        stall: Duration,
+        untagged: &mut Vec<Vec<u8>>,
+    ) -> ImapResult<String> {
         loop {
             let line = self.read_line_within(Some(stall)).await?;
             if let Some(body) = strip_ascii_prefix(&line, b"* ") {
@@ -194,7 +215,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             let status = parts.next().unwrap_or_default();
             let detail = parts.next().unwrap_or_default().to_owned();
             return match status.to_ascii_uppercase().as_str() {
-                "OK" => Ok(Response { untagged, detail }),
+                "OK" => Ok(detail),
                 "NO" => Err(ImapError::no(&detail)),
                 "BAD" => Err(ImapError::bad(&detail)),
                 other => Err(ImapError::protocol(format!(
@@ -278,7 +299,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             .await
         {
             Ok(response) => {
-                let enabled = crate::parse_qresync::parse_enabled(response.untagged());
+                let enabled = parse_enabled(response.untagged());
                 self.negotiated.confirm_enabled(&enabled);
             }
             Err(ImapError::No(_) | ImapError::Bad(_)) => {}
@@ -288,8 +309,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     }
 
     /// `UID FETCH <set> (<items>)`, returning the parsed rows.
+    ///
+    /// # Errors
+    ///
+    /// Those of the command, [`ImapError::Renumbered`], and [`ImapError::Protocol`] when the
+    /// server says it read only part of `set` ([`crate::message_limit`]): `set` names no more than
+    /// the limit it states.
     pub(crate) async fn uid_fetch(&mut self, set: &str, items: &str) -> ImapResult<Vec<FetchRow>> {
+        self.note_read();
         let response = self.command(&format!("UID FETCH {set} ({items})")).await?;
+        self.check_numbering(&response.untagged)?;
+        if says_cut_off(&response) {
+            return Err(cut_off());
+        }
         parse::parse_fetch(&response.untagged)
     }
 
@@ -297,22 +329,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// incremental delta (RFC 7162 §3.1.4.1, §3.2.5). The server returns a `FETCH` for
     /// every message whose mod-sequence is greater than `modseq` (new arrivals *and*
     /// flag changes, with full metadata) and a `* VANISHED (EARLIER) <set>` listing the
-    /// UIDs expunged since `modseq`. Returns the changed rows paired with the expanded
-    /// vanished UIDs, both read from the one command's untagged responses.
+    /// UIDs expunged since `modseq`. Returns both, read from the one command's untagged
+    /// responses, whether the server says it cut them off, and whether a row named no message.
     pub(crate) async fn uid_fetch_changedsince(
         &mut self,
         set: &str,
         items: &str,
         modseq: u64,
-    ) -> ImapResult<(Vec<FetchRow>, Vec<u32>)> {
+    ) -> ImapResult<Changed> {
         let response = self
             .command(&format!(
                 "UID FETCH {set} ({items}) (CHANGEDSINCE {modseq} VANISHED)"
             ))
             .await?;
-        let rows = parse::parse_fetch(&response.untagged)?;
-        let vanished = crate::parse_qresync::parse_vanished(&response.untagged);
-        Ok((rows, vanished))
+        self.check_numbering(&response.untagged)?;
+        Ok(Changed {
+            rows: parse::parse_fetch(&response.untagged)?,
+            vanished: parse_vanished(&response.untagged),
+            cut: says_cut_off(&response),
+            unplaced: parse::names_no_uid(&response.untagged),
+        })
     }
 
     /// `UID FETCH <set> (<items>) (CHANGEDSINCE <modseq>)` — the CONDSTORE form (RFC 7162
@@ -330,16 +366,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 "UID FETCH {set} ({items}) (CHANGEDSINCE {modseq})"
             ))
             .await?;
+        self.check_numbering(&response.untagged)?;
+        if says_cut_off(&response) {
+            return Err(cut_off());
+        }
         parse::parse_fetch(&response.untagged)
-    }
-
-    /// `UID SEARCH <criteria>` in the selected mailbox — the matched UIDs (empty if none
-    /// match), tolerating both the classic `* SEARCH` and the extended `* ESEARCH` reply.
-    /// `criteria` is already-formed search syntax; a caller composing in a non-literal value
-    /// quotes it ([`quote`](crate::transport_command::quote)) first.
-    pub(crate) async fn uid_search(&mut self, criteria: &str) -> ImapResult<Vec<u32>> {
-        let response = self.command(&format!("UID SEARCH {criteria}")).await?;
-        Ok(parse::parse_search(&response.untagged))
     }
 
     /// `UID FETCH <uid> (BODY.PEEK[])`, returning the raw RFC 5322 bytes of the
@@ -354,7 +385,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         let response = self
             .command_within(&format!("UID FETCH {uid} (BODY.PEEK[])"), BOUNDS.stall())
             .await?;
-        Ok(crate::parse_body::parse_fetch_body(&response.untagged, uid))
+        crate::parse_body::parse_fetch_body(&response.untagged, uid)
     }
 
     /// `LIST "" <pattern>`, returning the mailboxes it matches — asking for their

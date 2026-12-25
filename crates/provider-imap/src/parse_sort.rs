@@ -4,14 +4,14 @@
 //! are listed as the sort puts them. A range is not an order of its own. RFC 5267 §3.2 has every
 //! range "ordered in increasing numerical order after expansion", so `7:5` and `5:7` are both
 //! 5, 6, 7, and a server that means 7, 6, 5 writes `7,6,5` (its §3.3 example does exactly that).
-//! [`esearch_all_uids`](crate::parse) expands a range the same way, but it is the UID set a
+//! [`parse_search`](crate::parse_search) expands a range the same way, but it is the UID set a
 //! window needs, and this is the one that keeps the order; they read the same line alike.
 //!
 //! A server that answers a plain `* SORT 3 1 2` is read too, in the order sent.
 //!
 //! A search with no match answers with no `ALL` at all (RFC 4731 §3.1).
 
-use crate::parse::MAX_SEARCH_UIDS;
+use crate::parse_search::MAX_SEARCH_UIDS;
 
 /// The UIDs of the first `ESEARCH` line among `lines`, in the order the sort gave them. Empty
 /// when there is none or it has no `ALL`.

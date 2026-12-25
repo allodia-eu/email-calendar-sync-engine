@@ -1,8 +1,8 @@
 //! A pass over the bound folder on a pooled session: the plumbing `Provider::stream_email` and
 //! `Provider::widen_email` share, kept beside the trait implementation rather than in it.
 
-use engine_core::sync::{SyncState, SyncWindow};
-use engine_provider::{EmailStream, MessageDetail, ProviderResult};
+use engine_core::sync::{MailboxWindows, SyncState, SyncWindow};
+use engine_provider::{EmailStream, MessageDetail, Provider, ProviderResult};
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -24,6 +24,18 @@ impl<S> ImapProvider<S>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
 {
+    /// The window the bound folder fetches under: its own in `window`, or the construction cutoff
+    /// (`with_since`) where that is unbounded, so a provider built with a depth still bounds its
+    /// backfill while an explicit window overrides it.
+    pub(crate) fn own_window(&self, window: &MailboxWindows) -> SyncWindow {
+        let own = window.window_for(&self.mailbox);
+        if own.is_bounded() {
+            own
+        } else {
+            self.default_sync_window()
+        }
+    }
+
     /// A pooled session for a pass over the bound folder.
     ///
     /// A provider scoped to a shared store syncs that store's folders only. Binding any other

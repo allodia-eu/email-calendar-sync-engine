@@ -420,9 +420,9 @@ jobs:
       # The contract suite runs against every configured server; with only DOVECOT_* set,
       # its Stalwart half skips and both Dovecot halves run. Each dialect suite then runs
       # against the server that speaks its dialect — which is why both variables are set
-      # here and why neither suite hard-codes a vendor. The lost-answer suite runs one
-      # test at a time: each holds two connection pools on the one test account, and Dovecot
-      # bounds a user's connections from one address.
+      # here and why neither suite hard-codes a vendor. The lost-answer and feed suites run
+      # one test at a time: each test holds several connections on the one test account, and
+      # Dovecot bounds a user's connections from one address.
       - name: Run the gated Dovecot IMAP integration tests (live)
         env:
           DOVECOT_REV1_IMAP_ADDR: 127.0.0.1:11994
@@ -437,6 +437,7 @@ jobs:
           cargo test -p provider-imap --features import --test live_imap_import -- --nocapture
           cargo test -p provider-imap --features import --test live_imap_lost_answer -- --nocapture --test-threads=1
           cargo test -p provider-imap --features import --test live_imap_waiting_writes -- --nocapture --test-threads=1
+          cargo test -p provider-imap --test live_account_feed -- --nocapture --test-threads=1
           cargo test -p provider-imap --test live_imap_acting_as -- --nocapture
           cargo test -p provider-imap --test live_mailbox_name_refusal -- --nocapture
           cargo test -p provider-imap --features import --test live_imap_creation_mark -- --nocapture

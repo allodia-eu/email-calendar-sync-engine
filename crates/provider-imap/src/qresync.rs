@@ -21,32 +21,49 @@
 //! space an expunge can remove something we hold from; those UIDs become the page's
 //! `removed` keys, so the store tombstones them inline.
 //!
+//! **That names what was expunged since the baseline, never what was gone by then.** A cursor
+//! whose pass did not leave the folder reconciled
+//! ([`MailboxCursor::reconciled`](crate::cursor::MailboxCursor::reconciled); a resumed backfill,
+//! which saw only its own part of the folder) may therefore stand over stored mail no delta will
+//! ever name. From such a cursor, when a `VANISHED` could not be read whole, or when a new UID gave
+//! no message, the folder's UIDs are also listed, within the window, and the delta **reconciles**
+//! against them: a stored message the server no longer has is tombstoned, nothing is fetched again,
+//! and the cursor it ends on needs no second listing. Where that listing has no proof
+//! ([`crate::whole`]) the pass removes what vanished and nothing else ([`End::Unproven`]).
+//!
+//! A `CHANGEDSINCE` row that names no message is a change nothing would tell of again, so the pass
+//! reads the flags of every message instead ([`resync_page`]).
+//!
 //! The pass is a **single page** — for periodic sync the changed set is what moved
 //! since the last sync, but a bulk server-side change returns every changed message in
-//! one response, so this does **not** honor the `limit`/paging the snapshot path uses
-//! (a documented limitation; paging the delta is a later refinement). It also fetches
+//! one response, so this does **not** divide by `fetch_batch`. Only a
+//! server that stops at its `MESSAGELIMIT` (RFC 9738) is asked again by UID range. It also fetches
 //! from UID 1 regardless of any sync-depth window, and that is safe from both halves: a
 //! state change for an out-of-window message applies as an `UPDATE` matching no row, and
 //! an arrival above `UIDNEXT` — which is what filing an old message into the folder mints,
 //! since IMAP has no in-place edit — is dropped on apply by `SyncWindow::admits`. The new baseline
-//! is the SELECT-time `HIGHESTMODSEQ`, already encoded into `next_cursor` by
-//! [`crate::sync::sync_page_selected`] before this is called.
+//! is the SELECT-time `HIGHESTMODSEQ`, which [`crate::stream`] writes into the next cursor.
 
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BTreeSet};
 
 use engine_core::{
     ids::{MailboxId, ProviderKey},
-    mail::{MailStateChange, Message},
-    sync::SyncState,
+    mail::MailStateChange,
 };
-use engine_provider::{MessageDetail, SyncKind, SyncPage};
+use engine_provider::MessageDetail;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    error::ImapResult,
+    error::{ImapError, ImapResult},
     mail::{flags_to_keywords, message_from_fetch, message_key},
+    message_limit::{cut_off, refused_for_size},
     parse::FetchRow,
+    parse_qresync::Vanished,
+    resync::{range_sets, resync_page},
+    sync::{Delta, End},
     transport::Connection,
+    transport_search::DatedSearch,
+    whole::Proof,
 };
 
 /// The `FETCH` items a state-only row needs: the identity and the whole flag set.
@@ -55,50 +72,98 @@ use crate::{
 /// [`MailStateChange`] idempotent on replay.
 const STATE_ITEMS: &str = "UID FLAGS";
 
-/// Fetches the QRESYNC delta since `since_modseq` over the bound mailbox: state changes
+/// What the prior cursor says a delta may build on.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Baseline {
+    /// The `HIGHESTMODSEQ` changes are asked since.
+    pub modseq: u64,
+    /// The prior `UIDNEXT`: every UID under it was already synced.
+    pub synced_below: u32,
+    /// Whether the prior pass left the folder reconciled, so what vanished since is all that can
+    /// be gone. Without it the delta lists the folder (module docs).
+    pub reconciled: bool,
+}
+
+/// Fetches the QRESYNC delta since `baseline` over the bound mailbox: state changes
 /// for already-synced mail, full metadata for new arrivals, and the vanished UIDs
 /// (expunges) as `removed` keys.
 ///
-/// `synced_below` is the **prior** cursor's `UIDNEXT` — every UID under it was already
-/// synced — and `uid_next` the one this `SELECT` reported. `next_cursor` already carries
-/// the new `HIGHESTMODSEQ` baseline; `uid_validity` keys the objects.
-#[allow(clippy::too_many_arguments)] // the listing inputs are all distinct
+/// `uid_next` is the one this `SELECT` reported; `uid_validity` keys the objects. `search` is
+/// the window a listing keeps to; the delta itself takes no date.
 pub(crate) async fn delta_page<S>(
     conn: &mut Connection<S>,
     mailbox: &MailboxId,
     uid_validity: u32,
-    next_cursor: SyncState,
-    since_modseq: u64,
-    synced_below: u32,
+    baseline: Baseline,
     uid_next: u32,
+    search: DatedSearch<'_>,
     detail: MessageDetail,
-) -> ImapResult<SyncPage<Message>>
+) -> ImapResult<Delta>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
+    let Baseline {
+        modseq,
+        synced_below,
+        reconciled,
+    } = baseline;
     // Nothing was synced below UID 1, so there is no state half and nothing an expunge
     // could remove — the whole mailbox is new arrivals.
-    let (state_rows, vanished) = if synced_below > 1 {
-        conn.uid_fetch_changedsince(
-            &format!("1:{}", synced_below - 1),
-            STATE_ITEMS,
-            since_modseq,
+    let limit = conn.negotiated.within_message_limit(0);
+    let Some((state_rows, vanished)) = changes_below(conn, synced_below, modseq, limit).await?
+    else {
+        return resync_page(
+            conn,
+            mailbox,
+            uid_validity,
+            synced_below,
+            uid_next,
+            search,
+            limit,
+            detail,
         )
-        .await?
-    } else {
-        (Vec::new(), Vec::new())
+        .await;
     };
 
     // Every UID at or above the prior UIDNEXT was assigned after the baseline, so all of
-    // them are changed and `CHANGEDSINCE` would only restate that. Guarded on the current
-    // UIDNEXT because `n:*` matches the *highest* UID when nothing reaches `n`
-    // (RFC 9051 §6.4.8) — unguarded, an idle mailbox would re-fetch its newest message
-    // as an arrival on every sync.
-    let mut arrivals = if uid_next > synced_below {
-        conn.uid_fetch_metadata(&format!("{synced_below}:*"), detail)
-            .await?
+    // them are changed and `CHANGEDSINCE` would only restate that. They end below the current
+    // UIDNEXT, as the cursor this pass writes does: what arrives after it is the next delta's.
+    let arriving = range_sets(synced_below, uid_next, limit);
+    let told: BTreeSet<u32> = state_rows.iter().map(|row| row.uid).collect();
+    let mut arrivals = conn
+        .uid_fetch_metadata_sets(&arriving, &told, detail)
+        .await?;
+    let answered: BTreeSet<u32> = arrivals
+        .iter()
+        .filter(|row| row.is_message())
+        .map(|row| row.uid)
+        .collect();
+
+    let removed: Vec<ProviderKey> = vanished
+        .uids
+        .iter()
+        .map(|&uid| message_key(mailbox.as_str(), uid_validity, uid))
+        .collect();
+    let given_out = usize::try_from(uid_next.saturating_sub(synced_below)).ok();
+    let every_arrival = given_out == Some(answered.len());
+    let proof = Proof::of_changes(reconciled, vanished.whole, every_arrival);
+    let end = if let Some(proof) = proof {
+        End::Changes(proof)
     } else {
-        Vec::new()
+        // An arrival that gave nothing was expunged meanwhile, or not given.
+        let mut present = conn.list_counted(search).await?;
+        let missing = present.uids.range(synced_below..uid_next.max(synced_below));
+        let missing: BTreeSet<u32> = missing
+            .filter(|uid| !answered.contains(uid))
+            .copied()
+            .collect();
+        let read = &told | &answered;
+        let again = conn
+            .ask_again(missing, &read, mailbox, uid_validity, detail)
+            .await?;
+        arrivals.extend(again);
+        present.uids.extend(&answered);
+        End::of(present, !conn.withheld.is_empty())
     };
     // Newest UID first, so a streaming host renders the most recent arrivals first —
     // the same ordering the snapshot/new-arrivals paths use.
@@ -114,12 +179,9 @@ where
         // empty-envelope object that overwrites good metadata — but it is a perfectly
         // good state change, which is what the flags it carries were announcing.
         //
-        // The UID floor is the same `n:*` trap the guard above covers, in the case the
-        // guard cannot see: UIDNEXT can have moved while *nothing* at or above
-        // `synced_below` survives (everything that arrived since the baseline was also
-        // expunged), and `synced_below:*` then answers with the newest **already-synced**
-        // message. Its content cannot have moved — IMAP has no in-place edit — so taking
-        // it as an arrival would rewrite a payload this pass had no reason to touch.
+        // One below the floor is mail already stored. Its content cannot have moved (IMAP has no
+        // in-place edit), so taking it as an arrival would rewrite a payload this pass had no
+        // reason to touch.
         if row.is_message() && row.uid >= synced_below {
             changed.push(message_from_fetch(row, mailbox, uid_validity));
         } else {
@@ -132,20 +194,61 @@ where
             .map(|row| state_change(row, mailbox, uid_validity)),
     );
 
-    let removed: Vec<ProviderKey> = vanished
-        .iter()
-        .map(|&uid| message_key(mailbox.as_str(), uid_validity, uid))
-        .collect();
-    Ok(SyncPage {
-        kind: SyncKind::Delta,
+    Ok(Delta {
         changed,
         patched,
         removed,
-        present: Vec::new(),
-        next_page: None,
-        next_cursor,
         total: None,
+        end,
     })
+}
+
+/// What changed and what vanished below `synced_below` since `modseq`, or `None` when a row named
+/// no message.
+///
+/// One command for the whole range, since what it answers is what moved. It names more messages
+/// than a `MESSAGELIMIT` allows, so where the server says it stopped at `limit`, answers that many
+/// rows or will not begin, the range is asked again in parts of `limit` UIDs.
+async fn changes_below<S>(
+    conn: &mut Connection<S>,
+    synced_below: u32,
+    modseq: u64,
+    limit: usize,
+) -> ImapResult<Option<(Vec<FetchRow>, Vanished)>>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+{
+    let Some(all) = range_sets(1, synced_below, 0).pop() else {
+        return Ok(Some((Vec::new(), Vanished::default())));
+    };
+    let parts = range_sets(1, synced_below, limit);
+    match conn.uid_fetch_changedsince(&all, STATE_ITEMS, modseq).await {
+        Ok(changed) if changed.unplaced => return Ok(None),
+        Ok(changed) if !changed.cut && (parts.len() == 1 || changed.rows.len() < limit) => {
+            return Ok(Some((changed.rows, changed.vanished)));
+        }
+        Ok(_) if parts.len() == 1 => return Err(cut_off()),
+        Ok(_) => {}
+        Err(ImapError::No(reply)) if parts.len() > 1 && refused_for_size(&reply) => {}
+        Err(err) => return Err(err),
+    }
+    let mut rows = Vec::new();
+    let mut vanished = Vanished::default();
+    for set in parts {
+        let changed = conn
+            .uid_fetch_changedsince(&set, STATE_ITEMS, modseq)
+            .await?;
+        if changed.cut {
+            return Err(cut_off());
+        }
+        if changed.unplaced {
+            return Ok(None);
+        }
+        rows.extend(changed.rows);
+        vanished.uids.extend(changed.vanished.uids);
+        vanished.whole &= changed.vanished.whole;
+    }
+    Ok(Some((rows, vanished)))
 }
 
 /// The state change one `FLAGS` row reports.
