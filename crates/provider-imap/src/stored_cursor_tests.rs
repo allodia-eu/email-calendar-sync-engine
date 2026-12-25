@@ -61,7 +61,7 @@ fn the_recorded_folder_cursors_are_continued() {
     assert!(widening.backfill_low.is_none());
     // Nothing of version 1 was counted, so each of these folders is listed before its `;r` holds.
     for cursor in [done, descending, restarted, no_modseq, widening] {
-        assert!(cursor.is_uncounted() && !cursor.reconciled);
+        assert!(cursor.version == 1 && !cursor.reconciled);
     }
 
     let (counted, descending) = (read("Counted"), read("Counted/Descending"));
@@ -77,7 +77,7 @@ fn the_recorded_folder_cursors_are_continued() {
     assert!(!restarted.reconciled && restarted.lost && restarted.backfill_low == Some(450));
     let no_modseq = read("Counted/No modseq");
     assert!(no_modseq.reconciled && no_modseq.highest_modseq.is_none());
-    assert_eq!((no_modseq.uid_next, no_modseq.is_uncounted()), (900, false));
+    assert_eq!((no_modseq.uid_next, no_modseq.version), (900, 2));
     for (cursor, next) in [
         (widening, 4392),
         (restarted, 900),
@@ -86,7 +86,7 @@ fn the_recorded_folder_cursors_are_continued() {
         (uncounted, 4392),
         (missed, 4392),
     ] {
-        assert!(!cursor.is_uncounted());
+        assert_eq!(cursor.version, 2);
         assert_eq!(cursor.uid_next, next);
         assert_eq!(cursor.highest_modseq, Some(715_194_045_007));
     }

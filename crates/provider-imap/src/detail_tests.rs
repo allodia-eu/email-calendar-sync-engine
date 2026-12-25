@@ -97,7 +97,6 @@ async fn drain(conn: &mut Connection<MockStream>, cursor: Option<&str>) -> Vec<E
         50,
         0,
         MessageDetail::Identity,
-        crate::unanswered::Unread::PassedOver,
     ));
     let mut chunks = Vec::new();
     while let Some(item) = stream.next().await {
@@ -187,7 +186,6 @@ async fn a_resync_page_takes_identity_arrivals_and_drops_a_flag_only_row() {
         1000,
         3,
         4,
-        None,
         DatedSearch::default(),
         0,
         MessageDetail::Identity,
@@ -229,7 +227,6 @@ async fn a_qresync_delta_takes_identity_arrivals_and_routes_a_flag_only_row_to_p
             reconciled: true,
         },
         13,
-        None,
         DatedSearch::default(),
         MessageDetail::Identity,
     )

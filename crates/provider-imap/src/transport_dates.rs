@@ -1,19 +1,15 @@
-//! Deciding a search from each message's own `INTERNALDATE`, where the server's search was counted
-//! short or is known to be cut ([`Connection::list_counted`]).
+//! Deciding a window's or a band's messages from each one's own `INTERNALDATE`, in a mailbox above
+//! the server's message limit ([`Connection::list_counted`]).
 //!
-//! The dates are read in the way that bounds each answer:
+//! A search there may be cut without a word: Yahoo answers with the newest matches up to its limit
+//! (`docs/spec-deviations.md`, YAHOO-12). The dates are read in parts the limit allows:
 //!
-//! - Under a message limit with `PARTIAL` (RFC 9394), `UID FETCH <low>:* … (PARTIAL 1:<limit>)`
-//!   returns the next `limit` messages, so the pages number the messages, not the UIDs.
-//! - Under a limit without it they are UID spans of the limit's width, which on a mailbox whose
-//!   UIDs run far past its message count costs a command per span.
-//! - Without a limit it is one command, each row dropped once its date is judged.
+//! - With `PARTIAL` (RFC 9394), `UID FETCH <low>:* … (PARTIAL 1:<limit>)` returns the next `limit`
+//!   messages, so the pages number the messages, not the UIDs.
+//! - Without it they are UID spans of the limit's width, which on a mailbox whose UIDs run far past
+//!   its message count costs a command per span.
 //!
-//! **A row the server leaves out is not taken for a message that is gone.** Where the dates number
-//! fewer than the mailbox held when it was opened, `UID SEARCH ALL` may name the rest, and one it
-//! names that gave no date is in the window, as any message of an unknown date is
-//! ([`DatedSearch::names`]). Under a limit no search can say. Whether they are all of them then is
-//! [`Connection::count`]'s to decide.
+//! A message the server leaves out is missing from the count ([`crate::whole`]).
 
 use std::collections::BTreeSet;
 
@@ -21,9 +17,10 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     capability::Extension,
-    error::{ImapError, ImapResult},
+    error::ImapResult,
     message_limit::{cut_off, says_cut_off},
     parse::{self, FetchRow},
+    resync::range_sets,
     transport::Connection,
     transport_search::DatedSearch,
 };
@@ -34,7 +31,7 @@ const DATE_ITEMS: &str = "UID INTERNALDATE";
 /// The dates read so far, as what they decide.
 pub(crate) struct Dates<'a> {
     search: DatedSearch<'a>,
-    /// Every message found, by its date or by `UID SEARCH ALL`.
+    /// Every message found.
     pub(crate) dated: BTreeSet<u32>,
     /// Those of them the search names.
     pub(crate) named: BTreeSet<u32>,
@@ -63,82 +60,40 @@ impl<'a> Dates<'a> {
             self.named.insert(row.uid);
         }
     }
-
-    /// Judges `uids` that gave no date.
-    fn without_date(&mut self, uids: impl IntoIterator<Item = u32>) {
-        for uid in uids {
-            if self.dated.insert(uid) && self.search.names(uid, None) {
-                self.named.insert(uid);
-            }
-        }
-    }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
-    /// The messages of the open mailbox that `search` names, by each one's own date. `None` where
-    /// the server refuses to say.
+    /// The messages of the open mailbox that `search` names, by each one's own date.
     ///
     /// # Errors
     ///
-    /// Those of the commands, but for a refusal.
+    /// Those of the commands.
     pub(crate) async fn uid_search_by_date<'s>(
         &mut self,
         search: DatedSearch<'s>,
-    ) -> ImapResult<Option<Dates<'s>>> {
+    ) -> ImapResult<Dates<'s>> {
         let mut dates = Dates::new(search);
-        match self.read_dates(&mut dates).await {
-            Ok(()) => {}
-            Err(ImapError::No(_) | ImapError::Bad(_)) => return Ok(None),
-            Err(err) => return Err(err),
-        }
-        let undated = core::mem::take(&mut dates.undated);
-        dates.without_date(undated);
-        if self.negotiated.message_limit().is_none() && !self.holds_no_other_than(&dates.dated) {
-            match self.ask_search("ALL").await {
-                Ok(all) => dates.without_date(all.found.uids),
-                Err(ImapError::No(_) | ImapError::Bad(_)) => {}
-                Err(err) => return Err(err),
-            }
-        }
-        Ok(Some(dates))
-    }
-
-    async fn read_dates(&mut self, dates: &mut Dates<'_>) -> ImapResult<()> {
         // Nothing to page through where the mailbox does not say how far it goes.
-        let Some(end) = self.known_uid_next().await? else {
-            return Ok(());
-        };
-        match self.negotiated.message_limit() {
-            None => self.stream_dates(dates, end).await,
-            Some(limit) if self.negotiated.has(Extension::Partial) => {
-                self.page_dates(dates, end, limit).await
-            }
-            Some(limit) => {
-                for span in uid_spans(end, limit) {
-                    if self.holds_no_other_than(&dates.dated) {
-                        break;
-                    }
-                    for row in self.uid_fetch(&span, DATE_ITEMS).await? {
-                        dates.take(&row);
-                    }
+        let end = self.known_uid_next().await?.unwrap_or(1);
+        let limit = self.negotiated.message_limit().unwrap_or(usize::MAX);
+        if self.negotiated.has(Extension::Partial) {
+            self.page_dates(&mut dates, end, limit).await?;
+        } else {
+            for span in range_sets(1, end, limit) {
+                if self.holds_no_other_than(&dates.dated) {
+                    break;
                 }
-                Ok(())
+                for row in self.uid_fetch(&span, DATE_ITEMS).await? {
+                    dates.take(&row);
+                }
             }
         }
-    }
-
-    /// Every message's date, in one command.
-    async fn stream_dates(&mut self, dates: &mut Dates<'_>, end: u32) -> ImapResult<()> {
-        let newest = end.saturating_sub(1);
-        if newest == 0 {
-            return Ok(());
+        for uid in core::mem::take(&mut dates.undated) {
+            if dates.dated.insert(uid) && search.names(uid, None) {
+                dates.named.insert(uid);
+            }
         }
-        self.uid_fetch_stream_start(&format!("1:{newest}"), DATE_ITEMS)
-            .await?;
-        while let Some(row) = self.next_fetch_row().await? {
-            dates.take(&row);
-        }
-        Ok(())
+        Ok(dates)
     }
 
     /// Every message's date, `limit` messages per `PARTIAL` page, each page starting above the
@@ -184,13 +139,3 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         Ok(())
     }
 }
-
-/// `1..uid_next` as UID spans of at most `limit` UIDs each, so a `FETCH` over one names at
-/// most `limit` messages however densely the UIDs are used.
-fn uid_spans(uid_next: u32, limit: usize) -> Vec<String> {
-    crate::resync::range_sets(1, uid_next, limit.max(1))
-}
-
-#[cfg(test)]
-#[path = "transport_dates_tests.rs"]
-mod tests;

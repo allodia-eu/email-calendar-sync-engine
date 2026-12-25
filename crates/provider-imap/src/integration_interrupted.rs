@@ -233,8 +233,7 @@ async fn numbered(provider: &ImapProvider<DuplexStream>, store: &Mirror) -> BTre
 }
 
 /// The folder is made again under its name. The rows of the old numbering go once every message of
-/// the new one is known, and not before: not while the pass is interrupted, nor after one whose
-/// server left a message out.
+/// the new one is known, and not before: not while the pass is interrupted.
 #[tokio::test]
 async fn a_renumbered_folder_loses_its_old_rows_and_keeps_every_new_one() {
     let mut again = Folder::of(5);
@@ -242,8 +241,8 @@ async fn a_renumbered_folder_loses_its_old_rows_and_keeps_every_new_one() {
     let old: BTreeSet<_> = (1..=6).map(|uid| (1000, uid)).collect();
     let new: BTreeSet<_> = (1..=5).map(|uid| (2000, uid)).collect();
     for capabilities in SESSIONS {
-        for (interruptions, left_out) in [(0, None), (1, None), (2, None), (0, Some(2))] {
-            let name = format!("{capabilities:?}, {interruptions} times, {left_out:?}");
+        for interruptions in 0..3 {
+            let name = format!("{capabilities:?}, {interruptions} times");
             let clock = ManualClock::new("2026-06-08T00:00:00Z".parse().unwrap());
             let store = SqliteStore::open_in_memory(clock).unwrap();
             let (provider, _) = session(capabilities, &Folder::of(6), usize::MAX).await;
@@ -255,25 +254,6 @@ async fn a_renumbered_folder_loses_its_old_rows_and_keeps_every_new_one() {
                 assert!(!sync(&provider, &store).await.is_ok(), "{name}: cut");
                 assert!(
                     numbered(&provider, &store).await.is_superset(&old),
-                    "{name}"
-                );
-            }
-            if let Some(uid) = left_out {
-                let quirk: Quirk = Box::new(move |command, folder| {
-                    if command.starts_with("LIST ") {
-                        return Some(LISTED.to_owned());
-                    }
-                    let mut without = folder.clone();
-                    without.messages.remove(&uid);
-                    command.starts_with("UID ").then(|| without.answer(command))
-                });
-                let (conn, _) = serve(capabilities, again.clone(), quirk).await;
-                let inbox = MailboxId::try_from("INBOX").unwrap();
-                let provider = ImapProvider::with_connection(conn, inbox);
-                assert!(sync(&provider, &store).await.is_ok(), "{name}");
-                let held = numbered(&provider, &store).await;
-                assert!(
-                    held.is_superset(&old) && !held.contains(&(2000, uid)),
                     "{name}"
                 );
             }

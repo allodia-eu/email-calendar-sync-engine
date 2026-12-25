@@ -20,9 +20,7 @@
 //!
 //! A pass **removes only with a proof** that it knows every message the folder holds
 //! ([`crate::whole`]). One that ends without it leaves a cursor that has the next pass list the
-//! folder before anything else. Where that listing has its proof, and the pass before may have
-//! missed a message ([`MailboxCursor::lost`]), the folder is backfilled again: a message only
-//! listed would count as present and never be fetched.
+//! folder.
 //!
 //! Previews are **not** hydrated here (reading bodies would defeat fast metadata
 //! streaming); a host fetches bodies on demand for the rows it shows.
@@ -50,20 +48,18 @@ use crate::{
     cursor::MailboxCursor,
     parse::SelectData,
     pool::ImapPool,
-    resync::quiet,
     stream_completion::Completion,
-    stream_groups::{Group, full_range_groups, list_groups},
-    stream_scan::{Scanned, backfill_scan, last_chunk},
+    stream_groups::{full_range_groups, list_groups},
+    stream_scan::{Scan, backfill_scan},
     sync::{End, delta},
     transport::Connection,
     transport_command::format_imap_date,
     transport_search::DatedSearch,
-    unanswered::{Held, Stopped, Unread, keys_of},
-    whole::{Effort, Listing},
+    withheld::keys_of,
 };
 
-/// Streams the bound mailbox's email for one pass, which `unread` tells what to do about a message
-/// the server holds and does not give. See the module docs.
+/// Streams the bound mailbox's email for one pass. See the module docs. The messages the server
+/// holds and did not give are in [`Connection::withheld`] once it ends.
 #[allow(clippy::too_many_arguments)] // the listing inputs are all distinct
 pub(crate) fn stream_email<'a, S>(
     conn: &'a mut Connection<S>,
@@ -74,12 +70,12 @@ pub(crate) fn stream_email<'a, S>(
     fetch_batch: usize,
     chunk_size: usize,
     detail: MessageDetail,
-    unread: Unread<'a>,
 ) -> impl Stream<Item = ProviderResult<EmailChunk>> + Send + 'a
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
 {
     async_stream::try_stream! {
+        conn.withheld.clear();
         let fetch_batch = conn.negotiated.within_message_limit(fetch_batch);
         let qresync = conn.qresync_enabled();
         let select = if qresync {
@@ -89,7 +85,7 @@ where
         };
         let uid_validity = select.uid_validity;
         let known_next = conn.known_uid_next().await?;
-        let mut prior = cursor
+        let prior = cursor
             .and_then(MailboxCursor::current)
             .and_then(|prior| continued(prior, &select, qresync));
         // Where the folder does not say how far it goes, nothing past the cursor is known.
@@ -99,32 +95,6 @@ where
             since: since.as_deref(),
             ..DatedSearch::default()
         };
-
-        // The pass before could not tell which messages the folder holds. Where it may have missed
-        // one, or nothing has changed since, this one lists the folder before anything else, and
-        // goes by what that shows. A delta lists it otherwise, and one from an older sync's cursor
-        // always does: no pass before it has.
-        let mut listing = None;
-        let unproven = prior.filter(|prior| prior.backfill_low.is_none() && !prior.reconciled);
-        let quiet = unproven.is_some_and(|from| {
-            let modseq = select.highest_modseq;
-            !from.is_uncounted() && quiet(&conn.negotiated, qresync, &from, uid_next, modseq)
-        });
-        if let Some(from) = unproven.filter(|from| from.lost || quiet) {
-            let effort = if quiet { Effort::Light } else { Effort::Full };
-            let listed = conn.list_counted(search, effort).await?;
-            if listed.proof.is_none() && quiet {
-                // Nothing has changed since it was read, and it still cannot be counted.
-                yield EmailChunk::additive(Vec::new(), Vec::new(), None, from.encode())
-                    .with_unproven(ListedAfter::LostCheckpoint);
-                return;
-            }
-            if listed.proof.is_some() && from.lost {
-                // A message it names may be one no pass was told of, so each is fetched.
-                prior = None;
-            }
-            listing = Some(listed);
-        }
 
         // A cold backfill: a first sync, one that replaces a cursor nothing can continue, or one
         // resuming below a prior watermark. Anything else is a delta.
@@ -157,56 +127,24 @@ where
                 // A cursor that was given and not continued is a lost one, unlike none.
                 lost: prior.map_or(cursor.is_some(), |p| p.lost),
             };
-            let (groups, held) = match listing {
-                Some(listed) => listed_groups(listed, search, high, fetch_batch),
-                None if high > 0 && since.is_some() => {
-                    let listed = conn.list_counted(search, Effort::Full).await?;
-                    listed_groups(listed, search, high, fetch_batch)
-                }
-                None => {
-                    let whole_from = if is_fresh { Some(conn.extent().await?) } else { None };
-                    let held = Held::UpTo { highest: high, whole_from };
-                    (full_range_groups(high, fetch_batch), held)
-                }
+            let before = conn.extent().await?;
+            let listing = if search.is_everything() || high == 0 {
+                None
+            } else {
+                Some(conn.list_counted(search).await?)
             };
-            // The progress denominator: the in-window count when bounded, else the
-            // mailbox's message count from SELECT.
-            let total = match &held {
-                Held::Listed(listing, _) => Some(listing.uids.range(..=high).count()),
-                Held::UpTo { .. } => select.exists.and_then(|n| usize::try_from(n).ok()),
+            let (groups, total) = if let Some(listed) = &listing {
+                let uids: Vec<u32> = listed.uids.range(..=high).rev().copied().collect();
+                (list_groups(&uids, fetch_batch), Some(uids.len()))
+            } else {
+                // A full range's exact count (over UID gaps) is unknown here.
+                let total = select.exists.and_then(|n| usize::try_from(n).ok());
+                (full_range_groups(high, fetch_batch), total)
             };
-            let until = high.saturating_add(1);
-            let completion = Completion::Backfill { frontier, is_fresh, until };
-            // An empty window or mailbox has no group to carry the completing cursor. A fresh
-            // pass reconciles against what is listed (tombstoning every other local row); a
-            // resume just completes.
-            if groups.is_empty() {
-                let last = last_chunk(
-                    conn,
-                    held,
-                    Scanned::default(),
-                    completion,
-                    total,
-                    detail,
-                    mailbox,
-                    uid_validity,
-                    unread,
-                );
-                yield within(Box::pin(last).await?, window);
-                return;
-            }
+            let scan = Scan { groups, high, search, listing, before, total };
+            let completion = Completion::Backfill { frontier, is_fresh };
             let scan = backfill_scan(
-                conn,
-                pool,
-                mailbox,
-                uid_validity,
-                groups,
-                held,
-                completion,
-                total,
-                chunk_size,
-                detail,
-                unread,
+                conn, pool, mailbox, uid_validity, scan, completion, chunk_size, detail,
             );
             for await chunk in scan {
                 yield within(chunk?, window);
@@ -222,16 +160,13 @@ where
             &select,
             uid_next,
             prior,
-            listing,
             fetch_batch,
             search,
             detail,
         )
         .await?;
         let (mode, present) = match &delta.end {
-            End::Listed(present, _) if delta.stopped.is_none() => {
-                (PassMode::Reconcile, present.clone())
-            }
+            End::Listed(present, _) => (PassMode::Reconcile, present.clone()),
             _ => (PassMode::Additive, BTreeSet::new()),
         };
         let chunks = split_page(
@@ -246,26 +181,6 @@ where
         for chunk in chunks {
             yield within(chunk, window);
         }
-        if let Some(Stopped { at, refusal }) = delta.stopped {
-            unread.name(delta.unread, mailbox, uid_validity);
-            // Below `at` nothing is left to fetch. Every change since the cursor is still to be told
-            // as a whole, so the baseline stays, and the next pass lists the folder. Where no
-            // arrival was settled the position is still the cursor's own.
-            let reached = MailboxCursor {
-                uid_next: at,
-                reconciled: false,
-                lost: prior.lost || matches!(delta.end, End::Unproven { untold: true }),
-                ..prior
-            };
-            if at > prior.uid_next {
-                yield EmailChunk::additive(Vec::new(), Vec::new(), delta.total, reached.encode());
-            }
-            Err(refusal)?;
-            return;
-        }
-        unread
-            .report(conn, &delta.unread, mailbox, uid_validity)
-            .await?;
         // A band in progress rides through the delta on the same UID space (`crate::band`).
         let next = MailboxCursor {
             uid_validity,
@@ -275,7 +190,7 @@ where
             reconciled: false,
             version: crate::cursor::CURSOR_VERSION,
             band_low: prior.band_low,
-            lost: prior.lost,
+            lost: false,
         };
         let additive = |next: MailboxCursor| {
             EmailChunk::additive(Vec::new(), Vec::new(), delta.total, next.encode())
@@ -288,11 +203,7 @@ where
             }
             End::Changes(proof) => additive(proof.settled(next)),
             End::Unchanged => additive(prior),
-            End::Unproven { untold } => additive(MailboxCursor {
-                lost: prior.lost || untold,
-                ..next
-            })
-            .with_unproven(ListedAfter::LostCheckpoint),
+            End::Unproven => additive(next).with_unproven(ListedAfter::LostCheckpoint),
         };
     }
 }
@@ -341,19 +252,6 @@ fn continued(prior: MailboxCursor, select: &SelectData, qresync: bool) -> Option
         None => Some(prior),
         Some(uid_next) => backfilling.then_some(MailboxCursor { uid_next, ..prior }),
     }
-}
-
-/// The descending UID groups of a backfill that fetches what `listed`, the answer to `search`,
-/// names up to `high`.
-fn listed_groups(
-    listed: Listing,
-    search: DatedSearch<'_>,
-    high: u32,
-    fetch_batch: usize,
-) -> (Vec<Group>, Held<'_>) {
-    let descending: Vec<u32> = listed.uids.range(..=high).rev().copied().collect();
-    let groups = list_groups(&descending, fetch_batch);
-    (groups, Held::Listed(listed, search))
 }
 
 /// The IMAP `dd-Mon-yyyy` floor for a sync-depth window, or `None` for the full

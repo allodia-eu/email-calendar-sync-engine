@@ -20,7 +20,7 @@
 //! what it had checkpointed left to resume from. It never ends as a shorter pass would, and nor
 //! does one the server answered in part: what each end rests on is in
 //! `docs/agent-guidance/imap-smtp.md` ("What proves a pass whole"). A message the server holds and
-//! does not give is named in [`FeedChanges::unreadable`] ([`crate::unanswered`]).
+//! does not give is named in [`FeedChanges::unreadable`] ([`crate::withheld`]).
 //!
 //! **A pass reads under the window it is asked for**, and names that one. The depth the provider
 //! was built with is [`stream_email`](engine_provider::Provider::stream_email)'s default, not this
@@ -33,8 +33,6 @@
 //! [`PassOutcome::Exhausted`] and [`PassOutcome::Complete`] rest on an `EXAMINE` after the last
 //! message was read, the count's own where that came last ([`crate::whole`]), and another value
 //! fails the pass ([`ImapError::Renumbered`]). The next pass starts the folder over.
-
-use std::sync::{Mutex, PoisonError};
 
 use engine_core::{
     ids::{AccountId, MailboxId},
@@ -53,7 +51,6 @@ use crate::{
     error::{ImapError, ImapResult},
     provider::ImapProvider,
     transport::Connection,
-    unanswered::Unread,
 };
 
 /// The feed of the one folder an [`ImapProvider`] is bound to
@@ -138,7 +135,7 @@ where
             // Its borrow ends as `ImapProvider::folder_stream`'s does: before the error, and
             // parked only after a refusal.
             let mut ended: Result<Option<End>, ProviderError> = Ok(None);
-            let unread = Mutex::new(Vec::new());
+            let mut said_as = SyncKind::Delta;
             {
                 let chunks = crate::stream::stream_email(
                     &mut connection,
@@ -149,7 +146,6 @@ where
                     tuning.fetch_batch,
                     tuning.chunk_size,
                     provider.detail,
-                    Unread::NamedIn(&unread),
                 );
                 futures_util::pin_mut!(chunks);
                 let mut said = None;
@@ -163,10 +159,8 @@ where
                     };
                     let (unproven, listed_all) = (chunk.unproven(), chunk.is_reconcile_final());
                     let advance_to = chunk.advance_to.take();
-                    let (kind, mut changes) = changes_of(chunk);
-                    changes.unreadable = core::mem::take(
-                        &mut *unread.lock().unwrap_or_else(PoisonError::into_inner),
-                    );
+                    let (kind, changes) = changes_of(chunk);
+                    said_as = kind;
                     // A chunk that only marks a checkpoint repeats the pass's total.
                     if !changes.is_empty() || changes.total != said {
                         said = changes.total;
@@ -192,6 +186,11 @@ where
                 && let Err(error) = numbered_as_opened(&mut connection, &provider.mailbox).await
             {
                 ended = Err(error.into());
+            }
+            let unreadable = core::mem::take(&mut connection.withheld);
+            if ended.is_ok() && !unreadable.is_empty() {
+                let named = FeedChanges { unreadable, ..FeedChanges::default() };
+                yield Ok(FeedItem::Changes(said_as, named));
             }
             match ended {
                 // Parked before an end goes out, since a reader may keep the pass.

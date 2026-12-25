@@ -30,11 +30,11 @@ fn a_uid_item_beside_it_agrees_and_is_read_the_same() {
 fn a_body_in_uid_mode_belongs_to_the_uid_that_numbers_it() {
     let line = b"* 5 UIDFETCH (BODY[] {5}\r\nHello)".to_vec();
     assert_eq!(
-        parse_fetch_body(&[line[2..].to_vec()], 5),
+        parse_fetch_body(&[line[2..].to_vec()], 5).unwrap(),
         Some(b"Hello".to_vec())
     );
     assert_eq!(
-        parse_any_fetch_body(&line[2..]),
+        parse_any_fetch_body(&line[2..]).unwrap(),
         Some((5, b"Hello".to_vec()))
     );
 }

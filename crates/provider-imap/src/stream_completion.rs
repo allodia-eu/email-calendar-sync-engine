@@ -9,8 +9,8 @@ use engine_provider::{EmailChunk, ListedAfter};
 
 use crate::{cursor::MailboxCursor, whole::Proof};
 
-/// How a [`backfill_scan`](crate::stream::backfill_scan) checkpoints its groups and what its last
-/// chunk advances to.
+/// How a [`backfill_scan`](crate::stream_scan::backfill_scan) checkpoints its groups and what its
+/// last chunk advances to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Completion {
     /// A cold backfill: each group checkpoints `backfill_low`, and the last advances to the
@@ -18,106 +18,65 @@ pub(crate) enum Completion {
     Backfill {
         /// The cursor the backfill completes on.
         frontier: MailboxCursor,
-        /// Whether the pass saw the whole window this session, and so reconciles.
+        /// Whether the pass sees the whole window this session, and so may reconcile.
         is_fresh: bool,
-        /// One past the highest UID this session reads.
-        until: u32,
     },
     /// A widening's band: each group checkpoints the band watermark, and the last advances to
     /// the delta cursor the band kept (`crate::band`).
     Band {
         /// The delta cursor, with no band in it.
         kept: MailboxCursor,
-        /// Whether the band's listing came short.
-        is_short: bool,
     },
 }
 
 impl Completion {
-    pub(crate) fn reconciles(self) -> bool {
-        matches!(self, Self::Backfill { is_fresh: true, .. })
-    }
-
-    /// One past the highest UID of the scan.
-    pub(crate) fn extent(self) -> u32 {
-        match self {
-            Self::Backfill { until, .. } => until,
-            Self::Band { kept, .. } => kept.uid_next,
-        }
-    }
-
-    /// The position after everything from `low` up. `untold` is the lowest UID above it that gave
-    /// nothing and may be a message all the same
-    /// ([`Held::untold`](crate::unanswered::Held::untold)): the position is then not past it, so
-    /// the delta after the backfill fetches from there on.
-    pub(crate) fn checkpoint(self, low: u32, untold: Option<u32>) -> SyncState {
+    /// The position after everything from `low` up.
+    pub(crate) fn checkpoint(self, low: u32) -> SyncState {
         match self {
             Self::Backfill { frontier, .. } => MailboxCursor {
                 backfill_low: Some(low),
-                uid_next: untold.map_or(frontier.uid_next, |uid| uid.min(frontier.uid_next)),
                 ..frontier
             },
-            Self::Band { kept, is_short } => MailboxCursor {
+            Self::Band { kept } => MailboxCursor {
                 band_low: Some(low),
-                ..after_band(kept, is_short)
+                ..kept
             },
         }
         .encode()
     }
 
-    /// The same scan, once it is known whether its listing `is_short` after all.
-    pub(crate) fn told(self, is_short: bool) -> Self {
-        match self {
-            Self::Band { kept, .. } => Self::Band { kept, is_short },
-            backfill @ Self::Backfill { .. } => backfill,
-        }
-    }
-
-    /// The chunk that ends the scan, `listed` being every message the folder holds, for a scan
-    /// that [`reconciles`](Self::reconciles).
+    /// The chunk that ends the scan, `present` being every message the folder holds.
     ///
     /// A resumed backfill is the rest of a listing whose start an earlier pass read, so it cannot
-    /// say which messages are gone. Nor can a backfill whose listing has no proof. The pass after
-    /// it does ([`MailboxCursor::reconciled`]). A message may then have gone untold and unfetched,
-    /// which the cursor says ([`MailboxCursor::lost`]).
+    /// say which messages are gone, and nor can one without a `proof`. The pass after it does
+    /// ([`MailboxCursor::reconciled`]).
     pub(crate) fn end(
         self,
         changed: Vec<Message>,
-        listed: Option<(Vec<ProviderKey>, Option<Proof>)>,
-        untold: Option<u32>,
+        present: Vec<ProviderKey>,
+        proof: Option<Proof>,
         total: Option<usize>,
     ) -> EmailChunk {
         let additive = |changed, cursor: MailboxCursor| {
             EmailChunk::additive(changed, Vec::new(), total, cursor.encode())
         };
         match self {
-            Self::Backfill {
-                frontier, is_fresh, ..
-            } => {
-                if let Some((present, Some(proof))) = listed.filter(|_| is_fresh) {
-                    let cursor = proof.settled(frontier).encode();
-                    return proof.last_chunk(changed, present, total, cursor);
-                }
+            Self::Backfill { frontier, is_fresh } => {
                 let last = MailboxCursor {
-                    lost: is_fresh || untold.is_some(),
+                    lost: false,
                     ..frontier
                 };
+                if let Some(proof) = proof.filter(|_| is_fresh) {
+                    let cursor = proof.settled(last).encode();
+                    return proof.last_chunk(changed, present, total, cursor);
+                }
                 additive(changed, last).with_unproven(if frontier.lost {
                     ListedAfter::LostCheckpoint
                 } else {
                     ListedAfter::NoCheckpoint
                 })
             }
-            Self::Band { kept, is_short } => additive(changed, after_band(kept, is_short)),
+            Self::Band { kept } => additive(changed, kept),
         }
-    }
-}
-
-/// `kept` after a band. A message of one that came short is a message no delta will fetch either.
-fn after_band(kept: MailboxCursor, is_short: bool) -> MailboxCursor {
-    MailboxCursor {
-        reconciled: kept.reconciled && !is_short,
-        lost: kept.lost || is_short,
-        ..kept
     }
 }

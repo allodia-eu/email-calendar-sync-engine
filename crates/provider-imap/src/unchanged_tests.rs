@@ -83,9 +83,8 @@ async fn a_server_that_does_not_say_its_modseq_tracks_every_change_is_read() {
 async fn a_cursor_from_a_pass_that_did_not_reconcile_reads_the_folder_once() {
     // A resumed backfill completes without reconciling, so its cursor carries no `;r`: the
     // folder is read once more even though unchanged.
-    let listed = "* SEARCH 2\r\na2 OK done\r\n";
     let flags = "* 1 FETCH (FLAGS (\\Seen) UID 2)\r\na2 OK done\r\n";
-    let (page, _) = delta(YAHOO, "v1000;n10;g2;m7", &[&select(10, 7), listed, flags]).await;
+    let (page, _) = delta(YAHOO, "v1000;n10;g2;m7", &[&select(10, 7), flags]).await;
 
     assert_eq!(page.kind, SyncKind::Snapshot, "the reconciling delta ran");
     assert_eq!(

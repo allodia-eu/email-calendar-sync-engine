@@ -162,8 +162,7 @@ async fn a_message_mentioned_beside_a_page_of_dates_does_not_move_the_next_page(
 async fn dates_that_stay_short_of_the_folder_prove_no_pass() {
     for capabilities in SHORT {
         for from in [None, Some(RECONCILED)] {
-            let quirk: Quirk =
-                Box::new(move |command, folder| short(capabilities, command, folder));
+            let quirk: Quirk = Box::new(|command, folder| short(command, folder));
             let read = read(capabilities, from, this_year(), Folder::of(9), quirk).await;
             read.ends_unproven();
         }
@@ -171,24 +170,20 @@ async fn dates_that_stay_short_of_the_folder_prove_no_pass() {
 }
 
 /// The sessions [`short`] is for.
-const SHORT: [&[&str]; 3] = [YAHOO, &["MESSAGELIMIT=3"], WITHOUT[1]];
+const SHORT: [&[&str]; 2] = [YAHOO, &["MESSAGELIMIT=3"]];
 
-/// Dates without UID 5's, and no search that would name it: one cut at a limit, or no line.
-fn short(capabilities: &[&str], command: &str, folder: &Folder) -> Option<String> {
+/// Dates without UID 5's.
+fn short(command: &str, folder: &Folder) -> Option<String> {
     if command.contains("INTERNALDATE)") {
         let mut without = folder.clone();
         without.messages.remove(&5);
         return Some(without.fetch(command.strip_prefix("UID FETCH ")?));
     }
-    if capabilities == WITHOUT[1] {
-        return command.starts_with("UID SEARCH").then(String::new);
-    }
     cut_search(command, folder)
 }
 
 /// The newest message was expunged just then, or cannot be read, so `UID FETCH *` names none, or
-/// names only one the server mentions of itself. Neither is the extent of the folder, which a
-/// search then gives; and where none comes either, nobody knows it.
+/// names only one the server mentions of itself. Neither is the extent of the folder.
 #[tokio::test]
 async fn a_folder_that_names_no_highest_message_is_not_an_empty_one() {
     let mut folder = Folder::of(4);
@@ -200,20 +195,13 @@ async fn a_folder_that_names_no_highest_message_is_not_an_empty_one() {
             (None, this_year()),
             (Some(RECONCILED), SyncWindow::full()),
         ] {
-            for searchable in [true, false] {
-                let quirk: Quirk = Box::new(move |command, _| {
-                    if command.starts_with("UID FETCH * ") {
-                        return Some(answer.to_owned());
-                    }
-                    (!searchable && command.starts_with("UID SEARCH")).then(String::new)
-                });
-                let read = read(WITHOUT[1], from, window, folder.clone(), quirk).await;
-                if searchable {
-                    read.completes_with(&[1, 2, 3, 4]);
-                } else {
-                    read.ends_unproven();
-                }
-            }
+            let quirk: Quirk = Box::new(move |command, _| {
+                command
+                    .starts_with("UID FETCH * ")
+                    .then(|| answer.to_owned())
+            });
+            let read = read(WITHOUT[1], from, window, folder.clone(), quirk).await;
+            read.ends_unproven();
         }
     }
     // Named, it is read; and a `1` beside messages is no UIDNEXT.
@@ -237,24 +225,25 @@ async fn a_folder_that_states_no_count_is_not_an_empty_one() {
     let mut folder = Folder::of(4);
     folder.messages.insert(1, BEFORE);
     folder.states_exists = false;
-    let quirk: Quirk = Box::new(|command, _| command.contains("SINCE").then(String::new));
-    let read = read(WITHOUT[1], Some(RECONCILED), this_year(), folder, quirk).await;
+    let read = read(
+        WITHOUT[1],
+        Some(RECONCILED),
+        this_year(),
+        folder,
+        as_it_is(),
+    )
+    .await;
     read.ends_unproven();
 }
 
-/// A folder with holes is asked once which messages it has, and one without never.
+/// The messages read number what the folder states, holes in its UIDs or not.
 #[tokio::test]
-async fn a_first_sync_lists_a_folder_once_and_only_when_a_uid_is_missing() {
-    let window = SyncWindow::full();
+async fn a_first_sync_that_counts_up_does_not_list_the_folder() {
     let mut folder = Folder::of(12);
-    let gapless = read(WITHOUT[1], None, window, folder.clone(), as_it_is()).await;
-    gapless.completes_with(&(1..=12).collect::<Vec<_>>());
-    assert_eq!(gapless.asked("UID SEARCH"), 0, "{}", gapless.sent);
-
     folder.messages.retain(|uid, _| uid % 3 == 0);
-    let gaps = read(WITHOUT[1], None, window, folder, as_it_is()).await;
-    gaps.completes_with(&[3, 6, 9, 12]);
-    assert_eq!(gaps.asked("UID SEARCH ALL"), 1, "{}", gaps.sent);
+    let read = read(WITHOUT[1], None, SyncWindow::full(), folder, as_it_is()).await;
+    read.completes_with(&[3, 6, 9, 12]);
+    assert_eq!(read.asked("UID SEARCH"), 0, "{}", read.sent);
 }
 
 /// A resumed first sync finds `UIDNEXT` lower again: the newest message went, on a server that
@@ -299,10 +288,9 @@ async fn a_uidnext_that_goes_back_while_resuming_keeps_what_was_read() {
     restored.completes_with(&[1, 2, 3, 4, 5, 6]);
 }
 
-/// A server that says nothing of a search without a match. The opposite search settles it, and no
-/// date is read.
+/// A server that says nothing of a search without a match. The opposite search settles it.
 #[tokio::test]
-async fn an_empty_window_of_a_server_that_omits_the_line_reads_no_dates() {
+async fn an_empty_window_of_a_server_that_omits_the_line_is_empty() {
     let mut folder = Folder::of(4);
     for uid in 1..=4 {
         folder.messages.insert(uid, BEFORE);
@@ -314,22 +302,6 @@ async fn an_empty_window_of_a_server_that_omits_the_line_reads_no_dates() {
         });
         let read = read(WITHOUT[1], from, this_year(), folder.clone(), quirk).await;
         read.completes_with(&[]);
-        assert_eq!(read.asked("INTERNALDATE"), 0, "{}", read.sent);
-        assert_eq!(read.asked("UID SEARCH"), 2, "{}", read.sent);
-    }
-}
-
-/// Where neither search gets a line the dates decide, read once in a pass of many groups.
-#[tokio::test]
-async fn dates_are_read_once_in_a_pass() {
-    let mut folder = Folder::of(12);
-    folder.messages.insert(1, BEFORE);
-    for from in [None, Some("v999;n5;g2;r")] {
-        let quirk: Quirk =
-            Box::new(|command, _| command.starts_with("UID SEARCH").then(String::new));
-        let read = read(WITHOUT[1], from, this_year(), folder.clone(), quirk).await;
-        read.completes_with(&(2..=12).collect::<Vec<_>>());
-        assert_eq!(read.asked("(UID INTERNALDATE)"), 1, "{}", read.sent);
     }
 }
 
@@ -380,11 +352,5 @@ mod stream;
 #[path = "feed_count_tests.rs"]
 mod count;
 
-#[path = "feed_refused_tests.rs"]
-mod refused;
-
-#[path = "feed_undated_tests.rs"]
-mod undated;
-
-#[path = "feed_recount_tests.rs"]
-mod recount;
+#[path = "feed_withheld_tests.rs"]
+mod withheld;

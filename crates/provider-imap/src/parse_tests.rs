@@ -368,3 +368,19 @@ fn envelope_handles_all_nil_addresses() {
     assert_eq!(env.subject, None);
     assert_eq!(env.message_id, None);
 }
+
+/// A sender chooses how deep a message nests, and servers describe a hundred levels (Dovecot's
+/// own bound). One such message must not stop its folder.
+#[test]
+fn a_structure_a_hundred_parts_deep_is_read() {
+    let part = r#"("APPLICATION" "PDF" NIL NIL NIL "BASE64" 3)"#;
+    let row = format!(
+        "1 FETCH (UID 1 BODYSTRUCTURE {}{part}{})",
+        "(".repeat(100),
+        " \"MIXED\")".repeat(100)
+    );
+    assert_eq!(
+        parse_fetch(&lines(&[&row])).unwrap()[0].has_attachment,
+        Some(true)
+    );
+}

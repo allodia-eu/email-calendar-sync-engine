@@ -122,8 +122,7 @@ async fn changes_between_the_parts_of_a_first_sync_all_arrive() {
         let rest = [
             opened_holding(3, "a1", 1000, 6, 20),
             messages("a2", &[2]),
-            done("a3", "* SEARCH 2\r\n"),
-            done("a4", "* SEARCH 4 5\r\n"),
+            done("a3", "* SEARCH 2 4 5\r\n"),
         ];
         let Ok(Collected::Unfinished(rest)) = collected(capabilities, Some(&from), &rest).await
         else {
@@ -159,7 +158,11 @@ async fn changes_between_the_parts_of_a_first_sync_all_arrive() {
 /// A reader may keep a pass that has ended, and the folder's next command needs its connection.
 #[tokio::test]
 async fn a_pass_that_ended_holds_no_connection() {
-    let rest = [opened("a1", 1000, 5, 7), messages("a2", &[1, 2])];
+    let rest = [
+        opened("a1", 1000, 5, 7),
+        messages("a2", &[1, 2]),
+        done("a3", "* SEARCH 1 2 3 4\r\n"),
+    ];
     let delta = [
         opened("a1", 1000, 5, 7),
         done("a2", ""),
@@ -187,7 +190,11 @@ async fn a_pass_that_ended_holds_no_connection() {
 
 #[tokio::test]
 async fn a_backfill_after_a_lost_checkpoint_says_so() {
-    let rest = [opened("a1", 1000, 5, 7), messages("a2", &[1, 2])];
+    let rest = [
+        opened("a1", 1000, 5, 7),
+        messages("a2", &[1, 2]),
+        done("a3", "* SEARCH 1 2 3 4\r\n"),
+    ];
     let outcome = end(QRESYNC, Some("v1000;n5;g2;m7;x;b3"), &rest).await;
     let PassOutcome::Listed { at, after } = outcome.unwrap() else {
         panic!("it listed");

@@ -1,5 +1,5 @@
 //! A message the server holds and gives no content of, or no flags, on every pass that asks for
-//! some: asked for again, then named, and never called gone.
+//! some: asked for once more, then named, and never called gone.
 
 use super::*;
 
@@ -63,40 +63,13 @@ async fn a_message_the_server_holds_and_does_not_give_is_present_and_named() {
             assert_eq!(read.unreadable(), [3], "{name}: {}", read.sent);
             assert!(!read.changed().contains(&3), "{name}");
             assert!(read.changed().contains(&4), "{name}");
-            match read.outcome() {
-                PassOutcome::Complete { .. } => {
-                    assert_eq!(read.present(), [1, 2, 3, 4], "{name}: {}", read.sent);
-                }
-                PassOutcome::Exhausted { .. } => assert_eq!(from, Some("v1000;n3;g2;m6;r")),
-                PassOutcome::Listed { .. } => assert_eq!(from, Some("v1000;n5;g2;m7;b5")),
-                other => panic!("{name}: {other:?}"),
-            }
+            read.ends_unproven();
         }
     }
 }
 
-/// The flags of a message already stored, left out of a pass that reads every one.
-#[tokio::test]
-async fn flags_the_server_does_not_give_are_asked_for_again_and_then_named() {
-    for window in [SyncWindow::full(), this_year()] {
-        for times in [1, usize::MAX] {
-            let mut left = times;
-            let quirk: Quirk = Box::new(move |command, folder| {
-                let answer = without_flags(command, folder).filter(|_| left > 0)?;
-                left -= 1;
-                Some(answer)
-            });
-            let read = read(WITHOUT[1], Some(RECONCILED), window, Folder::of(4), quirk).await;
-            read.completes_with(&[1, 2, 3, 4]);
-            let patched = read.uids(|c| c.patched.iter().map(|p| uid(p.key.as_str())).collect());
-            let given = times == 1;
-            assert_eq!(patched.contains(&3), given, "{window:?}");
-            assert_eq!(read.unreadable().is_empty(), given, "{window:?}");
-        }
-    }
-}
-
-/// Above a message limit no search says whether the message is still there, and the dates do.
+/// Above a message limit no search says whether the message is still there, and the dates do. One
+/// that went while a window was read leaves the proof to the next pass.
 #[tokio::test]
 async fn above_a_message_limit_a_message_not_given_is_named_and_one_expunged_is_let_go() {
     for (from, window) in [
@@ -115,7 +88,8 @@ async fn above_a_message_limit_a_message_not_given_is_named_and_one_expunged_is_
                 Some(answer)
             });
             let read = read(YAHOO, from, window, Folder::of(9), quirk).await;
-            assert!(matches!(read.outcome(), PassOutcome::Complete { .. }));
+            let complete = matches!(read.outcome(), PassOutcome::Complete { .. });
+            assert!(expunged || !complete, "{from:?} {window:?}: {}", read.sent);
             let unread: &[u32] = if expunged { &[] } else { &[3] };
             assert_eq!(
                 read.unreadable(),
@@ -123,8 +97,7 @@ async fn above_a_message_limit_a_message_not_given_is_named_and_one_expunged_is_
                 "{from:?} {window:?}: {}",
                 read.sent
             );
-            assert!(expunged || read.present().contains(&3));
-            assert!(read.present().ends_with(&[4, 5, 6, 7, 8, 9]));
+            assert!(!expunged || !read.present().contains(&3));
         }
     }
 }
@@ -139,7 +112,7 @@ async fn a_message_filed_meanwhile_does_not_hide_one_left_out() {
     let from = Some("v1000;n3;g2;r");
     let read = read(WITHOUT[1], from, SyncWindow::full(), Folder::of(4), quirk).await;
     assert_eq!(read.unreadable(), [3], "{}", read.sent);
-    read.completes_with(&[1, 2, 3, 4, 5]);
+    read.ends_unproven();
 }
 
 /// Left out once and given when asked again, or expunged as its group was read: nothing is left to

@@ -21,7 +21,6 @@ use crate::{
     qresync::Baseline,
     transport::Connection,
     transport_search::DatedSearch,
-    unanswered::{Stopped, answers_every_uid},
     whole::{Listing, Proof},
 };
 
@@ -31,12 +30,7 @@ pub(crate) struct Delta {
     pub(crate) changed: Vec<Message>,
     pub(crate) patched: Vec<MailStateChange>,
     pub(crate) removed: Vec<ProviderKey>,
-    /// Messages that gave nothing twice, held or gone ([`crate::unanswered`]): new ones no
-    /// content, and stored ones no flags.
-    pub(crate) unread: BTreeSet<u32>,
     pub(crate) total: Option<usize>,
-    /// Why the arrivals from a UID on are left to the next pass, whatever `end` says.
-    pub(crate) stopped: Option<Stopped>,
     pub(crate) end: End,
 }
 
@@ -49,35 +43,24 @@ pub(crate) enum End {
     Changes(Proof),
     /// The server states that nothing changed, so the cursor stands as it was.
     Unchanged,
-    /// Nothing about what is gone. `untold` when a message may have arrived that gave nothing and
-    /// that nobody listed.
-    Unproven { untold: bool },
+    /// Nothing about what is gone.
+    Unproven,
 }
 
 impl End {
-    /// The end of a delta that listed the folder, `present` being the listing and what the pass
-    /// read besides, and `answered` the arrivals from `low` to below `end` whose content came. A
-    /// pass that `stopped` says nothing of the arrivals from there on.
-    pub(crate) fn of(
-        present: Listing,
-        answered: &BTreeSet<u32>,
-        low: u32,
-        end: u32,
-        stopped: Option<&Stopped>,
-    ) -> Self {
-        let end = stopped.map_or(end, |stopped| stopped.at);
+    /// The end of a delta that found the folder to hold `present`, where that is proven and every
+    /// message gave its content.
+    pub(crate) fn of(present: Listing, withheld: bool) -> Self {
         match present.proof {
-            Some(proof) => Self::Listed(present.uids, proof),
-            None => Self::Unproven {
-                untold: !answers_every_uid(answered, low, end),
-            },
+            Some(proof) if !withheld => Self::Listed(present.uids, proof),
+            _ => Self::Unproven,
         }
     }
 }
 
 /// Reads what changed since `prior`, whose numbering and baseline are the open mailbox's own.
-/// `uid_next` is the open mailbox's ([`Connection::known_uid_next`]), `listing` the folder as the
-/// pass listed it already, `limit` the most UIDs one `FETCH` may name and `search` the window.
+/// `uid_next` is the open mailbox's ([`Connection::known_uid_next`]), `limit` the most UIDs one
+/// `FETCH` may name and `search` the window.
 #[allow(clippy::too_many_arguments)] // the post-SELECT inputs are all distinct
 pub(crate) async fn delta<S>(
     conn: &mut Connection<S>,
@@ -85,7 +68,6 @@ pub(crate) async fn delta<S>(
     select: &SelectData,
     uid_next: u32,
     prior: MailboxCursor,
-    listing: Option<Listing>,
     limit: usize,
     search: DatedSearch<'_>,
     detail: MessageDetail,
@@ -112,7 +94,6 @@ where
                 uid_validity,
                 baseline,
                 uid_next,
-                listing,
                 search,
                 detail,
             )
@@ -123,9 +104,7 @@ where
             changed: Vec::new(),
             patched: Vec::new(),
             removed: Vec::new(),
-            unread: BTreeSet::new(),
             total: None,
-            stopped: None,
             end: End::Unchanged,
         });
     }
@@ -135,7 +114,6 @@ where
         uid_validity,
         prior.uid_next,
         uid_next,
-        listing,
         search,
         limit,
         detail,

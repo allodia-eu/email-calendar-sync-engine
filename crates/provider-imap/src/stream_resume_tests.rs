@@ -15,6 +15,7 @@ async fn a_backfill_resumes_below_its_watermark() {
         &select,
         &fetch_resp("a3", &[3, 4, 5]),
         &fetch_resp("a4", &[1, 2]),
+        "* SEARCH 1 2 3 4 5 6 7 8\r\na5 OK done\r\n",
     ]);
     let (mut conn, recorded) = logged_in(server).await;
 
@@ -69,13 +70,11 @@ async fn a_resumed_backfill_remembers_the_cursor_it_replaced() {
 
     // Resumed with groups left, and with none.
     for (cursor, groups) in [(reached.as_str(), 2), ("v1000;n9;g2;x;b1", 0)] {
-        let server = script(&[
-            GREETING,
-            LOGIN_OK,
-            &select,
-            &fetch_resp("a3", &[3, 4, 5]),
-            &fetch_resp("a4", &[1, 2]),
-        ]);
+        let rest = [fetch_resp("a3", &[3, 4, 5]), fetch_resp("a4", &[1, 2])];
+        let mut server = vec![GREETING, LOGIN_OK, &select];
+        server.extend(rest[..groups].iter().map(String::as_str));
+        server.push("* SEARCH 1 2 3 4 5 6 7 8\r\na5 OK done\r\n");
+        let server = script(&server);
         let (mut conn, recorded) = logged_in(server).await;
         let chunks = drain(&mut conn, Some(cursor), 3, 0).await;
         let last = chunks.last().unwrap();

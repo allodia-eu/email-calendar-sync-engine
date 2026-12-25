@@ -50,19 +50,6 @@ async fn a_search_shorter_than_the_folder_removes_nothing() {
     }
 }
 
-/// The flags and the search leave UID 3 out, and its date does not.
-#[tokio::test]
-async fn a_search_shorter_than_the_folder_is_settled_by_the_dates() {
-    let quirk: Quirk = Box::new(|command, folder| {
-        let dated = command.contains("INTERNALDATE)");
-        silent_on(3, command, folder).filter(|_| !dated)
-    });
-    let from = Some("v1000;n9;g2;r");
-    let read = read(WITHOUT[1], from, SyncWindow::full(), Folder::of(8), quirk).await;
-    read.completes_with(&[1, 2, 3, 4, 5, 6, 7, 8]);
-    assert_eq!(read.unreadable(), [3], "{}", read.sent);
-}
-
 /// The newest `cut` matches, one of them expunged as the server took them, and nothing to say so.
 fn newest_but_one(command: &str, folder: &Folder, cut: usize) -> Option<String> {
     let found = folder.search(command.strip_prefix("UID SEARCH ")?);
@@ -75,51 +62,32 @@ fn newest_but_one(command: &str, folder: &Folder, cut: usize) -> Option<String> 
 async fn a_window_cut_to_one_less_than_the_limit_is_not_the_window() {
     let all: Vec<u32> = (1..=2578).collect();
     let yahoo: &[&str] = &["MESSAGELIMIT=1000", "PARTIAL"];
-    for capabilities in [yahoo, WITHOUT[1]] {
-        for from in [None, Some("v1000;n2579;g2;r")] {
-            let quirk: Quirk = Box::new(|command, folder| newest_but_one(command, folder, 1000));
-            let read = read(capabilities, from, this_year(), Folder::of(2578), quirk).await;
-            read.completes_with(&all);
-        }
+    for from in [None, Some("v1000;n2579;g2;r")] {
+        let quirk: Quirk = Box::new(|command, folder| newest_but_one(command, folder, 1000));
+        let read = read(yahoo, from, this_year(), Folder::of(2578), quirk).await;
+        read.completes_with(&all);
     }
 }
 
 /// No `UIDNEXT`, no row for the newest message, and a search that names nothing. The folder states
-/// four messages, so it is not an empty one.
+/// four messages, so it is not an empty one, and they come with the first pass that is told of
+/// them.
 #[tokio::test]
 async fn a_folder_that_names_nothing_and_states_messages_is_not_empty() {
     let mut folder = Folder::of(4);
     folder.uid_next = None;
-    for from in [None, Some("v1000;n5;g2;m6;r"), Some("v999;n5;g2;r")] {
-        for window in [SyncWindow::full(), this_year()] {
-            for line in ["* SEARCH\r\n", ""] {
-                let quirk = || -> Quirk {
-                    Box::new(move |command, _| {
-                        let answered = command.starts_with("UID ");
-                        answered
-                            .then(|| command.contains("SEARCH").then_some(line))?
-                            .map(str::to_owned)
-                            .or(Some(String::new()))
-                    })
-                };
-                let name = format!("{from:?} {window:?} {line}");
-                let feed = read(WITHOUT[1], from, window, folder.clone(), quirk()).await;
-                let short = stream(WITHOUT[1], from, window, folder.clone(), quirk()).await;
-                unproven(&feed, &short, &name);
-                // And the mail comes with the first pass that is told of it.
-                let next = Some(short.cursor.as_str());
-                let healed = stream(WITHOUT[1], next, window, folder.clone(), as_it_is()).await;
-                assert_eq!(
-                    healed.present,
-                    Some(vec![1, 2, 3, 4]),
-                    "{name}: {}",
-                    healed.sent
-                );
-                if from.is_none() {
-                    assert_eq!(healed.changed, [1, 2, 3, 4], "{name}: {}", healed.sent);
-                }
-            }
-        }
+    for window in [SyncWindow::full(), this_year()] {
+        let quirk: Quirk = Box::new(|command, _| {
+            let search = command.starts_with("UID SEARCH");
+            let line = if search { "* SEARCH\r\n" } else { "" };
+            command.starts_with("UID ").then(|| line.to_owned())
+        });
+        let short = stream(WITHOUT[1], None, window, folder.clone(), quirk).await;
+        assert_eq!(short.present, None, "{window:?}: {}", short.sent);
+        let next = Some(short.cursor.as_str());
+        let healed = stream(WITHOUT[1], next, window, folder.clone(), as_it_is()).await;
+        assert_eq!(healed.changed, [1, 2, 3, 4], "{window:?}: {}", healed.sent);
+        assert_eq!(healed.present, Some(vec![1, 2, 3, 4]), "{window:?}");
     }
 }
 
@@ -230,29 +198,6 @@ async fn the_mail_outside_a_window_is_counted_where_the_server_can() {
     }
 }
 
-/// A server that will not list a folder is asked for its dates.
-#[tokio::test]
-async fn a_folder_the_server_refuses_to_list_is_counted_by_its_dates() {
-    let mut folder = Folder::of(8);
-    folder.messages.remove(&4);
-    for refusal in ["%tag NO not now\r\n", "%tag BAD what\r\n"] {
-        for from in [None, Some("v1000;n9;g2;m6;r"), Some("v1000;n9;g2;m6")] {
-            for capabilities in [WITHOUT[1], QRESYNC] {
-                let quirk: Quirk = Box::new(move |command, _| {
-                    command
-                        .starts_with("UID SEARCH")
-                        .then(|| refusal.to_owned())
-                });
-                let window = SyncWindow::full();
-                let read = read(capabilities, from, window, folder.clone(), quirk).await;
-                if (capabilities, from) != (QRESYNC, Some("v1000;n9;g2;m6;r")) {
-                    read.completes_with(&[1, 2, 3, 5, 6, 7, 8]);
-                }
-            }
-        }
-    }
-}
-
 /// The mod-sequence alone went back: a backup older than the cursor, in which UID 3 is still there.
 #[tokio::test]
 async fn a_mod_sequence_that_goes_back_is_a_mailbox_restored() {
@@ -268,135 +213,6 @@ async fn a_mod_sequence_that_goes_back_is_a_mailbox_restored() {
                 assert_eq!(read.cursor, "v1000;n5;g2;m40;r");
             }
         }
-    }
-}
-
-/// A folder that is never told whole costs one read of its dates a pass, and none while it is quiet
-/// and larger than what is read for that.
-#[tokio::test]
-async fn a_folder_never_told_whole_costs_a_bounded_read_a_pass() {
-    let capabilities: &[&str] = &["MESSAGELIMIT=1000", "PARTIAL", "XYMHIGHESTMODSEQ"];
-    for (messages, first, quiet) in [(2578, 3, 3), (12_000, 12, 0)] {
-        let quirk = || -> Quirk {
-            Box::new(|command, folder| {
-                if command.contains("INTERNALDATE)") {
-                    return silent_on(1, command, folder);
-                }
-                newest_but_one(command, folder, 1000)
-            })
-        };
-        let folder = Folder::of(messages);
-        let from = format!("v1000;n{};g2;m6;r", messages + 1);
-        let mut read = stream(
-            capabilities,
-            Some(&from),
-            this_year(),
-            folder.clone(),
-            quirk(),
-        )
-        .await;
-        let pages = |read: &Streamed| read.sent.matches("(PARTIAL").count();
-        assert_eq!(pages(&read), first, "{}", read.present.is_none());
-        let mut moved = folder.clone();
-        moved.modseq = 8;
-        read = stream(
-            capabilities,
-            Some(&read.cursor),
-            this_year(),
-            moved.clone(),
-            quirk(),
-        )
-        .await;
-        assert_eq!((pages(&read), read.present), (first, None));
-        for _ in 0..2 {
-            let from = Some(read.cursor.as_str());
-            let next = stream(capabilities, from, this_year(), moved.clone(), quirk()).await;
-            assert_eq!(pages(&next), quiet);
-            assert!(!next.sent.contains("(UID FLAGS)"));
-            assert_eq!((next.present.clone(), &next.cursor), (None, &read.cursor));
-            read = next;
-        }
-        // The next change has it asked again. Every arrival was read, so nothing is read twice.
-        moved.modseq = 9;
-        let from = Some(read.cursor.as_str());
-        let healed = stream(capabilities, from, this_year(), moved, as_it_is()).await;
-        assert_eq!(healed.changed, [] as [u32; 0]);
-        assert_eq!(
-            healed.present.map(|uids| uids.len()),
-            Some(messages as usize)
-        );
-        assert!(healed.cursor.ends_with(";r"), "{}", healed.cursor);
-    }
-}
-
-/// A backfill that could not be told whole, then interrupted, then resumed by a healthy server:
-/// what its first part missed is still fetched.
-#[tokio::test]
-async fn a_message_missed_before_an_interruption_is_fetched_after_it() {
-    for window in [SyncWindow::full(), this_year()] {
-        let mut groups = 0;
-        let quirk: Quirk = Box::new(move |command, folder| {
-            groups += u32::from(command.contains("ENVELOPE"));
-            if groups == 4 {
-                return Some(crate::mock_folder::CLOSED.to_owned());
-            }
-            silent_on(7, command, folder)
-        });
-        let (conn, _) = serve(WITHOUT[1], Folder::of(8), quirk).await;
-        let provider = ImapProvider::with_connection(conn, inbox());
-        let account = account();
-        let mut cursor = None;
-        let mut cut = provider.stream_email(&account, None, window.into(), 2, 0);
-        while let Some(Ok(chunk)) = cut.next().await {
-            cursor = chunk.advance_to.or(cursor);
-        }
-        let mut cursor = cursor.unwrap().as_str().to_owned();
-        assert!(cursor.contains(";b"), "{cursor}");
-        let mut changed = Vec::new();
-        for _ in 0..2 {
-            let from = Some(cursor.as_str());
-            let read = stream(WITHOUT[1], from, window, Folder::of(8), as_it_is()).await;
-            changed.extend(read.changed);
-            cursor = read.cursor;
-        }
-        assert!(changed.contains(&7), "{window:?}: {changed:?} {cursor}");
-        assert!(cursor.ends_with(";r"), "{cursor}");
-    }
-}
-
-/// A cursor of an older build over a folder too large for a quiet pass to read the dates of: it was
-/// never listed, so the first pass reads them all the same, and the ones after it do not.
-#[tokio::test]
-async fn a_large_quiet_folder_of_an_older_build_is_counted_once() {
-    let capabilities: &[&str] = &["MESSAGELIMIT=1000", "PARTIAL", "XYMHIGHESTMODSEQ"];
-    let folder = || Folder::of(12_000);
-    let cut = || -> Quirk { Box::new(|command, folder| newest_but_one(command, folder, 1000)) };
-    let from = Some("v1000;n12001;g1;m7;r");
-    let first = stream(capabilities, from, SyncWindow::full(), folder(), cut()).await;
-    assert_eq!(first.present.map(|uids| uids.len()), Some(12_000));
-    assert_eq!(first.cursor, "v1000;n12001;g2;m7;r");
-    // One that the server keeps short is not read again until something changes.
-    let short = || -> Quirk {
-        Box::new(|command, folder| {
-            newest_but_one(command, folder, 1000).or_else(|| silent_on(1, command, folder))
-        })
-    };
-    let mut from = "v1000;n12001;g1;m7;r".to_owned();
-    for pages in [12, 0] {
-        let read = stream(
-            capabilities,
-            Some(&from),
-            SyncWindow::full(),
-            folder(),
-            short(),
-        )
-        .await;
-        assert_eq!(read.sent.matches("(PARTIAL").count(), pages);
-        assert_eq!(
-            (read.present, read.cursor.as_str()),
-            (None, "v1000;n12001;g2;m7")
-        );
-        from = read.cursor;
     }
 }
 
@@ -418,24 +234,20 @@ async fn an_end_opens_the_folder_again_after_the_last_message_it_read() {
     }
 }
 
-/// A folder too large to be listed twice without need, counted and then made again unseen. The
-/// session holding the old one is told of no message, and that is no word on the new one.
+/// A folder made again unseen after its window was counted: the session holding the old one is told
+/// of no message, and that is no word on the new one.
 #[tokio::test]
-async fn a_large_folder_made_again_after_its_window_was_counted_ends_no_pass() {
-    let capabilities: &[&str] = &["MESSAGELIMIT=1000", "PARTIAL", "XYMHIGHESTMODSEQ"];
-    for from in [None, Some("v1000;n12001;g2;m6;r")] {
+async fn a_folder_made_again_after_its_window_was_counted_ends_no_pass() {
+    for from in [None, Some("v1000;n10;g2;m6;r")] {
         let quirk: Quirk = Box::new(|command, folder| {
             if command.starts_with("UID FETCH ") && !command.contains("INTERNALDATE) (PARTIAL") {
                 folder.uid_validity = 2000;
                 return Some(String::new());
             }
-            newest_but_one(command, folder, 1000)
+            cut_search(command, folder)
         });
-        let read = read(capabilities, from, this_year(), Folder::of(12_000), quirk).await;
-        assert!(
-            matches!(read.failure, Some(PassFailure::Failed(_))),
-            "{from:?}: {:?}",
-            read.items.last()
-        );
+        let read = read(YAHOO, from, this_year(), Folder::of(9), quirk).await;
+        let failed = matches!(read.failure, Some(PassFailure::Failed(_)));
+        assert!(failed, "{from:?}: {:?}", read.items.last());
     }
 }

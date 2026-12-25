@@ -7,11 +7,6 @@ use engine_provider::ListedAfter;
 
 use super::*;
 
-/// UIDs 1 and 2 arrived before the window, 3 and 4 in it.
-const DATES: &str = "* 1 FETCH (UID 1 INTERNALDATE \"18-Mar-2025 10:00:00 +0000\")\r\n\
-                     * 2 FETCH (UID 2 INTERNALDATE \"18-Mar-2025 10:00:00 +0000\")\r\n\
-                     * 3 FETCH (UID 3 INTERNALDATE \"18-Mar-2026 10:00:00 +0000\")\r\n\
-                     * 4 FETCH (UID 4 INTERNALDATE \"18-Mar-2026 10:00:00 +0000\")\r\n";
 const FLAGS: &str = "* 3 FETCH (UID 3 FLAGS ())\r\n* 4 FETCH (UID 4 FLAGS ())\r\n";
 const RECONCILED: &str = "v1000;n5;g2;m7;r";
 
@@ -106,10 +101,11 @@ fn this_year() -> SyncWindow {
     SyncWindow::since(CalendarDate::new(2026, 1, 1).unwrap())
 }
 
-/// Every pass that ends `Complete` on a search: a first sync, a snapshot after a renumbering, a
-/// delta without QRESYNC, and the listing of a folder never reconciled.
+/// Every pass that lists a window: a first sync, a snapshot after a renumbering, a delta without
+/// QRESYNC, and the listing of a folder never reconciled. An answer in several lines is read whole,
+/// and one that holds less than a whole answer fails the pass.
 #[tokio::test]
-async fn a_window_search_not_answered_whole_is_decided_by_each_messages_date() {
+async fn a_window_search_not_answered_whole_ends_no_pass() {
     let open = open(5);
     let content = [whole(3), whole(4)].concat();
     let paths = [
@@ -119,55 +115,42 @@ async fn a_window_search_not_answered_whole_is_decided_by_each_messages_date() {
         (QRESYNC, Some("v1000;n5;g2;m7"), ""),
     ];
     let answers = [
-        ("missing", "", true),
-        ("another line", "* 4 EXISTS\r\n", true),
-        ("garbled", "* SEARCH 3 4x\r\n", true),
-        (
-            "garbled range",
-            "* ESEARCH (TAG \"t\") UID ALL 3:x\r\n",
-            true,
-        ),
-        ("no set", "* ESEARCH (TAG \"t\") UID ALL\r\n", true),
+        ("missing", "", false),
+        ("another line", "* 4 EXISTS\r\n", false),
+        ("garbled", "* SEARCH 3 4x\r\n", false),
+        ("no set", "* ESEARCH (TAG \"t\") UID ALL\r\n", false),
         (
             "endless",
             "* ESEARCH (TAG \"t\") UID ALL 1:4294967295\r\n",
-            true,
+            false,
         ),
-        ("split", "* SEARCH 4\r\n* SEARCH 3\r\n", false),
+        ("split", "* SEARCH 4\r\n* SEARCH 3\r\n", true),
         (
             "split in two forms",
             "* ESEARCH (TAG \"t\") UID ALL 3\r\n* SEARCH 4\r\n",
-            false,
+            true,
         ),
-        ("with a mod-sequence", "* SEARCH 3 4 (MODSEQ 9)\r\n", false),
+        ("with a mod-sequence", "* SEARCH 3 4 (MODSEQ 9)\r\n", true),
     ];
     for (capabilities, from, after) in paths {
-        for (name, answer, by_date) in answers {
+        for (name, answer, whole) in answers {
+            let name = format!("{name} from {from:?}");
             let mut bodies = vec![open.as_str()];
-            bodies.push(answer);
-            // What is outside the window is asked for where the answer has nothing unreadable.
-            bodies.extend((!by_date || !answer.contains("SEARCH")).then_some("* SEARCH 1 2\r\n"));
-            bodies.extend(by_date.then_some(DATES));
-            bodies.push(after);
-            bodies.push(&open);
+            // The delta asks what changed before it lists the folder.
+            bodies.extend((from == Some("v1000;n5;g2;m7")).then_some(""));
+            bodies.extend([answer, "* SEARCH 1 2\r\n", after, &open]);
             let read = read(capabilities, from, this_year(), &bodies).await;
-            assert!(
-                matches!(read.outcome(), PassOutcome::Complete { .. }),
-                "{name} from {from:?}: {:?}",
-                read.outcome()
-            );
-            assert_eq!(
-                read.present(),
-                [3, 4],
-                "{name} from {from:?}: {}",
-                read.sent
-            );
-            assert_eq!(
-                read.sent.contains("(UID INTERNALDATE)"),
-                by_date,
-                "{name} from {from:?}: {}",
-                read.sent
-            );
+            if whole {
+                let complete = matches!(read.outcome(), PassOutcome::Complete { .. });
+                assert!(complete, "{name}: {}", read.sent);
+                assert_eq!(read.present(), [3, 4], "{name}: {}", read.sent);
+            } else {
+                let sent = read.sent.clone();
+                assert!(
+                    matches!(read.refused(), PassFailure::Failed(_)),
+                    "{name}: {sent}"
+                );
+            }
         }
     }
 }
@@ -229,36 +212,6 @@ async fn a_fetch_the_server_cut_off_ends_no_pass() {
     }
 }
 
-/// Without a `UIDNEXT` the extent of the folder is its highest UID, and a search answered with as
-/// many matches as the limit is as doubtful as with one.
-#[tokio::test]
-async fn a_search_at_the_limit_is_doubted_without_a_uidnext_too() {
-    let open = open(5).replace("* OK [UIDNEXT 5] n\r\n", "");
-    let dates: Vec<&str> = DATES.split_inclusive("\r\n").collect();
-    let read = read(
-        &["MESSAGELIMIT=1"],
-        None,
-        this_year(),
-        &[
-            &open,
-            "* 4 FETCH (UID 4 RFC822.SIZE 9)\r\n",
-            "* SEARCH 4\r\n",
-            dates[0],
-            dates[1],
-            dates[2],
-            dates[3],
-            &open,
-            "* 4 FETCH (UID 4 RFC822.SIZE 9)\r\n",
-            &whole(4),
-            &whole(3),
-            &open,
-        ],
-    )
-    .await;
-    assert!(matches!(read.outcome(), PassOutcome::Complete { .. }));
-    assert_eq!(read.present(), [3, 4]);
-}
-
 /// A folder restored from a backup, or a server that computes `UIDNEXT` from the highest UID after
 /// the newest message was expunged: the two look the same. The folder is read afresh, in parts
 /// that each checkpoint, so a connection that cannot last a whole one still gets there.
@@ -292,7 +245,7 @@ async fn a_uidnext_that_went_back_is_a_backfill_that_can_be_resumed() {
             capabilities,
             Some(at.state().as_str()),
             SyncWindow::full(),
-            &[&open, &whole(1)],
+            &[&open, &whole(1), "* SEARCH 1 2 3\r\n"],
         )
         .await;
         assert!(

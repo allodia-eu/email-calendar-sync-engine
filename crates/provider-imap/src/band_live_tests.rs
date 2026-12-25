@@ -32,7 +32,6 @@ use crate::{
     ImapAccount, ImapConfig,
     capability::{Extension, Negotiated},
     transport_search::DatedSearch,
-    whole::Effort,
 };
 
 const SERVERS: [(&str, &str, &str, &str); 3] = [
@@ -138,20 +137,16 @@ async fn compare(
         since: Some("1-Jan-2026"),
         before: Some("1-Apr-2026"),
         highest: Some(highest),
-        ..DatedSearch::default()
     };
     let unbounded = DatedSearch {
         highest: None,
         ..search
     };
     let own = session
-        .list_counted(search, Effort::Full)
+        .list_counted(search)
         .await
         .expect("the server's search");
-    let own_all = session
-        .list_counted(unbounded, Effort::Full)
-        .await
-        .expect("search");
+    let own_all = session.list_counted(unbounded).await.expect("search");
     assert_eq!(
         own_all.uids.len(),
         3,
@@ -192,14 +187,8 @@ async fn compare(
         told.push("PARTIAL".to_owned());
     }
     session.negotiated = Negotiated::from_capabilities(&told);
-    let fallback = session
-        .list_counted(search, Effort::Full)
-        .await
-        .expect("the fallback");
-    let fallback_all = session
-        .list_counted(unbounded, Effort::Full)
-        .await
-        .expect("the fallback");
+    let fallback = session.list_counted(search).await.expect("the fallback");
+    let fallback_all = session.list_counted(unbounded).await.expect("the fallback");
     eprintln!("{label}: own {own_all:?}, fallback {fallback_all:?}, PARTIAL {partial}");
     assert_eq!(fallback, own, "{label}: with the UID bound");
     assert_eq!(fallback_all, own_all, "{label}: both bounds");

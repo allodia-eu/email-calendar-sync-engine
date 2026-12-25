@@ -63,8 +63,7 @@ use crate::{
     sync::{Delta, End},
     transport::Connection,
     transport_search::DatedSearch,
-    unanswered::{answers_every_uid, ask_again},
-    whole::{Effort, Listing, Proof},
+    whole::Proof,
 };
 
 /// The `FETCH` items a state-only row needs: the identity and the whole flag set.
@@ -89,17 +88,14 @@ pub(crate) struct Baseline {
 /// for already-synced mail, full metadata for new arrivals, and the vanished UIDs
 /// (expunges) as `removed` keys.
 ///
-/// `uid_next` is the one this `SELECT` reported; `uid_validity` keys the objects. `listing` is the
-/// folder where the pass has listed it, and `search` the window a listing keeps to; the delta
-/// itself takes no date.
-#[allow(clippy::too_many_arguments)] // the listing inputs are all distinct
+/// `uid_next` is the one this `SELECT` reported; `uid_validity` keys the objects. `search` is
+/// the window a listing keeps to; the delta itself takes no date.
 pub(crate) async fn delta_page<S>(
     conn: &mut Connection<S>,
     mailbox: &MailboxId,
     uid_validity: u32,
     baseline: Baseline,
     uid_next: u32,
-    listing: Option<Listing>,
     search: DatedSearch<'_>,
     detail: MessageDetail,
 ) -> ImapResult<Delta>
@@ -122,7 +118,6 @@ where
             uid_validity,
             synced_below,
             uid_next,
-            listing,
             search,
             limit,
             detail,
@@ -134,8 +129,11 @@ where
     // them are changed and `CHANGEDSINCE` would only restate that. They end below the current
     // UIDNEXT, as the cursor this pass writes does: what arrives after it is the next delta's.
     let arriving = range_sets(synced_below, uid_next, limit);
-    let mut arrivals: Vec<FetchRow> = conn.uid_fetch_metadata_sets(&arriving, detail).await?;
-    let mut answered: BTreeSet<u32> = arrivals
+    let told: BTreeSet<u32> = state_rows.iter().map(|row| row.uid).collect();
+    let mut arrivals = conn
+        .uid_fetch_metadata_sets(&arriving, &told, detail)
+        .await?;
+    let answered: BTreeSet<u32> = arrivals
         .iter()
         .filter(|row| row.is_message())
         .map(|row| row.uid)
@@ -146,28 +144,26 @@ where
         .iter()
         .map(|&uid| message_key(mailbox.as_str(), uid_validity, uid))
         .collect();
-    let every_arrival = answers_every_uid(&answered, synced_below, uid_next);
+    let given_out = usize::try_from(uid_next.saturating_sub(synced_below)).ok();
+    let every_arrival = given_out == Some(answered.len());
     let proof = Proof::of_changes(reconciled, vanished.whole, every_arrival);
-    let (end, unread, stopped) = if let Some(proof) = proof {
-        (End::Changes(proof), BTreeSet::new(), None)
+    let end = if let Some(proof) = proof {
+        End::Changes(proof)
     } else {
         // An arrival that gave nothing was expunged meanwhile, or not given.
-        let mut present = match listing {
-            Some(listed) => listed,
-            None => conn.list_counted(search, Effort::Full).await?,
-        };
-        let missing = present.uids.iter().copied();
+        let mut present = conn.list_counted(search).await?;
+        let missing = present.uids.range(synced_below..uid_next.max(synced_below));
         let missing: BTreeSet<u32> = missing
-            .filter(|uid| (synced_below..uid_next).contains(uid) && !answered.contains(uid))
+            .filter(|uid| !answered.contains(uid))
+            .copied()
             .collect();
-        let again = ask_again(conn, missing, detail).await?;
-        answered.extend(again.rows.iter().map(|row| row.uid));
-        arrivals.extend(again.rows);
-        // What was listed before the arrivals were read does not name those that came between.
+        let read = &told | &answered;
+        let again = conn
+            .ask_again(missing, &read, mailbox, uid_validity, detail)
+            .await?;
+        arrivals.extend(again);
         present.uids.extend(&answered);
-        let stopped = again.stopped;
-        let end = End::of(present, &answered, synced_below, uid_next, stopped.as_ref());
-        (end, again.unread, stopped)
+        End::of(present, !conn.withheld.is_empty())
     };
     // Newest UID first, so a streaming host renders the most recent arrivals first —
     // the same ordering the snapshot/new-arrivals paths use.
@@ -202,9 +198,7 @@ where
         changed,
         patched,
         removed,
-        unread,
         total: None,
-        stopped,
         end,
     })
 }

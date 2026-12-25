@@ -22,10 +22,9 @@
 //! - A server that cuts a search off at its `MESSAGELIMIT` is answered from each message's own
 //!   `INTERNALDATE`, with both bounds ([`crate::transport_dates`]).
 //!
-//! What the server does not give is passed over, as in a stream ([`Unread::PassedOver`]): a band
-//! removes nothing, and one that failed at it would never end. Where the band could not be counted
-//! ([`crate::whole`]) the kept cursor says so, and the next pass lists the folder and fetches it
-//! again.
+//! What the server does not give is passed over, as in a stream ([`crate::withheld`]). A band
+//! removes nothing, so it needs no proof that it was listed whole ([`crate::whole`]), and a message
+//! it did not find is not fetched until the folder is read afresh.
 //!
 //! The UIDs are fetched in the cold backfill's descending groups ([`backfill_scan`]), as
 //! [`PassMode::Additive`](engine_provider::PassMode::Additive) chunks that tombstone nothing.
@@ -58,11 +57,9 @@ use crate::{
     stream::imap_date,
     stream_completion::Completion,
     stream_groups::list_groups,
-    stream_scan::{Scanned, backfill_scan, last_chunk},
+    stream_scan::{Scan, backfill_scan},
     transport::Connection,
     transport_search::DatedSearch,
-    unanswered::{Held, Unread},
-    whole::{Effort, Listing},
 };
 
 /// Streams the bound folder's band of `widening`, keeping `cursor`. See the module docs.
@@ -95,7 +92,6 @@ where
             let window = widening.to().window_for(mailbox);
             let fresh = Box::pin(crate::stream::stream_email(
                 conn, pool, mailbox, None, window, fetch_batch, chunk_size, detail,
-                Unread::PassedOver,
             ));
             for await chunk in fresh {
                 yield chunk?;
@@ -125,51 +121,25 @@ where
             since: since_text.as_deref(),
             before: Some(&before_text),
             highest: Some(highest),
-            ..DatedSearch::default()
         };
-        let mut listed = if highest == 0 {
-            Listing::default()
-        } else {
-            conn.list_counted(search, Effort::Full).await?
-        };
-        listed.uids.retain(|&uid| uid <= highest);
+        let completion = Completion::Band { kept };
+        if highest == 0 {
+            yield completion.end(Vec::new(), Vec::new(), None, Some(0));
+            return;
+        }
+        let before = conn.extent().await?;
+        let listed = conn.list_counted(search).await?;
         let uids: Vec<u32> = listed.uids.iter().rev().copied().collect();
-        let total = Some(uids.len());
-        let is_short = highest > 0 && listed.proof.is_none();
-        let completion = Completion::Band { kept, is_short };
-        if uids.is_empty() && !is_short {
-            yield completion.end(Vec::new(), None, None, total);
-            return;
-        }
-        let groups = list_groups(&uids, fetch_batch);
-        let held = Held::Listed(listed, search);
-        if groups.is_empty() {
-            let last = last_chunk(
-                conn,
-                held,
-                Scanned::default(),
-                completion,
-                total,
-                detail,
-                mailbox,
-                select.uid_validity,
-                Unread::PassedOver,
-            );
-            yield Box::pin(last).await?;
-            return;
-        }
+        let scan = Scan {
+            groups: list_groups(&uids, fetch_batch),
+            high: highest,
+            search,
+            listing: Some(listed),
+            before,
+            total: Some(uids.len()),
+        };
         let scan = backfill_scan(
-            conn,
-            pool,
-            mailbox,
-            select.uid_validity,
-            groups,
-            held,
-            completion,
-            total,
-            chunk_size,
-            detail,
-            Unread::PassedOver,
+            conn, pool, mailbox, select.uid_validity, scan, completion, chunk_size, detail,
         );
         for await chunk in scan {
             yield chunk?;

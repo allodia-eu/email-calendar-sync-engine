@@ -114,7 +114,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
                 if line_says_cut_off(body) {
                     return Err(cut_off());
                 }
-                if let Some(row) = crate::parse_body::parse_any_fetch_body(body) {
+                if let Some(row) = crate::parse_body::parse_any_fetch_body(body)? {
                     return Ok(Some(row));
                 }
                 continue;

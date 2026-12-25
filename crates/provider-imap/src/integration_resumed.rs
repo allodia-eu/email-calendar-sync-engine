@@ -147,8 +147,8 @@ async fn mail_expunged_before_a_resumed_backfill_began_leaves_the_store() {
         &store,
         &[
             &select(3, 20),
-            "* SEARCH 1 3 4\r\na4 OK UID SEARCH completed\r\n",
-            "a5 OK UID FETCH completed\r\n",
+            "a4 OK UID FETCH completed\r\n",
+            "* SEARCH 1 3 4\r\na5 OK UID SEARCH completed\r\n",
         ],
         &[],
     )

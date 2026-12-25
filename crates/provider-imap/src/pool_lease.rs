@@ -10,7 +10,7 @@ use std::sync::Arc;
 use engine_provider::ProviderError;
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::{error::ImapError, pool::ImapPool, refused::Lent, transport::Connection};
+use crate::{error::ImapError, pool::ImapPool, transport::Connection};
 
 /// Releases a watch's slot in the account's budget. Object-safe so a [`WatchLease`] can hold it
 /// without being generic over the stream type — a lease is handed to `ImapWatcher`, and making
@@ -76,12 +76,11 @@ impl<S> PooledConnection<S> {
     /// A borrow of `connection`, dialled in `generation`, standing on `permit`. The pool has
     /// already counted it as a worker, and dropping the guard uncounts it.
     pub(crate) fn new(
-        mut connection: Connection<S>,
+        connection: Connection<S>,
         generation: u64,
         pool: Arc<ImapPool<S>>,
         permit: OwnedSemaphorePermit,
     ) -> Self {
-        connection.lent = Lent::dialling(pool.dialler());
         Self {
             connection: Some(connection),
             generation,

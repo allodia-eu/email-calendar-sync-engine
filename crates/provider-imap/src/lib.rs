@@ -121,7 +121,6 @@ mod probe;
 mod provider;
 mod provider_stream;
 mod qresync;
-mod refused;
 mod registry;
 mod report;
 mod resync;
@@ -156,11 +155,11 @@ mod transport_starttls;
 mod transport_store;
 mod transport_uid_search;
 mod transport_write;
-mod unanswered;
 mod unseen;
 mod utf7;
 mod watch;
 mod whole;
+mod withheld;
 
 #[cfg(test)]
 mod detail_tests;

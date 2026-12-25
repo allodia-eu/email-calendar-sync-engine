@@ -316,7 +316,7 @@ async fn a_cursor_of_another_numbering_is_a_resync() {
     }
 }
 
-/// A window search the server cut at its limit is answered from each message's date, so the pass
+/// A window above the limit is answered from each message's date, so the pass
 /// is as complete as it says.
 #[tokio::test]
 async fn a_pass_under_a_message_limit_is_complete_over_all_of_the_window() {
@@ -326,12 +326,11 @@ async fn a_pass_under_a_message_limit_is_complete_over_all_of_the_window() {
         &["MESSAGELIMIT=2"],
         &[
             opened("a1", 1000, 5, 7),
-            done("a2", "* SEARCH 3 4\r\n"),
-            done("a3", dates),
-            done("a4", "* 3 FETCH (UID 3 INTERNALDATE \"18-Mar-2026 10:00:00 +0000\")\r\n* 4 FETCH (UID 4 INTERNALDATE \"18-Mar-2026 10:00:00 +0000\")\r\n"),
-            messages("a5", &[3, 4]),
-            messages("a6", &[1]),
-            opened("a7", 1000, 5, 7),
+            done("a2", dates),
+            done("a3", "* 3 FETCH (UID 3 INTERNALDATE \"18-Mar-2026 10:00:00 +0000\")\r\n* 4 FETCH (UID 4 INTERNALDATE \"18-Mar-2026 10:00:00 +0000\")\r\n"),
+            messages("a4", &[3, 4]),
+            messages("a5", &[1]),
+            opened("a6", 1000, 5, 7),
         ],
     )
     .await;

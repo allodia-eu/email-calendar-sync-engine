@@ -67,11 +67,9 @@ pub(crate) struct MailboxCursor {
     /// band has ended, or when none ran. Whose band it is, is the caller's to know
     /// (`Widening::resumes`), so the watermark names no band of its own.
     pub band_low: Option<u32>,
-    /// Beside [`backfill_low`](Self::backfill_low), whether the backfill in progress replaced a
-    /// cursor that could not be continued ([`CURSOR_VERSION`]), so what was expunged since that
-    /// one may be in no pass. Without it, that the folder may hold a message no pass delivered:
-    /// its last one could not count the folder ([`crate::whole`]). The first listing that is whole
-    /// then has the folder backfilled afresh ([`crate::stream`]).
+    /// Whether the backfill in progress replaced a cursor that could not be continued
+    /// ([`CURSOR_VERSION`]), so what was expunged since that one may be in no pass. Set only
+    /// beside [`backfill_low`](Self::backfill_low).
     pub lost: bool,
 }
 
@@ -156,14 +154,9 @@ impl MailboxCursor {
     pub(crate) fn current(state: &SyncState) -> Option<Self> {
         let cursor = Self::decode(state).filter(|cursor| cursor.version >= CONTINUED_VERSION)?;
         Some(Self {
-            reconciled: cursor.reconciled && !cursor.is_uncounted(),
+            reconciled: cursor.reconciled && cursor.version == CURSOR_VERSION,
             ..cursor
         })
-    }
-
-    /// Whether a sync wrote this cursor that counted no folder.
-    pub(crate) fn is_uncounted(&self) -> bool {
-        self.version < CURSOR_VERSION
     }
 }
 
@@ -291,7 +284,7 @@ mod tests {
             ("v1000;n42;g1;m7;r;w9", "v1000;n42;g2;m7;w9"),
         ] {
             let cursor = MailboxCursor::current(&SyncState::new(older)).unwrap();
-            assert!(cursor.is_uncounted() && !cursor.reconciled, "{older}");
+            assert!(!cursor.reconciled, "{older}");
             assert_eq!(cursor.encode().as_str(), kept);
         }
     }

@@ -80,7 +80,6 @@ async fn a_flag_change_to_synced_mail_costs_flags_alone() {
         2_021_165_119,
         since(225, 69),
         69,
-        None,
         DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
@@ -141,7 +140,6 @@ async fn an_arrival_still_comes_back_whole() {
         1000,
         since(9, 10),
         12,
-        None,
         DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
@@ -184,7 +182,6 @@ async fn an_idle_mailbox_does_not_refetch_its_newest_message() {
         1000,
         since(9, 10),
         10,
-        None,
         DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
@@ -218,7 +215,6 @@ async fn a_mailbox_with_nothing_synced_yet_asks_only_for_arrivals() {
         1000,
         since(1, 1),
         2,
-        None,
         DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
@@ -253,7 +249,6 @@ async fn an_unsolicited_flag_row_becomes_a_state_change() {
         1000,
         since(9, 10),
         12,
-        None,
         DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
@@ -297,7 +292,6 @@ async fn an_arrival_that_was_also_expunged_does_not_re_upsert_the_newest_stored_
         1000,
         since(9, 10),
         12,
-        None,
         DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
@@ -326,7 +320,6 @@ async fn a_qresync_delta_with_no_changes_is_empty() {
         1000,
         since(9, 5),
         5,
-        None,
         DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
@@ -350,7 +343,6 @@ async fn a_qresync_delta_surfaces_a_fetch_error() {
         1000,
         since(9, 5),
         5,
-        None,
         DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
@@ -375,7 +367,6 @@ async fn a_vanished_range_expands_to_every_removed_key() {
         1000,
         since(7, 10),
         10,
-        None,
         DatedSearch::default(),
         engine_provider::MessageDetail::Full,
     )
@@ -415,7 +406,6 @@ async fn a_delta_over_a_folder_never_reconciled_lists_it_once_within_the_window(
             ..since(9, 5)
         },
         6,
-        None,
         DatedSearch {
             since: Some("1-Jan-2026"),
             ..DatedSearch::default()

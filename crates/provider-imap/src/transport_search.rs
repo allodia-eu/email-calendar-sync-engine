@@ -4,8 +4,8 @@
 
 use crate::transport_command::imap_day;
 
-/// The messages a search names by date: on or after `since`, before `before`, and from `lowest`
-/// to `highest` UID, each bound optional. Dates are IMAP `dd-Mon-yyyy` days, formatted by the
+/// The messages a search names by date: on or after `since`, before `before`, and up to
+/// `highest` UID, each bound optional. Dates are IMAP `dd-Mon-yyyy` days, formatted by the
 /// caller from a calendar date (digits and a fixed month abbreviation), so they carry no quoting or
 /// injection risk.
 #[derive(Debug, Clone, Copy, Default)]
@@ -14,8 +14,6 @@ pub(crate) struct DatedSearch<'a> {
     pub(crate) since: Option<&'a str>,
     /// `BEFORE`: strictly before this day.
     pub(crate) before: Option<&'a str>,
-    /// No message below this UID.
-    pub(crate) lowest: Option<u32>,
     /// No message above this UID.
     pub(crate) highest: Option<u32>,
 }
@@ -44,7 +42,7 @@ impl DatedSearch<'_> {
     ///
     /// `NOT (…)` would name a message without a usable date as well, and count one that a window
     /// lacks among the mail before it. Here such a message is on neither side, so the two are short
-    /// of the folder and the dates decide.
+    /// of the folder and prove nothing.
     pub(crate) fn outside(&self) -> String {
         let bounds = [
             self.uids().map(|uids| format!("NOT {uids}")),
@@ -57,29 +55,15 @@ impl DatedSearch<'_> {
     }
 
     fn uids(&self) -> Option<String> {
-        self.has_uids().then(|| {
-            let highest = self.highest.unwrap_or(u32::MAX);
-            format!("UID {}:{highest}", self.lowest.unwrap_or(1))
-        })
-    }
-
-    fn has_uids(&self) -> bool {
-        self.lowest.is_some() || self.highest.is_some()
+        self.highest.map(|highest| format!("UID 1:{highest}"))
     }
 
     /// Whether every message meets it.
     pub(crate) fn is_everything(&self) -> bool {
-        self.since.is_none() && !self.is_narrow()
+        self.since.is_none() && self.before.is_none() && self.highest.is_none()
     }
 
-    /// Whether it asks for more than a window's `SINCE`. Yahoo applies its limit before any other
-    /// criterion, so in a mailbox above the limit such a search may lack matches and still answer
-    /// few (`docs/spec-deviations.md`, YAHOO-12 and YAHOO-13): it is not asked there.
-    pub(crate) fn is_narrow(&self) -> bool {
-        self.has_uids() || self.before.is_some()
-    }
-
-    /// Whether a message of this UID and date is named: the UID within its two bounds, the date's
+    /// Whether a message of this UID and date is named: the UID within its bound, the date's
     /// day within the others. A bound this search cannot read the day of names nothing.
     ///
     /// A message whose own day cannot be read is in a window, which has no `before`: the engine
@@ -88,8 +72,7 @@ impl DatedSearch<'_> {
     /// it, and a pass that did not list it would remove it. It is in no band: the window the band
     /// widens has it already.
     pub(crate) fn names(&self, uid: u32, internal_date: Option<&str>) -> bool {
-        let within = self.lowest.is_none_or(|lowest| uid >= lowest)
-            && self.highest.is_none_or(|highest| uid <= highest);
+        let within = self.highest.is_none_or(|highest| uid <= highest);
         let Some(day) = internal_date.and_then(imap_day) else {
             return within && self.before.is_none();
         };

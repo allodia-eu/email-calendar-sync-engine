@@ -19,7 +19,6 @@ use crate::{
     message_limit::{cut_off, says_cut_off},
     parse::{self, FetchRow, ListRow},
     parse_qresync::{Changed, parse_enabled, parse_vanished},
-    refused::Lent,
     secret_line::{Part, secret_line},
     transport_command::{ListReturn, list_command},
     transport_select::bye_in,
@@ -59,8 +58,8 @@ pub(crate) struct Connection<S> {
     /// ([`crate::endpoint`]): a connection parked, borrowed or watching counts against the
     /// endpoint's ceiling for as long as it lives.
     pub(crate) socket: Option<tokio::sync::OwnedSemaphorePermit>,
-    /// What the borrow it is lent for brings along ([`crate::refused`]).
-    pub(crate) lent: Lent<S>,
+    /// The messages the server holds and did not give the pass under way ([`crate::withheld`]).
+    pub(crate) withheld: Vec<engine_core::ids::ProviderKey>,
 }
 
 impl<S> core::fmt::Debug for Connection<S> {
@@ -97,7 +96,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             mid_exchange: false,
             selected: None,
             socket: None,
-            lent: Lent::default(),
+            withheld: Vec::new(),
         };
         connection.read_greeting().await?;
         Ok(connection)
@@ -386,7 +385,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         let response = self
             .command_within(&format!("UID FETCH {uid} (BODY.PEEK[])"), BOUNDS.stall())
             .await?;
-        Ok(crate::parse_body::parse_fetch_body(&response.untagged, uid))
+        crate::parse_body::parse_fetch_body(&response.untagged, uid)
     }
 
     /// `LIST "" <pattern>`, returning the mailboxes it matches — asking for their

@@ -43,8 +43,6 @@ pub(crate) struct Folder {
 
 pub(crate) const INSIDE: &str = "18-Mar-2026";
 pub(crate) const BEFORE: &str = "18-Mar-2025";
-/// A date nobody can read.
-pub(crate) const UNDATED: &str = "00-Xxx-0000";
 
 impl Folder {
     /// UIDs 1 to `count`, all inside the window.
