@@ -109,7 +109,7 @@ async fn never_runs<S: Store + StoreRead>(store: &S, account: &AccountId, op: Pe
 /// shown.
 #[allow(
     clippy::cognitive_complexity,
-    reason = "one scenario run over a table of outcomes; its steps are read in order"
+    reason = "one scenario: a table of outcomes, then the interrupted and refused cases, in order"
 )]
 pub(in crate::contract) async fn an_older_change_never_runs_over_a_newer_one<
     S: Store + StoreRead,

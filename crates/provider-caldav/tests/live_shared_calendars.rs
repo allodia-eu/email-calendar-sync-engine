@@ -125,8 +125,8 @@ fn store<'a>(listed: &'a [SharedAccount], address: &str) -> &'a SharedAccount {
 /// own, each naming its owner and answering for that owner alone.
 #[allow(
     clippy::cognitive_complexity,
-    reason = "a live scenario: each step builds on the server state the one before it left, and \
-              splitting would hide that order"
+    reason = "one read-only check of every shared store; the count comes from awaits and \
+              assertions, not from branching"
 )]
 async fn the_shared_stores_are_found_and_open_as_their_owners(server: Server) {
     let own = server.own().await;
