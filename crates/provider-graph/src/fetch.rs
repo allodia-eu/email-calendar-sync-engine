@@ -10,7 +10,7 @@
 //!   [`MESSAGE_STATE_SELECT`] rather than re-fetched whole. `@removed` tombstones apply inline.
 //!   Multi-page passes follow `@odata.nextLink`.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use engine_core::{
     ids::{MailboxId, MessageId, ProviderKey},
@@ -254,9 +254,13 @@ pub(crate) async fn listed_page(
     let mut removed = Vec::new();
     let mut present = Vec::new();
     let mut without_id = Vec::new();
+    // The messages whose last entry so far is no `@removed`.
+    let mut standing = HashSet::new();
     for entry in value_array(&doc, "messages delta")? {
         if entry.get("@removed").is_some() {
-            removed.push(entry_key(entry)?);
+            let key = entry_key(entry)?;
+            standing.remove(&key);
+            removed.push(key);
             continue;
         }
         // Per the delta-query-messages docs a changed entry is a FULL object — and it
@@ -274,7 +278,10 @@ pub(crate) async fn listed_page(
         {
             let key = entry_key(entry)?;
             match message_state(client, &key, names).await {
-                Ok(state) => patched.push(MailStateChange::new(key, state)),
+                Ok(state) => {
+                    standing.insert(key.clone());
+                    patched.push(MailStateChange::new(key, state));
+                }
                 // Deleted/moved in the race since the delta → skip; a later delta
                 // reports the removal, so the pass is not wedged.
                 Err(GraphError::Status { status: 404, .. }) => {}
@@ -292,6 +299,7 @@ pub(crate) async fn listed_page(
                 Err(other) => return Err(other),
             }
         };
+        standing.insert(full.id.key().clone());
         if kind == SyncKind::Snapshot {
             present.push(full.id.key().clone());
             // Read from the entry: an empty `<>` is no `Message-ID` to the message, and is one
@@ -320,7 +328,28 @@ pub(crate) async fn listed_page(
         next_cursor,
         total: None,
     };
-    Ok((page, without_id))
+    Ok((as_last_named(page, &standing), without_id))
+}
+
+/// `page` with each message as the page last named it: `standing` are those whose last entry is no
+/// `@removed`. Graph may name one several times in an answer.
+///
+/// A page's removals ride on its first chunk, and a store applies a chunk's upserts before its
+/// removals, so a key in both would end by where it fell. With each key on one side, a page's
+/// chunks may be applied in any split. The pages themselves are applied in order.
+fn as_last_named(
+    mut page: SyncPage<Message>,
+    standing: &HashSet<ProviderKey>,
+) -> SyncPage<Message> {
+    page.removed.retain(|key| !standing.contains(key));
+    if page.removed.is_empty() {
+        return page;
+    }
+    let gone: HashSet<_> = page.removed.iter().collect();
+    page.changed.retain(|full| !gone.contains(full.id.key()));
+    page.patched.retain(|change| !gone.contains(&change.key));
+    page.present.retain(|key| !gone.contains(key));
+    page
 }
 
 /// The page alone.
@@ -447,3 +476,7 @@ mod page_size_tests;
 #[cfg(test)]
 #[path = "fetch_detail_tests.rs"]
 mod detail_tests;
+
+#[cfg(test)]
+#[path = "fetch_named_twice_tests.rs"]
+mod named_twice_tests;

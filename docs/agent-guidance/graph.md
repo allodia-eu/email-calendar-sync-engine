@@ -258,7 +258,11 @@ each over its own `GraphClient` on the same token. The mail layers:
   If it ever stops, the store keeps the stored token rather than blanking it
   (`RevisionTokens::or`, `store-and-sync.md`), so the failure degrades to a stale
   guard instead of to none. A
-  removal is `{ id, @removed: { reason } }` → an inline tombstone. (JMAP differs
+  removal is `{ id, @removed: { reason } }` → an inline tombstone. An answer may name one
+  message several times ([delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview)),
+  so a page is netted before it is split into chunks (`fetch::as_last_named`): removed and then
+  whole again is only a change, and whole and then removed only a removal. Pages are applied in
+  the order they came. (JMAP differs
   again: `Foo/changes`→`Foo/get` always yields full objects.) The rest of the flow
   follows the doc verbatim: initial `messages/delta` with `$select`, drain
   `@odata.nextLink` to the terminal `@odata.deltaLink` (the persisted cursor),
