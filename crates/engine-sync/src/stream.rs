@@ -29,7 +29,7 @@
 use std::collections::BTreeSet;
 
 use engine_core::{
-    ids::{AccountId, MailboxId},
+    ids::{AccountId, MailboxId, ProviderKey},
     sync::{MailboxWindows, SyncScope, SyncState, Widening},
 };
 use engine_provider::{Provider, ProviderError};
@@ -144,7 +144,8 @@ pub(crate) struct FolderOutcome {
     pub(crate) reached: bool,
 }
 
-/// Streams one folder's mail into the store, filling `timing` as it goes.
+/// Streams one folder's mail into the store, filling `timing` and `withheld` as it goes, so that
+/// they hold on an error too.
 ///
 /// One claim runs the plan its stored cursor calls for ([`Plan`]): a fresh pass, a delta, or a
 /// delta and then the widening to the depth asked. The delta goes first, so new mail shows before
@@ -157,6 +158,7 @@ pub(crate) async fn stream_email<P, S, O>(
     account: &AccountId,
     pass: &FolderPass<'_, S, O>,
     timing: &mut SyncTiming,
+    withheld: &mut BTreeSet<ProviderKey>,
 ) -> Result<FolderOutcome, SyncError>
 where
     P: Provider,
@@ -214,6 +216,7 @@ where
             keep_alive: KeepAlive::new(store, &lease, req.ttl),
             left: claim.state,
             totals: RunningApplied::default(),
+            withheld: &mut *withheld,
         };
         let phases = run_plan(provider, &mut run, first, widening.as_ref(), &depth, timing).await;
         match phases {

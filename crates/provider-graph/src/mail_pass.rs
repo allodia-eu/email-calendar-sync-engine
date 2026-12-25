@@ -146,6 +146,7 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, mut asked: Asked<'a>) -> St
                 removed: page.removed,
                 present: page.present,
                 unreadable,
+                withheld: Vec::new(),
                 total: page.total,
             };
             yield Step::Changes { kind: page.kind, changes };

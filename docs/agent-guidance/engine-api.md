@@ -483,6 +483,8 @@ Step 6 lands in small, tested slices. Order and status:
    fetched, which is when a host can draw a new account's calendars. A closure is a `SyncObserver` via the blanket impl, and
    `IgnoreCommits` is the no-op sink.
 
+   `FolderSync::withheld` counts the messages the server holds and gave no content for, which the
+   pass went on past (`store-and-sync.md`), so that a host can log a warning.
    Each `FolderSync` also carries a `SyncTiming` — how long that folder spent **fetching**
    (the network), **deriving** (projecting rows) and **storing** (the apply). They do not
    sum to its `elapsed`; the remainder is the scope lease and the bookkeeping between

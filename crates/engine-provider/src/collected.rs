@@ -217,8 +217,8 @@ impl<T> Finished<T> {
     /// whose window does not surely reach back to it. So under a window with a floor, a message
     /// is covered from the day after that floor, because a server may read the floor in a time
     /// zone of its own, and one of unknown date (`None`) is not. A pass that names an
-    /// [unreadable](FeedChanges::unreadable) message covers none: the message looked for may be
-    /// that one.
+    /// [unreadable](FeedChanges::unreadable) or [withheld](FeedChanges::withheld) message covers
+    /// none: the message looked for may be that one.
     #[must_use]
     pub fn covers(
         &self,
@@ -227,6 +227,7 @@ impl<T> Finished<T> {
         received: Option<UtcDateTime>,
     ) -> bool {
         self.changes.unreadable.is_empty()
+            && self.changes.withheld.is_empty()
             && self.coverage.reaches(&self.to, feed, folder, received)
     }
 }

@@ -466,8 +466,8 @@ is authoritative for the `provider-caldav` calendar client.
 
   A cursor of version 1 is one of a folder not reconciled, so its first pass is `Complete`.
 
-  A message the server holds and does not give is in `FeedChanges::unreadable`, before the
-  checkpoint that covers it, and the pass goes on to its end.
+  A message the server holds and does not give is in `FeedChanges::withheld`, before the end of
+  the pass, which goes on to that end.
 
   **It reads under the window it is asked for**, and names that window in `Complete`: a reader
   refuses a listing of any other. The depth a provider was built with (`ImapConfig::with_since`) is
@@ -524,12 +524,13 @@ is authoritative for the `provider-caldav` calendar client.
 - **Mail the server does not give (`withheld.rs`).** A message the folder holds whose content did not
   come is asked for once more. One still without is passed over, since a folder that never syncs again
   is worse than one message missing: it counts as present, the pass ends unproven, and the cursor
-  moves on. The feed names it in `unreadable`; a chunk of `stream_email` or of a band has no place to.
+  moves on. The feed names it in `withheld`; a chunk of `stream_email` or of a band has no place to.
 
   **A message missed once may never be fetched.** The next pass knows only that the folder holds it,
   not that the store lacks it. It comes when the folder is read afresh
   (`Engine::clear_mail_cursors`). The same holds where a backfill stops between a group's checkpoint
-  and its end: what that group did not give is not asked for by the pass that resumes it.
+  and its end: what that group did not give is not asked for by the pass that resumes it, nor named
+  by either.
 
   - **A `NO` to a whole group** has its messages asked for one at a time. One refused again is passed
     over if the server answered for another message; else the pass fails, since a server that gives

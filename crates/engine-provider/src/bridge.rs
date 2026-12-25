@@ -151,8 +151,8 @@ fn bridge_stream(
                 patched: chunk.patched,
                 removed: chunk.removed,
                 present: chunk.present,
-                unreadable: Vec::new(),
                 total: chunk.total,
+                ..FeedChanges::default()
             };
             // A chunk that only marks a checkpoint repeats the pass's total.
             if !changes.is_empty() || changes.total != said {

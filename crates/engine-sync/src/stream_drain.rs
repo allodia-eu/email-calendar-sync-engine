@@ -110,6 +110,8 @@ pub(crate) struct Run<'r, S, O> {
     /// The cursor the store holds for the scope, as this pass last left it.
     pub(crate) left: Option<SyncState>,
     pub(crate) totals: RunningApplied,
+    /// The messages the server gave no content for, over every claim of the pass.
+    pub(crate) withheld: &'r mut BTreeSet<ProviderKey>,
 }
 
 impl<S, O> Run<'_, S, O>

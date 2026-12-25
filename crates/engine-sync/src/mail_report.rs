@@ -62,6 +62,11 @@ pub struct FolderSync {
     /// bands all ended in this pass. `false` when the pass ended first, with an error, or fenced
     /// off by another pass with a widening still to finish: a later pass continues it.
     pub reached_window: bool,
+    /// How many messages the server holds in this folder's scope and gave no content for, as this
+    /// pass met them. They were passed over, whatever `result` says: the store lacks them or holds
+    /// them as they were, and no later pass counts them unless it meets them again. Worth a
+    /// warning in a host's log.
+    pub withheld: usize,
     /// Wall time for this folder alone. Folders overlap, so these do **not** sum to the pass.
     pub elapsed: Duration,
     /// Where that time went — network, projection, store.
@@ -190,6 +195,7 @@ mod tests {
             reached_window: result.is_ok(),
             scope: scope(mailbox),
             result,
+            withheld: 0,
             elapsed: Duration::ZERO,
             timing: SyncTiming::default(),
         }

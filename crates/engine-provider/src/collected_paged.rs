@@ -51,7 +51,8 @@ pub struct PagedPass<'a> {
     pass: FeedPass<'a>,
     guarantee: FeedGuarantee,
     asked: Asked<'a>,
-    unreadable: bool,
+    /// Whether it named a message it could not read or was not given.
+    unread: bool,
     /// What the pass failed with. It has no further step.
     failed: Option<PassFailure>,
 }
@@ -98,7 +99,7 @@ pub enum PagedStep {
 pub struct FinishedPages {
     coverage: Coverage,
     to: Checkpoint,
-    unreadable: bool,
+    unread: bool,
 }
 
 impl FinishedPages {
@@ -122,7 +123,7 @@ impl FinishedPages {
         folder: &MailboxId,
         received: Option<UtcDateTime>,
     ) -> bool {
-        !self.unreadable && self.coverage.reaches(&self.to, feed, folder, received)
+        !self.unread && self.coverage.reaches(&self.to, feed, folder, received)
     }
 }
 
@@ -166,7 +167,7 @@ impl<'a> PagedPass<'a> {
                 from,
                 window,
             },
-            unreadable: false,
+            unread: false,
             failed: None,
         }
     }
@@ -193,7 +194,7 @@ impl<'a> PagedPass<'a> {
     async fn step(&mut self) -> Result<PagedStep, PassFailure> {
         let outcome = match self.pass.next().await {
             Ok(FeedItem::Changes(kind, changes)) => {
-                self.unreadable |= !changes.unreadable.is_empty();
+                self.unread |= !(changes.unreadable.is_empty() && changes.withheld.is_empty());
                 return Ok(PagedStep::Changes(kind, changes));
             }
             Ok(FeedItem::Checkpoint(at)) => {
@@ -214,7 +215,7 @@ impl<'a> PagedPass<'a> {
                 Ok(PagedStep::Finished(FinishedPages {
                     coverage,
                     to,
-                    unreadable: self.unreadable,
+                    unread: self.unread,
                 }))
             }
             Err((resume, why)) => {
