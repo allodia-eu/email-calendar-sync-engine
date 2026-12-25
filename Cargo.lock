@@ -1687,6 +1687,7 @@ dependencies = [
  "provider-caldav",
  "provider-imap",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

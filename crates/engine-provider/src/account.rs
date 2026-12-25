@@ -48,8 +48,12 @@ pub trait Account: Send + Sync + 'static {
     }
 }
 
-/// What a feed can prove about how its delta passes end.
+/// What a feed can prove about how its passes end.
+///
+/// A level added later is one a reader does not know, and is read as proving nothing: compare
+/// with the level you need, or ask [`proves_absence`](Self::proves_absence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FeedGuarantee {
     /// The adapter emits the terminal outcome where it knows the upstream pass ended:
     /// [`PassOutcome::Exhausted`](crate::PassOutcome::Exhausted) and
@@ -59,6 +63,35 @@ pub enum FeedGuarantee {
     /// [`PassOutcome::Progress`](crate::PassOutcome::Progress) at best. A snapshot that says it is
     /// [`PassOutcome::Complete`](crate::PassOutcome::Complete) still is.
     ProgressOnly,
+    /// The adapter emits the terminal outcome where it knows the server's answer ended, and the
+    /// server documents that its answers may lag behind what it has accepted. Everything it
+    /// reports is true and a later pass reports the rest, so it is good enough to copy from. It
+    /// is never enough to judge whether a write landed: one accepted a moment ago may be missing
+    /// from a pass asked for after it returned. So neither
+    /// [`PassOutcome::Exhausted`](crate::PassOutcome::Exhausted) nor
+    /// [`PassOutcome::Complete`](crate::PassOutcome::Complete) of such a feed makes a
+    /// [`Finished`](crate::Finished).
+    MayLag,
+}
+
+impl FeedGuarantee {
+    /// Whether every pass of the feed that reaches its end may be decided from, a delta included:
+    /// what it does not report did not happen before it was asked for.
+    #[must_use]
+    pub const fn proves_absence(self) -> bool {
+        match self {
+            Self::EndsExplicitly => true,
+            Self::ProgressOnly | Self::MayLag => false,
+        }
+    }
+
+    /// Whether a snapshot it calls complete is.
+    pub(crate) const fn proves_snapshots(self) -> bool {
+        match self {
+            Self::EndsExplicitly | Self::ProgressOnly => true,
+            Self::MayLag => false,
+        }
+    }
 }
 
 /// How a pass batches its fetches and its items.
@@ -72,7 +105,11 @@ pub struct FeedTuning {
 
 /// Changes since a checkpoint.
 pub trait MailFeed: Send + Sync {
-    /// The scopes a cursor of this feed may be bound to.
+    /// The scopes a cursor of this feed may be bound to: every one [`pass`](Self::pass) accepts.
+    ///
+    /// It asks the server nothing. A feed of a protocol that syncs mail per folder is bound to
+    /// its folders when it is made, one or the list its host last read, and answers one scope for
+    /// each; a folder that appears later takes a new feed.
     fn scopes(&self) -> Vec<FeedScope>;
     /// The scope whose pass lists `folder`'s mail: the folder's own, or one holding more. A
     /// host keeps the messages whose memberships name the folder. `None` when this feed does

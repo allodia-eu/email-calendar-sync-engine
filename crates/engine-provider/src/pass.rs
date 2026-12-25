@@ -92,6 +92,10 @@ pub struct FeedChanges<T = Message> {
     /// be old, and records that they are missing or out of date. No later pass names them unless
     /// they change again or the scope is listed anew.
     pub unreadable: Vec<ProviderKey>,
+    /// How many messages the pass expects to list, as the adapter last knew it: what a progress
+    /// display divides by. `None` where the adapter cannot tell, as for most deltas. It is a
+    /// count of the server's, which may be wrong, so nothing is decided from it.
+    pub total: Option<usize>,
 }
 
 impl Default for FeedChanges {
@@ -102,13 +106,27 @@ impl Default for FeedChanges {
             removed: Vec::new(),
             present: Vec::new(),
             unreadable: Vec::new(),
+            total: None,
         }
+    }
+}
+
+impl<T> FeedChanges<T> {
+    /// Whether it names no message. A [`total`](Self::total) alone is no change.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.changed.is_empty()
+            && self.patched.is_empty()
+            && self.removed.is_empty()
+            && self.present.is_empty()
+            && self.unreadable.is_empty()
     }
 }
 
 impl FeedChanges {
     /// Splits these changes into items of at most `size` messages (`0`: one item). Keys ride on
-    /// the first; [`patched`](Self::patched) rides on the last, behind every message it may name.
+    /// the first; [`patched`](Self::patched) rides on the last, behind every message it may name;
+    /// the total rides on every one.
     #[must_use]
     pub fn split(mut self, size: usize) -> Vec<Self> {
         if size == 0 || self.changed.len() <= size {
@@ -116,11 +134,13 @@ impl FeedChanges {
         }
         let mut rest = self.changed.split_off(size);
         let patched = core::mem::take(&mut self.patched);
+        let total = self.total;
         let mut items = vec![self];
         while !rest.is_empty() {
             let after = rest.split_off(size.min(rest.len()));
             items.push(Self {
                 changed: rest,
+                total,
                 ..Self::default()
             });
             rest = after;
@@ -168,7 +188,8 @@ pub enum PassOutcome {
     Complete {
         /// The cursor to continue with.
         to: Checkpoint,
-        /// The coverage the present set is complete for.
+        /// The coverage the present set is complete for: the window the pass was asked for, as it
+        /// was asked. A reader refuses any other.
         window: MailboxWindows,
         /// Whether a baseline was given, and this lists everything instead of a delta from it.
         fell_back: bool,

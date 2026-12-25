@@ -16,10 +16,7 @@ use crate::{
 };
 // Named only by intra-doc links, which rustdoc resolves against this module's scope.
 #[allow(unused_imports, reason = "named by intra-doc links only")]
-use crate::{
-    Capabilities, EmailChunk, IdentityControls, PageToken, PassMode, ReportControls, RsvpControls,
-    SharedAccounts,
-};
+use crate::{Capabilities, EmailChunk, IdentityControls, PassMode, ReportControls, SharedAccounts};
 
 /// A read/sync provider adapter for one account's mail, calendar and submission.
 ///
@@ -108,15 +105,22 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
         crate::stream::unsupported_stream()
     }
 
+    /// The switch of how this adapter's mail is synced. `Some`: the sync layer reads it through
+    /// this feed, if its guarantee proves absence; else by [`stream_email`](Self::stream_email).
+    ///
+    /// The feed offers the [`email_scope`](Self::email_scope) at `RAW_STATE_FEED`: its cursors are
+    /// those `stream_email` takes and returns, so either continues where the other stopped, inside
+    /// a delta too. An older release may take the end of one so resumed for whole (`providers.md`).
+    fn mail_feed(&self, account: &AccountId) -> Option<Box<dyn crate::MailFeed + '_>> {
+        let _ = account;
+        None
+    }
+
     /// Streams what `widening` newly admits for this scope, keeping `cursor`: called after a
     /// delta when the depth the cursor covers ([`Widening::from`]) falls short of the depth asked
     /// ([`Widening::to`]). [`EmailStream`] states the contract ("Widening").
     ///
-    /// The default **reopens**: a fresh pass over [`Widening::to`], `stream_email` with no cursor,
-    /// or from `cursor` when the widening [`resumes`](Widening::resumes), the cursor then being
-    /// that fresh pass's own. It is correct for every adapter; one that fetches only the
-    /// [`bands`](Widening::bands) says so with
-    /// [`Capabilities::with_band_widening`](crate::Capabilities::with_band_widening).
+    /// The default reopens, which is correct for every adapter.
     fn widen_email<'a>(
         &'a self,
         account: &'a AccountId,
@@ -132,11 +136,8 @@ pub trait Provider: CalendarSync + CalendarWrites + MailboxWrites + Send + Sync 
     /// update (a full snapshot when `cursor` is `None`, or when the provider can
     /// no longer compute a delta — JMAP `cannotCalculateChanges`).
     ///
-    /// This default **drains** [`Provider::stream_email`] into one [`ScopeSync`], so
-    /// adapters implement only the streaming primitive. Callers that want a
-    /// responsive, incrementally-applied sync drive [`Provider::stream_email`]
-    /// directly (see `engine-sync`'s streaming loop) rather than this whole-scope
-    /// convenience. It fetches under [`Provider::default_sync_window`].
+    /// This default **drains** [`Provider::stream_email`] into one [`ScopeSync`] under
+    /// [`Provider::default_sync_window`], so adapters implement only the streaming primitive.
     ///
     /// # Errors
     ///

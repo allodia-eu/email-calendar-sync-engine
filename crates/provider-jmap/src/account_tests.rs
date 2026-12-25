@@ -11,7 +11,7 @@ use std::{
 use engine_core::{
     ids::{AccountId, MailboxId},
     mail::Keyword,
-    sync::{MailboxWindows, SyncState, SyncWindow},
+    sync::{MailboxWindows, StampedCursor, SyncState, SyncWindow},
 };
 use engine_provider::{
     Account, Checkpoint, Collected, Coverage, FeedItem, FeedTuning, PassFailure, PassOutcome,
@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use super::JmapAccount;
 use crate::{
     JmapProvider,
+    email_band::{carried, split},
     provider::{
         bounded_server::{BoundedServer, email},
         provider_test_support::{FakeExecutor, account, over, provider, recording},
@@ -405,7 +406,7 @@ async fn a_session_without_mail_offers_no_mail() {
 /// One byte more in the key and a stored account is fetched again from the start.
 #[test]
 fn the_scope_of_its_mail_is_the_stored_one_to_the_byte() {
-    let mut read = 0;
+    let mut read = BTreeSet::new();
     for line in include_str!("../../store-sqlite/tests/fixtures/stored_scopes.jsonl").lines() {
         let row: Value = serde_json::from_str(line).unwrap();
         let stored = row["scope_key"].as_str().unwrap();
@@ -413,12 +414,46 @@ fn the_scope_of_its_mail_is_the_stored_one_to_the_byte() {
             continue;
         }
         let id = AccountId::try_from(row["account"].as_str().unwrap()).unwrap();
+        read.insert(id.as_str().to_owned());
         let jmap = JmapAccount::new(recording(Vec::new()).0, id);
         let [offered] = &jmap.mail_feed().unwrap().scopes()[..] else {
             panic!("one scope");
         };
         assert_eq!(serde_json::to_string(offered.scope()).unwrap(), stored);
-        read += 1;
     }
-    assert_eq!(read, 3);
+    for account in ["jmap", "jmap-band", "jmap-widening", "jmap-window"] {
+        assert!(read.contains(account), "{account}");
+    }
+}
+
+/// The place of a widening is told from the state, which is all the server is asked with.
+#[test]
+fn the_recorded_place_of_a_widening_is_read_beside_its_state() {
+    let stored = include_str!("../../store-sqlite/tests/fixtures/stored_scopes.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|row| row["account"] == "jmap-band")
+        .expect("recorded");
+    let stored = SyncState::new(stored["cursor"].as_str().unwrap());
+    let cursor = StampedCursor::parse(stored).into_cursor();
+    let (state, place) = split(&cursor);
+    assert_eq!(state.as_str(), "sabcdy");
+    assert_eq!(carried(state, place.as_ref()), cursor);
+}
+
+/// How many messages a snapshot lists is told from its first page on, an empty mailbox's as none.
+#[tokio::test]
+async fn a_snapshot_says_how_many_messages_it_expects() {
+    for held in [0, 3] {
+        let server = Arc::new(BoundedServer::new(LIMIT));
+        server.seed("Email", (0..held).map(email));
+        let jmap = jmap(&server);
+        let (feed, scope) = (jmap.mail_feed().unwrap(), jmap.scope());
+        let mut pass = feed.pass(&scope, None, whole(), PAGED);
+        let first = pass.next().await.unwrap();
+        let FeedItem::Changes(_, changes) = first else {
+            panic!("a total comes with changes: {first:?}");
+        };
+        assert_eq!(changes.total, Some(held));
+    }
 }

@@ -71,6 +71,11 @@ pub enum Stopped {
     CutShort,
     /// The feed cannot prove where its deltas end.
     Unproven,
+    /// The delta reached the end of the server's answer, and the server documents that its answers
+    /// may lag behind what it has accepted ([`FeedGuarantee::MayLag`](crate::FeedGuarantee)). What
+    /// arrived can be handed on and the rest comes with a later pass; nothing follows from what is
+    /// missing.
+    MayLag,
     /// The feed listed the scope instead of its changes, and cannot prove the listing whole
     /// ([`PassOutcome::Listed`](crate::PassOutcome::Listed)). The listing may have begun in an
     /// unfinished pass this one resumes.

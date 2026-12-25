@@ -74,6 +74,10 @@ impl<P: Provider + ?Sized> Provider for Box<P> {
         (**self).stream_email(account, cursor, window, fetch_batch, chunk_size)
     }
 
+    fn mail_feed(&self, account: &AccountId) -> Option<Box<dyn crate::MailFeed + '_>> {
+        (**self).mail_feed(account)
+    }
+
     fn widen_email<'a>(
         &'a self,
         account: &'a AccountId,
@@ -421,6 +425,9 @@ impl<P: ContactsProvider + ?Sized> ContactsProvider for Box<P> {
 #[path = "boxed_contacts_tests.rs"]
 mod contacts_tests;
 
+#[cfg(test)]
+#[path = "boxed_feed_tests.rs"]
+mod feed_tests;
 #[cfg(test)]
 #[path = "boxed_free_busy_tests.rs"]
 mod free_busy_tests;

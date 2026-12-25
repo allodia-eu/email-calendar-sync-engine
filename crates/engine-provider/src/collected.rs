@@ -13,13 +13,17 @@ use engine_core::{
 };
 
 use crate::{
-    Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope, FeedTuning, MailFeed,
-    NetChanges, PassFailure, PassOutcome, ProviderError,
+    Checkpoint, FeedChanges, FeedGuarantee, FeedItem, FeedPass, FeedScope, FeedTuning, ListedAfter,
+    MailFeed, NetChanges, PassFailure, PassOutcome, ProviderError,
 };
 
 #[path = "collected_unfinished.rs"]
 mod unfinished;
 pub use unfinished::{Seen, SeenParts, Stopped, Unfinished};
+
+#[path = "collected_paged.rs"]
+mod paged;
+pub use paged::{FinishedPages, PagedPass, PagedStep, UnfinishedPages};
 
 /// What a finished pass covered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,7 +172,8 @@ pub enum Coverage {
 ///
 /// ```compile_fail,E0624
 /// # async fn host(mut pass: engine_provider::FeedPass<'_>) {
-/// let _ = engine_provider::Collected::collect(pass, true, |m| m).await;
+/// let proves = engine_provider::FeedGuarantee::EndsExplicitly;
+/// let _ = engine_provider::Collected::collect(pass, proves, |m| m).await;
 /// # }
 /// ```
 #[derive(Debug, Clone, PartialEq)]
@@ -221,14 +226,27 @@ impl<T> Finished<T> {
         folder: &MailboxId,
         received: Option<UtcDateTime>,
     ) -> bool {
-        if !self.changes.unreadable.is_empty()
-            || feed.scope_for(folder).as_ref() != Some(self.to.scope())
-        {
+        self.changes.unreadable.is_empty()
+            && self.coverage.reaches(&self.to, feed, folder, received)
+    }
+}
+
+impl Coverage {
+    /// Whether a pass that covered this up to `to` reports a message in `folder` received at
+    /// `received`, if it could read every message ([`Finished::covers`]).
+    fn reaches(
+        &self,
+        to: &Checkpoint,
+        feed: &dyn MailFeed,
+        folder: &MailboxId,
+        received: Option<UtcDateTime>,
+    ) -> bool {
+        if feed.scope_for(folder).as_ref() != Some(to.scope()) {
             return false;
         }
-        let floor = match &self.coverage {
-            Coverage::Since(_) => None,
-            Coverage::Everything { window, .. } => window.window_for(folder).floor(),
+        let floor = match self {
+            Self::Since(_) => None,
+            Self::Everything { window, .. } => window.window_for(folder).floor(),
         };
         let Some(floor) = floor else {
             return true;
@@ -236,6 +254,67 @@ impl<T> Finished<T> {
         received
             .and_then(|at| CalendarDate::new(at.year(), at.month(), at.day()).ok())
             .is_some_and(|day| day > floor)
+    }
+}
+
+/// What `outcome` proves, coming from a feed of `guarantee`: what the pass covered and the
+/// checkpoint to continue with, or where to resume and why it proves nothing.
+fn conclude(
+    outcome: PassOutcome,
+    guarantee: FeedGuarantee,
+) -> Result<(Coverage, Checkpoint), (Checkpoint, Stopped)> {
+    match outcome {
+        PassOutcome::Exhausted { from, to } if guarantee.proves_absence() => {
+            Ok((Coverage::Since(from), to))
+        }
+        PassOutcome::Exhausted { to, .. } if guarantee == FeedGuarantee::MayLag => {
+            Err((to, Stopped::MayLag))
+        }
+        PassOutcome::Exhausted { to: at, .. } | PassOutcome::Progress { at } => {
+            Err((at, Stopped::Unproven))
+        }
+        PassOutcome::Complete {
+            to,
+            window,
+            fell_back,
+        } if guarantee.proves_snapshots() => Ok((Coverage::Everything { window, fell_back }, to)),
+        PassOutcome::Complete { to, fell_back, .. } => {
+            let after = if fell_back {
+                ListedAfter::LostCheckpoint
+            } else {
+                ListedAfter::NoCheckpoint
+            };
+            Err((to, Stopped::Listed(after)))
+        }
+        PassOutcome::CutShort { at } => Err((at, Stopped::CutShort)),
+        PassOutcome::Listed { at, after } => Err((at, Stopped::Listed(after))),
+    }
+}
+
+/// What a pass was asked, for its answer to be held to.
+#[derive(Debug)]
+struct Asked<'a> {
+    scope: &'a FeedScope,
+    from: Option<&'a Checkpoint>,
+    window: MailboxWindows,
+}
+
+impl Asked<'_> {
+    /// Refuses an answer up to `at`, covering `coverage` where it proves anything, that is for
+    /// another scope, baseline or window. A snapshot of a narrower window would have the older
+    /// mail deleted for being absent, and the window asked recorded as read.
+    fn check(&self, at: &Checkpoint, coverage: Option<&Coverage>) -> Result<(), PassFailure> {
+        let covered = match coverage {
+            Some(Coverage::Since(since)) => Some(since) == self.from,
+            Some(Coverage::Everything { window, .. }) => *window == self.window,
+            None => true,
+        };
+        if covered && at.scope() == self.scope {
+            return Ok(());
+        }
+        Err(PassFailure::Failed(ProviderError::permanent(
+            "the feed answered for another scope, baseline or window than asked",
+        )))
     }
 }
 
@@ -283,8 +362,8 @@ impl Collected {
     /// # Errors
     ///
     /// The pass's failure, with what had arrived; [`PassFailure::Interrupted`] only when no
-    /// checkpoint arrived; a permanent failure when the feed answers for another scope or
-    /// baseline than asked.
+    /// checkpoint arrived; a permanent failure when the feed answers for another scope, baseline
+    /// or window than asked.
     pub async fn read(
         feed: &dyn MailFeed,
         scope: &FeedScope,
@@ -331,43 +410,38 @@ impl<T> Collected<T> {
         tuning: FeedTuning,
         keep: impl FnMut(Message) -> T,
     ) -> Result<Self, Box<ReadFailure<T>>> {
-        let elsewhere = || {
-            Box::new(ReadFailure {
-                failure: PassFailure::Failed(ProviderError::permanent(
-                    "the feed answered for another scope or baseline than asked",
-                )),
-                reached: None,
+        let asked = Asked {
+            scope,
+            from,
+            window: window.clone(),
+        };
+        let checked = |at: &Checkpoint, coverage: Option<&Coverage>| {
+            asked.check(at, coverage).map_err(|failure| {
+                let reached = None;
+                Box::new(ReadFailure { failure, reached })
             })
         };
-        let proves = feed.guarantee() == FeedGuarantee::EndsExplicitly;
-        let collected =
-            match Self::collect(feed.pass(scope, from, window, tuning), proves, keep).await {
-                Ok(collected) => collected,
-                Err(failed) => {
-                    let foreign = |part: &Unfinished<T>| part.resume().scope() != scope;
-                    return Err(match &failed.reached {
-                        Some(part) if foreign(part) => elsewhere(),
-                        _ => failed,
-                    });
+        let pass = feed.pass(scope, from, window, tuning);
+        match Self::collect(pass, feed.guarantee(), keep).await {
+            Ok(collected) => {
+                match &collected {
+                    Self::Finished(done) => checked(&done.to, Some(&done.coverage))?,
+                    Self::Unfinished(part) => checked(part.resume(), None)?,
                 }
-            };
-        let (at, as_asked) = match &collected {
-            Self::Finished(done) => match &done.coverage {
-                Coverage::Since(since) => (&done.to, Some(since) == from),
-                Coverage::Everything { .. } => (&done.to, true),
-            },
-            Self::Unfinished(part) => (part.resume(), true),
-        };
-        if as_asked && at.scope() == scope {
-            Ok(collected)
-        } else {
-            Err(elsewhere())
+                Ok(collected)
+            }
+            Err(failed) => {
+                if let Some(part) = &failed.reached {
+                    checked(part.resume(), None)?;
+                }
+                Err(failed)
+            }
         }
     }
 
     async fn collect(
         mut pass: FeedPass<'_>,
-        proves: bool,
+        guarantee: FeedGuarantee,
         mut keep: impl FnMut(Message) -> T,
     ) -> Result<Self, Box<ReadFailure<T>>> {
         let mut changes = NetChanges::nothing();
@@ -389,18 +463,9 @@ impl<T> Collected<T> {
                     return Err(Box::new(ReadFailure { failure, reached }));
                 }
             };
-            let (coverage, to) = match outcome {
-                PassOutcome::Exhausted { from, to } if proves => (Coverage::Since(from), to),
-                PassOutcome::Complete {
-                    to,
-                    window,
-                    fell_back,
-                } => (Coverage::Everything { window, fell_back }, to),
-                PassOutcome::CutShort { at } => break (at, Stopped::CutShort),
-                PassOutcome::Listed { at, after } => break (at, Stopped::Listed(after)),
-                PassOutcome::Exhausted { to: at, .. } | PassOutcome::Progress { at } => {
-                    break (at, Stopped::Unproven);
-                }
+            let (coverage, to) = match conclude(outcome, guarantee) {
+                Ok(proven) => proven,
+                Err(stopped) => break stopped,
             };
             return Ok(Self::Finished(Finished {
                 coverage,

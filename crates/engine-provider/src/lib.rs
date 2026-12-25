@@ -128,7 +128,8 @@ pub use capability_calendar::{OverrideSurvival, RsvpControls};
 pub use cause::{CauseCode, CauseStatus, FailureCause, ReplyStatus};
 pub use change_log::{ChangeLog, before_change, recording_changes};
 pub use collected::{
-    Collected, Coverage, Finished, ReadFailure, Seen, SeenParts, Stopped, Unfinished,
+    Collected, Coverage, Finished, FinishedPages, PagedPass, PagedStep, ReadFailure, Seen,
+    SeenParts, Stopped, Unfinished, UnfinishedPages,
 };
 pub use collection::{AddressBookCollections, CalendarCollections, NewAddressBook, NewCalendar};
 pub use connect_observer::{ConnectObserver, ConnectService, ConnectStep, IgnoreConnectSteps};

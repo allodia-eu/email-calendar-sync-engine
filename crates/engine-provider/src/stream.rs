@@ -366,7 +366,12 @@ pub fn split_page(
 /// checkpointing the cursor it was handed with its position in the band. The last chunk advances
 /// to that cursor with no band position left in it, so a band leaves the delta where it found it
 /// and every change to a band message after it was read is replayed by the next delta. A position
-/// rides through the deltas a caller runs before the band.
+/// rides through the deltas a caller runs before the band. Such an adapter says so with
+/// [`Capabilities::with_band_widening`](crate::Capabilities::with_band_widening).
+///
+/// Any other adapter keeps the default, which **reopens**: a fresh pass over [`Widening::to`],
+/// `stream_email` with no cursor, or from the cursor when the widening
+/// [`resumes`](Widening::resumes), that cursor then being the fresh pass's own.
 ///
 /// **Whether to continue a recorded position is the caller's to say** (`Widening::resumes`),
 /// never the adapter's: only the caller knows whether a pass under a narrower window ran on the

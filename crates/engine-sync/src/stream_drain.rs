@@ -1,10 +1,11 @@
 //! Committing one [`EmailStream`] into the store, chunk by chunk, under a lease already held.
 //!
-//! An email pass drains one stream, or two when it widens: the delta, then the band
-//! ([`crate::window_cursor`]). Both are applied the same way: each chunk becomes an update by the
-//! shared window and patch rules ([`EmailChunk::into_update`](engine_provider::EmailChunk)), its
-//! cursor is stamped with the depth the pass records, and the commit is reported. What differs
-//! between them is only how the cursor is stamped and whether the commits are a widening's.
+//! An email pass of an adapter without a feed (`crate::feed_drain`) drains one stream, or two when
+//! it widens: the delta, then the band ([`crate::window_cursor`]). Both are applied the same way:
+//! each chunk becomes an update by the shared window and patch rules
+//! ([`EmailChunk::into_update`](engine_provider::EmailChunk)), its cursor is stamped with the depth
+//! the pass records, and the commit is reported. What differs between them is only how the cursor
+//! is stamped and whether the commits are a widening's.
 
 use std::{collections::BTreeSet, time::Instant};
 
@@ -32,6 +33,66 @@ pub(crate) enum Drained {
     Ended,
     /// A commit was refused because another pass took the lease.
     Stale,
+}
+
+/// One commit of a pass.
+pub(crate) struct Commit {
+    pub(crate) update: SyncUpdate<Message>,
+    /// The cursor to store with it, stamped, or `None` to leave the stored one.
+    pub(crate) advance_to: Option<SyncState>,
+    /// Whether the pass has now reported all there was.
+    pub(crate) ends_pass: bool,
+    pub(crate) listed: Listed,
+}
+
+impl Commit {
+    /// `update`, the cursor left where it is.
+    pub(crate) fn held(update: SyncUpdate<Message>, listed: Listed) -> Self {
+        Self {
+            update,
+            advance_to: None,
+            ends_pass: false,
+            listed,
+        }
+    }
+
+    /// The cursor alone.
+    pub(crate) fn cursor(to: SyncState) -> Self {
+        Self {
+            advance_to: Some(to),
+            ..Self::held(SyncUpdate::delta(Vec::new(), Vec::new()), Listed::default())
+        }
+    }
+}
+
+/// How far a pass has got, as its observer is told.
+#[derive(Default)]
+pub(crate) struct Progress {
+    /// A message a pass sends again (an IMAP backfill's settled attachment flag) is written, but
+    /// counted once, so progress never runs past its total.
+    counted: BTreeSet<ProviderKey>,
+    fetched: usize,
+    pub(crate) total: Option<usize>,
+}
+
+/// What of one commit's messages the pass had sent before.
+#[derive(Default)]
+pub(crate) struct Listed {
+    repeats: usize,
+}
+
+impl Progress {
+    /// Counts the messages of the next commit.
+    pub(crate) fn list(&mut self, changed: &[Message]) -> Listed {
+        let new = changed
+            .iter()
+            .filter(|message| self.counted.insert(message.id.key().clone()))
+            .count();
+        self.fetched += new;
+        Listed {
+            repeats: changed.len() - new,
+        }
+    }
 }
 
 /// Everything one claimed pass commits through, for as long as it holds its lease.
@@ -67,10 +128,7 @@ where
         timing: &mut SyncTiming,
     ) -> Result<Drained, SyncError> {
         let mut present: BTreeSet<ProviderKey> = BTreeSet::new();
-        // A message a chunk sends again (an IMAP backfill's settled attachment flag) is written,
-        // but counted once, so progress never runs past its total.
-        let mut counted: BTreeSet<ProviderKey> = BTreeSet::new();
-        let mut fetched = 0usize;
+        let mut progress = Progress::default();
         let mut cut_short = false;
         loop {
             let awaited = Instant::now();
@@ -88,59 +146,77 @@ where
             };
             let chunk = item?;
             cut_short = chunk.is_cut_short();
-            let count = chunk
-                .changed
-                .iter()
-                .filter(|message| counted.insert(message.id.key().clone()))
-                .count();
-            let repeats = chunk.changed.len() - count;
-            let total = chunk.total;
+            let listed = progress.list(&chunk.changed);
+            progress.total = chunk.total;
             let is_reconcile_final = chunk.is_reconcile_final();
-            let projected = Instant::now();
             // The shared window and patch rules (`EmailChunk::into_update`). On the snapshot path
             // depth is the adapter's, and `prune_account_mail_outside_window` is the backstop.
-            let (mut update, advance_to) = chunk.into_update(&self.tuning.window, &mut present);
-            let advance_to = advance_to.map(stamp);
-            let mut derived = derive_messages(changed_of(&update));
-            if let Some(widening) = widening {
-                derived.arrived_by = latest_arrivals(widening, changed_of(&update));
-            }
-            for change in update.patched() {
-                derived.push_state_change(project_state_change(change));
-            }
+            let projected = Instant::now();
+            let (update, advance_to) = chunk.into_update(&self.tuning.window, &mut present);
             timing.add_deriving(projected);
-            let stored = Instant::now();
-            let applied = self
-                .apply(&update, &derived, advance_to.as_ref(), is_reconcile_final)
-                .await;
-            timing.add_storing(stored);
-            match applied {
-                Ok(mut applied) => {
-                    if advance_to.is_some() {
-                        self.left.clone_from(&advance_to);
-                    }
-                    applied.upserted = applied.upserted.saturating_sub(repeats);
-                    self.totals.add(applied);
-                    fetched += count;
-                    self.fill_arrivals(changed_of_mut(&mut update)).await;
-                    self.observer.committed(&SyncCommit {
-                        scope: self.scope,
-                        fetched,
-                        total,
-                        upserted: changed_of(&update),
-                        removed: removed_of(&update),
-                        tombstoned: applied.tombstoned,
-                        widening: widening.is_some(),
-                    });
-                    // A reconcile ends on its final (tombstoning) chunk.
-                    if is_reconcile_final {
-                        return Ok(Drained::Ended);
-                    }
-                }
-                Err(SyncError::Store(StoreError::StaleLease)) => return Ok(Drained::Stale),
-                Err(other) => return Err(other),
+            let commit = Commit {
+                update,
+                advance_to: advance_to.map(stamp),
+                ends_pass: is_reconcile_final,
+                listed,
+            };
+            let committed = self.commit(commit, &progress, widening, timing).await?;
+            // A reconcile ends on its final (tombstoning) chunk.
+            if is_reconcile_final || matches!(committed, Drained::Stale) {
+                return Ok(committed);
             }
         }
+    }
+
+    /// Commits one update and reports it, or answers [`Drained::Stale`] when it was refused.
+    pub(crate) async fn commit(
+        &mut self,
+        commit: Commit,
+        progress: &Progress,
+        widening: Option<&Widening>,
+        timing: &mut SyncTiming,
+    ) -> Result<Drained, SyncError> {
+        let Commit {
+            mut update,
+            advance_to,
+            ends_pass,
+            listed,
+        } = commit;
+        let projected = Instant::now();
+        let mut derived = derive_messages(changed_of(&update));
+        if let Some(widening) = widening {
+            derived.arrived_by = latest_arrivals(widening, changed_of(&update));
+        }
+        for change in update.patched() {
+            derived.push_state_change(project_state_change(change));
+        }
+        timing.add_deriving(projected);
+        let stored = Instant::now();
+        let applied = self
+            .apply(&update, &derived, advance_to.as_ref(), ends_pass)
+            .await;
+        timing.add_storing(stored);
+        let mut applied = match applied {
+            Ok(applied) => applied,
+            Err(SyncError::Store(StoreError::StaleLease)) => return Ok(Drained::Stale),
+            Err(other) => return Err(other),
+        };
+        if advance_to.is_some() {
+            self.left = advance_to;
+        }
+        applied.upserted = applied.upserted.saturating_sub(listed.repeats);
+        self.totals.add(applied);
+        self.fill_arrivals(changed_of_mut(&mut update)).await;
+        self.observer.committed(&SyncCommit {
+            scope: self.scope,
+            fetched: progress.fetched,
+            total: progress.total,
+            upserted: changed_of(&update),
+            removed: removed_of(&update),
+            tombstoned: applied.tombstoned,
+            widening: widening.is_some(),
+        });
+        Ok(Drained::Ended)
     }
 
     /// Gives each of the just-committed `messages` the server gave no arrival for the one its row
@@ -169,7 +245,7 @@ where
 
     /// Says in a commit of its own that the pass has reported all there was, the cursor left where
     /// its last chunk put it.
-    async fn end_pass(&self) -> Result<Drained, SyncError> {
+    pub(crate) async fn end_pass(&self) -> Result<Drained, SyncError> {
         let update = SyncUpdate::delta(Vec::new(), Vec::new());
         match self.apply(&update, &derive_messages(&[]), None, true).await {
             Ok(_) => Ok(Drained::Ended),

@@ -65,6 +65,7 @@ mod error;
 mod error_cause;
 mod event_fetch;
 mod executor;
+mod feed;
 mod fetch;
 mod fetch_scope;
 mod free_busy;
