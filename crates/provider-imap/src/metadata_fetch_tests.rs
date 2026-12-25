@@ -196,7 +196,6 @@ async fn the_streamed_backfill_sends_rows_before_settling_and_corrects_only_what
         0,
         1,
         MessageDetail::Full,
-        crate::unanswered::Unread::PassedOver,
     ));
     let mut sent_rows = Vec::new();
     let mut present = Vec::new();
@@ -251,7 +250,6 @@ async fn a_correction_replaces_a_copy_that_has_not_gone_out() {
         0,
         0,
         engine_provider::MessageDetail::Full,
-        crate::unanswered::Unread::PassedOver,
     ));
     let mut chunks = Vec::new();
     while let Some(chunk) = stream.next().await {

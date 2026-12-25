@@ -546,8 +546,10 @@ commits by the same helpers, windows and stamps. What differs is what ends a pas
   goes on from it.
 - **A checkpoint is stored as it comes**, so a JMAP delta that breaks off resumes from its last page.
 - **A message the feed names as unreadable fails the pass**, `Permanent`, before its item or any
-  later checkpoint is stored, which is what `stream_email` does. The store has no place to say that
-  a message is missing, so a cursor stored past it would lose it for good.
+  later checkpoint is stored, which is what `stream_email` does for an answer it cannot read. The
+  store has no place to say that a message is missing, so a cursor stored past it would lose it for
+  good. A stream's `EmailChunk::not_given` is mail the server withheld, and fails nothing: it goes
+  into `FolderSync::not_given` once its chunk is committed, and stays there if the pass fails later.
 - **The feed is handed its own cursor.** The depth stamp comes off before the `Checkpoint` is made
   and goes on every cursor stored.
 

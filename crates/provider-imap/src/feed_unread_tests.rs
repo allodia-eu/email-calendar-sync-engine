@@ -47,7 +47,7 @@ pub(super) fn without_flags(command: &str, folder: &Folder) -> Option<String> {
 
 const LEFT_OUT: [&str; 3] = [
     "* NO message 3 unreadable\r\n",
-    "* 3 FETCH (UID 3x FLAGS () RFC822.SIZE 10)\r\n",
+    "* 3 FETCH (FLAGS () RFC822.SIZE 10)\r\n",
     "* 3 FETCH (UID 3 FLAGS (\\Seen))\r\n",
 ];
 

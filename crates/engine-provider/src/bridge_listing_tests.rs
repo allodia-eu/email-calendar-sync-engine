@@ -1,7 +1,7 @@
 //! How the bridge ends a listing its adapter cannot prove whole.
 
 use super::*;
-use crate::ListedAfter;
+use crate::{ListedAfter, NotGiven, NotGivenReason};
 
 /// A pass that lists keys and drains no change: `m2` may have arrived, and `m1` changed, before it
 /// began, and it says so of neither. Nor does it say that a message it leaves out is gone.
@@ -99,4 +99,17 @@ async fn the_rest_of_a_listing_ends_as_one() {
         (partial.resume(), partial.why()),
         (&at("s2"), Stopped::Listed(ListedAfter::NoCheckpoint))
     );
+}
+
+/// Mail the stream went on without is named to a feed's reader too, on a chunk that holds nothing
+/// else as on any other.
+#[tokio::test]
+async fn a_message_the_server_did_not_give_is_named() {
+    let missing = NotGiven::new(key("m2"), NotGivenReason::Refused);
+    let chunk = EmailChunk::additive(Vec::new(), Vec::new(), None, SyncState::new("s1"));
+    let chunks = vec![chunk.with_not_given(vec![missing])];
+    let Collected::Unfinished(partial) = outcome(chunks).await.unwrap() else {
+        panic!("a bridged delta finishes nothing");
+    };
+    assert_eq!(partial.seen().unreadable(), [key("m2")]);
 }

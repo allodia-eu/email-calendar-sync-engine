@@ -86,6 +86,7 @@ mod mailbox_write;
 mod meeting;
 mod message_detail;
 mod net_changes;
+mod not_given;
 mod page;
 mod pass;
 mod provider;
@@ -168,6 +169,7 @@ pub use meeting::{
 };
 pub use message_detail::MessageDetail;
 pub use net_changes::NetChanges;
+pub use not_given::{NotGiven, NotGivenReason};
 pub use page::{PageToken, SyncKind, SyncPage};
 pub use pass::{
     Checkpoint, FeedChanges, FeedItem, FeedPass, FeedScope, FeedStream, ListedAfter, PassFailure,

@@ -8,7 +8,7 @@ use engine_core::{
 use engine_provider::{EmailChunk, MessageDetail, PassMode, ProviderError, SyncKind};
 use futures_util::StreamExt;
 
-use crate::{mock::MockStream, stream::stream_email, transport::Connection, unanswered::Unread};
+use crate::{mock::MockStream, stream::stream_email, transport::Connection};
 
 /// Everything a pass that ended said. `kind` is a snapshot when it tombstones what `present` lacks.
 #[derive(Debug)]
@@ -39,7 +39,6 @@ pub(crate) async fn sync_page(
         batch,
         0,
         MessageDetail::Full,
-        Unread::PassedOver,
     );
     let chunks: Vec<EmailChunk> = stream
         .collect::<Vec<_>>()

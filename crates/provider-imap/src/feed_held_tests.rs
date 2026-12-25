@@ -340,7 +340,7 @@ async fn a_change_without_a_uid_is_found_by_reading_every_flag() {
     let quirk: Quirk = Box::new(|command, _| {
         command
             .contains("CHANGEDSINCE")
-            .then(|| "* 3 FETCH (UID 3x FLAGS (\\Seen) MODSEQ (9))\r\n".to_owned())
+            .then(|| "* 3 FETCH (FLAGS (\\Seen) MODSEQ (9))\r\n".to_owned())
     });
     let from = Some("v1000;n5;g2;m6;r");
     let read = read(QRESYNC, from, SyncWindow::full(), Folder::of(4), quirk).await;
@@ -370,6 +370,9 @@ async fn a_delta_ends_below_the_uidnext_it_records() {
 
 #[path = "feed_unread_tests.rs"]
 mod unread;
+
+#[path = "feed_garbled_tests.rs"]
+mod garbled;
 
 #[path = "feed_stream_tests.rs"]
 mod stream;

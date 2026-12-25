@@ -212,12 +212,12 @@ pub use engine_provider::{
     JitsiServerError, KeywordName, LabelChange, LabelReceipt, MailEdit, MailEditReceipt,
     MailLabels, MailRules, MailboxEdit, MailboxEditReceipt, MailboxWrites, MeetingDraft,
     MeetingKey, MeetingKeyError, MeetingRequest, MeetingService, MessageReport, NewConference,
-    Occurrence, OverrideSurvival, PatchTarget, PersonBusy, Provider, ProviderError, ProviderResult,
-    RecurrenceEdit, ReplyDelivery, ReportControls, ReportEvidence, ReportReceipt, ReportVerdict,
-    ReportVerdicts, Room, RoomCoverage, RoomList, Rooms, RsvpControls, RsvpResponse,
-    SchedulingIdentity, SenderIdentity, SenderIdentityId, SentCopy, SharedAccount, SharedAccounts,
-    SourceStream, StoreDomains, SubmissionReceipt, TextEdit, Vacation, VacationPrecondition,
-    WriteGuard, WritePrecondition,
+    NotGiven, NotGivenReason, Occurrence, OverrideSurvival, PatchTarget, PersonBusy, Provider,
+    ProviderError, ProviderResult, RecurrenceEdit, ReplyDelivery, ReportControls, ReportEvidence,
+    ReportReceipt, ReportVerdict, ReportVerdicts, Room, RoomCoverage, RoomList, Rooms,
+    RsvpControls, RsvpResponse, SchedulingIdentity, SenderIdentity, SenderIdentityId, SentCopy,
+    SharedAccount, SharedAccounts, SourceStream, StoreDomains, SubmissionReceipt, TextEdit,
+    Vacation, VacationPrecondition, WriteGuard, WritePrecondition,
 };
 pub use engine_recurrence::{
     ExpandError, Horizon, available_zones, day_bounds_utc, is_supported_zone, primary_zone,

@@ -11,10 +11,10 @@
 use crate::error::{ImapError, ImapResult};
 
 /// Maximum list nesting accepted, so adversarial input (`((((((…`) is rejected
-/// rather than overflowing the stack — hostile mail must never crash the parser
-/// (`north-star.md` security). Real responses nest only a few levels (`ENVELOPE`'s
-/// address lists).
-const MAX_DEPTH: usize = 64;
+/// rather than overflowing the stack: hostile mail must never crash the parser
+/// (`north-star.md` security). A `BODYSTRUCTURE` nests as deep as its sender made the message,
+/// which Dovecot follows for a hundred parts, and a row past this bound fails its folder's pass.
+const MAX_DEPTH: usize = 256;
 
 /// A parsed IMAP data item — the recursive shape every response body reduces to
 /// (RFC 9051 §4). Interpreted into domain structs by the `parse_*` functions.

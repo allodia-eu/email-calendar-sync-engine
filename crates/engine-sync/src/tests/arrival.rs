@@ -103,7 +103,14 @@ async fn a_commit_is_reported_where_its_dates_cannot_be_read() {
         observer: &observer,
         sent: &BTreeSet::new(),
     };
-    let outcome = stream_email(&provider, &account(), &pass, &mut SyncTiming::default()).await;
+    let outcome = stream_email(
+        &provider,
+        &account(),
+        &pass,
+        &mut SyncTiming::default(),
+        &mut Vec::new(),
+    )
+    .await;
     assert!(outcome.is_ok(), "the pass goes on");
     assert_eq!(seen.into_inner().unwrap(), [("first".to_owned(), None)]);
 }

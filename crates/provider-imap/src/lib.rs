@@ -169,6 +169,8 @@ mod integration;
 #[cfg(test)]
 mod integration_interrupted;
 #[cfg(test)]
+mod integration_not_given;
+#[cfg(test)]
 mod integration_resumed;
 #[cfg(test)]
 mod integration_upgraded;

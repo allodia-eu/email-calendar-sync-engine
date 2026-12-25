@@ -476,7 +476,8 @@ is authoritative for the `provider-caldav` calendar client.
   A cursor of version 1 is one of a folder not reconciled, so its first pass is `Complete`.
 
   A message the server holds and does not give is in `FeedChanges::unreadable`, before the
-  checkpoint that covers it, and the pass goes on to its end.
+  checkpoint that covers it, and the pass goes on to its end. An answer that came and cannot be read
+  fails the pass ("Mail the server does not give", below).
 
   **It reads under the window it is asked for**, and names that window in `Complete`: a reader
   refuses a listing of any other. The depth a provider was built with (`ImapConfig::with_since`) is
@@ -603,22 +604,40 @@ is authoritative for the `provider-caldav` calendar client.
   A server that refuses the search is read by its dates, and one that refuses those as well leaves
   the folder unproven. Neither fails a pass.
 - **Mail the server does not give (`unanswered.rs`, `refused.rs`).** A message that `present` names
-  and that gave no content, or in a resync no flags, is asked for once more. What happens to one still
-  without depends on who reads (`Unread`):
-  - **The feed names it** in `unreadable`, unless a counted listing shows it gone. Its reader decides.
-  - **`stream_email` passes over it**, as does a band (`band.rs`): a chunk has no place to name it, and
-    a folder that never syncs again is worse than one message missing. It counts as present, so a copy
-    held stays; nothing is stored for it, or its state is left as it was; and the cursor moves on.
-    **On the stream path such a message is not fetched again until the folder is read afresh**, and
-    nothing says that it is missing. That holds for a plain `NO` too, whatever its reason was: one
-    refused for a passing reason that the server does not say, while others are answered, is passed
-    over like one that is damaged. Only the feed names it. Flags are asked for again by the next
-    resync.
+  and that gave no content, or in a resync no flags, is asked for once more. Two rules decide what
+  happens to one still without:
+  - **What the server did not give is gone past, and named** (`Ungiven`), on `stream_email`, a band
+    (`band.rs`) and the feed alike: a folder that never syncs again is worse than one message
+    missing, and mail that is missing unsaid is worse still. The chunk whose cursor moves past it
+    has it in `EmailChunk::not_given`, with whether the server gave no answer or refused, unless a
+    counted listing shows it gone. `engine-sync` hands it to the host in `FolderSync::not_given`;
+    the feed names the key in `unreadable`. It counts as present, so a copy held stays; nothing is
+    stored for it, or its state is left as it was; and the cursor moves on. **New content is not
+    fetched again until the folder is read afresh**, so it is named once. That holds for a plain
+    `NO` too, whatever its reason was: one refused for a passing reason that the server does not
+    say, while others are answered, is gone past like one that is damaged. Flags are asked for
+    again by the next resync, which names them again if they still do not come.
+  - **What the server did give and `parse_fetch` cannot read fails the pass**, `Permanent`, in words
+    that name the message ("the server's answer for message UID 7 cannot be read: …"). It is this
+    crate's fault and not the server's, so it is never gone past: nothing is checkpointed at or
+    beyond it, and a build that can read it fetches the message. Until then the folder stops there
+    at every pass. That is a line whose brackets, quotes or literals do not add up, a `FETCH`
+    without a list, an item without a name or a value, and a `UID`, `FLAGS`, `ENVELOPE` or header
+    section of the wrong kind.
+
+  **Read as the server's, and no failure:** an item left out or `NIL`; a row with flags alone, with a
+  UID or without (unsolicited; without one in answer to a `CHANGEDSINCE` it has the pass read every
+  flag); a date or a size that is no date or size, where the row is otherwise a message, which is
+  then stored without it; a field inside an `ENVELOPE` or a `BODYSTRUCTURE`, which is the sender's
+  to write; and any response that is not a `FETCH`, whatever its text holds. A row with a date and
+  no `ENVELOPE` is stored with what it has. An unreadable part of a `SEARCH` result or a `VANISHED`
+  set leaves the listing unproven instead (`whole.rs`). A structure is read to 256 levels, since its
+  depth is the sender's too and Dovecot describes a hundred.
 
   **A server may refuse a whole group for one message in it**, with a tagged `NO` or by closing the
   session with a `BYE`. The group is then asked for in halves down to that message (`Apart`), on a
   new session after a `BYE`, and the message is treated as one that gave nothing. **A message is
-  passed over only while the server answers for others.** One that gives no content at all for now
+  gone past only while the server answers for others.** One that gives no content at all for now
   refuses each message too, so after every four refusals in a row, and after the last set whichever
   way that one was answered, another message is asked for as a witness, and where that is refused as
   well the pass fails for now. So a folder whose only message is refused fails at each pass until it
@@ -649,8 +668,8 @@ is authoritative for the `provider-caldav` calendar client.
     settled, with the mod-sequence it began from and no `;r`: the next pass is told the same changes
     again and lists the folder. Where no new message was settled the cursor stays.
   - An attachment flag and a held message's flags are no part of a position. They get about half the
-    sessions. The rest are left as they were: the feed names a message whose flags did not come in
-    `unreadable`, and an attachment flag reads as absent until the message's source is read.
+    sessions. The rest are left as they were: a message whose flags did not come is named as above,
+    and an attachment flag reads as absent until the message's source is read.
 
   Meanwhile each of those passes fails as one to retry, and a host shows what it shows for that. The
   mail read so far is there; the rest of the folder comes a step a pass, older mail in a backfill and

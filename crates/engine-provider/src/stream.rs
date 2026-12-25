@@ -28,7 +28,7 @@ use engine_core::{
 use futures_core::stream::Stream;
 
 use crate::{
-    DEFAULT_DRAIN_PAGE, ListedAfter, Provider, ProviderError, ProviderResult, ScopeSync,
+    DEFAULT_DRAIN_PAGE, ListedAfter, NotGiven, Provider, ProviderError, ProviderResult, ScopeSync,
     error::unsupported,
 };
 
@@ -111,6 +111,8 @@ pub struct EmailChunk {
     cut_short: bool,
     /// See [`unproven`](EmailChunk::unproven).
     unproven: Option<ListedAfter>,
+    /// See [`not_given`](EmailChunk::not_given).
+    pub(crate) not_given: Vec<NotGiven>,
 }
 
 impl EmailChunk {
@@ -133,6 +135,7 @@ impl EmailChunk {
             advance_to: Some(checkpoint),
             cut_short: false,
             unproven: None,
+            not_given: Vec::new(),
         }
     }
 
@@ -156,6 +159,7 @@ impl EmailChunk {
             advance_to: None,
             cut_short: false,
             unproven: None,
+            not_given: Vec::new(),
         }
     }
 
@@ -177,6 +181,7 @@ impl EmailChunk {
             advance_to: None,
             cut_short: false,
             unproven: None,
+            not_given: Vec::new(),
         }
     }
 
@@ -200,6 +205,7 @@ impl EmailChunk {
             advance_to: Some(cursor),
             cut_short: false,
             unproven: None,
+            not_given: Vec::new(),
         }
     }
 
@@ -289,6 +295,7 @@ pub fn split_page(
                 advance_to: None,
                 cut_short: false,
                 unproven: None,
+                not_given: Vec::new(),
             },
         };
     if changed.is_empty() {

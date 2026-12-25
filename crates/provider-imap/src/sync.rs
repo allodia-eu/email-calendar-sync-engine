@@ -21,7 +21,7 @@ use crate::{
     qresync::Baseline,
     transport::Connection,
     transport_search::DatedSearch,
-    unanswered::{Stopped, answers_every_uid},
+    unanswered::{Stopped, Unread, answers_every_uid},
     whole::{Listing, Proof},
 };
 
@@ -33,7 +33,7 @@ pub(crate) struct Delta {
     pub(crate) removed: Vec<ProviderKey>,
     /// Messages that gave nothing twice, held or gone ([`crate::unanswered`]): new ones no
     /// content, and stored ones no flags.
-    pub(crate) unread: BTreeSet<u32>,
+    pub(crate) unread: Unread,
     pub(crate) total: Option<usize>,
     /// Why the arrivals from a UID on are left to the next pass, whatever `end` says.
     pub(crate) stopped: Option<Stopped>,
@@ -123,7 +123,7 @@ where
             changed: Vec::new(),
             patched: Vec::new(),
             removed: Vec::new(),
-            unread: BTreeSet::new(),
+            unread: Unread::new(),
             total: None,
             stopped: None,
             end: End::Unchanged,

@@ -8,6 +8,7 @@ use core::time::Duration;
 use std::time::Instant;
 
 use engine_core::sync::SyncScope;
+use engine_provider::NotGiven;
 use engine_store::SyncApplied;
 
 use crate::SyncError;
@@ -62,6 +63,14 @@ pub struct FolderSync {
     /// bands all ended in this pass. `false` when the pass ended first, with an error, or fenced
     /// off by another pass with a widening still to finish: a later pass continues it.
     pub reached_window: bool,
+    /// Messages of this folder that the server holds and did not give, by key: the content of new
+    /// mail, or the flags of mail already stored ([`NotGiven`]). The pass went on without them, so
+    /// this is where a host learns that mail is missing, and it should say so in its log. **Read
+    /// it whatever [`result`](Self::result) is**: a pass that failed later has already moved past
+    /// them, and no later pass names new mail again until the folder is read afresh.
+    ///
+    /// Empty for an adapter that offers a feed: such a message fails its pass.
+    pub not_given: Vec<NotGiven>,
     /// Wall time for this folder alone. Folders overlap, so these do **not** sum to the pass.
     pub elapsed: Duration,
     /// Where that time went — network, projection, store.
@@ -188,6 +197,7 @@ mod tests {
     fn folder(mailbox: &str, result: Result<SyncApplied, SyncError>) -> FolderSync {
         FolderSync {
             reached_window: result.is_ok(),
+            not_given: Vec::new(),
             scope: scope(mailbox),
             result,
             elapsed: Duration::ZERO,

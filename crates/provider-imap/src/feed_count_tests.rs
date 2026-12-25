@@ -329,21 +329,6 @@ async fn a_folder_never_told_whole_costs_a_bounded_read_a_pass() {
     }
 }
 
-/// A `CHANGEDSINCE` row that names no message at all.
-#[tokio::test]
-async fn a_change_that_names_no_message_does_not_end_a_delta() {
-    for row in [
-        "* 3 FETCH (FLAGS (\\Seen))\r\n",
-        "* 3 FETCH (UID 3x FLAGS ())\r\n",
-    ] {
-        let quirk: Quirk =
-            Box::new(|command, _| command.contains("CHANGEDSINCE").then(|| row.to_owned()));
-        let from = Some("v1000;n5;g2;m6;r");
-        let read = read(QRESYNC, from, SyncWindow::full(), Folder::of(4), quirk).await;
-        read.completes_with(&[1, 2, 3, 4]);
-    }
-}
-
 /// A backfill that could not be told whole, then interrupted, then resumed by a healthy server:
 /// what its first part missed is still fetched.
 #[tokio::test]

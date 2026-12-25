@@ -6,7 +6,7 @@ use engine_provider::{EmailStream, MessageDetail, Provider, ProviderResult};
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{pool::PooledConnection, provider::ImapProvider, unanswered::Unread};
+use crate::{pool::PooledConnection, provider::ImapProvider};
 
 impl<S> ImapProvider<S> {
     /// Sets how much of each message a listing reads (builder-style). With
@@ -86,7 +86,6 @@ where
                     fetch_batch,
                     chunk_size,
                     self.detail,
-                    Unread::PassedOver,
                 );
                 futures_util::pin_mut!(pass);
                 while let Some(item) = pass.next().await {

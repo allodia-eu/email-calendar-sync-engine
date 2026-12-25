@@ -26,7 +26,6 @@ async fn fresh_since_19_february(fetched: &str) -> (Vec<EmailChunk>, String) {
         50,
         0,
         engine_provider::MessageDetail::Full,
-        crate::unanswered::Unread::PassedOver,
     )
     .map(Result::unwrap)
     .collect()

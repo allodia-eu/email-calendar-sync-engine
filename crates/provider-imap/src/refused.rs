@@ -176,13 +176,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             ..Apart::new(uids.clone(), per_set, Order::OldestFirst)
         };
         let mut rows = Vec::new();
+        let mut refused = BTreeSet::new();
         while !self.lent.has_spared()
             && let Some(settled) = apart.next(self, items).await?
         {
             rows.extend(settled.rows);
+            refused.extend(settled.refused);
         }
+        // What is left was in a set the server ended a session over.
+        refused.extend(apart.left);
         let put_off = apart.put_off.unwrap_or_default();
-        Ok(Given { rows, put_off })
+        Ok(Given {
+            rows,
+            refused,
+            put_off,
+        })
     }
 
     /// Whether the server answers `items` for a message now, one it answered for before or one that
@@ -235,6 +243,8 @@ fn holds_for_now(reply: &ServerReply) -> bool {
 #[derive(Debug)]
 pub(crate) struct Given {
     pub(crate) rows: Vec<FetchRow>,
+    /// Those the server refused, for now or not.
+    pub(crate) refused: BTreeSet<u32>,
     pub(crate) put_off: PutOff,
 }
 
@@ -257,6 +267,8 @@ pub(crate) enum Order {
 #[derive(Debug)]
 pub(crate) struct Settled {
     pub(crate) uids: BTreeSet<u32>,
+    /// Those of them refused on their own.
+    pub(crate) refused: BTreeSet<u32>,
     pub(crate) rows: Vec<FetchRow>,
 }
 
@@ -271,8 +283,10 @@ pub(crate) struct Apart {
     left: BTreeSet<u32>,
     /// The sets still to be asked for, the next one last.
     sets: Vec<Vec<u32>>,
-    /// Since the last settled ones: what came, and the last refusal with how many there were.
+    /// Since the last settled ones: what came, what was refused on its own, and the last refusal
+    /// with how many there were.
     rows: Vec<FetchRow>,
+    alone: BTreeSet<u32>,
     refused: Option<ImapError>,
     in_a_row: usize,
     /// Where a message refused for now is noted, for a reader that goes on without it. `None` for
@@ -295,6 +309,7 @@ impl Apart {
             asked: uids,
             sets,
             rows: Vec::new(),
+            alone: BTreeSet::new(),
             refused: None,
             in_a_row: 0,
             put_off: None,
@@ -347,6 +362,7 @@ impl Apart {
                 });
                 continue;
             }
+            self.alone.extend(&set);
             if let ImapError::No(reply) = &refusal {
                 // Of one message it is no word on the size of the set.
                 if reply.opens_with("LIMIT") {
@@ -398,6 +414,7 @@ impl Apart {
         };
         Settled {
             uids,
+            refused: core::mem::take(&mut self.alone),
             rows: core::mem::take(&mut self.rows),
         }
     }
