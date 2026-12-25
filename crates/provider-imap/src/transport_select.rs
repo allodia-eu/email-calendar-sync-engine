@@ -241,6 +241,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// # Errors
     ///
     /// Those of the commands, and [`ImapError::Incomplete`] where it is not known.
+    #[cfg(feature = "import")]
     pub(crate) async fn open_uid_next(&mut self) -> ImapResult<u32> {
         self.known_uid_next().await?.ok_or(ImapError::Incomplete(
             "the mailbox states no UIDNEXT and names no message",
