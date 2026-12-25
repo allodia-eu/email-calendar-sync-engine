@@ -13,6 +13,7 @@ mod list_ordered;
 mod mail;
 mod mailbox;
 mod mailbox_counts_of;
+mod mailbox_page;
 mod mailbox_window;
 mod occurrences;
 mod read;
@@ -65,8 +66,9 @@ pub(super) use self::{
         mailbox_counts_total_and_unread_per_mailbox,
     },
     mailbox_counts_of::mailbox_counts_of_agrees_with_the_account_wide_counts,
+    mailbox_page::pages_after_a_place_join_into_the_list_whatever_changes_above_it,
     mailbox_window::{
-        filed_in_orders_ties_and_scopes_exactly_like_newest,
+        filed_in_reads_the_scopes_of_an_account_as_one_list,
         the_newest_mail_filed_in_chosen_mailboxes_is_one_ordered_window,
     },
     occurrences::{

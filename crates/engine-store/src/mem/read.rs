@@ -198,6 +198,11 @@ impl<C: Clock> StoreRead for MemStore<C> {
             )))
         });
         let mut rows: Vec<MailListRow> = rows.into_iter().map(|(_, row)| row).collect();
+        if let MailSelector::FiledIn(_, after) = select {
+            rows.retain(|row| after.is_none_or(|after| row.place() < *after));
+            rows.sort_by_key(|row| Reverse(row.place()));
+            rows.dedup_by_key(|row| row.place());
+        }
         rows.truncate(limit);
         Ok(rows)
     }
@@ -428,7 +433,7 @@ fn selects(
                 .is_some_and(|date| since <= date && date < until)
                 && mailboxes_of(cell, key).contains(mailbox)
         }
-        MailSelector::FiledIn(pairs) => mailboxes_of(cell, key)
+        MailSelector::FiledIn(pairs, _) => mailboxes_of(cell, key)
             .iter()
             .any(|mailbox| pairs.iter().any(|(a, m)| a == account && m == mailbox)),
     }

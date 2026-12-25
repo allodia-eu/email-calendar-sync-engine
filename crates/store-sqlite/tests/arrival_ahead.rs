@@ -72,7 +72,7 @@ async fn dates(store: &SqliteStore<ManualClock>) -> Vec<(String, String)> {
         account(),
         MailboxId::try_from("inbox").expect("a valid mailbox id"),
     )];
-    for select in [MailSelector::Newest, MailSelector::FiledIn(&inbox)] {
+    for select in [MailSelector::Newest, MailSelector::FiledIn(&inbox, None)] {
         let rows = store
             .list_mail(&[account()], select, usize::MAX)
             .await

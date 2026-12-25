@@ -5,15 +5,15 @@
 //! `limit` rows; the oldest stops at the first row filed in the mailbox, walking up from the
 //! account's oldest mail.
 
-use std::collections::BTreeMap;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 use engine_core::{
     ids::{AccountId, MailboxId},
     mail::MailFlags,
     time::UtcDateTime,
 };
-use engine_store::{MailListRow, MailboxCounts, Result, StoreError};
-use rusqlite::{Connection, types::Value};
+use engine_store::{MailListRow, MailPlace, MailboxCounts, Result, StoreError};
+use rusqlite::{Connection, Row, types::Value};
 
 use super::{COLUMNS, ORDER, ordering_index, placeholders, read_row, sql_limit};
 use crate::{convert, sql};
@@ -78,43 +78,97 @@ pub(crate) fn in_mailbox(
     raw.into_iter().map(MailListRow::try_from).collect()
 }
 
-/// The key-only walk of one mailbox in one scope: `membership_mailbox_date` read backwards, a
-/// covering index scan with `value` and `scope_key` by equality and the date and key in the order
-/// `ORDER` names, so the plan has no sort and stops after `limit` rows. The scope is bound because
-/// a mailbox id is the account's own, and `membership` knows scopes, not accounts.
+/// The key-only walk of one mailbox's dated mail in one scope, from below a bound on: a range of
+/// `membership_mailbox_date` read backwards, a covering index search with `value` and `scope_key`
+/// by equality and the date and key in the list's order, so the plan has no sort and stops after
+/// `limit` rows, however far down the bound is. The scope is bound because a mailbox id is the
+/// account's own, and `membership` knows scopes, not accounts.
 ///
 /// The index is named for the reason [`ordering_index`] names its own: left to itself SQLite may
 /// prefer `membership_lookup` and sort the whole folder.
-pub(super) const WALK_SQL: &str = "SELECT d.date_utc, d.provider_key FROM membership d \
+pub(super) const DATED_SQL: &str = "SELECT d.date_utc, d.provider_key FROM membership d \
      INDEXED BY membership_mailbox_date \
      WHERE d.kind = 'mailbox' AND d.value = ?1 AND d.scope_key = ?2 \
+     AND (d.date_utc, d.provider_key) < (?4, ?5) \
      ORDER BY d.date_utc DESC, d.provider_key DESC LIMIT ?3";
+
+/// The walk of the undated mail, which ends the list: a range of its own, as a comparison with
+/// `NULL` selects nothing.
+pub(super) const UNDATED_SQL: &str = "SELECT d.date_utc, d.provider_key FROM membership d \
+     INDEXED BY membership_mailbox_date \
+     WHERE d.kind = 'mailbox' AND d.value = ?1 AND d.scope_key = ?2 \
+     AND d.date_utc IS NULL AND d.provider_key < ?4 \
+     ORDER BY d.provider_key DESC LIMIT ?3";
+
+/// Above every text: SQLite sorts a blob after any of them.
+const ABOVE_ALL: Value = Value::Blob(Vec::new());
+
+/// The date (`None` among the undated) and key that `account`'s rows after `place` are below. The
+/// account breaks a tie on the date before the key does.
+fn bound(place: Option<&MailPlace>, account: &AccountId) -> (Option<Value>, Value) {
+    let Some(place) = place else {
+        return (Some(ABOVE_ALL), ABOVE_ALL);
+    };
+    let date = place
+        .date
+        .map(|date| Value::Text(convert::instant_to_text(date)));
+    let key = match account.cmp(&place.account) {
+        Ordering::Less => ABOVE_ALL,
+        Ordering::Equal => Value::Text(place.key.as_str().to_owned()),
+        Ordering::Greater => Value::Text(String::new()),
+    };
+    (date, key)
+}
+
+/// The dates and keys of the first `limit` messages of `mailbox` in `scope` below `bound`.
+fn walk(
+    conn: &Connection,
+    (mailbox, scope): (&str, &str),
+    (date, key): (Option<Value>, Value),
+    limit: usize,
+) -> Result<Vec<(Option<String>, String)>> {
+    let read = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?));
+    let (mut found, undated_from) = match date {
+        Some(date) => {
+            let params = (mailbox, scope, sql_limit(limit), date, key);
+            (sql::query_all(conn, DATED_SQL, params, read)?, ABOVE_ALL)
+        }
+        None => (Vec::new(), key),
+    };
+    if found.len() < limit {
+        let params = (mailbox, scope, sql_limit(limit - found.len()), undated_from);
+        found.extend(sql::query_all(conn, UNDATED_SQL, params, read)?);
+    }
+    Ok(found)
+}
 
 /// The projection of one candidate, by the message's primary key.
 pub(super) fn one_row_sql() -> String {
     format!("SELECT {COLUMNS} FROM message m WHERE m.scope_key = ?1 AND m.provider_key = ?2")
 }
 
-/// One message a walk found: what `ORDER` ranks it by, in the order of its fields so the derived
-/// `Ord` is that ranking read ascending (`None`, an undated message, sorts lowest).
+/// One message a walk found: what the list ranks it by ([`MailPlace`], then the scope), in the
+/// order of its fields so the derived `Ord` is that ranking read ascending (`None`, an undated
+/// message, sorts lowest).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Candidate {
     date: Option<String>,
     account: String,
-    scope: String,
     key: String,
+    scope: String,
 }
 
-/// The newest `limit` rows filed in any of `pairs`, among `accounts`, newest first.
+/// The newest `limit` rows filed in any of `pairs`, among `accounts`, newest first: those after
+/// the place `after`, or from the top.
 ///
 /// Two steps, so the projection (with its correlated membership sub-selects) is paid for the
 /// rows returned and not for every walk's `limit`. First one key-only walk per pair and per scope
-/// of the pair's account ([`WALK_SQL`]; an account has a handful, looked up once, and scopes that
-/// file no mail seek to nothing), each cut at `limit`; they are merged in the order `ORDER`
-/// gives, `(date, account, scope, key)` descending, de-duplicated on `(account, scope, key)` (a
-/// message filed in several named mailboxes is found by each walk; the same key in two scopes of
-/// an account is two rows, as in `Newest`) and cut at `limit`. Then the survivors are projected
-/// by primary key.
+/// of the pair's account ([`walk`]; an account has a handful, looked up once, and scopes that
+/// file no mail seek to nothing), each cut at `limit`; they are merged in the order
+/// `(date, account, key, scope)` descending, de-duplicated on `(date, account, key)`, their
+/// [`MailPlace`] (a message filed in several named mailboxes is found by each walk, and one held in
+/// two scopes of an account by the walk of each), and cut at `limit`. Then the survivors are
+/// projected by primary key.
 ///
 /// # Errors
 ///
@@ -124,6 +178,7 @@ pub(crate) fn newest_filed_in(
     conn: &Connection,
     accounts: &[AccountId],
     pairs: &[(AccountId, MailboxId)],
+    after: Option<&MailPlace>,
     limit: usize,
 ) -> Result<Vec<MailListRow>> {
     let mut scopes: BTreeMap<&AccountId, Vec<String>> = BTreeMap::new();
@@ -139,12 +194,8 @@ pub(crate) fn newest_filed_in(
             )?),
         };
         for scope in held.iter() {
-            let walked = sql::query_all(
-                conn,
-                WALK_SQL,
-                (mailbox.as_str(), scope.as_str(), sql_limit(limit)),
-                |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?)),
-            )?;
+            let folder = (mailbox.as_str(), scope.as_str());
+            let walked = walk(conn, folder, bound(after, account), limit)?;
             found.extend(walked.into_iter().map(|(date, key)| Candidate {
                 date,
                 account: account.as_str().to_owned(),
@@ -154,7 +205,7 @@ pub(crate) fn newest_filed_in(
         }
     }
     found.sort_by(|a, b| b.cmp(a));
-    found.dedup();
+    found.dedup_by(|a, b| (&a.date, &a.account, &a.key) == (&b.date, &b.account, &b.key));
     found.truncate(limit);
     let sql = one_row_sql();
     let mut rows = Vec::with_capacity(found.len());
@@ -236,7 +287,7 @@ fn tally(entry: &mut MailboxCounts, flags: i64, n: usize) {
     }
 }
 
-/// The counting read of one mailbox in one scope: the key-only index seek of [`WALK_SQL`] (value
+/// The counting read of one mailbox in one scope: the key-only index seek of [`DATED_SQL`] (value
 /// and scope by equality, no date bound), each hit joined to its message by primary key for the
 /// `flags` alone, grouped so the statement returns a handful of rows. The cost is the mailbox's
 /// size, not the account's.

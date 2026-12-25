@@ -394,6 +394,9 @@ one request or guarantee with a typed answer.
   state. The mailboxes are read anew with every page, so a role changed elsewhere is never shown
   from memory: on JMAP that is one call in the page's own request, and an account with more
   mailboxes than one `Mailbox/get` takes pays the requests of a mailbox sync on every page.
+  A page starts at a position or after a row (`ListFrom`). A host that continues a list uses the
+  row, which mail arriving or leaving above does not shift; when the row itself is gone the page is
+  the list's first and says so (`ListPage::from_top`), and the host replaces what it holds.
   Sorting, filtering and text search over the same accessor are designed in
   `docs/design/query-and-engine-direct.md`. Bridged adapters have none.
 

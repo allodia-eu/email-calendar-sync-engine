@@ -23,7 +23,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   in one ordered answer) for an account-wide window, or `mailbox_window` (the newest rows filed in
   chosen `(account, mailbox)` pairs, each matched within its own account) for **a folder's list or
   a unified inbox**: filtering `mail_window` to a folder shows nothing for a quiet folder whose
-  mail is older than the account's newest `limit` rows. A list the person sorted or narrowed
+  mail is older than the account's newest `limit` rows. Its next rows are `mailbox_page` after the
+  last row's `place()`; fewer than `limit` is the end of what is stored, not of the server's
+  folder. A list the person sorted or narrowed
   (unread, flagged, with files, addressed to them; by sender, subject, size, importance, flag) is
   `mail_list_ordered`, counted by `mail_count`: it ranks the whole folder before the window is
   cut, so the first page is the true top of the order. Complete its conversations with

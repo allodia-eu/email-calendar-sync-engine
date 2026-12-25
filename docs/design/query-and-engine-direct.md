@@ -286,8 +286,8 @@ fn mail_reads(&self) -> Option<&dyn MailReads> { None }
 
 The first `MailQueries` is narrower and reached from `Account::mail_queries`
 (`docs/agent-guidance/providers.md`, "One account, explicit endings"): `page` lists one mailbox,
-newest first, by message or by conversation, on JMAP. `MailQuery`, continuations and snippets
-extend that trait when they land.
+newest first, by message or by conversation, from a position or after a row, on JMAP.
+`MailQuery`, continuations and snippets extend that trait when they land.
 
 A host holding `Box<dyn Provider>` reaches the capability without upcasting, so the cost
 `providers.md` measured for a sub-trait (97 changed files against 36) does not arise; "not

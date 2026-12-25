@@ -159,7 +159,9 @@ pub use identity::{IdentityControls, SenderIdentity, SenderIdentityId};
 pub use keyword_name::{KeywordName, keyword_named};
 pub use mail_edit::{MailEdit, MailEditReceipt};
 pub use mail_labels::{LabelChange, LabelReceipt, MailLabels};
-pub use mail_queries::{ListFolder, ListPage, ListState, ListThread, MailList, MailQueries};
+pub use mail_queries::{
+    ListFolder, ListFrom, ListPage, ListState, ListThread, MailList, MailQueries,
+};
 pub use mail_rules::{MailRules, guard_version};
 pub use mailbox_edit::{CreateRoleError, MailboxEdit, MailboxEditReceipt};
 pub use mailbox_write::MailboxWrites;

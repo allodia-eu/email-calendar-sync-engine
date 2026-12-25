@@ -7,7 +7,7 @@ use engine_core::{
 };
 
 use super::{
-    mailbox::{WALK_SQL, newest_filed_in, one_row_sql},
+    mailbox::{DATED_SQL, UNDATED_SQL, newest_filed_in, one_row_sql},
     tests::{account, keys, open, plan, seed},
     *,
 };
@@ -17,31 +17,59 @@ fn id(name: &str) -> MailboxId {
     MailboxId::try_from(name).expect("mailbox")
 }
 
-/// The walk is the partial index read backwards: no sort, no scan of the membership table, and the
-/// message is reached by its primary key. A plan that sorted would read the whole folder to return
-/// one page of it, with the same rows.
+/// Each walk is a range of the partial index read backwards: no sort, and no more of the mailbox
+/// visited than the page. The message is reached by its primary key.
 #[test]
-fn the_filed_in_read_walks_its_index_without_a_sort() {
+fn the_filed_in_read_walks_ranges_of_its_index_without_a_sort() {
     let conn = open();
-    for sql in [WALK_SQL.to_owned(), one_row_sql()] {
-        let params = if sql == WALK_SQL {
-            vec![
-                Value::Text("inbox".into()),
-                Value::Text("scope-a".into()),
-                Value::Integer(100),
-            ]
-        } else {
-            vec![Value::Text("scope-a".into()), Value::Text("k".into())]
-        };
-        let plan = plan(&conn, &sql, &params);
-        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
-        assert!(!plan.contains("SCAN"), "{plan}");
-        if sql == WALK_SQL {
-            assert!(
-                plan.contains("COVERING INDEX membership_mailbox_date"),
-                "{plan}"
-            );
+    let text = |value: &str| Value::Text(value.to_owned());
+    let folder = [text("inbox"), text("scope-a"), Value::Integer(100)];
+    let bound = [text("2026-03-01T00:00:00.000000000Z"), text("k")];
+    let dated = [&folder[..], &bound[..]].concat();
+    let undated = [&folder[..], &bound[1..]].concat();
+    for (sql, params, range) in [
+        (DATED_SQL, dated, "(date_utc,provider_key)<(?,?)"),
+        (UNDATED_SQL, undated, "date_utc=? AND provider_key<?"),
+    ] {
+        let sought = format!(
+            "SEARCH d USING COVERING INDEX membership_mailbox_date (value=? AND scope_key=? AND \
+             {range})"
+        );
+        assert_eq!(plan(&conn, sql, &params), sought);
+    }
+    let plan = plan(&conn, &one_row_sql(), &[text("scope-a"), text("k")]);
+    assert!(
+        plan.contains("SEARCH m") && !plan.contains("SCAN"),
+        "{plan}"
+    );
+}
+
+/// Undated mail, which no apply leaves behind and a stored row may still be, ends the list, across
+/// accounts as within one.
+#[test]
+fn pages_reach_the_undated_mail_at_the_end() {
+    let conn = open();
+    for (acct, key, date) in [
+        ("a", "a-dated", Some("2026-03-01T00:00:00.000000000Z")),
+        ("a", "a-u1", None),
+        ("a", "a-u2", None),
+        ("b", "b-u1", None),
+        ("b", "b-u2", None),
+    ] {
+        let scope = format!("scope-{acct}");
+        seed(&conn, &scope, acct, key, date, None, 0, &["inbox"]);
+    }
+    let accounts = [account("a"), account("b")];
+    let pairs = accounts.clone().map(|account| (account, id("inbox")));
+    let list = ["a-dated", "b-u2", "b-u1", "a-u2", "a-u1"];
+    for limit in 1..=5 {
+        let (mut read, mut place) = (Vec::new(), None);
+        while read.len() < list.len() {
+            let page = newest_filed_in(&conn, &accounts, &pairs, place.as_ref(), limit).unwrap();
+            place = Some(page.last().expect("a next page").place());
+            read.extend(keys(&page));
         }
+        assert_eq!(read, list, "{limit} a page");
     }
 }
 
@@ -75,7 +103,7 @@ fn it_reads_each_mailbox_within_its_own_account_and_keeps_a_message_once() {
     );
     let accounts = [account("a"), account("b")];
     let read = |pairs: &[(AccountId, MailboxId)], limit| {
-        keys(&newest_filed_in(&conn, &accounts, pairs, limit).unwrap())
+        keys(&newest_filed_in(&conn, &accounts, pairs, None, limit).unwrap())
     };
 
     let both = [
@@ -98,7 +126,7 @@ fn it_reads_each_mailbox_within_its_own_account_and_keeps_a_message_once() {
         vec!["a1", "a2", "a-undated"],
         "b's inbox is not a's"
     );
-    let only_a = newest_filed_in(&conn, &[account("a")], &both[2..], 100).unwrap();
+    let only_a = newest_filed_in(&conn, &[account("a")], &both[2..], None, 100).unwrap();
     assert!(only_a.is_empty(), "a pair outside the accounts asked about");
 }
 

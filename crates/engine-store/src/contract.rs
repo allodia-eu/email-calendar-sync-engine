@@ -195,7 +195,10 @@ where
     scope_cases::the_newest_mail_filed_in_chosen_mailboxes_is_one_ordered_window(&store, &clock)
         .await;
     let (store, clock) = make();
-    scope_cases::filed_in_orders_ties_and_scopes_exactly_like_newest(&store, &clock).await;
+    scope_cases::filed_in_reads_the_scopes_of_an_account_as_one_list(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::pages_after_a_place_join_into_the_list_whatever_changes_above_it(&store, &clock)
+        .await;
     let (store, clock) = make();
     scope_cases::a_sorted_listing_ranks_the_whole_folder(&store, &clock).await;
     let (store, clock) = make();

@@ -55,6 +55,11 @@ async fn a_quiet_folder_is_listed_though_the_accounts_newest_rows_are_elsewhere(
     let both = engine.mailbox_window(&[id("a"), id("q")], 4).await.unwrap();
     assert_eq!(key_of(&both), vec!["i3", "i2", "i1", "q-old"]);
 
+    let folders = [id("a"), id("q")];
+    let place = both[1].place();
+    let next = engine.mailbox_page(&folders, Some(&place), 10).await;
+    assert_eq!(key_of(&next.unwrap()), vec!["i1", "q-old", "q-older"]);
+
     let nothing = engine.mailbox_window(&[], 10).await.unwrap();
     assert_eq!(key_of(&nothing), Vec::<&str>::new());
     let other = AccountId::try_from("acct-other").unwrap();
