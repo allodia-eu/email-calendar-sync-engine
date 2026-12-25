@@ -1,9 +1,8 @@
-//! The same servers read by `stream_email` and by a widening's band. One message that is not given
-//! must not stop a folder's sync, and it is named on the chunk that moves past it, with none
-//! removed for it.
+//! The same servers read by `stream_email` and by a widening's band, whose chunks cannot name what
+//! was not given. One such message must not stop a folder's sync, and none is removed for it.
 
 use engine_core::sync::Widening;
-use engine_provider::{EmailStream, NotGivenReason};
+use engine_provider::EmailStream;
 
 use super::{
     unread::{passes, without_content, without_flags},
@@ -17,7 +16,6 @@ pub(super) struct Streamed {
     pub(super) patched: Vec<u32>,
     /// The messages held, from a pass that removes the rest.
     pub(super) present: Option<Vec<u32>>,
-    pub(super) not_given: Vec<(u32, NotGivenReason)>,
     pub(super) cursor: String,
     pub(super) sent: String,
 }
@@ -31,9 +29,6 @@ pub(super) async fn drain(mut stream: EmailStream<'_>) -> Streamed {
             .extend(chunk.changed.iter().map(|m| uid(m.id.as_str())));
         read.patched
             .extend(chunk.patched.iter().map(|p| uid(p.key.as_str())));
-        let named = chunk.not_given().iter();
-        read.not_given
-            .extend(named.map(|one| (uid(one.key.as_str()), one.reason)));
         present.extend(chunk.present.iter().map(|key| uid(key.as_str())));
         assert!(chunk.removed.is_empty(), "{:?}", chunk.removed);
         if chunk.is_reconcile_final() {
@@ -70,9 +65,7 @@ pub(super) async fn stream(
     read
 }
 
-const SILENT: [(u32, NotGivenReason); 1] = [(3, NotGivenReason::NoAnswer)];
-
-/// The stream moves on past the message, and says so once.
+/// The feed names the message (`feed_unread_tests.rs`); the stream passes over it and moves on.
 #[tokio::test]
 async fn a_stream_passes_over_a_message_it_cannot_read() {
     for (capabilities, from, window) in passes() {
@@ -82,7 +75,6 @@ async fn a_stream_passes_over_a_message_it_cannot_read() {
         let first = stream(capabilities, from, window, Folder::of(8), quirk()).await;
         assert!(first.changed.contains(&4), "{name}");
         assert!(!first.changed.contains(&3), "{name}");
-        assert_eq!(first.not_given, SILENT, "{name}: {}", first.sent);
         let listed = [1, 2, 3, 4, 5, 6, 7, 8];
         let resumed = from == Some("v1000;n5;g2;m7;b5");
         let present = (!resumed).then(|| listed.to_vec());
@@ -94,7 +86,6 @@ async fn a_stream_passes_over_a_message_it_cannot_read() {
         let from = Some(first.cursor.as_str());
         let next = stream(capabilities, from, window, Folder::of(8), quirk()).await;
         assert!(!next.changed.contains(&3), "{name}: {}", next.sent);
-        assert_eq!(next.not_given, [], "{name}: {}", next.sent);
         assert!(
             next.present.is_none_or(|present| present == listed),
             "{name}"
@@ -109,7 +100,6 @@ async fn a_stream_leaves_the_state_of_a_message_whose_flags_do_not_come() {
         let quirk: Quirk = Box::new(|command, folder| without_flags(command, folder));
         let read = stream(WITHOUT[1], Some(RECONCILED), window, Folder::of(4), quirk).await;
         assert_eq!(read.patched, [1, 2, 4], "{window:?}: {}", read.sent);
-        assert_eq!(read.not_given, SILENT, "{window:?}: {}", read.sent);
         assert_eq!(
             read.present.as_deref(),
             Some(&[1, 2, 3, 4][..]),
@@ -291,9 +281,6 @@ async fn a_band_passes_over_what_it_cannot_read() {
         let read = drain(provider.widen_email(&account, &state, &widening, 2, 0)).await;
         let expected: Vec<u32> = (1..=9).filter(|uid| *uid != missing).collect();
         assert_eq!(read.changed, expected, "{}", sent.lock().unwrap());
-        // The one nobody listed is the next pass's to find.
-        let named: &[_] = if missing == 3 { &SILENT } else { &[] };
-        assert_eq!(read.not_given, named, "{}", sent.lock().unwrap());
         assert_eq!(read.cursor, cursor);
     }
 }

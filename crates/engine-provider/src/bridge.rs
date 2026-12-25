@@ -146,13 +146,12 @@ fn bridge_stream(
             };
             let (listed_all, unproven) = (chunk.is_reconcile_final(), chunk.unproven());
             cut_short = chunk.is_cut_short();
-            let not_given = chunk.not_given().iter().map(|one| one.key.clone()).collect();
             let changes = FeedChanges {
                 changed: chunk.changed,
                 patched: chunk.patched,
                 removed: chunk.removed,
                 present: chunk.present,
-                unreadable: not_given,
+                unreadable: Vec::new(),
                 total: chunk.total,
             };
             // A chunk that only marks a checkpoint repeats the pass's total.

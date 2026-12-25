@@ -348,16 +348,8 @@ one request or guarantee with a typed answer.
   (`FeedChanges::unreadable`, `Seen::unreadable`): the server holds it, so a host keeps what it has
   of it and records that it is missing or out of date. No later pass names it unless it changes
   again. `Finished::covers` answers `false` for such a pass, because the message a host looks for
-  may be that one. A list page names its own (`ListPage::unreadable`). A bridged feed names what its
-  chunks do (next).
-- **Mail a server withholds is named; an answer the adapter cannot read fails.** A server may hold a
-  message and not give it, under an `OK` or with a refusal. An adapter that goes on past one says so
-  on the chunk whose cursor moves past it (`EmailChunk::with_not_given`, a `NotGiven` with its key
-  and reason), and never in silence. `engine-sync` puts it in `FolderSync::not_given`, for the host
-  to log. Where the answer came and the adapter could not read it, the fault is the adapter's:
-  `stream_email` fails with a `Permanent` error that says which message, and stores no cursor past
-  it. A feed may name such a message in `unreadable` instead, and `engine-sync` then fails the pass
-  (`store-and-sync.md`). IMAP's two rules are in `imap-smtp.md`, "Mail the server does not give".
+  may be that one. A list page names its own (`ListPage::unreadable`). A bridged feed never names
+  one: its `Provider` fails, or passes over it in silence (IMAP's `stream_email`, `imap-smtp.md`).
 - **`Stopped::Listed` says whether destroys were lost.** The feed listed the scope instead of its
   changes, without proof that the listing is whole. A host records what it saw and resumes, and
   deletes nothing for being absent. The outcome carries what the listing followed

@@ -299,11 +299,7 @@ where
             let mut timing = SyncTiming::default();
             // Filled through even on the paths that return early, so a folder that failed still
             // says where it got to.
-            let mut not_given = Vec::new();
-            let outcome = stream_email(provider, account, pass, &mut timing, &mut not_given).await;
-            // A pass that lost its lease, or left its cursor held, may have been told twice.
-            not_given.sort_by(|a, b| a.key.cmp(&b.key));
-            not_given.dedup_by(|a, b| a.key == b.key);
+            let outcome = stream_email(provider, account, pass, &mut timing).await;
             let scope = provider.email_scope(account);
             observer.folder_sync_finished(account, &scope, outcome.is_ok());
             let reached_window = outcome.as_ref().is_ok_and(|outcome| outcome.reached);
@@ -311,7 +307,6 @@ where
                 scope,
                 result: outcome.map(|outcome| outcome.applied),
                 reached_window,
-                not_given,
                 elapsed: started.elapsed(),
                 timing,
             }

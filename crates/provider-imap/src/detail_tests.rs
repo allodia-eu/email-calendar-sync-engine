@@ -97,6 +97,7 @@ async fn drain(conn: &mut Connection<MockStream>, cursor: Option<&str>) -> Vec<E
         50,
         0,
         MessageDetail::Identity,
+        crate::unanswered::Unread::PassedOver,
     ));
     let mut chunks = Vec::new();
     while let Some(item) = stream.next().await {

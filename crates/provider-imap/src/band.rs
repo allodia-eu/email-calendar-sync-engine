@@ -22,7 +22,7 @@
 //! - A server that cuts a search off at its `MESSAGELIMIT` is answered from each message's own
 //!   `INTERNALDATE`, with both bounds ([`crate::transport_dates`]).
 //!
-//! What the server does not give is named and gone past, as in a stream ([`Ungiven`]): a band
+//! What the server does not give is passed over, as in a stream ([`Unread::PassedOver`]): a band
 //! removes nothing, and one that failed at it would never end. Where the band could not be counted
 //! ([`crate::whole`]) the kept cursor says so, and the next pass lists the folder and fetches it
 //! again.
@@ -61,7 +61,7 @@ use crate::{
     stream_scan::{Scanned, backfill_scan, last_chunk},
     transport::Connection,
     transport_search::DatedSearch,
-    unanswered::{Held, Ungiven},
+    unanswered::{Held, Unread},
     whole::{Effort, Listing},
 };
 
@@ -95,13 +95,13 @@ where
             let window = widening.to().window_for(mailbox);
             let fresh = Box::pin(crate::stream::stream_email(
                 conn, pool, mailbox, None, window, fetch_batch, chunk_size, detail,
+                Unread::PassedOver,
             ));
             for await chunk in fresh {
                 yield chunk?;
             }
             return;
         };
-        let ungiven = Ungiven::default();
         let kept = MailboxCursor {
             band_low: None,
             ..prior
@@ -153,9 +153,9 @@ where
                 detail,
                 mailbox,
                 select.uid_validity,
-                &ungiven,
+                Unread::PassedOver,
             );
-            yield ungiven.onto(Box::pin(last).await?);
+            yield Box::pin(last).await?;
             return;
         }
         let scan = backfill_scan(
@@ -169,10 +169,10 @@ where
             total,
             chunk_size,
             detail,
-            &ungiven,
+            Unread::PassedOver,
         );
         for await chunk in scan {
-            yield ungiven.onto(chunk?);
+            yield chunk?;
         }
     }
 }

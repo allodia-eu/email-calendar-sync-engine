@@ -4,18 +4,13 @@
 //! §6.4.9), and neither, on some servers, does one the server cannot read, under the same `OK`. The
 //! first is gone and the second is not, so a pass never takes a missing row for either. It asks
 //! which messages there are ([`Held`]), asks once more for the content of those that gave none
-//! ([`ask_again`]), and then names what is still held and not given, and goes on ([`Ungiven`]).
-//!
-//! **None of this is for an answer that came and could not be read.** That fails the pass where it
-//! is parsed ([`crate::parse::parse_fetch`]): asking again would hide a fault of the reader's.
+//! ([`ask_again`]), and then does what its reader can use ([`Unread`]): a feed names what is still
+//! held and not given, and a stream passes over it.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::{Mutex, PoisonError},
-};
+use std::{collections::BTreeSet, sync::Mutex};
 
 use engine_core::ids::{MailboxId, ProviderKey};
-use engine_provider::{EmailChunk, MessageDetail, NotGiven, NotGivenReason};
+use engine_provider::MessageDetail;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
@@ -187,15 +182,13 @@ pub(crate) fn answers_every_uid(read: &BTreeSet<u32>, low: u32, end: u32) -> boo
     low >= end || read.range(low..end).count() == width
 }
 
-/// Messages that gave nothing twice, held or gone, and what the server did about each.
-pub(crate) type Unread = BTreeMap<u32, NotGivenReason>;
-
 /// What a second look at unanswered messages found.
 #[derive(Debug, Default)]
 pub(crate) struct Again {
     /// Those answered this time, whole.
     pub(crate) rows: Vec<FetchRow>,
-    pub(crate) unread: Unread,
+    /// Those that gave nothing twice, held or gone.
+    pub(crate) unread: BTreeSet<u32>,
     pub(crate) stopped: Option<Stopped>,
 }
 
@@ -214,7 +207,7 @@ pub(crate) struct Piece {
     /// Those answered, whole.
     pub(crate) rows: Vec<FetchRow>,
     /// Those that gave nothing.
-    pub(crate) unread: Unread,
+    pub(crate) unread: BTreeSet<u32>,
     /// The lowest of them all.
     pub(crate) low: u32,
 }
@@ -231,10 +224,10 @@ where
     let Some(settled) = apart.next(conn, fetch_items(detail)).await? else {
         return Ok(None);
     };
-    let low = settled.uids.first().copied().unwrap_or(1);
-    let mut unread = reasons(settled.uids, &settled.refused);
+    let mut unread = settled.uids;
+    let low = unread.first().copied().unwrap_or(1);
     let mut rows = settled.rows;
-    rows.retain(|row| row.is_message() && unread.remove(&row.uid).is_some());
+    rows.retain(|row| row.is_message() && unread.remove(&row.uid));
     conn.settle_attachments(&mut rows, detail).await?;
     Ok(Some(Piece { rows, unread, low }))
 }
@@ -260,7 +253,7 @@ where
         match next_again(conn, &mut apart, detail).await {
             Ok(None) => return Ok(again),
             Ok(Some(mut piece)) => {
-                missing.retain(|uid| !piece.unread.contains_key(uid));
+                missing.retain(|uid| !piece.unread.contains(uid));
                 for row in &piece.rows {
                     missing.remove(&row.uid);
                 }
@@ -301,19 +294,8 @@ where
         at: past,
         refusal: ImapError::No(reply),
     });
-    again.unread = reasons(missing, &given.refused);
+    again.unread = missing;
     Ok(again)
-}
-
-fn reasons(uids: BTreeSet<u32>, refused: &BTreeSet<u32>) -> Unread {
-    let reason = |uid| {
-        if refused.contains(&uid) {
-            NotGivenReason::Refused
-        } else {
-            NotGivenReason::NoAnswer
-        }
-    };
-    uids.into_iter().map(|uid| (uid, reason(uid))).collect()
 }
 
 /// The keys of `uids` in `mailbox`.
@@ -327,32 +309,39 @@ pub(crate) fn keys_of(
         .collect()
 }
 
-/// The messages a pass has gone past, which gave nothing asked twice, until the chunk whose cursor
-/// covers them goes out. One without content stays unstored, and one without flags keeps its state.
-/// Neither is called gone, and neither stops the folder. No later delta asks for the content.
-#[derive(Debug, Default)]
-pub(crate) struct Ungiven(Mutex<Vec<NotGiven>>);
+/// What a pass does about a message the server does not give, once it has asked twice. Either way
+/// it goes on, or one message that cannot be read would stop its folder, and never calls the
+/// message gone. The cursor moves past it, so no later delta asks for the content.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Unread<'a> {
+    /// Passes over it: a chunk has no place to say so. One without content stays unstored, and one
+    /// without flags keeps its state.
+    PassedOver,
+    /// Names it here, before the chunk whose cursor covers it.
+    NamedIn(&'a Mutex<Vec<ProviderKey>>),
+}
 
-impl Ungiven {
-    /// Notes those of `unread` that the server holds: all but the ones a whole listing shows to be
-    /// gone.
+impl Unread<'_> {
+    /// Reports those of `uids`, which gave nothing twice, that the server holds: all but the ones a
+    /// whole listing shows to be gone.
     ///
     /// # Errors
     ///
     /// Those of the listing.
-    pub(crate) async fn note_held<S>(
-        &self,
+    pub(crate) async fn report<S>(
+        self,
         conn: &mut Connection<S>,
-        mut unread: Unread,
+        uids: &BTreeSet<u32>,
         mailbox: &MailboxId,
         uid_validity: u32,
     ) -> ImapResult<()>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send,
     {
-        let (Some((&lowest, _)), Some((&highest, _))) =
-            (unread.first_key_value(), unread.last_key_value())
-        else {
+        if matches!(self, Self::PassedOver) {
+            return Ok(());
+        }
+        let (Some(&lowest), Some(&highest)) = (uids.first(), uids.last()) else {
             return Ok(());
         };
         let search = DatedSearch {
@@ -361,27 +350,26 @@ impl Ungiven {
             ..DatedSearch::default()
         };
         let listing = conn.list_counted(search, Effort::Light).await?;
-        if listing.proof.is_some() {
-            unread.retain(|uid, _| listing.uids.contains(uid));
-        }
-        self.note(unread, mailbox, uid_validity);
+        let held = match listing.proof {
+            Some(_) => &listing.uids & uids,
+            None => uids.clone(),
+        };
+        self.name(held, mailbox, uid_validity);
         Ok(())
     }
 
-    /// Notes `unread`, held or gone, for a pass with no session left to ask on.
-    pub(crate) fn note(&self, unread: Unread, mailbox: &MailboxId, uid_validity: u32) {
-        let named = unread
-            .into_iter()
-            .map(|(uid, why)| NotGiven::new(message_key(mailbox.as_str(), uid_validity, uid), why));
-        self.lock().extend(named);
-    }
-
-    /// `chunk`, naming what was noted since the one before.
-    pub(crate) fn onto(&self, chunk: EmailChunk) -> EmailChunk {
-        chunk.with_not_given(core::mem::take(&mut *self.lock()))
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<NotGiven>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Reports `uids`, held or gone, for a pass with no session left to ask on.
+    pub(crate) fn name(
+        self,
+        uids: impl IntoIterator<Item = u32>,
+        mailbox: &MailboxId,
+        uid_validity: u32,
+    ) {
+        if let Self::NamedIn(named) = self {
+            named
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(keys_of(uids, mailbox, uid_validity));
+        }
     }
 }

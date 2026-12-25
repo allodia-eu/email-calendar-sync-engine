@@ -16,7 +16,7 @@ use engine_core::{
     sync::{SyncScope, SyncState, SyncUpdate, Widening},
     time::UtcDateTime,
 };
-use engine_provider::{EmailStream, NotGiven};
+use engine_provider::EmailStream;
 use engine_store::{
     ApplyBatch, LeaseRequest, Store, StoreError, StoreRead, SyncApplied, SyncLease,
 };
@@ -110,9 +110,6 @@ pub(crate) struct Run<'r, S, O> {
     /// The cursor the store holds for the scope, as this pass last left it.
     pub(crate) left: Option<SyncState>,
     pub(crate) totals: RunningApplied,
-    /// The messages the pass went past without having them, each noted once the commit whose
-    /// cursor covers it is stored: from then on no pass may name it again, however this one ends.
-    pub(crate) not_given: &'r mut Vec<NotGiven>,
 }
 
 impl<S, O> Run<'_, S, O>
@@ -149,7 +146,6 @@ where
             };
             let chunk = item?;
             cut_short = chunk.is_cut_short();
-            let not_given = chunk.not_given().to_vec();
             let listed = progress.list(&chunk.changed);
             progress.total = chunk.total;
             let is_reconcile_final = chunk.is_reconcile_final();
@@ -165,12 +161,8 @@ where
                 listed,
             };
             let committed = self.commit(commit, &progress, widening, timing).await?;
-            if let Drained::Stale = committed {
-                return Ok(committed);
-            }
-            self.not_given.extend(not_given);
             // A reconcile ends on its final (tombstoning) chunk.
-            if is_reconcile_final {
+            if is_reconcile_final || matches!(committed, Drained::Stale) {
                 return Ok(committed);
             }
         }

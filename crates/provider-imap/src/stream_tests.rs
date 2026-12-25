@@ -81,6 +81,7 @@ async fn drain(
         batch,
         chunk,
         engine_provider::MessageDetail::Full,
+        crate::unanswered::Unread::PassedOver,
     ));
     let mut chunks = Vec::new();
     while let Some(item) = stream.next().await {
@@ -214,6 +215,7 @@ async fn a_windowed_backfill_fetches_only_the_in_window_uids() {
         2,
         0,
         engine_provider::MessageDetail::Full,
+        crate::unanswered::Unread::PassedOver,
     ));
     let mut chunks = Vec::new();
     while let Some(item) = stream.next().await {

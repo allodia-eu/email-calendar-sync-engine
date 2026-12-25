@@ -63,7 +63,7 @@ use crate::{
     sync::{Delta, End},
     transport::Connection,
     transport_search::DatedSearch,
-    unanswered::{Unread, answers_every_uid, ask_again},
+    unanswered::{answers_every_uid, ask_again},
     whole::{Effort, Listing, Proof},
 };
 
@@ -149,7 +149,7 @@ where
     let every_arrival = answers_every_uid(&answered, synced_below, uid_next);
     let proof = Proof::of_changes(reconciled, vanished.whole, every_arrival);
     let (end, unread, stopped) = if let Some(proof) = proof {
-        (End::Changes(proof), Unread::new(), None)
+        (End::Changes(proof), BTreeSet::new(), None)
     } else {
         // An arrival that gave nothing was expunged meanwhile, or not given.
         let mut present = match listing {

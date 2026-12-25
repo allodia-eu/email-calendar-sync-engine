@@ -58,12 +58,12 @@ use crate::{
     transport::Connection,
     transport_command::format_imap_date,
     transport_search::DatedSearch,
-    unanswered::{Held, Stopped, Ungiven, keys_of},
+    unanswered::{Held, Stopped, Unread, keys_of},
     whole::{Effort, Listing},
 };
 
-/// Streams the bound mailbox's email for one pass. A message the server holds and does not give is
-/// named on the chunk that moves past it ([`EmailChunk::not_given`]). See the module docs.
+/// Streams the bound mailbox's email for one pass, which `unread` tells what to do about a message
+/// the server holds and does not give. See the module docs.
 #[allow(clippy::too_many_arguments)] // the listing inputs are all distinct
 pub(crate) fn stream_email<'a, S>(
     conn: &'a mut Connection<S>,
@@ -74,12 +74,12 @@ pub(crate) fn stream_email<'a, S>(
     fetch_batch: usize,
     chunk_size: usize,
     detail: MessageDetail,
+    unread: Unread<'a>,
 ) -> impl Stream<Item = ProviderResult<EmailChunk>> + Send + 'a
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
 {
     async_stream::try_stream! {
-        let ungiven = Ungiven::default();
         let fetch_batch = conn.negotiated.within_message_limit(fetch_batch);
         let qresync = conn.qresync_enabled();
         let select = if qresync {
@@ -190,9 +190,9 @@ where
                     detail,
                     mailbox,
                     uid_validity,
-                    &ungiven,
+                    unread,
                 );
-                yield within(ungiven.onto(Box::pin(last).await?), window);
+                yield within(Box::pin(last).await?, window);
                 return;
             }
             let scan = backfill_scan(
@@ -206,10 +206,10 @@ where
                 total,
                 chunk_size,
                 detail,
-                &ungiven,
+                unread,
             );
             for await chunk in scan {
-                yield within(ungiven.onto(chunk?), window);
+                yield within(chunk?, window);
             }
             return;
         }
@@ -247,7 +247,7 @@ where
             yield within(chunk, window);
         }
         if let Some(Stopped { at, refusal }) = delta.stopped {
-            ungiven.note(delta.unread, mailbox, uid_validity);
+            unread.name(delta.unread, mailbox, uid_validity);
             // Below `at` nothing is left to fetch. Every change since the cursor is still to be told
             // as a whole, so the baseline stays, and the next pass lists the folder. Where no
             // arrival was settled the position is still the cursor's own.
@@ -258,15 +258,13 @@ where
                 ..prior
             };
             if at > prior.uid_next {
-                let reached = reached.encode();
-                let chunk = EmailChunk::additive(Vec::new(), Vec::new(), delta.total, reached);
-                yield ungiven.onto(chunk);
+                yield EmailChunk::additive(Vec::new(), Vec::new(), delta.total, reached.encode());
             }
             Err(refusal)?;
             return;
         }
-        ungiven
-            .note_held(conn, delta.unread, mailbox, uid_validity)
+        unread
+            .report(conn, &delta.unread, mailbox, uid_validity)
             .await?;
         // A band in progress rides through the delta on the same UID space (`crate::band`).
         let next = MailboxCursor {
@@ -282,7 +280,7 @@ where
         let additive = |next: MailboxCursor| {
             EmailChunk::additive(Vec::new(), Vec::new(), delta.total, next.encode())
         };
-        let last = match delta.end {
+        yield match delta.end {
             // The keys went out with the chunks before.
             End::Listed(_, proof) => {
                 let next = proof.settled(next).encode();
@@ -296,7 +294,6 @@ where
             })
             .with_unproven(ListedAfter::LostCheckpoint),
         };
-        yield ungiven.onto(last);
     }
 }
 

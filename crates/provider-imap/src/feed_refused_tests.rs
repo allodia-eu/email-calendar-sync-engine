@@ -77,9 +77,6 @@ async fn one_refused_message_does_not_stop_its_folder() {
                 let name = format!("{capabilities:?} {from:?} {refusal} {item}");
                 let (one, sent) = provider(capabilities, &folder, refuses).await;
                 let read = streamed(&one, from).await;
-                let withheld = [(11, engine_provider::NotGivenReason::Refused)];
-                let named: &[_] = if item == "ENVELOPE" { &withheld } else { &[] };
-                assert_eq!(read.not_given, named, "{name}");
                 let mut changed = read.changed.clone();
                 changed.dedup();
                 assert_eq!(

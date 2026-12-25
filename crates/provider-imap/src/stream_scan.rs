@@ -19,7 +19,7 @@ use crate::{
     stream_completion::Completion,
     stream_groups::Group,
     transport::Connection,
-    unanswered::{Held, Ungiven, keys_of, next_again},
+    unanswered::{Held, Unread, keys_of, next_again},
 };
 
 /// Streams the backfill's descending UID `groups` row by row, emitting an additive
@@ -28,7 +28,7 @@ use crate::{
 /// are `completion`'s.
 ///
 /// A message of a group that `held` names and that gave no content is asked for again before the
-/// group's checkpoint, and noted in `ungiven` if it still gives none ([`crate::unanswered`]). So
+/// group's checkpoint, and `unread` hears of it if it still gives none ([`crate::unanswered`]). So
 /// is what a server that refuses the group for one message did not give ([`crate::refused`]).
 ///
 /// When the backfill started with no prior watermark, the **last** group's chunk carries every
@@ -47,7 +47,7 @@ pub(crate) fn backfill_scan<'c, S>(
     total: Option<usize>,
     chunk_size: usize,
     detail: MessageDetail,
-    ungiven: &'c Ungiven,
+    unread: Unread<'c>,
 ) -> impl Stream<Item = ProviderResult<EmailChunk>> + 'c
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
@@ -145,10 +145,10 @@ where
                             total,
                         );
                     }
-                    scanned.passed.extend(piece.unread.keys());
-                    ungiven
-                        .note_held(conn, piece.unread, mailbox, uid_validity)
+                    unread
+                        .report(conn, &piece.unread, mailbox, uid_validity)
                         .await?;
+                    scanned.passed.extend(piece.unread);
                 }
                 if !apart.is_done() {
                     // The server may stop answering before the group ends. The next pass goes on from
@@ -179,7 +179,7 @@ where
                     detail,
                     mailbox,
                     uid_validity,
-                    ungiven,
+                    unread,
                 );
                 yield Box::pin(last).await?;
                 return;
@@ -217,7 +217,7 @@ pub(crate) async fn last_chunk<S>(
     detail: MessageDetail,
     mailbox: &MailboxId,
     uid_validity: u32,
-    ungiven: &Ungiven,
+    unread: Unread<'_>,
 ) -> ProviderResult<EmailChunk>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -236,8 +236,8 @@ where
         read.insert(row.uid);
         changed.push(message_from_fetch(row, mailbox, uid_validity));
     }
-    ungiven
-        .note_held(conn, again.unread, mailbox, uid_validity)
+    unread
+        .report(conn, &again.unread, mailbox, uid_validity)
         .await?;
     let listed = if completion.reconciles() {
         let listed = held.present(conn, read).await?;

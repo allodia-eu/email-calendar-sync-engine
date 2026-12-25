@@ -488,13 +488,6 @@ Step 6 lands in small, tested slices. Order and status:
    host's product surface, a duration is a fact, and this is the same seam
    `ConnectObserver` uses.
 
-   **`FolderSync::not_given` is mail the server holds and did not give**, each with a key and a
-   reason (`NotGivenReason::NoAnswer` or `Refused`). The folder synced without it, so `is_ok` does
-   not count it. A host logs a warning for a folder where it is not empty, whether the folder's
-   `result` is `Ok` or not: new mail is named once and not asked for again until the folder is read
-   afresh. A key may hold the folder's name, which a log may have to leave out. An answer the engine
-   could not read is not here but in `result`, as a `Permanent` provider error.
-
    **It returns a `MailSyncReport`, not a `Result`**, because a partial failure is the
    ordinary case: `account_steps` (a **store** fault, never a network one), `mailboxes`,
    and one `FolderSync` per folder with its own result and elapsed time. Collapsing

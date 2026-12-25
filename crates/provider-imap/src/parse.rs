@@ -230,73 +230,49 @@ pub(crate) fn parse_list(lines: &[Vec<u8>]) -> ImapResult<Vec<ListRow>> {
     Ok(rows)
 }
 
-/// Reads `UID FETCH` untagged responses into [`FetchRow`]s. Other responses are skipped, whatever
-/// they hold, and so are rows without a `UID` (an unsolicited flag-only `FETCH`).
+/// Reads `UID FETCH` untagged responses into [`FetchRow`]s. Rows without a `UID`
+/// (e.g. an unsolicited flag-only `FETCH`) are skipped, never errored. What is there and cannot be
+/// read is an error, or its message would read as one the server did not give.
 ///
 /// Once UIDONLY is enabled the server answers `<uid> UIDFETCH (…)` instead (RFC 9586), and
 /// the number in front is the UID whether or not the body repeats it.
-///
-/// # Errors
-///
-/// [`ImapError::Protocol`], naming the message, for a row that is there and cannot be read
-/// ([`fetch_row`]). It is never left out: a row that is not there reads as a message the server did
-/// not give, which a pass goes on past ([`crate::unanswered`]).
 pub(crate) fn parse_fetch(lines: &[Vec<u8>]) -> ImapResult<Vec<FetchRow>> {
     let mut rows = Vec::new();
     for line in lines {
-        let Some((number, numbered_by_uid)) = fetch_number(line) else {
+        let items = items_of(line)?;
+        // `<seq> FETCH (k v k v ...)` or `<uid> UIDFETCH (k v k v ...)`
+        let [number, keyword, body, ..] = items.as_slice() else {
             continue;
         };
-        let by_number = |fault: &str| {
-            let kind = if numbered_by_uid { "UID" } else { "number" };
-            unreadable(kind, number, fault)
+        let numbered_by_uid = match keyword.as_atom() {
+            Some(atom) if atom.eq_ignore_ascii_case("FETCH") => false,
+            Some(atom) if atom.eq_ignore_ascii_case("UIDFETCH") => true,
+            _ => continue,
         };
-        let items = match items_of(line) {
-            Ok(items) => items,
-            Err(ImapError::Protocol(fault)) => return Err(by_number(&fault)),
-            Err(other) => return Err(other),
-        };
-        // `<seq> FETCH (k v k v ...)` or `<uid> UIDFETCH (k v k v ...)`
-        let Some(pairs) = items.get(2).and_then(Item::as_list) else {
-            return Err(by_number("it is no list of items"));
-        };
-        let leading_uid = match numbered_by_uid.then(|| uid_of(&items[0])) {
-            Some(None) => return Err(by_number("its UID is no number")),
-            Some(uid) => uid,
-            None => None,
-        };
-        match fetch_row(pairs, leading_uid) {
-            Ok(row) => rows.extend(row),
-            Err((Some(uid), fault)) => return Err(unreadable("UID", uid, fault)),
-            Err((None, fault)) => return Err(by_number(fault)),
+        let pairs = body.as_list().ok_or_else(|| unreadable("FETCH row"))?;
+        let leading_uid = numbered_by_uid
+            .then(|| number.as_atom().and_then(|a| a.parse().ok()))
+            .flatten();
+        if let Some(row) = fetch_row(pairs, leading_uid)? {
+            rows.push(row);
         }
     }
     Ok(rows)
 }
 
-/// The number that opens a `FETCH` or `UIDFETCH` response, and whether it is the UID. `None` for
-/// any other response, such as an `OK` whose text no grammar binds.
-fn fetch_number(line: &[u8]) -> Option<(u64, bool)> {
-    let mut words = line
-        .split(|byte| matches!(byte, b' ' | b'(' | b'\r' | b'\n'))
-        .filter(|word| !word.is_empty());
-    let number = words.next()?;
-    let digits = number.iter().take_while(|byte| byte.is_ascii_digit());
-    let digits: String = digits.map(|&byte| char::from(byte)).collect();
-    let keyword = words.next()?;
-    let by_uid = keyword.eq_ignore_ascii_case(b"UIDFETCH");
-    (!digits.is_empty() && (by_uid || keyword.eq_ignore_ascii_case(b"FETCH")))
-        .then(|| (digits.parse().unwrap_or(u64::MAX), by_uid))
-}
-
-fn uid_of(item: &Item) -> Option<u32> {
-    item.as_atom()?.parse().ok().filter(|&uid| uid > 0)
-}
-
-fn unreadable(kind: &str, number: impl core::fmt::Display, fault: &str) -> ImapError {
+fn unreadable(what: &str) -> ImapError {
     ImapError::protocol(format!(
-        "the server's answer for message {kind} {number} cannot be read: {fault}"
+        "the {what} the server sent for a message cannot be read"
     ))
+}
+
+/// The list `value` is, `None` for `NIL`.
+fn list_of<'i>(value: &'i Item, what: &str) -> ImapResult<Option<&'i [Item]>> {
+    match value {
+        Item::Nil => Ok(None),
+        Item::List(items) => Ok(Some(items)),
+        _ => Err(unreadable(what)),
+    }
 }
 
 /// Whether a `FETCH` line has no `UID`, so that [`parse_fetch`] leaves it out: what it reported is
@@ -326,19 +302,8 @@ pub(crate) fn names_no_uid(lines: &[Vec<u8>]) -> bool {
 
 /// Interprets a `FETCH` body's `key value` pairs into a [`FetchRow`]; `None` if no
 /// `UID` is present there or in `leading_uid`.
-///
-/// An item that is `NIL` or not there is one the server did not give. What is there and cannot be
-/// read fails, with the UID where one was read: an item without a name or a value, a UID, the
-/// flags, the envelope and the header section. A date or a size alone does not, since the message
-/// is stored without it, unless nothing else shows the row to be a message. What stands inside an
-/// envelope is the sender's, and a field of it that cannot be read is left out.
-fn fetch_row(
-    pairs: &[Item],
-    leading_uid: Option<u32>,
-) -> Result<Option<FetchRow>, (Option<u32>, &'static str)> {
+fn fetch_row(pairs: &[Item], leading_uid: Option<u32>) -> ImapResult<Option<FetchRow>> {
     let mut uid = leading_uid;
-    let mut fault = None;
-    let mut undated = None;
     let mut flags = Vec::new();
     let mut internal_date = None;
     let mut size = None;
@@ -349,10 +314,7 @@ fn fetch_row(
     let mut gmail = crate::parse_gmail::GmailItems::default();
     let mut iter = pairs.iter();
     while let Some(key) = iter.next() {
-        let Some(key) = key.as_atom() else {
-            fault = fault.or(Some("an item in it has no name"));
-            continue;
-        };
+        let Some(key) = key.as_atom() else { continue };
         // A body-section item (`BODY[HEADER.FIELDS (REFERENCES)] <value>`) does not
         // tokenize as a single atom key: the section spec's brackets, list, and
         // spaces split it into `BODY[HEADER.FIELDS` + `(REFERENCES)` + `]` before the
@@ -361,48 +323,24 @@ fn fetch_row(
         if key.to_ascii_uppercase().starts_with("BODY[") {
             let value = drain_body_section(key, &mut iter);
             header_fields = value.and_then(Item::as_nstring);
-            if header_fields.is_none() && value != Some(&Item::Nil) {
-                fault = fault.or(Some("its header section is no string"));
-            }
             continue;
         }
-        let Some(value) = iter.next() else {
-            fault = fault.or(Some("its last item has no value"));
-            break;
-        };
-        let given = *value != Item::Nil;
+        let value = iter.next().ok_or_else(|| unreadable("FETCH row"))?;
         match key.to_ascii_uppercase().as_str() {
-            "UID" => match uid_of(value) {
-                Some(named) => uid = Some(named),
-                None => fault = fault.or(Some("its UID is no number")),
-            },
+            "UID" => {
+                let number = value.as_atom().and_then(|a| a.parse().ok());
+                uid = Some(number.ok_or_else(|| unreadable("UID"))?);
+            }
             "FLAGS" => {
-                let listed = value.as_list().unwrap_or_default();
-                let atoms = listed.iter().filter_map(Item::as_atom);
-                flags = atoms.map(str::to_owned).collect();
-                let is_flag = |item: &Item| matches!(item, Item::Atom(_) | Item::Nil);
-                if given && !value.as_list().is_some_and(|all| all.iter().all(is_flag)) {
-                    fault = fault.or(Some("its FLAGS are no list of flags"));
-                }
+                flags = list_of(value, "FLAGS")?
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|i| i.as_atom().map(str::to_owned))
+                    .collect();
             }
-            "INTERNALDATE" => {
-                internal_date = value.as_nstring();
-                if given && internal_date.is_none() {
-                    undated = Some("its INTERNALDATE is no string");
-                }
-            }
-            "RFC822.SIZE" => {
-                size = value.as_atom().and_then(|a| a.parse().ok());
-                if given && size.is_none() {
-                    undated = Some("its RFC822.SIZE is no number");
-                }
-            }
-            "ENVELOPE" => {
-                envelope = value.as_list().map(envelope_of);
-                if given && envelope.is_none() {
-                    fault = fault.or(Some("its ENVELOPE is no list"));
-                }
-            }
+            "INTERNALDATE" => internal_date = value.as_nstring(),
+            "RFC822.SIZE" => size = value.as_atom().and_then(|a| a.parse().ok()),
+            "ENVELOPE" => envelope = list_of(value, "ENVELOPE")?.map(envelope_of),
             "BODYSTRUCTURE" => structure = Some(has_downloadable_part(value)),
             "MODSEQ" => modseq = crate::parse_gmail::single_number(value),
             other => gmail.read(other, value),
@@ -414,7 +352,7 @@ fn fetch_row(
             .is_some_and(|headers| engine_mime::is_single_text_body(headers.as_bytes()))
             .then_some(false)
     });
-    let row = uid.map(|uid| FetchRow {
+    Ok(uid.map(|uid| FetchRow {
         uid,
         flags,
         internal_date,
@@ -424,12 +362,7 @@ fn fetch_row(
         header_fields,
         modseq,
         gmail,
-    });
-    let is_message = row.as_ref().is_some_and(FetchRow::is_message);
-    match fault.or(undated.filter(|_| !is_message)) {
-        Some(fault) => Err((uid, fault)),
-        None => Ok(row),
-    }
+    }))
 }
 
 /// Consumes the remainder of a `BODY[...]` section spec and returns the body value

@@ -10,19 +10,9 @@ use crate::queue_mail_edit;
 
 /// A folder whose passes stream the chunks they are given, in turn, and whose edits are never
 /// answered.
-pub(super) struct Scripted {
+struct Scripted {
     inner: FakeMail,
     passes: Mutex<Vec<Vec<ProviderResult<EmailChunk>>>>,
-}
-
-impl Scripted {
-    pub(super) fn of(passes: Vec<Vec<ProviderResult<EmailChunk>>>) -> Self {
-        let inbox = mailbox("a", "Inbox", Some(MailboxRole::Inbox));
-        Self {
-            inner: FakeMail::new(vec![inbox], Vec::new()),
-            passes: Mutex::new(passes),
-        }
-    }
 }
 
 #[async_trait::async_trait]
@@ -81,10 +71,16 @@ fn reported(id: &str, checkpoint: &str) -> EmailChunk {
 async fn flagged_after(chunks: Vec<ProviderResult<EmailChunk>>) -> bool {
     let clock = clock();
     let store = SqliteStore::open_in_memory(clock.clone()).unwrap();
-    let provider = Scripted::of(vec![
-        vec![Ok(reported("m1", "1")), Ok(reported("m2", "2"))],
-        chunks,
-    ]);
+    let provider = Scripted {
+        inner: FakeMail::new(
+            vec![mailbox("a", "Inbox", Some(MailboxRole::Inbox))],
+            Vec::new(),
+        ),
+        passes: Mutex::new(vec![
+            vec![Ok(reported("m1", "1")), Ok(reported("m2", "2"))],
+            chunks,
+        ]),
+    };
     let sync = async || {
         sync_mail(
             core::slice::from_ref(&provider),

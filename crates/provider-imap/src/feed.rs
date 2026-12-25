@@ -34,6 +34,8 @@
 //! message was read, the count's own where that came last ([`crate::whole`]), and another value
 //! fails the pass ([`ImapError::Renumbered`]). The next pass starts the folder over.
 
+use std::sync::{Mutex, PoisonError};
+
 use engine_core::{
     ids::{AccountId, MailboxId},
     sync::{MailboxWindows, SyncScope, SyncState},
@@ -51,6 +53,7 @@ use crate::{
     error::{ImapError, ImapResult},
     provider::ImapProvider,
     transport::Connection,
+    unanswered::Unread,
 };
 
 /// The feed of the one folder an [`ImapProvider`] is bound to
@@ -135,6 +138,7 @@ where
             // Its borrow ends as `ImapProvider::folder_stream`'s does: before the error, and
             // parked only after a refusal.
             let mut ended: Result<Option<End>, ProviderError> = Ok(None);
+            let unread = Mutex::new(Vec::new());
             {
                 let chunks = crate::stream::stream_email(
                     &mut connection,
@@ -145,6 +149,7 @@ where
                     tuning.fetch_batch,
                     tuning.chunk_size,
                     provider.detail,
+                    Unread::NamedIn(&unread),
                 );
                 futures_util::pin_mut!(chunks);
                 let mut said = None;
@@ -158,7 +163,10 @@ where
                     };
                     let (unproven, listed_all) = (chunk.unproven(), chunk.is_reconcile_final());
                     let advance_to = chunk.advance_to.take();
-                    let (kind, changes) = changes_of(chunk);
+                    let (kind, mut changes) = changes_of(chunk);
+                    changes.unreadable = core::mem::take(
+                        &mut *unread.lock().unwrap_or_else(PoisonError::into_inner),
+                    );
                     // A chunk that only marks a checkpoint repeats the pass's total.
                     if !changes.is_empty() || changes.total != said {
                         said = changes.total;
@@ -239,17 +247,12 @@ fn changes_of(chunk: EmailChunk) -> (SyncKind, FeedChanges) {
         PassMode::Additive => SyncKind::Delta,
         PassMode::Reconcile => SyncKind::Snapshot,
     };
-    let unreadable = chunk
-        .not_given()
-        .iter()
-        .map(|one| one.key.clone())
-        .collect();
     let changes = FeedChanges {
         changed: chunk.changed,
         patched: chunk.patched,
         removed: chunk.removed,
         present: chunk.present,
-        unreadable,
+        unreadable: Vec::new(),
         total: chunk.total,
     };
     (kind, changes)

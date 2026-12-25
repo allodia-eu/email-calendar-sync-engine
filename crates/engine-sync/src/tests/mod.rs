@@ -73,7 +73,6 @@ mod mail_sync;
 mod mailbox_edit;
 mod mailbox_windows;
 mod mailbox_windows_account;
-mod not_given;
 mod order;
 mod pass_end;
 mod queued_edits;

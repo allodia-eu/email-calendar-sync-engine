@@ -346,6 +346,7 @@ async fn delta(server: &[&str], cursor: &str, capabilities: &[&str]) -> Vec<Emai
         50,
         0,
         engine_provider::MessageDetail::Full,
+        crate::unanswered::Unread::PassedOver,
     )
     .map(Result::unwrap)
     .collect()

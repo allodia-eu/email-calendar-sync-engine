@@ -32,7 +32,7 @@ use engine_core::{
     ids::{AccountId, MailboxId},
     sync::{MailboxWindows, SyncScope, SyncState, Widening},
 };
-use engine_provider::{NotGiven, Provider, ProviderError};
+use engine_provider::{Provider, ProviderError};
 use engine_store::{LeaseRequest, Store, StoreError, StoreRead, SyncApplied};
 
 use crate::{
@@ -144,7 +144,7 @@ pub(crate) struct FolderOutcome {
     pub(crate) reached: bool,
 }
 
-/// Streams one folder's mail into the store, filling `timing` and `not_given` as it goes.
+/// Streams one folder's mail into the store, filling `timing` as it goes.
 ///
 /// One claim runs the plan its stored cursor calls for ([`Plan`]): a fresh pass, a delta, or a
 /// delta and then the widening to the depth asked. The delta goes first, so new mail shows before
@@ -157,7 +157,6 @@ pub(crate) async fn stream_email<P, S, O>(
     account: &AccountId,
     pass: &FolderPass<'_, S, O>,
     timing: &mut SyncTiming,
-    not_given: &mut Vec<NotGiven>,
 ) -> Result<FolderOutcome, SyncError>
 where
     P: Provider,
@@ -215,7 +214,6 @@ where
             keep_alive: KeepAlive::new(store, &lease, req.ttl),
             left: claim.state,
             totals: RunningApplied::default(),
-            not_given,
         };
         let phases = run_plan(provider, &mut run, first, widening.as_ref(), &depth, timing).await;
         match phases {

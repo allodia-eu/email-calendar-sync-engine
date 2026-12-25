@@ -33,7 +33,7 @@ pub(crate) const SESSIONS: [&[&str]; 2] = [&["QRESYNC", "LIST-STATUS"], &["LIST-
 const LOST: [Option<&str>; 3] = [None, Some("v1000;n7;g0;m7;r"), Some("v1000;n7;m7")];
 
 /// The account's one folder.
-pub(crate) const LISTED: &str = "* LIST () \"/\" \"INBOX\"\r\n* STATUS \"INBOX\" (UNSEEN 0)\r\n";
+const LISTED: &str = "* LIST () \"/\" \"INBOX\"\r\n* STATUS \"INBOX\" (UNSEEN 0)\r\n";
 
 pub(crate) fn account() -> AccountId {
     AccountId::try_from("imap-acct").unwrap()
@@ -78,7 +78,7 @@ pub(crate) async fn sync(provider: &ImapProvider<DuplexStream>, store: &Mirror) 
     .await
 }
 
-pub(crate) fn uid(key: &str) -> u32 {
+fn uid(key: &str) -> u32 {
     let (_, uid) = key.split_once(":u").unwrap();
     uid.split_once('@').unwrap().0.parse().unwrap()
 }
