@@ -145,7 +145,8 @@ where
             if index != last_index {
                 // An intermediate group checkpoints its lowest UID (the resume point).
                 let checkpoint = completion.checkpoint(group.low);
-                yield EmailChunk::additive(core::mem::take(&mut buf), Vec::new(), total, checkpoint);
+                let found = core::mem::take(&mut buf);
+                yield EmailChunk::additive(found, Vec::new(), total, checkpoint);
             }
         }
         let mut held = conn.held(search, listing, before, &read).await?;
