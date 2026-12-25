@@ -1,6 +1,6 @@
 //! Folder-list and message snapshot/delta fetch + paging for the Graph provider.
 //!
-//! Two passes feed [`messages_page`]:
+//! Two passes read [`listed_page`]:
 //! - **snapshot** (`cursor` `None`): the initial `messages/delta` enumeration returns *full*
 //!   objects; each becomes a `changed` + `present` entry, and the pass ends at the
 //!   `@odata.deltaLink` (the cursor to persist).
@@ -24,13 +24,14 @@ use serde_json::Value;
 
 use crate::{
     error::GraphError,
-    json::{req_str, wrap_id},
     mail_cursor,
+    mail_pass::Asked,
     normalize::{
         FOLDER_EXPAND, MESSAGE_EXPAND, RECORD_ROLES, WELL_KNOWN_ROLES, apply_roles,
-        folder_from_json, message_from_json, message_select, well_known_folder_id,
+        folder_from_json, message_select, well_known_folder_id,
     },
     normalize_state::{MESSAGE_STATE_SELECT, names_only_state, state_from_json},
+    readable::{Reading, entry_key},
     transport::GraphClient,
 };
 
@@ -146,27 +147,18 @@ async fn optional_well_known_id(
     }
 }
 
-/// How a listing reads each message: at which detail, and which categories are keywords.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Reading<'a> {
-    pub(crate) detail: MessageDetail,
-    pub(crate) names: &'a [KeywordName],
-}
-
 /// Re-fetches one message by id, at the listing's detail (the delta changed-id re-fetch).
 async fn message(
     client: &GraphClient,
     id: &MessageId,
-    reading: Reading<'_>,
-) -> Result<Message, GraphError> {
-    let select = message_select(reading.detail);
-    let doc = client
-        .get(&client.url(&format!(
-            "/messages/{}?$select={select}&$expand={MESSAGE_EXPAND}",
-            id.as_str()
-        )))
-        .await?;
-    message_from_json(&doc, reading.names)
+    detail: MessageDetail,
+) -> Result<Value, GraphError> {
+    let select = message_select(detail);
+    let url = client.url(&format!(
+        "/messages/{}?$select={select}&$expand={MESSAGE_EXPAND}",
+        id.as_str()
+    ));
+    client.get(&url).await
 }
 
 /// Fetches one message's raw RFC 822 MIME via the `$value` endpoint — the source the
@@ -212,30 +204,51 @@ async fn message_state(
     Ok(state_from_json(&doc, names))
 }
 
-/// Fetches one page of the bound folder's messages (see the module docs). `floor`
-/// (the per-sync window's date floor) windows the **initial** snapshot to messages
-/// received on or after that date; later pages follow the server's links, which
-/// carry the window. `fetch_batch` is the most messages the page is asked for
-/// ([`page_size_prefer`]).
+/// One page of a folder's delta, and what its [`SyncPage`] does not say.
+#[derive(Debug)]
+pub(crate) struct ListedPage {
+    pub(crate) page: SyncPage<Message>,
+    /// The keys of a snapshot's messages that came without an `internetMessageId`, for
+    /// [`window::Listed`].
+    pub(crate) without_id: Vec<ProviderKey>,
+    /// The messages that could not be read
+    /// ([`Unreadable::Named`](crate::readable::Unreadable::Named)).
+    pub(crate) unreadable: Vec<ProviderKey>,
+    /// How many entries the answer held.
+    pub(crate) entries: usize,
+    /// Whether it named an `@odata.deltaLink`, which Graph documents as the end of a round.
+    pub(crate) linked: bool,
+}
+
+/// Fetches one page of the messages `asked` for (see the module docs). Its floor (the per-sync
+/// window's date floor) windows the **initial** snapshot to messages received on or after that
+/// date; later pages follow the server's links, which carry the window. Its `fetch_batch` is the
+/// most messages the page is asked for ([`page_size_prefer`]).
 ///
-/// Beside the page, the keys of its messages that came without an `internetMessageId`, for
-/// [`window::Listed`].
+/// `gone` holds what the pass has removed and not handed on whole since, and the page brings it up
+/// to date. A reader that applies page by page holds those messages no more, so one that is named
+/// again by a change of its state alone is read whole.
 pub(crate) async fn listed_page(
     client: &GraphClient,
-    folder: &MailboxId,
-    cursor: Option<&SyncState>,
+    asked: Asked<'_>,
     page: Option<&PageToken>,
-    floor: Option<CalendarDate>,
     reading: Reading<'_>,
-    fetch_batch: usize,
-) -> Result<(SyncPage<Message>, Vec<ProviderKey>), GraphError> {
+    gone: &mut HashSet<ProviderKey>,
+) -> Result<ListedPage, GraphError> {
+    let Asked {
+        folder,
+        cursor,
+        floor,
+        fetch_batch,
+        ..
+    } = asked;
     let names = reading.names;
     let kind = if cursor.is_none() {
         SyncKind::Snapshot
     } else {
         SyncKind::Delta
     };
-    // `stream_email` hands on only a cursor taken at its own detail.
+    // `mail_pass` hands on only a cursor taken at its own detail.
     let link = cursor
         .map(|cursor| {
             mail_cursor::link(cursor, reading.detail)
@@ -254,12 +267,13 @@ pub(crate) async fn listed_page(
     let mut removed = Vec::new();
     let mut present = Vec::new();
     let mut without_id = Vec::new();
-    // The messages whose last entry so far is no `@removed`.
-    let mut standing = HashSet::new();
-    for entry in value_array(&doc, "messages delta")? {
+    let mut unreadable = Vec::new();
+    let entries = value_array(&doc, "messages delta")?;
+    for entry in entries {
+        let key = entry_key(entry)?;
         if entry.get("@removed").is_some() {
-            let key = entry_key(entry)?;
-            standing.remove(&key);
+            unreadable.retain(|named| *named != key);
+            gone.insert(key.clone());
             removed.push(key);
             continue;
         }
@@ -273,13 +287,14 @@ pub(crate) async fn listed_page(
         // (importance, a draft's subject) changed content, and is read whole below
         // (`names_only_state`). A **snapshot** never takes this branch: its entries are
         // always full, and a state change carries no key into `present`, so one here would
-        // be tombstoned at the end of the pass.
-        if kind == SyncKind::Delta && entry.get("@odata.etag").is_none() && names_only_state(entry)
+        // be tombstoned at the end of the pass. Nor does a message in `gone`.
+        if kind == SyncKind::Delta
+            && entry.get("@odata.etag").is_none()
+            && names_only_state(entry)
+            && !gone.contains(&key)
         {
-            let key = entry_key(entry)?;
             match message_state(client, &key, names).await {
                 Ok(state) => {
-                    standing.insert(key.clone());
                     let change = MailStateChange::new(key, state);
                     net::read_into_whole(&mut changed, &change);
                     patched.push(change);
@@ -291,30 +306,43 @@ pub(crate) async fn listed_page(
             }
             continue;
         }
-        let full = if entry.get("@odata.etag").is_some() {
-            message_from_json(entry, names)?
+        let read = if entry.get("@odata.etag").is_some() {
+            reading.message(entry, entry)?
         } else {
-            let id = MessageId::new(entry_key(entry)?);
-            match message(client, &id, reading).await {
-                Ok(full) => full,
+            let id = MessageId::new(key);
+            match message(client, &id, reading.detail).await {
+                Ok(full) => reading.message(entry, &full)?,
                 Err(GraphError::Status { status: 404, .. }) => continue,
                 Err(other) => return Err(other),
             }
         };
-        standing.insert(full.id.key().clone());
+        let key = read.as_ref().map_or_else(|key| key, |full| full.id.key());
+        gone.remove(key);
         if kind == SyncKind::Snapshot {
-            present.push(full.id.key().clone());
+            present.push(key.clone());
             // Read from the entry: an empty `<>` is no `Message-ID` to the message, and is one
             // here.
             if entry.get("internetMessageId").is_none_or(Value::is_null) {
-                without_id.push(full.id.key().clone());
+                without_id.push(key.clone());
             }
         }
-        changed.push(full);
+        match read {
+            Ok(full) => {
+                unreadable.retain(|named| named != full.id.key());
+                changed.push(full);
+            }
+            // An older reading of it would pass for the message as it is.
+            Err(key) => {
+                changed.retain(|full| *full.id.key() != key);
+                unreadable.push(key);
+            }
+        }
     }
 
     let next_page = odata_link(&doc, "@odata.nextLink").map(PageToken::new);
-    let next_cursor = match odata_link(&doc, "@odata.deltaLink") {
+    let delta_link = odata_link(&doc, "@odata.deltaLink");
+    let (entries, linked) = (entries.len(), delta_link.is_some());
+    let next_cursor = match delta_link {
         Some(delta) => mail_cursor::taken(&delta, reading.detail),
         None => cursor
             .cloned()
@@ -330,22 +358,13 @@ pub(crate) async fn listed_page(
         next_cursor,
         total: None,
     };
-    Ok((net::as_last_named(page, &standing), without_id))
-}
-
-/// The page alone.
-#[cfg(test)]
-pub(crate) async fn messages_page(
-    client: &GraphClient,
-    folder: &MailboxId,
-    cursor: Option<&SyncState>,
-    page: Option<&PageToken>,
-    floor: Option<CalendarDate>,
-    reading: Reading<'_>,
-    fetch_batch: usize,
-) -> Result<SyncPage<Message>, GraphError> {
-    let listed = listed_page(client, folder, cursor, page, floor, reading, fetch_batch).await?;
-    Ok(listed.0)
+    Ok(ListedPage {
+        page: net::as_last_named(page, gone),
+        without_id,
+        unreadable,
+        entries,
+        linked,
+    })
 }
 
 /// The most messages one delta page is asked for, and what a `fetch_batch` of `0` asks for.
@@ -425,11 +444,6 @@ fn value_array<'a>(doc: &'a Value, what: &str) -> Result<&'a Vec<Value>, GraphEr
         .ok_or_else(|| GraphError::protocol(format!("{what} response had no value array")))
 }
 
-/// The `ProviderKey` of a delta entry (its `id`).
-fn entry_key(entry: &Value) -> Result<ProviderKey, GraphError> {
-    wrap_id(ProviderKey::new(req_str(entry, "id")?), "message id")
-}
-
 /// An `@odata.*` link field as an owned absolute URL.
 fn odata_link(doc: &Value, key: &str) -> Option<String> {
     doc.get(key).and_then(Value::as_str).map(str::to_owned)
@@ -442,8 +456,18 @@ mod net;
 pub(crate) mod window;
 
 #[cfg(test)]
+#[path = "fetch_page_tests.rs"]
+mod page_tests;
+#[cfg(test)]
+pub(crate) use page_tests::{messages_page, one_page};
+
+#[cfg(test)]
 #[path = "fetch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "fetch_folders_tests.rs"]
+mod folders_tests;
 
 #[cfg(test)]
 #[path = "fetch_roles_tests.rs"]

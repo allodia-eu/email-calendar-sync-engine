@@ -2,7 +2,10 @@ use engine_provider::MessageDetail;
 use serde_json::json;
 
 use super::*;
-use crate::test_support::{fake_client, fake_client_logged};
+use crate::{
+    readable::Unreadable,
+    test_support::{fake_client, fake_client_logged},
+};
 
 fn inbox() -> MailboxId {
     MailboxId::try_from("folder-inbox").unwrap()
@@ -30,6 +33,7 @@ fn listing<'a>(client: &'a GraphClient, folder: &'a MailboxId) -> WindowListing<
     let reading = Reading {
         detail: MessageDetail::Identity,
         names: &[],
+        unreadable: Unreadable::Fails,
     };
     let floor = CalendarDate::new(2026, 4, 1).unwrap();
     WindowListing::new(client, folder, floor, reading, 2)

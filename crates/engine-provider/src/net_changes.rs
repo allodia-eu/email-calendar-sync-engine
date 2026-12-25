@@ -12,6 +12,11 @@ use crate::FeedChanges;
 /// What the items of one pass come to, each message as it last was: one destroyed after it was
 /// listed is only destroyed, and one listed again is held once.
 ///
+/// A state change after a destroy says that the server holds the message, so the destroy is taken
+/// back. The change alone serves only a reader that has the message
+/// ([`FeedChanges::patched`]), and one that applies item by item has dropped it. A feed that can
+/// meet this order sends the message whole.
+///
 /// # Examples
 ///
 /// ```
@@ -83,6 +88,7 @@ impl<T> NetChanges<T> {
             self.changed.put(message.id.key().clone(), keep(message));
         }
         for change in later.patched {
+            self.removed.forget(&change.key);
             self.patched.put(change.key.clone(), change);
         }
         for key in later.removed {

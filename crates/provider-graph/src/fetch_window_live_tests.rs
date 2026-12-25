@@ -14,14 +14,15 @@ use engine_provider::{MessageDetail, PageToken, Provider};
 use futures_util::StreamExt;
 
 use super::{
-    super::{listed_page, page_size, well_known_id},
+    super::{ListedPage, one_page, page_size, well_known_id},
     *,
 };
-use crate::GraphProvider;
+use crate::{GraphProvider, readable::Unreadable};
 
 const READING: Reading<'static> = Reading {
     detail: MessageDetail::Identity,
     names: &[],
+    unreadable: Unreadable::Fails,
 };
 
 fn client() -> Option<GraphClient> {
@@ -76,7 +77,9 @@ async fn live_the_count_and_the_listing_name_every_message_the_delta_does() {
         let (mut delta, mut entries, mut next) = (BTreeSet::new(), 0, None::<PageToken>);
         loop {
             let (page, floor) = (next.as_ref(), Some(floor));
-            let (page, without_id) = listed_page(&client, &folder, None, page, floor, READING, 0)
+            let ListedPage {
+                page, without_id, ..
+            } = one_page(&client, &folder, None, page, floor, READING, 0)
                 .await
                 .unwrap();
             entries += page.present.len();
@@ -140,10 +143,13 @@ async fn live_a_window_is_read_whole_from_a_whole_delta_and_from_a_cut_one() {
     }
 
     let (batch, reading) = (count.div_ceil(3).max(1), READING);
-    let (first, without_id) =
-        listed_page(&client, &folder, None, None, Some(floor), reading, batch)
-            .await
-            .unwrap();
+    let ListedPage {
+        page: first,
+        without_id,
+        ..
+    } = one_page(&client, &folder, None, None, Some(floor), reading, batch)
+        .await
+        .unwrap();
     let mut listed = Listed::default();
     listed.add(&first, without_id);
     let (from_delta, mut left_out) = (first.changed.len(), 0);

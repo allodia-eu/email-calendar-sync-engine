@@ -54,21 +54,21 @@ fn set_state(whole: &mut Message, state: MailState) {
 }
 
 /// `page` with each message either removed or not, and whole at most once, as last named.
-/// `standing` are the messages whose last entry is no `@removed`.
+/// Of the messages it removes, those not in `gone` were named again after.
 ///
 /// The page's chunks then come to the same in any split. Across pages that takes a caller that
 /// applies them one after the other, as the sync does. `Provider::sync_email` merges a pass into
 /// one update, in which a message removed on one page and whole on a later one is still both.
 pub(super) fn as_last_named(
     mut page: SyncPage<Message>,
-    standing: &HashSet<ProviderKey>,
+    gone: &HashSet<ProviderKey>,
 ) -> SyncPage<Message> {
     let mut named = HashSet::new();
     page.changed.reverse();
     (page.changed).retain(|whole| named.insert(whole.id.key().clone()));
     page.changed.reverse();
 
-    page.removed.retain(|key| !standing.contains(key));
+    page.removed.retain(|key| gone.contains(key));
     if page.removed.is_empty() {
         return page;
     }

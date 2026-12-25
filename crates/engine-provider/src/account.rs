@@ -65,8 +65,11 @@ pub enum FeedGuarantee {
     ProgressOnly,
     /// The adapter emits the terminal outcome where it knows the server's answer ended, and the
     /// server documents that its answers may lag behind what it has accepted. Everything it
-    /// reports is true and a later pass reports the rest, so it is good enough to copy from. It
-    /// is never enough to judge whether a write landed: one accepted a moment ago may be missing
+    /// reports is true and a later pass reports what was late, so it is good enough to copy from.
+    /// Where a delta may also have been cut, it ends as
+    /// [`PassOutcome::Progress`](crate::PassOutcome::Progress): what was cut is in no later pass,
+    /// and takes a new listing. It is never enough to judge whether a write landed: one accepted a
+    /// moment ago may be missing
     /// from a pass asked for after it returned. So neither
     /// [`PassOutcome::Exhausted`](crate::PassOutcome::Exhausted) nor
     /// [`PassOutcome::Complete`](crate::PassOutcome::Complete) of such a feed makes a
