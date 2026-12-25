@@ -271,21 +271,68 @@ each over its own `GraphClient` on the same token. The mail layers:
   not cheaply resumable mid-pass, so intermediate chunks **hold** the cursor and a crash
   re-runs the pass. A `SyncWindow { since }` passed **per sync** bounds the initial
   snapshot via a `receivedDateTime ge` `$filter`, so a large folder syncs only recent
-  mail. A delta cannot carry a filter (the `deltaLink` is opaque), so a message moved into
-  the folder is reported however old it is; the engine drops it on apply
-  (`SyncWindow::admits`, `store-and-sync.md`), which is where the bound holds for every
-  adapter. `GraphProvider::with_since` survives only as the `default_sync_window` the
-  whole-scope `sync_email` drain fetches under. The `chunk_size` knob is the commit
-  granularity; the `fetch_batch` knob is each delta page's `odata.maxpagesize` (**Page
+  mail (its documented cap is below). A delta cannot carry a filter (the `deltaLink` is
+  opaque), so a message moved into the folder is reported however old it is; the engine
+  drops it on apply (`SyncWindow::admits`, `store-and-sync.md`), which is where the bound
+  holds for every adapter. `GraphProvider::with_since` survives only as the
+  `default_sync_window` the whole-scope `sync_email` drain fetches under. The `chunk_size`
+  knob is the commit granularity; the `fetch_batch` knob is each delta page's `odata.maxpagesize` (**Page
   size**, above).
 - **What a snapshot does not prove.** Microsoft documents that a delta answer can lack a change
   already accepted ("due to replication delays, the changes to the object do not show up
-  immediately", [delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview))
-  and that a message delta under a `$filter` "returns only up to 5,000 messages"
-  ([messages](https://learn.microsoft.com/en-us/graph/delta-query-messages)). Neither shows in the
-  answer, so the snapshot's last chunk is marked `with_unproven` and the bridge
-  ends it as `Listed` (`providers.md`), after `LostCheckpoint` when the pass was given a cursor:
-  what was deleted between an expired deltaLink and the start of the snapshot is in no pass.
+  immediately", [delta query overview](https://learn.microsoft.com/en-us/graph/delta-query-overview)).
+  That does not show in the answer, so the snapshot's last chunk is marked `with_unproven` and the
+  bridge ends it as `Listed` (`providers.md`), after `LostCheckpoint` when the pass was given a
+  cursor: what was deleted between an expired deltaLink and the start of the snapshot is in no pass.
+- **A filtered snapshot is counted before it removes anything** (`fetch::window`). Microsoft
+  documents that a message delta under a `$filter` "returns only up to 5,000 messages", and that
+  its order is not guaranteed without `$orderby=receivedDateTime desc`, the one order it takes
+  ([messages](https://learn.microsoft.com/en-us/graph/delta-query-messages)). It documents no sign
+  of a cut in the answer, and a store that took a cut one for the whole window would remove mail
+  the server holds. So every windowed snapshot sends that `$orderby`, and then asks
+  `/mailFolders/{id}/messages?$count=true` under the same filter: one request, 0.1 s in a folder
+  of 170 messages and up to 0.8 s in one of 23,124. It needs no `ConsistencyLevel` header, which
+  is for directory objects.
+  - **Any other count than the delta listed:** the adapter lists the window from
+    `/mailFolders/{id}/messages`, stores what the delta left out and reconciles against both, at
+    one request per page of the window. It does the same where the count cannot be had. A smaller
+    count is no proof either: more messages may have been deleted since the delta than it left
+    out. What a later page of the delta takes back (`@removed`) does not count as listed. So an
+    arrival or a deletion between the delta and the count costs a listing.
+  - **Only entries with an `internetMessageId` are compared.** The delta of Deleted Items also
+    names items that `/messages` neither lists nor counts, and that answer `404` as messages: 262
+    of 1,297 on a work account, 129 of 129 on a personal one. None has the property, as calendar
+    items and contacts have none; a message whose header is empty has it, as `<>`. Counted with
+    the rest they would hide as many messages the delta left out. In the 63 other folders
+    compared, the count and the delta agreed.
+  - **The listing pages by date, not by `@odata.nextLink`.** That link is a `$skip` count
+    (observed December 2026): a message deleted while the window is read moves another past the
+    reader. Each page asks for what was received before the second after the last one's oldest
+    message, because a filter `le` the `receivedDateTime` a message reports did not match that
+    message (observed), as if a fraction of a second is compared and left out of the answer.
+  - **A listing that cannot prove itself whole removes nothing.** That is a full page of 1,000
+    within one second with older mail behind it, an answer out of order, a refusal that would meet
+    every pass (a `400`, say), or a listing that found a message the delta had not named in a
+    folder where the delta did name items `/messages` does not: older items may be missing with
+    it. One message that arrives in Deleted Items between the delta and the count is enough for
+    that. What can be read is still stored, past a crowded second or an answer out of order by the
+    server's own links. The pass ends with an additive chunk, `with_unproven` and
+    `with_cut_short`, and **its cursor advances and is recorded as covering the window**. So a
+    message it missed is not fetched again, and one the server deleted before it stays stored,
+    until the listing starts over: a `410`, a cleared cursor or a widened window. Neither the sync
+    report nor a bridged pass says so.
+  - **A failure that may pass** (`401`, `408`, `429`, `5xx`, a lost connection) fails the pass and
+    leaves the cursor. The exception is a `5xx` on one of the server's own links: that listing can
+    prove nothing any more, so a second one in a row ends it.
+  - **What the count does not see:** a cut that left out exactly as many messages as were deleted
+    between the delta and the count, and one that left out only items `/messages` does not count.
+    Both read as whole.
+  - **The cap was not observed.** On one Exchange Online mailbox in December 2026 the filtered
+    delta returned every message of windows holding 4,902 to 23,124, newest first with and without
+    the `$orderby`. Whether the deltaLink of an answer that was cut reports changes to the
+    messages left out is therefore not known. `src/fetch_window_live_tests.rs` compares count,
+    delta and listing on any mailbox; it stands beside the code because no whole pass reaches the
+    listing otherwise.
 - **Keyword/revision mapping.** `isRead`→`$seen`, `isDraft`→`$draft`,
   `flag.flagStatus == "flagged"`→`$flagged`; `internetMessageId` is preserved
   bracket-stripped as a threading hint (never identity); `conversationId`→thread

@@ -33,7 +33,8 @@ use crate::{
 };
 
 /// How the orchestrator must apply a pass's chunks — set by the adapter, constant
-/// across every chunk of one pass.
+/// across every chunk of one pass, except that a reconcile that could not list its scope whole
+/// ends on an [`Additive`](Self::Additive) chunk and so tombstones nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassMode {
     /// Apply each chunk **additively** (upserts plus explicit `removed` keys) and
@@ -75,7 +76,7 @@ impl PassMode {
 /// (`Message` is `PartialEq` but not `Eq`, so neither is this.)
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmailChunk {
-    /// How the orchestrator applies this pass (constant across chunks).
+    /// How the orchestrator applies this chunk (constant across a pass, but see [`PassMode`]).
     pub mode: PassMode,
     /// Messages created or updated in this chunk (upserts).
     pub changed: Vec<Message>,
@@ -221,7 +222,10 @@ impl EmailChunk {
     ///
     /// The cursor advances to where the pass got and the next pass continues from it; until one
     /// comes back without the mark, the passes are not the whole difference since the first
-    /// one's cursor. Only an additive delta is cut short: a snapshot that cannot finish fails.
+    /// one's cursor. A snapshot that meets a passing failure fails and keeps its cursor. One that
+    /// cannot list its scope whole for a reason that lasts ends cut short and
+    /// [`unproven`](Self::unproven): its cursor counts as covering the scope, and no later pass
+    /// fetches what it missed until the scope is listed again.
     #[must_use]
     pub fn is_cut_short(&self) -> bool {
         self.cut_short
