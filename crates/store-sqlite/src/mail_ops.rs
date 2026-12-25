@@ -21,8 +21,10 @@
 //! The order is `date_utc DESC, account DESC, scope_key DESC, provider_key DESC` throughout —
 //! newest first, undated last (descending, SQLite sorts `NULL` below every value), and **total**,
 //! so the window a `LIMIT` cuts does not depend on which rows the storage layer happened to visit
-//! first. It is exactly the key order of `message_date` and, with the account fixed by equality, of
-//! `message_account_date`, so satisfying it costs no sort.
+//! first. **FiledIn** alone breaks a tie on the key before the scope, the order of
+//! [`MailPlace`], so that a page can start after any row. It is exactly the key order of
+//! `message_date` and, with the account fixed by equality, of `message_account_date`, so satisfying
+//! it costs no sort.
 
 use engine_core::{
     ids::{AccountId, MailboxId, MessageIdHeader, ProviderKey, ThreadId},
@@ -31,7 +33,7 @@ use engine_core::{
     time::UtcDateTime,
     version::{ChangeKey, ETag, ModSeq, RevisionTokens},
 };
-use engine_store::{MailListRow, MailSelector, Result};
+use engine_store::{MailListRow, MailPlace, MailSelector, Result};
 use rusqlite::{Connection, Row, types::Value};
 
 use crate::{convert, sql};
@@ -96,8 +98,8 @@ pub(crate) enum Selector {
         since: UtcDateTime,
         until: UtcDateTime,
     },
-    /// The newest messages filed in any of these (account, mailbox) pairs.
-    FiledIn(Vec<(AccountId, MailboxId)>),
+    /// The newest messages filed in any of these (account, mailbox) pairs, after the place.
+    FiledIn(Vec<(AccountId, MailboxId)>, Option<MailPlace>),
 }
 
 /// Takes ownership of a borrowed selector so it can cross onto the blocking pool, answering
@@ -107,8 +109,10 @@ pub(crate) enum Selector {
 pub(crate) fn own(select: MailSelector<'_>) -> Option<Selector> {
     match select {
         MailSelector::Newest => Some(Selector::Newest),
-        MailSelector::Threads([]) | MailSelector::Keys([]) | MailSelector::FiledIn([]) => None,
-        MailSelector::FiledIn(pairs) => Some(Selector::FiledIn(pairs.to_vec())),
+        MailSelector::Threads([]) | MailSelector::Keys([]) | MailSelector::FiledIn([], _) => None,
+        MailSelector::FiledIn(mailboxes, after) => {
+            Some(Selector::FiledIn(mailboxes.to_vec(), after.cloned()))
+        }
         MailSelector::Threads(threads) => Some(Selector::Threads(threads.to_vec())),
         MailSelector::Keys(keys) => Some(Selector::Keys(keys.to_vec())),
         MailSelector::Mailbox { since, until, .. } if since >= until => None,
@@ -154,7 +158,9 @@ pub(crate) fn list_mail(
             since,
             until,
         } => mailbox::in_mailbox(conn, accounts, mailbox, (*since, *until), limit),
-        Selector::FiledIn(pairs) => mailbox::newest_filed_in(conn, accounts, pairs, limit),
+        Selector::FiledIn(pairs, after) => {
+            mailbox::newest_filed_in(conn, accounts, pairs, after.as_ref(), limit)
+        }
     }
 }
 

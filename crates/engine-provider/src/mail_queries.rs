@@ -40,6 +40,15 @@ impl MailList {
     }
 }
 
+/// Where in a list a page starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListFrom {
+    /// The zero-based position. A row that comes or goes above it shifts what is there.
+    Position(u32),
+    /// The row that follows this one, wherever the row now is: the last row of the page before.
+    After(ProviderKey),
+}
+
 /// The server's name for what a list held. Two pages with the same one are slices of the same
 /// list. It is not a feed's [`Checkpoint`](crate::Checkpoint): no pass starts from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +76,9 @@ pub struct ListPage {
     pub messages: Vec<Message>,
     /// The position of the first row, as the server applied it.
     pub position: u32,
+    /// The row this page was to follow ([`ListFrom::After`]) is no longer in the list, so the page
+    /// is the list's first one: a host replaces the rows it holds.
+    pub from_top: bool,
     /// The list's length, when the server counted it.
     pub total: Option<u32>,
     /// The list's state, where the server has one.
@@ -111,13 +123,13 @@ pub struct ListFolder {
 /// Lists answered by the server.
 #[async_trait]
 pub trait MailQueries: Send + Sync {
-    /// Up to `limit` rows of `list` from the zero-based `position`; fewer where the server
-    /// answers fewer at once. A mailbox the account does not have is not an error: it is absent
-    /// from [`ListPage::folders`].
+    /// Up to `limit` rows of `list` starting at `from`; fewer where the server answers fewer at
+    /// once, and none past its end. A mailbox the account does not have is not an error: it is
+    /// absent from [`ListPage::folders`].
     ///
     /// # Errors
     ///
     /// Returns a classified [`ProviderError`](crate::ProviderError) when the server cannot be
     /// asked or refuses.
-    async fn page(&self, list: &MailList, position: u32, limit: u32) -> ProviderResult<ListPage>;
+    async fn page(&self, list: &MailList, from: &ListFrom, limit: u32) -> ProviderResult<ListPage>;
 }

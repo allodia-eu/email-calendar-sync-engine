@@ -171,7 +171,7 @@ pub(in crate::contract) async fn a_sorted_listing_ranks_the_whole_folder<S: Stor
     let newest = store
         .list_mail(
             core::slice::from_ref(&a),
-            MailSelector::FiledIn(&inbox),
+            MailSelector::FiledIn(&inbox, None),
             usize::MAX,
         )
         .await

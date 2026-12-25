@@ -13,7 +13,7 @@ use engine_core::{
     ids::ProviderKey,
     mail::{MailboxRole, Message},
 };
-use engine_provider::{Account, MailList};
+use engine_provider::{Account, ListFrom, MailList};
 
 #[allow(
     dead_code,
@@ -21,6 +21,8 @@ use engine_provider::{Account, MailList};
 )]
 mod own_mailbox;
 use own_mailbox::OwnMailbox;
+
+const TOP: ListFrom = ListFrom::Position(0);
 
 fn subjects(messages: &[Message]) -> Vec<&str> {
     let subject = |m: &'_ Message| m.envelope.subject.is_some();
@@ -63,7 +65,8 @@ async fn pages_of_a_mailbox_join_into_its_list_newest_first() {
         (6, vec!["g"]),
         (9, vec![]),
     ] {
-        let page = queries.page(&list, position, 3).await.unwrap();
+        let from = ListFrom::Position(position);
+        let page = queries.page(&list, &from, 3).await.unwrap();
         assert_eq!(subjects(&page.messages), rows);
         assert_eq!(page.total, Some(7));
         assert_eq!(page.threads, []);
@@ -91,7 +94,7 @@ async fn a_conversation_is_one_row_with_its_messages_from_every_mailbox() {
     let queries = jmap.mail_queries().unwrap();
     let inbox = own.mailbox("inbox");
     let list = MailList::conversations(inbox.clone());
-    let page = queries.page(&list, 0, 10).await.unwrap();
+    let page = queries.page(&list, &TOP, 10).await.unwrap();
 
     assert_eq!(keys(&page.messages), [newest.clone(), single.clone()]);
     assert_eq!(page.total, Some(2));
@@ -112,7 +115,7 @@ async fn a_conversation_is_one_row_with_its_messages_from_every_mailbox() {
 
     // Without collapsing, the same mailbox has a row per message.
     let list = MailList::messages(own.mailbox("inbox"));
-    let page = queries.page(&list, 0, 10).await.unwrap();
+    let page = queries.page(&list, &TOP, 10).await.unwrap();
     assert_eq!(page.total, Some(3));
 }
 
@@ -131,8 +134,8 @@ async fn two_accounts_that_share_ids_each_list_their_own_mail() {
     assert_eq!(one.mailbox("inbox"), two.mailbox("inbox"));
     let (first, second) = (one.jmap().await, two.jmap().await);
     let list = MailList::conversations(one.mailbox("inbox"));
-    let of_one = first.mail_queries().unwrap().page(&list, 0, 10);
-    let of_two = second.mail_queries().unwrap().page(&list, 0, 10);
+    let of_one = first.mail_queries().unwrap().page(&list, &TOP, 10);
+    let of_two = second.mail_queries().unwrap().page(&list, &TOP, 10);
     let (of_one, of_two) = tokio::join!(of_one, of_two);
     for (page, subject) in [(of_one.unwrap(), "of one"), (of_two.unwrap(), "of two")] {
         assert_eq!(subjects(&page.messages), [subject]);

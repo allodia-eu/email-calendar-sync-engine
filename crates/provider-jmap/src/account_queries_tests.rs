@@ -7,7 +7,7 @@ use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
     mail::{MailboxRole, Message},
 };
-use engine_provider::{Account, ListFolder, ListPage, ListState, MailList};
+use engine_provider::{Account, ListFolder, ListFrom, ListPage, ListState, MailList};
 use serde_json::{Value, json};
 
 use crate::{
@@ -65,7 +65,10 @@ fn inbox() -> MailboxId {
 
 async fn ask(jmap: &JmapAccount, list: &MailList, limit: u32) -> ListPage {
     let queries = jmap.mail_queries().unwrap();
-    queries.page(list, 4, limit).await.unwrap()
+    queries
+        .page(list, &ListFrom::Position(4), limit)
+        .await
+        .unwrap()
 }
 
 fn ids(messages: &[Message]) -> Vec<&str> {
@@ -108,6 +111,40 @@ async fn a_page_of_messages_is_one_request_and_keeps_the_querys_order() {
         })
     );
     assert_eq!(sent[1][1]["#ids"]["path"], "/ids");
+}
+
+#[tokio::test]
+async fn a_page_after_a_message_names_it_as_the_anchor() {
+    let (jmap, exec) = jmap(vec![page(&[("e1", "t1")], None)], 500);
+    let after = ListFrom::After(ProviderKey::new("e9").unwrap());
+    let queries = jmap.mail_queries().unwrap();
+    let list = MailList::messages(inbox());
+    let page = queries.page(&list, &after, 50).await.unwrap();
+    assert_eq!((page.position, page.from_top), (4, false));
+    let query = &calls(&exec, 0)[0][1];
+    assert_eq!(
+        (&query["anchor"], &query["anchorOffset"]),
+        (&json!("e9"), &json!(1))
+    );
+    assert_eq!(query.get("position"), None);
+}
+
+#[tokio::test]
+async fn a_page_after_a_message_that_is_gone_is_the_first_page_and_says_so() {
+    let gone = json!({ "methodResponses": [
+        ["error", { "type": "anchorNotFound" }, "0"],
+        ["error", { "type": "invalidResultReference" }, "1"],
+        ["Mailbox/get", { "state": "m", "list": [] }, "2"],
+    ] });
+    let (jmap, exec) = jmap(vec![gone, page(&[("e1", "t1")], None)], 500);
+    let after = ListFrom::After(ProviderKey::new("e9").unwrap());
+    let queries = jmap.mail_queries().unwrap();
+    let list = MailList::messages(inbox());
+    let page = queries.page(&list, &after, 50).await.unwrap();
+    assert!(page.from_top);
+    assert_eq!(ids(&page.messages), ["e1"]);
+    let query = &calls(&exec, 1)[0][1];
+    assert_eq!((&query["position"], query.get("anchor")), (&json!(0), None));
 }
 
 /// The rows are read by reference to the query, so a longer page would have its `Email/get`
@@ -228,7 +265,9 @@ async fn a_refused_query_is_the_pages_failure() {
     let refused = json!({ "methodResponses": [["error", { "type": "serverFail" }, "0"]] });
     let (jmap, _) = jmap(vec![refused], 500);
     let queries = jmap.mail_queries().unwrap();
-    let error = queries.page(&MailList::messages(inbox()), 0, 50).await;
+    let error = queries
+        .page(&MailList::messages(inbox()), &ListFrom::Position(0), 50)
+        .await;
     assert!(error.unwrap_err().class().is_retryable());
 }
 

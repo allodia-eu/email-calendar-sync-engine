@@ -147,7 +147,7 @@ where
     let copies = store
         .list_mail(
             core::slice::from_ref(account),
-            MailSelector::FiledIn(&folders),
+            MailSelector::FiledIn(&folders, None),
             NEWEST_IN_SENT,
         )
         .await?;

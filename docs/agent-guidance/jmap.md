@@ -193,7 +193,11 @@ scripted servers both ways and holds them to the same store and the same request
   conversations are read after it, 5,000 a page shared evenly among them, each conversation's
   newest first in line. A mailbox count over one `/get` is refused alone (`requestTooLarge`), and the
   mailboxes are then read by the pages of a sync. A row or member that cannot be read is named, not
-  the page's failure.
+  the page's failure. A page after a row is `anchor` with `anchorOffset: 1` (RFC 8620 §5.5), which
+  Stalwart honours with `collapseThreads` too (observed, `tests/live_list_from_a_place.rs`): it
+  finds the anchor among the collapsed rows. `anchorNotFound` asks once more, from the top
+  (`ListPage::from_top`). In a list of conversations that is also the answer when the anchor's
+  conversation got newer mail, since its row is then another message.
 - **`JmapProvider::from_client`** wraps a client the host connected, so a process that serves many
   users builds a provider per request over a `JmapEndpoint` binding, whose session is cached.
 - **"No such account" is an answer of its own**, `JmapError::NoSuchAccount` (`Permanent`), apart from

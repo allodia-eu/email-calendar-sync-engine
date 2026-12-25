@@ -8,7 +8,8 @@ use engine_core::{
     time::UtcDateTime,
 };
 use engine_store::{
-    MailFilter, MailListRow, MailListScope, MailOrder, MailSelector, MailboxCounts, StoreRead,
+    MailFilter, MailListRow, MailListScope, MailOrder, MailPlace, MailSelector, MailboxCounts,
+    StoreRead,
 };
 
 use crate::{ApiError, Engine};
@@ -35,8 +36,9 @@ impl Engine {
     /// Each `(account, mailbox)` pair names one folder: a mailbox id is the account's own, so the
     /// same id on two accounts is two folders, and each is matched within its account only. A
     /// message filed in several of the named mailboxes (JMAP, Gmail labels) is one row. The rows
-    /// are the projected [`MailListRow`] of [`Engine::mail_window`], in the same order (undated
-    /// mail last, ties broken on identity), and no payload is opened.
+    /// are the projected [`MailListRow`] of [`Engine::mail_window`], newest first in the order of
+    /// [`MailPlace`] (undated mail last, ties broken on identity), and no payload is opened. The
+    /// rows after these are [`mailbox_page`](Self::mailbox_page)'s.
     ///
     /// Use this instead of filtering [`Engine::mail_window`] to a folder: that window is the
     /// newest rows of the whole account, so a quiet folder whose newest mail is older than the
@@ -54,6 +56,27 @@ impl Engine {
         mailboxes: &[(AccountId, MailboxId)],
         limit: usize,
     ) -> Result<Vec<MailListRow>, ApiError> {
+        self.mailbox_page(mailboxes, None, limit).await
+    }
+
+    /// The `limit` rows of [`mailbox_window`](Self::mailbox_window)'s list that follow `after`,
+    /// the [`place`](MailListRow::place) of the last row of the page before; the first ones when
+    /// `None`.
+    ///
+    /// Mail that arrives or goes above the place, its own message included, moves nothing below
+    /// it, so no row is repeated or skipped. A page costs the rows it returns, however far down
+    /// the list it is. Fewer rows than `limit` is the end of what this device holds, which says
+    /// nothing of whether the server holds older mail.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiError::Store`] on a backend failure.
+    pub async fn mailbox_page(
+        &self,
+        mailboxes: &[(AccountId, MailboxId)],
+        after: Option<&MailPlace>,
+        limit: usize,
+    ) -> Result<Vec<MailListRow>, ApiError> {
         if mailboxes.is_empty() {
             return Ok(Vec::new());
         }
@@ -65,7 +88,7 @@ impl Engine {
         }
         Ok(self
             .store
-            .list_mail(&accounts, MailSelector::FiledIn(mailboxes), limit)
+            .list_mail(&accounts, MailSelector::FiledIn(mailboxes, after), limit)
             .await?)
     }
 

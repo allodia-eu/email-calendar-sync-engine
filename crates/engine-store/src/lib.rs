@@ -22,6 +22,7 @@ mod list_order;
 pub mod mem;
 mod order;
 mod outbox;
+mod place;
 mod read;
 mod read_counts;
 mod replaced;
@@ -52,6 +53,7 @@ pub use outbox::{
     ClaimRejection, Confirmation, LeasedPendingOp, MAX_ATTEMPTS, OpRejection, PendingOpClaim,
     PendingOpRow, PendingOpState, retry_delay,
 };
+pub use place::MailPlace;
 pub use read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, StoreRead};
 pub use replaced::{LeftToDo, is_replaceable, left_after, left_to_do, may_have_gone_out};
 pub use schema_status::SchemaStatus;

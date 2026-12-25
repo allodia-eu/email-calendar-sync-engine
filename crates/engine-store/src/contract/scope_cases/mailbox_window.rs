@@ -24,7 +24,7 @@ async fn apply<S: Store + StoreRead>(store: &S, account: &AccountId, cursor: &st
     apply_in(store, account, &email_scope(account), cursor, mail).await;
 }
 
-async fn apply_in<S: Store + StoreRead>(
+pub(super) async fn apply_in<S: Store + StoreRead>(
     store: &S,
     account: &AccountId,
     scope: &SyncScope,
@@ -104,7 +104,7 @@ pub(in crate::contract) async fn the_newest_mail_filed_in_chosen_mailboxes_is_on
         let accounts: Vec<AccountId> = vec![a.clone(), b.clone()];
         async move {
             let rows = store
-                .list_mail(&accounts, MailSelector::FiledIn(&pairs), limit)
+                .list_mail(&accounts, MailSelector::FiledIn(&pairs, None), limit)
                 .await
                 .unwrap();
             keys(&rows)
@@ -170,7 +170,7 @@ pub(in crate::contract) async fn the_newest_mail_filed_in_chosen_mailboxes_is_on
     let only_a = store
         .list_mail(
             std::slice::from_ref(&a),
-            MailSelector::FiledIn(&[(b.clone(), id("inbox"))]),
+            MailSelector::FiledIn(&[(b.clone(), id("inbox"))], None),
             usize::MAX,
         )
         .await
@@ -179,10 +179,10 @@ pub(in crate::contract) async fn the_newest_mail_filed_in_chosen_mailboxes_is_on
 }
 
 /// One account with several mail scopes (the IMAP shape: a scope per folder), the same key in two
-/// of them, and dates that tie: `FiledIn` answers exactly as `Newest` orders the same mail (a tie
-/// broken on account, scope, then key, descending), keeps the key held in two scopes as two rows,
-/// and takes a repeated pair once.
-pub(in crate::contract) async fn filed_in_orders_ties_and_scopes_exactly_like_newest<
+/// of them, and dates that tie: `FiledIn` orders this mail as `Newest` does (the later scope also
+/// has the greater keys), keeps the key held in two scopes as two rows, and takes a repeated pair
+/// once.
+pub(in crate::contract) async fn filed_in_reads_the_scopes_of_an_account_as_one_list<
     S: Store + StoreRead,
 >(
     store: &S,
@@ -241,7 +241,7 @@ pub(in crate::contract) async fn filed_in_orders_ties_and_scopes_exactly_like_ne
     );
     for limit in [usize::MAX, 6, 4, 1] {
         let rows = store
-            .list_mail(&accounts, MailSelector::FiledIn(&pairs), limit)
+            .list_mail(&accounts, MailSelector::FiledIn(&pairs, None), limit)
             .await
             .unwrap();
         assert_eq!(

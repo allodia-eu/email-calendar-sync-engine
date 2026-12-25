@@ -13,8 +13,8 @@ use engine_core::{
     sync::SyncUpdate,
 };
 use engine_provider::{
-    Account, ListFolder, ListPage, ListState, ListThread, MailList, MailQueries, Provider,
-    ProviderResult,
+    Account, ListFolder, ListFrom, ListPage, ListState, ListThread, MailList, MailQueries,
+    Provider, ProviderResult,
 };
 use serde_json::{Map, Value, json};
 
@@ -59,27 +59,31 @@ const MEMBER: &[&str] = &[
 
 #[async_trait]
 impl MailQueries for JmapAccount {
-    async fn page(&self, list: &MailList, position: u32, limit: u32) -> ProviderResult<ListPage> {
+    async fn page(&self, list: &MailList, from: &ListFrom, limit: u32) -> ProviderResult<ListPage> {
         let account = self.provider.mail_account()?;
         let executor = self.provider.executor.as_ref();
         // The rows are read by back-reference in the same request, so a page is no longer than
         // one `Email/get`.
         let most = executor.session().limits().max_objects_in_get.max(1);
-        let limit = usize::try_from(limit).unwrap_or(most).min(most);
+        let rows_asked = usize::try_from(limit).unwrap_or(most).min(most);
 
         let mut request = Request::new([capability::CORE, capability::MAIL]);
-        let query = request.invoke(
-            "Email/query",
-            json!({
-                "accountId": account,
-                "filter": { "inMailbox": list.mailbox.as_str() },
-                "sort": [{ "property": "receivedAt", "isAscending": false }],
-                "collapseThreads": list.collapse_threads,
-                "position": position,
-                "limit": limit,
-                "calculateTotal": true,
-            }),
-        );
+        let mut arguments = json!({
+            "accountId": account,
+            "filter": { "inMailbox": list.mailbox.as_str() },
+            "sort": [{ "property": "receivedAt", "isAscending": false }],
+            "collapseThreads": list.collapse_threads,
+            "limit": rows_asked,
+            "calculateTotal": true,
+        });
+        match from {
+            ListFrom::Position(position) => arguments["position"] = json!(position),
+            ListFrom::After(key) => {
+                arguments["anchor"] = json!(key.as_str());
+                arguments["anchorOffset"] = json!(1);
+            }
+        }
+        let query = request.invoke("Email/query", arguments);
         let arguments = Map::from_iter([
             ("accountId".to_owned(), json!(account)),
             ("properties".to_owned(), json!(ROW)),
@@ -97,7 +101,19 @@ impl MailQueries for JmapAccount {
         });
         let response = executor.execute(&request).await?;
 
-        let listed = response.result(&query)?;
+        let listed = match response.result(&query) {
+            // The row to start after is not in the list (RFC 8620 §5.5).
+            Err(JmapError::Method { error_type, .. })
+                if error_type == "anchorNotFound" && matches!(from, ListFrom::After(_)) =>
+            {
+                let top = self.page(list, &ListFrom::Position(0), limit).await?;
+                return Ok(ListPage {
+                    from_top: true,
+                    ..top
+                });
+            }
+            listed => listed?,
+        };
         let mut unreadable = Vec::new();
         let rows = objects(response.result(&rows)?, readable_message)?;
         let messages = in_order(&keys(listed, "ids")?, read(rows, &mut unreadable));
@@ -115,7 +131,8 @@ impl MailQueries for JmapAccount {
         };
         Ok(ListPage {
             messages,
-            position: number("position").unwrap_or(position),
+            position: number("position").unwrap_or_default(),
+            from_top: false,
             total: number("total"),
             state: opt_str(listed, "queryState").map(ListState::new),
             threads,
