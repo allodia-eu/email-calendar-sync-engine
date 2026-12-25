@@ -39,6 +39,7 @@ pub struct NetChanges<T = Message> {
     removed: Latest<ProviderKey>,
     present: Vec<ProviderKey>,
     unreadable: Latest<ProviderKey>,
+    withheld: Latest<ProviderKey>,
     total: Option<usize>,
 }
 
@@ -64,6 +65,7 @@ impl<T> NetChanges<T> {
             removed: Latest::default(),
             present: Vec::new(),
             unreadable: Latest::default(),
+            withheld: Latest::default(),
             total: None,
         }
     }
@@ -78,11 +80,13 @@ impl<T> NetChanges<T> {
             self.patched.forget(key);
             self.removed.forget(key);
             self.unreadable.forget(key);
+            self.withheld.forget(key);
         }
         for key in &later.removed {
             self.changed.forget(key);
             self.patched.forget(key);
             self.unreadable.forget(key);
+            self.withheld.forget(key);
         }
         for message in later.changed {
             self.changed.put(message.id.key().clone(), keep(message));
@@ -99,6 +103,10 @@ impl<T> NetChanges<T> {
             self.removed.forget(&key);
             self.unreadable.put(key.clone(), key);
         }
+        for key in later.withheld {
+            self.removed.forget(&key);
+            self.withheld.put(key.clone(), key);
+        }
         self.present.extend(later.present);
         self.total = later.total.or(self.total);
     }
@@ -112,6 +120,7 @@ impl<T> NetChanges<T> {
             removed: self.removed.into_vec(),
             present: self.present,
             unreadable: self.unreadable.into_vec(),
+            withheld: self.withheld.into_vec(),
             total: self.total,
         }
     }

@@ -296,10 +296,10 @@ where
         let pass = &pass;
         async move {
             let started = Instant::now();
-            let mut timing = SyncTiming::default();
+            let (mut timing, mut withheld) = (SyncTiming::default(), BTreeSet::new());
             // Filled through even on the paths that return early, so a folder that failed still
             // says where it got to.
-            let outcome = stream_email(provider, account, pass, &mut timing).await;
+            let outcome = stream_email(provider, account, pass, &mut timing, &mut withheld).await;
             let scope = provider.email_scope(account);
             observer.folder_sync_finished(account, &scope, outcome.is_ok());
             let reached_window = outcome.as_ref().is_ok_and(|outcome| outcome.reached);
@@ -307,6 +307,7 @@ where
                 scope,
                 result: outcome.map(|outcome| outcome.applied),
                 reached_window,
+                withheld: withheld.len(),
                 elapsed: started.elapsed(),
                 timing,
             }

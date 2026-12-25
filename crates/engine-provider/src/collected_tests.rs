@@ -385,6 +385,31 @@ fn a_message_that_could_not_be_read_is_named_until_it_is() {
     assert_eq!(held.unreadable, [key("m1"), key("m2"), key("m4")]);
 }
 
+/// The same holds of one the server gave no content for, which is named apart.
+#[test]
+fn a_withheld_message_is_named_until_it_is_given_or_destroyed() {
+    let mut net = NetChanges::default();
+    net.absorb(FeedChanges {
+        removed: vec![key("m1")],
+        ..FeedChanges::default()
+    });
+    let withheld = FeedChanges {
+        withheld: ["m1", "m2", "m3"].map(key).to_vec(),
+        ..FeedChanges::default()
+    };
+    assert!(!withheld.is_empty());
+    net.absorb(withheld);
+    net.absorb(FeedChanges {
+        changed: vec![message("m2")],
+        removed: vec![key("m3")],
+        ..FeedChanges::default()
+    });
+    let held = net.into_changes();
+    assert_eq!(held.withheld, [key("m1")]);
+    assert_eq!(held.removed, [key("m3")]);
+    assert_eq!(held.unreadable, []);
+}
+
 /// A state change is news of a message the server holds, so it takes back an earlier destroy. A
 /// destroy after it takes the change back.
 #[test]

@@ -48,8 +48,8 @@ impl Read {
         self.uids(|c| c.present.iter().map(|key| uid(key.as_str())).collect())
     }
 
-    fn unreadable(&self) -> Vec<u32> {
-        self.uids(|c| c.unreadable.iter().map(|key| uid(key.as_str())).collect())
+    fn withheld(&self) -> Vec<u32> {
+        self.uids(|c| c.withheld.iter().map(|key| uid(key.as_str())).collect())
     }
 
     fn changed(&self) -> Vec<u32> {

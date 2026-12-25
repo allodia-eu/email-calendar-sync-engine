@@ -134,9 +134,8 @@ pub(crate) fn pass<'a>(
                     changed: read(page.changed, &mut unreadable),
                     patched: read(page.patched, &mut unreadable),
                     removed: page.removed,
-                    present: Vec::new(),
                     unreadable,
-                    total: None,
+                    ..FeedChanges::default()
                 };
                 for item in items(SyncKind::Delta, changes, tuning.chunk_size) {
                     yield item;

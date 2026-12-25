@@ -20,7 +20,7 @@
 //! what it had checkpointed left to resume from. It never ends as a shorter pass would, and nor
 //! does one the server answered in part: what each end rests on is in
 //! `docs/agent-guidance/imap-smtp.md` ("What proves a pass whole"). A message the server holds and
-//! does not give is named in [`FeedChanges::unreadable`] ([`crate::withheld`]).
+//! does not give is named in [`FeedChanges::withheld`] ([`crate::withheld`]).
 //!
 //! **A pass reads under the window it is asked for**, and names that one. The depth the provider
 //! was built with is [`stream_email`](engine_provider::Provider::stream_email)'s default, not this
@@ -187,9 +187,9 @@ where
             {
                 ended = Err(error.into());
             }
-            let unreadable = core::mem::take(&mut connection.withheld);
-            if ended.is_ok() && !unreadable.is_empty() {
-                let named = FeedChanges { unreadable, ..FeedChanges::default() };
+            let withheld = core::mem::take(&mut connection.withheld);
+            if ended.is_ok() && !withheld.is_empty() {
+                let named = FeedChanges { withheld, ..FeedChanges::default() };
                 yield Ok(FeedItem::Changes(said_as, named));
             }
             match ended {
@@ -251,8 +251,8 @@ fn changes_of(chunk: EmailChunk) -> (SyncKind, FeedChanges) {
         patched: chunk.patched,
         removed: chunk.removed,
         present: chunk.present,
-        unreadable: Vec::new(),
         total: chunk.total,
+        ..FeedChanges::default()
     };
     (kind, changes)
 }
