@@ -179,7 +179,6 @@ impl GraphProvider {
             detail: self.detail,
             names: self.categories.names(),
             unreadable: Unreadable::Fails,
-            gone: None,
         }
     }
 }

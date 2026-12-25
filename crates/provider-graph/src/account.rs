@@ -13,7 +13,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use engine_core::{
     error::FailureClass,
-    ids::{AccountId, MailboxId, ProviderKey},
+    ids::{AccountId, MailboxId},
     sync::{MailboxWindows, SyncScope},
 };
 use engine_provider::{
@@ -122,14 +122,12 @@ impl MailFeed for GraphAccount {
             floor: window.window_for(folder).floor(),
             fetch_batch: tuning.fetch_batch,
             unreadable: Unreadable::Named,
-            back_whole: true,
         };
         let mut steps = mail_pass::steps(&self.provider, asked);
         FeedPass::new(Box::pin(async_stream::try_stream! {
             while let Some(step) = steps.next().await {
                 match step.map_err(|error| PassFailure::Failed(error.into()))? {
-                    Step::Changes { kind, changes, standing } => {
-                        let changes = as_last_named(changes, &standing);
+                    Step::Changes { kind, changes } => {
                         for item in items(kind, changes, tuning.chunk_size) {
                             yield item;
                         }
@@ -190,22 +188,6 @@ fn no_link() -> ProviderError {
     let error = GraphError::protocol("the last page of a round has no `@odata.deltaLink`");
     let detail = error.to_string();
     error.carrying(ProviderError::new(FailureClass::Retryable, detail))
-}
-
-/// A page's `changes`, each message as the page last named it: `standing` are those whose last
-/// entry is no `@removed`.
-///
-/// Within an item nothing says which came first, and a reader may apply its removals last.
-fn as_last_named(mut changes: FeedChanges, standing: &HashSet<ProviderKey>) -> FeedChanges {
-    changes.removed.retain(|key| !standing.contains(key));
-    if changes.removed.is_empty() {
-        return changes;
-    }
-    let gone: HashSet<_> = changes.removed.iter().collect();
-    changes.changed.retain(|full| !gone.contains(full.id.key()));
-    changes.patched.retain(|change| !gone.contains(&change.key));
-    changes.present.retain(|key| !gone.contains(key));
-    changes
 }
 
 /// `changes` as feed items of at most `size` messages; none when nothing changed.

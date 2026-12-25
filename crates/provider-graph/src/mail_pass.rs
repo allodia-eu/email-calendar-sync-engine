@@ -7,11 +7,7 @@
 use core::pin::Pin;
 use std::collections::HashSet;
 
-use engine_core::{
-    ids::{MailboxId, ProviderKey},
-    sync::SyncState,
-    time::CalendarDate,
-};
+use engine_core::{ids::MailboxId, sync::SyncState, time::CalendarDate};
 use engine_provider::{FeedChanges, PageToken, SyncKind};
 use futures_util::Stream;
 
@@ -44,20 +40,15 @@ pub(crate) struct Asked<'a> {
     pub(crate) fetch_batch: usize,
     /// What becomes of a message that cannot be read.
     pub(crate) unreadable: Unreadable,
-    /// Whether a message that the pass removed and that comes back by a change of its state alone
-    /// is read whole ([`Reading::gone`]).
-    pub(crate) back_whole: bool,
 }
 
 /// One step of a pass.
 #[derive(Debug)]
 pub(crate) enum Step {
-    /// A page's changes. Every page of a pass is of one kind. `standing` holds the messages that
-    /// the page named last by an entry that is no `@removed` ([`ListedPage::standing`]).
+    /// A page's changes. Every page of a pass is of one kind.
     Changes {
         kind: SyncKind,
         changes: FeedChanges,
-        standing: HashSet<ProviderKey>,
     },
     /// The end; nothing follows it.
     End(End),
@@ -92,12 +83,11 @@ pub(crate) enum DeltaEnd {
 pub(crate) type Steps<'a> = Pin<Box<dyn Stream<Item = Result<Step, GraphError>> + Send + 'a>>;
 
 /// The pass `asked` for, over `provider`'s client and at its detail.
-pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<'a> {
+pub(crate) fn steps<'a>(provider: &'a GraphProvider, mut asked: Asked<'a>) -> Steps<'a> {
     let Asked {
         folder,
         floor,
         fetch_batch,
-        back_whole,
         ..
     } = asked;
     let client = provider.client();
@@ -110,25 +100,16 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
         // What a listing under a `$filter` has named.
         let mut listed = Listed::default();
         let mut entries = 0;
-        // What the pass removed and has not handed on whole since ([`Reading::gone`]).
+        // What the pass removed and has not handed on whole since (`fetch::listed_page`).
         let mut gone = HashSet::new();
-        // Shadowed, so an aged-out deltaLink can be dropped and the pass restarted below. A
-        // cursor taken at another detail is dropped here: its link would go on reading the
-        // fields it was opened with (`mail_cursor`).
-        let mut cursor =
+        // A cursor taken at another detail is dropped: its link would go on reading the fields it
+        // was opened with (`mail_cursor`).
+        asked.cursor =
             (asked.cursor).filter(|cursor| mail_cursor::link(cursor, reading.detail).is_some());
         let (kind, to, linked) = loop {
-            let answer = fetch::listed_page(
-                client,
-                folder,
-                cursor,
-                page_token.as_ref(),
-                floor,
-                Reading { gone: back_whole.then_some(&gone), ..reading },
-                fetch_batch,
-            )
-            .await;
-            let ListedPage { page, without_id, unreadable, standing, entries: named, linked } =
+            let token = page_token.as_ref();
+            let answer = fetch::listed_page(client, asked, token, reading, &mut gone).await;
+            let ListedPage { page, without_id, unreadable, entries: named, linked } =
                 match answer {
                 Ok(page) => page,
                 // Graph has expired the stored deltaLink, or cannot read it: it cannot
@@ -146,11 +127,11 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
                 // they returned. Hence only before the first page is handed on; after that
                 // the kind is already fixed and a restart would drop what was yielded.
                 Err(err)
-                    if cursor.is_some()
+                    if asked.cursor.is_some()
                         && page_token.is_none()
                         && delta_link::is_refused(&err) =>
                 {
-                    cursor = None;
+                    asked.cursor = None;
                     continue;
                 }
                 Err(err) => Err(err)?,
@@ -158,14 +139,6 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
             entries += named;
             if floor.is_some() && page.kind == SyncKind::Snapshot {
                 listed.add(&page, without_id);
-            }
-            if back_whole {
-                gone.extend(page.removed.iter().cloned());
-                for key in page.changed.iter().map(|message| message.id.key()) {
-                    if standing.contains(key) {
-                        gone.remove(key);
-                    }
-                }
             }
             let changes = FeedChanges {
                 changed: page.changed,
@@ -175,7 +148,7 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
                 unreadable,
                 total: page.total,
             };
-            yield Step::Changes { kind: page.kind, changes, standing };
+            yield Step::Changes { kind: page.kind, changes };
             if page.next_page.is_none() {
                 break (page.kind, page.next_cursor, linked);
             }
@@ -206,8 +179,7 @@ pub(crate) fn steps<'a>(provider: &'a GraphProvider, asked: Asked<'a>) -> Steps<
                     unreadable: left_out.unreadable,
                     ..FeedChanges::default()
                 };
-                let standing = HashSet::new();
-                yield Step::Changes { kind: SyncKind::Snapshot, changes, standing };
+                yield Step::Changes { kind: SyncKind::Snapshot, changes };
             }
             whole = check.is_whole();
         }

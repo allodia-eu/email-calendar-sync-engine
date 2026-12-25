@@ -267,10 +267,10 @@ each over its own `GraphClient` on the same token. The mail layers:
   which also says to assume no order. Entries are read in the order they came, and a page is
   netted before it is split into chunks (`fetch_net.rs`): removed and then whole again is only a
   change, whole and then removed only a removal, whole twice is the later one, and a state change
-  after a whole entry is read into it. Pages are not netted against each other. The sync applies
-  them one after the other, which is enough but for one case: ⚠️ a message removed on one page and
-  named on a later one only by a state change stays removed, since the row the state belongs to is
-  gone. The merged update of `sync_email` is not netted across pages at all. (JMAP differs
+  after a whole entry is read into it. Pages are not netted against each other: the sync applies
+  them one after the other. So a message that the pass removed and that comes back by a state change
+  alone is read whole, since its reader has dropped the row the state belongs to; a `404` to that
+  read leaves it removed. The merged update of `sync_email` is not netted across pages. (JMAP differs
   again: `Foo/changes`→`Foo/get` always yields full objects.) The rest of the flow
   follows the doc verbatim: initial `messages/delta` with `$select`, drain
   `@odata.nextLink` to the terminal `@odata.deltaLink` (the persisted cursor),
@@ -396,13 +396,9 @@ cap cut from a round, and `Progress` is how the feed says that this may have hap
   it has no checkpoint to go on from, and lists the whole folder again to see what changed.
 - **Its cursors are those of `stream_email`**, both ways. It reads that placeholder as a checkpoint
   it cannot continue, and hands on none itself.
-- **A message is reported as a page last named it.** Graph may name one several times in an answer:
-  removed and then whole again is only `changed`, and whole and then removed is only `removed`.
-  Items keep the order of the pages. Read and then unreadable is only `unreadable` within a page;
-  across pages it is `changed` and then `unreadable`, since the first was handed on.
-- **A message the pass removed comes back whole.** Where Graph names it again by a change of state
-  alone, the feed reads the whole message, because `patched` is for messages a reader has, and one
-  that applies page by page has dropped this one. A `404` to that read leaves it removed.
+- **A message named several times** is netted as for `stream_email` (above). Read and then unreadable
+  is only `unreadable` within a page; across pages it is `changed` and then `unreadable`, since the
+  first was handed on.
 - **A window bounds a listing alone.** A link keeps the window it was opened under, so a host that
   wants more drops its checkpoint and lists the folder again.
 - **A move is two passes' news.** The key stays the same (immutable ids): the folder left names it

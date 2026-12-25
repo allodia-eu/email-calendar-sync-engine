@@ -207,25 +207,6 @@ async fn a_removed_message_that_answers_404_stays_removed() {
     assert_eq!(ids(&changes), [&[][..], &[], &["m1"], &[]].map(owned));
 }
 
-/// The stream hands on both entries as they came.
-#[tokio::test]
-async fn the_stream_reports_a_state_change_after_a_removal_as_one() {
-    let account = serving([&[removed("m1")], &[state_change("m1")]]);
-    let (host, from) = (host(), SyncState::new(STORED));
-    let all = SyncWindow::full().into();
-    let mut stream = (account.provider).stream_email(&host, Some(&from), all, 0, 0);
-    let mut said = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.unwrap();
-        said.push((
-            chunk.changed.len(),
-            chunk.patched.len(),
-            chunk.removed.len(),
-        ));
-    }
-    assert_eq!(said, [(0, 0, 1), (0, 1, 0), (0, 0, 0)]);
-}
-
 /// A message read and then not: the older reading would hide, in a later item, that it is out of
 /// date.
 #[tokio::test]

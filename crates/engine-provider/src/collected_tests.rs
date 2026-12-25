@@ -385,8 +385,6 @@ fn a_message_that_could_not_be_read_is_named_until_it_is() {
     assert_eq!(held.unreadable, [key("m1"), key("m2"), key("m4")]);
 }
 
-/// The message a host looks for, by its `Message-ID` for example, may be the one nobody could
-/// read, so its absence proves nothing.
 /// A state change is news of a message the server holds, so it takes back an earlier destroy. A
 /// destroy after it takes the change back.
 #[test]
@@ -414,6 +412,8 @@ fn a_state_change_and_a_destroy_of_one_message_leave_the_later() {
     assert_eq!(gone.patched, []);
 }
 
+/// The message a host looks for, by its `Message-ID` for example, may be the one nobody could
+/// read, so its absence proves nothing.
 #[tokio::test]
 async fn a_pass_with_an_unreadable_message_covers_none() {
     let inbox = folder("inbox");

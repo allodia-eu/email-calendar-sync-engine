@@ -32,7 +32,6 @@ pub(super) fn email<'a>(
         // The store has no place to say that a message is missing, so a cursor stored past one
         // would lose it for good.
         unreadable: Unreadable::Fails,
-        back_whole: false,
     };
     // A listing in a cursor's place lost what was deleted since.
     let after = match cursor {
@@ -46,7 +45,7 @@ pub(super) fn email<'a>(
         // (a delta is not cheaply resumable mid-pass).
         while let Some(step) = steps.next().await {
             let end = match step? {
-                Step::Changes { kind, changes: page, .. } => {
+                Step::Changes { kind, changes: page } => {
                     // A snapshot (first sync) reconciles, and its present set tombstones absent
                     // rows; a delta is additive.
                     let mode = match kind {

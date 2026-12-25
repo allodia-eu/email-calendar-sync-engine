@@ -14,7 +14,7 @@ use engine_provider::{MessageDetail, PageToken, Provider};
 use futures_util::StreamExt;
 
 use super::{
-    super::{ListedPage, listed_page, page_size, well_known_id},
+    super::{ListedPage, one_page, page_size, well_known_id},
     *,
 };
 use crate::{GraphProvider, readable::Unreadable};
@@ -23,7 +23,6 @@ const READING: Reading<'static> = Reading {
     detail: MessageDetail::Identity,
     names: &[],
     unreadable: Unreadable::Fails,
-    gone: None,
 };
 
 fn client() -> Option<GraphClient> {
@@ -80,7 +79,7 @@ async fn live_the_count_and_the_listing_name_every_message_the_delta_does() {
             let (page, floor) = (next.as_ref(), Some(floor));
             let ListedPage {
                 page, without_id, ..
-            } = listed_page(&client, &folder, None, page, floor, READING, 0)
+            } = one_page(&client, &folder, None, page, floor, READING, 0)
                 .await
                 .unwrap();
             entries += page.present.len();
@@ -148,7 +147,7 @@ async fn live_a_window_is_read_whole_from_a_whole_delta_and_from_a_cut_one() {
         page: first,
         without_id,
         ..
-    } = listed_page(&client, &folder, None, None, Some(floor), reading, batch)
+    } = one_page(&client, &folder, None, None, Some(floor), reading, batch)
         .await
         .unwrap();
     let mut listed = Listed::default();

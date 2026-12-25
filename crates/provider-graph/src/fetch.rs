@@ -25,6 +25,7 @@ use serde_json::Value;
 use crate::{
     error::GraphError,
     mail_cursor,
+    mail_pass::Asked,
     normalize::{
         FOLDER_EXPAND, MESSAGE_EXPAND, RECORD_ROLES, WELL_KNOWN_ROLES, apply_roles,
         folder_from_json, message_select, well_known_folder_id,
@@ -213,29 +214,34 @@ pub(crate) struct ListedPage {
     /// The messages that could not be read
     /// ([`Unreadable::Named`](crate::readable::Unreadable::Named)).
     pub(crate) unreadable: Vec<ProviderKey>,
-    /// The messages whose last entry on the page is no `@removed`. One of them may be in the
-    /// page's `removed` for an entry before that.
-    pub(crate) standing: HashSet<ProviderKey>,
     /// How many entries the answer held.
     pub(crate) entries: usize,
     /// Whether it named an `@odata.deltaLink`, which Graph documents as the end of a round.
     pub(crate) linked: bool,
 }
 
-/// Fetches one page of the bound folder's messages (see the module docs). `floor`
-/// (the per-sync window's date floor) windows the **initial** snapshot to messages
-/// received on or after that date; later pages follow the server's links, which
-/// carry the window. `fetch_batch` is the most messages the page is asked for
-/// ([`page_size_prefer`]).
+/// Fetches one page of the messages `asked` for (see the module docs). Its floor (the per-sync
+/// window's date floor) windows the **initial** snapshot to messages received on or after that
+/// date; later pages follow the server's links, which carry the window. Its `fetch_batch` is the
+/// most messages the page is asked for ([`page_size_prefer`]).
+///
+/// `gone` holds what the pass has removed and not handed on whole since, and the page brings it up
+/// to date. A reader that applies page by page holds those messages no more, so one that is named
+/// again by a change of its state alone is read whole.
 pub(crate) async fn listed_page(
     client: &GraphClient,
-    folder: &MailboxId,
-    cursor: Option<&SyncState>,
+    asked: Asked<'_>,
     page: Option<&PageToken>,
-    floor: Option<CalendarDate>,
     reading: Reading<'_>,
-    fetch_batch: usize,
+    gone: &mut HashSet<ProviderKey>,
 ) -> Result<ListedPage, GraphError> {
+    let Asked {
+        folder,
+        cursor,
+        floor,
+        fetch_batch,
+        ..
+    } = asked;
     let names = reading.names;
     let kind = if cursor.is_none() {
         SyncKind::Snapshot
@@ -262,14 +268,12 @@ pub(crate) async fn listed_page(
     let mut present = Vec::new();
     let mut without_id = Vec::new();
     let mut unreadable = Vec::new();
-    // The messages whose last entry so far is no `@removed`.
-    let mut standing = HashSet::new();
     let entries = value_array(&doc, "messages delta")?;
     for entry in entries {
         let key = entry_key(entry)?;
         if entry.get("@removed").is_some() {
             unreadable.retain(|named| *named != key);
-            standing.remove(&key);
+            gone.insert(key.clone());
             removed.push(key);
             continue;
         }
@@ -283,19 +287,14 @@ pub(crate) async fn listed_page(
         // (importance, a draft's subject) changed content, and is read whole below
         // (`names_only_state`). A **snapshot** never takes this branch: its entries are
         // always full, and a state change carries no key into `present`, so one here would
-        // be tombstoned at the end of the pass. Nor does a message that the pass has removed,
-        // where the reader needs it whole (`Reading::gone`).
-        let came_back = |gone: &HashSet<_>| {
-            !standing.contains(&key) && (gone.contains(&key) || removed.contains(&key))
-        };
+        // be tombstoned at the end of the pass. Nor does a message in `gone`.
         if kind == SyncKind::Delta
             && entry.get("@odata.etag").is_none()
             && names_only_state(entry)
-            && !reading.gone.is_some_and(came_back)
+            && !gone.contains(&key)
         {
             match message_state(client, &key, names).await {
                 Ok(state) => {
-                    standing.insert(key.clone());
                     let change = MailStateChange::new(key, state);
                     net::read_into_whole(&mut changed, &change);
                     patched.push(change);
@@ -318,7 +317,7 @@ pub(crate) async fn listed_page(
             }
         };
         let key = read.as_ref().map_or_else(|key| key, |full| full.id.key());
-        standing.insert(key.clone());
+        gone.remove(key);
         if kind == SyncKind::Snapshot {
             present.push(key.clone());
             // Read from the entry: an empty `<>` is no `Message-ID` to the message, and is one
@@ -360,16 +359,36 @@ pub(crate) async fn listed_page(
         total: None,
     };
     Ok(ListedPage {
-        page: net::as_last_named(page, &standing),
+        page: net::as_last_named(page, gone),
         without_id,
         unreadable,
-        standing,
         entries,
         linked,
     })
 }
 
-/// The page alone.
+/// The page of a pass that removed nothing before it.
+#[cfg(test)]
+pub(crate) async fn one_page(
+    client: &GraphClient,
+    folder: &MailboxId,
+    cursor: Option<&SyncState>,
+    page: Option<&PageToken>,
+    floor: Option<CalendarDate>,
+    reading: Reading<'_>,
+    fetch_batch: usize,
+) -> Result<ListedPage, GraphError> {
+    let asked = Asked {
+        folder,
+        cursor,
+        floor,
+        fetch_batch,
+        unreadable: reading.unreadable,
+    };
+    listed_page(client, asked, page, reading, &mut HashSet::new()).await
+}
+
+/// Its messages alone.
 #[cfg(test)]
 pub(crate) async fn messages_page(
     client: &GraphClient,
@@ -380,7 +399,7 @@ pub(crate) async fn messages_page(
     reading: Reading<'_>,
     fetch_batch: usize,
 ) -> Result<SyncPage<Message>, GraphError> {
-    let listed = listed_page(client, folder, cursor, page, floor, reading, fetch_batch).await?;
+    let listed = one_page(client, folder, cursor, page, floor, reading, fetch_batch).await?;
     Ok(listed.page)
 }
 

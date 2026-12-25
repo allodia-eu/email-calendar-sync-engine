@@ -19,6 +19,8 @@ use crate::{
 
 const STORED: &str = "https://graph.test/me/mailFolders/folder-inbox/messages/delta?$deltatoken=A";
 const FRESH: &str = "https://graph.test/me/mailFolders/folder-inbox/messages/delta?$deltatoken=B";
+/// The version a message read whole by its id has.
+const RE_READ: usize = 4;
 const NEXT: &str = "https://graph.test/me/mailFolders/folder-inbox/messages/delta?$skiptoken=2";
 
 fn account() -> AccountId {
@@ -62,12 +64,23 @@ fn state_read() -> Value {
 
 /// A provider whose server answers a round, a first listing or one from [`STORED`], with `pages`.
 fn answering(pages: &[Vec<Value>]) -> GraphProvider {
+    let named = pages
+        .iter()
+        .flatten()
+        .map(|entry| entry["id"].as_str().unwrap());
+    let whole: Vec<_> = named
+        .map(|id| (format!("/messages/{id}?"), version(id, RE_READ)))
+        .collect();
     let mut routes: Vec<(&str, FakeRoute)> = vec![
         ("/messages/lost?", Err((404, json!({})))),
         ("$select=id,isRead,isDraft", Ok(state_read())),
-        ("/me/messages/", Err((404, json!({})))),
         ("/outlook/masterCategories", Ok(json!({ "value": [] }))),
     ];
+    routes.extend(
+        whole
+            .iter()
+            .map(|(route, whole)| (route.as_str(), Ok(whole.clone()))),
+    );
     let first = |entries| match pages.len() {
         1 => json!({ "value": entries, "@odata.deltaLink": FRESH }),
         _ => json!({ "value": entries, "@odata.nextLink": NEXT }),
@@ -138,11 +151,12 @@ async fn synced(
 /// `m1`'s two entries on one page or two, with others before them or not, in a delta over a copy
 /// that held it or not, and in a first listing.
 #[tokio::test]
-async fn the_store_holds_a_message_named_twice_when_its_last_entry_was_whole() {
+async fn the_store_holds_a_message_named_twice_unless_its_last_entry_removed_it() {
     let others: Vec<Value> = ["x1", "x2", "x3"].map(full).to_vec();
     for (earlier, later, stays) in [
         (removed("m1"), full("m1"), true),
         (full("m1"), removed("m1"), false),
+        (removed("m1"), state_change("m1"), true),
     ] {
         for before in [&[][..], &others] {
             let first = [before, core::slice::from_ref(&earlier)].concat();
@@ -172,8 +186,6 @@ enum Says {
     Gone,
     /// A change of state alone, which [`state_read`] answers.
     State,
-    /// Changed content without the message, whose re-read finds none.
-    Missed,
 }
 
 impl Says {
@@ -183,7 +195,6 @@ impl Says {
             Self::Whole => version(id, n),
             Self::Gone => removed(id),
             Self::State => state_change(id),
-            Self::Missed => json!({ "id": id, "subject": "changed" }),
         }
     }
 }
@@ -214,13 +225,13 @@ impl Shown {
 /// A message after `says`, read one entry after the other over a copy that held version 0 or not.
 fn read_in_order(held: bool, says: &[Says]) -> Option<Shown> {
     let mut known = held.then(|| Shown::version(0));
-    let mut stands = held;
+    let mut gone = false;
     for (says, n) in says.iter().zip(1..) {
         match says {
-            Says::Whole => (known, stands) = (Some(Shown::version(n)), true),
-            Says::Gone => stands = false,
+            Says::Whole => (known, gone) = (Some(Shown::version(n)), false),
+            Says::Gone => (known, gone) = (None, true),
+            Says::State if gone => (known, gone) = (Some(Shown::version(RE_READ)), false),
             Says::State => {
-                stands = true;
                 if let Some(known) = &mut known {
                     known.read = true;
                     known.categories = vec!["Late".to_owned()];
@@ -228,10 +239,9 @@ fn read_in_order(held: bool, says: &[Says]) -> Option<Shown> {
                     known.modified = "2026-07-02T00:00:00Z".to_owned();
                 }
             }
-            Says::Missed => {}
         }
     }
-    known.filter(|_| stands)
+    known
 }
 
 async fn shown(store: &SqliteStore<ManualClock>, scope: &SyncScope, id: &str) -> Option<Shown> {
@@ -246,7 +256,7 @@ async fn shown(store: &SqliteStore<ManualClock>, scope: &SyncScope, id: &str) ->
     );
     let row = row?;
     let mut recipients = Vec::new();
-    for n in 0..=3 {
+    for n in 0..=RE_READ {
         let to = [recipient(id, n)];
         let to = Some(MailFilter::AddressedTo(&to));
         if store
@@ -273,7 +283,7 @@ async fn shown(store: &SqliteStore<ManualClock>, scope: &SyncScope, id: &str) ->
 /// revision and the recipients.
 #[tokio::test]
 async fn a_page_leaves_a_message_as_its_entries_in_order_do() {
-    let each = [Says::Whole, Says::Gone, Says::State, Says::Missed];
+    let each = [Says::Whole, Says::Gone, Says::State];
     let after = |before: &[Vec<Says>]| -> Vec<Vec<Says>> {
         let longer = before
             .iter()
@@ -318,15 +328,18 @@ async fn a_page_leaves_a_message_as_its_entries_in_order_do() {
     }
 }
 
-/// A change of state whose read finds no message says nothing of it: the entry before it stands.
+/// A change whose read finds no message says nothing of it: the entry before it stands.
 #[tokio::test]
-async fn a_state_change_of_a_message_that_is_gone_leaves_what_the_page_said() {
-    for chunk in [1, 3] {
-        let page = |first: Value| [vec![first, state_change("lost")]];
-        let whole = stored_after(Some(&["lost"]), &page(full("lost")), chunk).await;
-        assert_eq!(whole, ["lost"]);
-        let gone = stored_after(Some(&["lost"]), &page(removed("lost")), chunk).await;
-        assert_eq!(gone, Vec::<String>::new());
+async fn a_change_of_a_message_that_is_gone_leaves_what_the_page_said() {
+    let content = json!({ "id": "lost", "subject": "changed" });
+    for change in [state_change("lost"), content] {
+        for chunk in [1, 3] {
+            let page = |first: Value| [vec![first, change.clone()]];
+            let whole = stored_after(Some(&["lost"]), &page(full("lost")), chunk).await;
+            assert_eq!(whole, ["lost"]);
+            let gone = stored_after(Some(&["lost"]), &page(removed("lost")), chunk).await;
+            assert_eq!(gone, Vec::<String>::new());
+        }
     }
 }
 
@@ -352,7 +365,7 @@ async fn a_page_names_a_message_as_its_last_entry_does() {
             none(),
             [m1(), m1()].concat(),
         ),
-        (vec![&gone, &state], none(), m1(), none()),
+        (vec![&gone, &state], m1(), none(), none()),
         (vec![&state, &gone], none(), none(), m1()),
     ] {
         let provider = answering(&[entries.iter().copied().cloned().collect()]);
