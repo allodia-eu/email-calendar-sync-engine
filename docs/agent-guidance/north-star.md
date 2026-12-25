@@ -119,6 +119,7 @@ email-calendar-sync-engine/
 │   ├── provider-graph/       # Microsoft Graph mail, calendar, contacts.
 │   ├── engine-http/          # One HTTP send funnel: throttling and deadlines.
 │   ├── engine-tls/           # One TLS trust policy for every provider.
+│   ├── engine-oauth/         # OAuth for hosts: sign-in, and a stored grant kept working.
 │   ├── engine-mime/          # MIME body extraction.
 │   ├── engine-rfc5322/       # Outbound message assembly.
 │   ├── engine-ical/          # iCalendar parse, serialize, patch.
@@ -229,6 +230,7 @@ Mail and calendar data are hostile input and sensitive data:
   host's profile decides). Structs holding content in plain fields, and error texts, can still
   carry it (`modeling.md`, `engine_core::redact`).
 - Provider credentials never enter the SQL store.
+- OAuth sits beside the engine, not under it: no adapter depends on `engine-oauth`, and a host that uses it hands adapters a `CredentialSource` over the grant like any other host (`oauth.md`).
 - TLS trust is unified across every provider and host-selected: one `TlsPolicy` — bundled Mozilla roots by default, with OS/enterprise or explicitly pinned roots as opt-ins — realized by `engine-tls` into one `ring`-backed config (`tls.md`). The engine bakes in no per-provider trust store.
 - At-rest protection is host-selected: bulk data relies on OS file encryption by default, with SQLCipher as an opt-in whole-database layer whose key is wrapped by the host platform keystore. High-value secrets (tokens, passwords, key material) are always field-encrypted with a keystore-wrapped key and never stored in cleartext. FTS content and snippets are protected only by whichever at-rest layer is in force.
 - Remote embedding is disabled unless an explicit host policy allows content to leave the device/process.

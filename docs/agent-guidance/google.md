@@ -18,9 +18,10 @@ than Graph:
 - **Google Calendar is IANA-native** and returns recurring **masters with an RFC 5545
   `RRULE`** — no Windows-zone table, no pre-expanded `calendarView` (contrast Graph).
 
-The engine stays **OAuth-agnostic**: a host supplies the account's `CredentialSource`
+The adapter stays **OAuth-agnostic**: a host supplies the account's `CredentialSource`
 (`GoogleClient::connect_with_source`), or a fixed bearer token (`connect`); acquiring and
-refreshing the token is the source's job (`north-star.md`, `credential-source.md`). `tools/google-oauth` is a
+refreshing the token is the source's job (`north-star.md`, `credential-source.md`), which a host can
+build on `engine-oauth` (`oauth.md`). `tools/google-oauth` is a
 standalone dev helper (outside the workspace gates) that drives the interactive
 Auth-Code+PKCE loopback flow and captures fixtures — the exact mirror of
 `tools/graph-oauth`.

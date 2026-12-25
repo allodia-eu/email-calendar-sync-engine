@@ -1,0 +1,53 @@
+[package]
+name = "engine-oauth"
+description = "The OAuth 2.0 protocol core for hosts of the PIM engine: the authorisation request (PKCE, state, resource indicators), the checks on the redirect, the code exchange, discovery and dynamic registration, and the refresh of a stored grant (one presenter at a time, a record that survives a kill at any point, and a typed answer to when a person has to sign in again). The host opens the browser, receives the redirect and stores the record; client ids, scopes and words are its own (docs/agent-guidance/oauth.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# `Secret`, the one type a token travels in, so a token goes from here into a `Credential`
+# without being copied through a plain string.
+engine-provider = { workspace = true }
+# The client builder every HTTP path starts from (the host's trust policy and `User-Agent`, the
+# dial bound). Its send funnel is not used: it repeats a throttled request, and a refresh token is
+# presented once per attempt.
+engine-http = { workspace = true }
+engine-tls = { workspace = true, features = ["reqwest"] }
+reqwest = { workspace = true }
+tower-layer = { workspace = true }
+tower-service = { workspace = true }
+async-trait = { workspace = true }
+# The sharing of one attempt between callers.
+futures-util = { workspace = true }
+# An attempt runs in a task of its own on the host's runtime, so a caller that gives up does not
+# abandon a request already sent; `time` bounds the wait for the guard, and `net` looks up a name for
+# a host that connects to public addresses only.
+tokio = { workspace = true, features = ["time", "net"] }
+# `Retry-After` as an HTTP-date.
+httpdate = { workspace = true }
+url = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+ring = { workspace = true }
+base64 = { workspace = true }
+psl = { workspace = true }
+
+[dev-dependencies]
+# `test-util` for the paused clock the sixty-second limit is tested on; `net` and `io-util` back the
+# scripted issuer on loopback.
+tokio = { workspace = true, features = ["time", "net", "io-util", "sync", "test-util"] }
+# Servers that answer a script, and one that goes silent.
+engine-http = { workspace = true, features = ["test-server"] }
+# A `CredentialSource` over a grant, as a broker writes one.
+engine-core = { workspace = true }
+# A TLS server that sees whether anything arrives before the commit has run.
+rcgen = "0.13"
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+
+[lints]
+workspace = true

@@ -474,9 +474,9 @@ is authoritative for the `provider-caldav` calendar client.
 account's username, which both SASL mechanisms carry: `Credential::bearer_for`), or `ActingAs`
 (an administrator's password signing in as another account, IMAP only: below). It is the
 engine's one credential type, which every adapter now asks for through a source
-(`docs/design/credential-source.md`). The posture is the same as Graph and Google: **the engine
+(`docs/design/credential-source.md`). The posture is the same as Graph and Google: **the adapter
 stays OAuth-agnostic**: acquiring, storing and refreshing the token is the host's job
-(`north-star.md`). `provider_imap::Credentials` remains as a deprecated alias, and its
+(`north-star.md`), for which it can use `engine-oauth` (`oauth.md`). `provider_imap::Credentials` remains as a deprecated alias, and its
 `password`/`oauth2` constructors still build the same credentials.
 
 **Every dial asks for its credential.** The config holds an `engine_provider::CredentialSource`,
