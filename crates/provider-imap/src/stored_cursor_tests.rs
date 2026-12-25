@@ -35,6 +35,11 @@ fn read(folder: &str) -> MailboxCursor {
 }
 
 #[test]
+#[allow(
+    clippy::cognitive_complexity,
+    reason = "a flat list of assertions on recorded cursors; the count comes from the macros, not \
+              from branching"
+)]
 fn the_recorded_folder_cursors_are_continued() {
     for (folder, cursor) in recorded() {
         assert!(MailboxCursor::current(&cursor).is_some(), "{folder}");
