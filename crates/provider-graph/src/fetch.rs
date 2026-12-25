@@ -280,7 +280,9 @@ pub(crate) async fn listed_page(
             match message_state(client, &key, names).await {
                 Ok(state) => {
                     standing.insert(key.clone());
-                    patched.push(MailStateChange::new(key, state));
+                    let change = MailStateChange::new(key, state);
+                    net::read_into_whole(&mut changed, &change);
+                    patched.push(change);
                 }
                 // Deleted/moved in the race since the delta → skip; a later delta
                 // reports the removal, so the pass is not wedged.
@@ -328,28 +330,7 @@ pub(crate) async fn listed_page(
         next_cursor,
         total: None,
     };
-    Ok((as_last_named(page, &standing), without_id))
-}
-
-/// `page` with each message as the page last named it: `standing` are those whose last entry is no
-/// `@removed`. Graph may name one several times in an answer.
-///
-/// A page's removals ride on its first chunk, and a store applies a chunk's upserts before its
-/// removals, so a key in both would end by where it fell. With each key on one side, a page's
-/// chunks may be applied in any split. The pages themselves are applied in order.
-fn as_last_named(
-    mut page: SyncPage<Message>,
-    standing: &HashSet<ProviderKey>,
-) -> SyncPage<Message> {
-    page.removed.retain(|key| !standing.contains(key));
-    if page.removed.is_empty() {
-        return page;
-    }
-    let gone: HashSet<_> = page.removed.iter().collect();
-    page.changed.retain(|full| !gone.contains(full.id.key()));
-    page.patched.retain(|change| !gone.contains(&change.key));
-    page.present.retain(|key| !gone.contains(key));
-    page
+    Ok((net::as_last_named(page, &standing), without_id))
 }
 
 /// The page alone.
@@ -453,6 +434,9 @@ fn entry_key(entry: &Value) -> Result<ProviderKey, GraphError> {
 fn odata_link(doc: &Value, key: &str) -> Option<String> {
     doc.get(key).and_then(Value::as_str).map(str::to_owned)
 }
+
+#[path = "fetch_net.rs"]
+mod net;
 
 #[path = "fetch_window.rs"]
 pub(crate) mod window;
