@@ -349,7 +349,10 @@ one request or guarantee with a typed answer.
 - **A message that cannot be read is named, never dropped and never the pass's failure**
   (`FeedChanges::unreadable`, `Seen::unreadable`): the server holds it, so a host keeps what it has
   of it and records that it is missing or out of date. No later pass names it unless it changes
-  again. `Finished::covers` answers `false` for such a pass, because the message a host looks for
+  again. One the server holds and gives no content for is named apart, in `FeedChanges::withheld`
+  (`Seen::withheld`): there the fault is the server's, and a host treats the message the same way,
+  but a sync goes on past it where it fails on an unreadable one (`store-and-sync.md`).
+  `Finished::covers` answers `false` for a pass that names either, because the message a host looks for
   may be that one. A list page names its own (`ListPage::unreadable`). A bridged feed never names
   one: its `Provider` fails, or passes over it in silence (IMAP's `stream_email`, `imap-smtp.md`).
 - **`Stopped::Listed` says whether destroys were lost.** The feed listed the scope instead of its

@@ -553,8 +553,12 @@ commits by the same helpers, windows and stamps. What differs is what ends a pas
   goes on from it.
 - **A checkpoint is stored as it comes**, so a JMAP delta that breaks off resumes from its last page.
 - **A message the feed names as unreadable fails the pass**, `Permanent`, before its item or any
-  later checkpoint is stored, which is what `stream_email` does. The store has no place to say that
-  a message is missing, so a cursor stored past it would lose it for good.
+  later checkpoint is stored, which is what `stream_email` does: the answer came and the engine
+  could not read it, and a cursor stored past it would lose the message for good.
+- **A message the feed names as withheld is passed over**: the server holds it and gives no content,
+  and failing would stop its scope on every pass. The rest is stored and the cursor moves on. The
+  message counts as present, so a listing does not remove it, and the pass settles no change whose
+  answer was lost. `FolderSync::withheld` counts such messages for the host, on a failed pass too.
 - **The feed is handed its own cursor.** The depth stamp comes off before the `Checkpoint` is made
   and goes on every cursor stored.
 

@@ -60,7 +60,7 @@ async fn a_message_the_server_holds_and_does_not_give_is_present_and_named() {
             let name = format!("{capabilities:?} {from:?} {window:?} {with}");
             let quirk: Quirk = Box::new(|command, folder| without_content(command, folder, with));
             let read = read(capabilities, from, window, Folder::of(4), quirk).await;
-            assert_eq!(read.unreadable(), [3], "{name}: {}", read.sent);
+            assert_eq!(read.withheld(), [3], "{name}: {}", read.sent);
             assert!(!read.changed().contains(&3), "{name}");
             assert!(read.changed().contains(&4), "{name}");
             read.ends_unproven();
@@ -92,7 +92,7 @@ async fn above_a_message_limit_a_message_not_given_is_named_and_one_expunged_is_
             assert!(expunged || !complete, "{from:?} {window:?}: {}", read.sent);
             let unread: &[u32] = if expunged { &[] } else { &[3] };
             assert_eq!(
-                read.unreadable(),
+                read.withheld(),
                 unread,
                 "{from:?} {window:?}: {}",
                 read.sent
@@ -111,7 +111,7 @@ async fn a_message_filed_meanwhile_does_not_hide_one_left_out() {
     });
     let from = Some("v1000;n3;g2;r");
     let read = read(WITHOUT[1], from, SyncWindow::full(), Folder::of(4), quirk).await;
-    assert_eq!(read.unreadable(), [3], "{}", read.sent);
+    assert_eq!(read.withheld(), [3], "{}", read.sent);
     read.ends_unproven();
 }
 
@@ -133,7 +133,7 @@ async fn a_message_left_out_once_is_asked_for_again_and_one_expunged_is_let_go()
             });
             let read = read(capabilities, from, window, Folder::of(4), quirk).await;
             read.outcome();
-            assert_eq!(read.unreadable(), [] as [u32; 0], "{name}");
+            assert_eq!(read.withheld(), [] as [u32; 0], "{name}");
             assert_eq!(read.changed().contains(&3), !expunged, "{name}");
             if expunged && window == SyncWindow::full() {
                 assert!(!read.present().contains(&3), "{name}");

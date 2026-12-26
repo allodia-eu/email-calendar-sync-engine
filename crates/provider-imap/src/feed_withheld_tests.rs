@@ -20,12 +20,12 @@ async fn a_refused_group_is_asked_for_one_message_at_a_time() {
         let quirk = refuses("ENVELOPE", "", false);
         let given = read(capabilities, from, window, Folder::of(4), quirk).await;
         assert!(given.changed().contains(&3), "{name}: {}", given.sent);
-        assert_eq!(given.unreadable(), [] as [u32; 0], "{name}");
+        assert_eq!(given.withheld(), [] as [u32; 0], "{name}");
 
         let quirk = refuses("ENVELOPE", "", true);
         let feed = read(capabilities, from, window, Folder::of(4), quirk).await;
         assert!(feed.changed().contains(&4), "{name}: {}", feed.sent);
-        assert_eq!(feed.unreadable(), [3], "{name}: {}", feed.sent);
+        assert_eq!(feed.withheld(), [3], "{name}: {}", feed.sent);
         feed.ends_unproven();
 
         // The folder goes on past it, and is known again from the pass after.
@@ -64,7 +64,7 @@ async fn a_refusal_that_may_be_of_everything_fails_the_pass() {
         );
         let past = |item: &FeedItem| matches!(item, FeedItem::Checkpoint(at) if !at.state().as_str().contains(";b"));
         assert!(!read.items.iter().any(past), "{:?}", read.items);
-        assert_eq!(read.unreadable(), [] as [u32; 0]);
+        assert_eq!(read.withheld(), [] as [u32; 0]);
     }
 }
 

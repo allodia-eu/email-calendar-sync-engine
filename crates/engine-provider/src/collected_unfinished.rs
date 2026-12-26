@@ -39,6 +39,12 @@ impl<T> Seen<T> {
         &self.0.unreadable
     }
 
+    /// Messages the server holds and gave no content for ([`FeedChanges::withheld`]).
+    #[must_use]
+    pub fn withheld(&self) -> &[ProviderKey] {
+        &self.0.withheld
+    }
+
     /// All of it, by value.
     #[must_use]
     pub fn into_parts(self) -> SeenParts<T> {
@@ -47,6 +53,7 @@ impl<T> Seen<T> {
             state_changes: self.0.patched,
             destroyed: self.0.removed,
             unreadable: self.0.unreadable,
+            withheld: self.0.withheld,
         }
     }
 }
@@ -62,6 +69,8 @@ pub struct SeenParts<T = Message> {
     pub destroyed: Vec<ProviderKey>,
     /// [`Seen::unreadable`].
     pub unreadable: Vec<ProviderKey>,
+    /// [`Seen::withheld`].
+    pub withheld: Vec<ProviderKey>,
 }
 
 /// Why a pass did not finish.

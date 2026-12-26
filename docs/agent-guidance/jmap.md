@@ -856,7 +856,7 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
     (`FeedChanges::unreadable`, `ListPage::unreadable`), and read the rest. The id stays in a
     snapshot's present set.
   - `engine-sync` reading that feed fails the pass, `Permanent`, and stores no cursor past the
-    message: its store has no place to say that one is missing.
+    message.
   - `stream_email` and `widen_email` fail, `Permanent`. An `EmailChunk` cannot name it, and the
     cursor would pass the message for good: a later `Email/changes` reports it as a state change
     to a message the store never had.

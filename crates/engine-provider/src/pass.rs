@@ -92,6 +92,10 @@ pub struct FeedChanges<T = Message> {
     /// be old, and records that they are missing or out of date. No later pass names them unless
     /// they change again or the scope is listed anew.
     pub unreadable: Vec<ProviderKey>,
+    /// Messages the server holds and gave no content for, though it was asked for them. A reader
+    /// treats them as it does the [`unreadable`](Self::unreadable) ones; what differs is the
+    /// fault, which here is the server's.
+    pub withheld: Vec<ProviderKey>,
     /// How many messages the pass expects to list, as the adapter last knew it: what a progress
     /// display divides by. `None` where the adapter cannot tell, as for most deltas. It is a
     /// count of the server's, which may be wrong, so nothing is decided from it.
@@ -106,6 +110,7 @@ impl Default for FeedChanges {
             removed: Vec::new(),
             present: Vec::new(),
             unreadable: Vec::new(),
+            withheld: Vec::new(),
             total: None,
         }
     }
@@ -120,6 +125,7 @@ impl<T> FeedChanges<T> {
             && self.removed.is_empty()
             && self.present.is_empty()
             && self.unreadable.is_empty()
+            && self.withheld.is_empty()
     }
 }
 

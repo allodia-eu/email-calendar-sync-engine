@@ -290,16 +290,22 @@ async fn a_paged_proof_covers_what_a_collected_one_does() {
     assert!(!proof.covers(&feed, &inbox, Some(before)));
     assert!(!proof.covers(&feed, &folder("archive"), Some(inside)));
 
-    let unread = FeedChanges {
+    let unreadable = FeedChanges {
         unreadable: vec![key("m1")],
         ..FeedChanges::default()
     };
-    let feed = Replayed::explicit(vec![
-        FeedItem::Changes(SyncKind::Snapshot, unread),
-        complete,
-    ]);
-    let proof = finished(&feed, &april).await;
-    assert!(!proof.covers(&feed, &inbox, Some(inside)));
+    let withheld = FeedChanges {
+        withheld: vec![key("m1")],
+        ..FeedChanges::default()
+    };
+    for unread in [unreadable, withheld] {
+        let feed = Replayed::explicit(vec![
+            FeedItem::Changes(SyncKind::Snapshot, unread),
+            complete.clone(),
+        ]);
+        let proof = finished(&feed, &april).await;
+        assert!(!proof.covers(&feed, &inbox, Some(inside)));
+    }
 }
 
 /// The total rides on every part of a split, and the last one said is the pass's. It is no change.

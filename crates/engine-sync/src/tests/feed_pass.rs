@@ -225,7 +225,7 @@ async fn the_feed_never_sees_the_depth_and_the_store_always_does() {
     assert!(asked.iter().all(|(_, depth)| depth == &since(4)));
 }
 
-/// The store has no place to say that a message is missing, so the cursor stays before it: the
+/// An answer that came and could not be read is no withheld one, so the cursor stays before it: the
 /// page is not stored, nor any checkpoint behind it, and every later pass meets it again.
 #[tokio::test]
 async fn a_message_that_cannot_be_read_fails_the_pass_and_holds_the_cursor() {
@@ -258,6 +258,82 @@ async fn a_message_that_cannot_be_read_fails_the_pass_and_holds_the_cursor() {
         let read = rows(&[("m1", false), ("m2", true), ("m3", false)]);
         assert_eq!(held(&store).await, read);
     }
+}
+
+/// `m4`, read, beside `m5`, which the server gave no content for.
+fn withholding(kind: SyncKind) -> FeedItem {
+    let changes = FeedChanges {
+        changed: vec![message("m4", "a", "Hello")],
+        present: vec![key("m4")],
+        withheld: vec![key("m5")],
+        ..FeedChanges::default()
+    };
+    FeedItem::Changes(kind, changes)
+}
+
+fn withheld(report: &MailSyncReport) -> usize {
+    report.folders.iter().map(|folder| folder.withheld).sum()
+}
+
+/// The rest is stored, the cursor moves on and the report counts the message. The pass settles no
+/// flag, even at an end that is proven otherwise.
+#[tokio::test]
+async fn a_withheld_message_is_passed_over_and_counted() {
+    let listed_at = PassOutcome::Listed {
+        at: at("2"),
+        after: ListedAfter::LostCheckpoint,
+    };
+    for end in [exhausted("1", "2"), ended(listed_at)] {
+        let p = Feeding::new([
+            first(),
+            said(vec![withholding(SyncKind::Delta), end]),
+            said(vec![exhausted("2", "2")]),
+        ]);
+        let store = unanswered(&p).await;
+        let report = pass(&p, &store, full()).await;
+        assert!(report.is_ok(), "{report:?}");
+        assert_eq!(withheld(&report), 1);
+        assert_eq!(stored(&store).await.cursor().as_str(), "2");
+        let unsettled = rows(&[("m1", false), ("m2", true), ("m4", false)]);
+        assert_eq!(held(&store).await, unsettled);
+
+        let report = pass(&p, &store, full()).await;
+        assert_eq!(withheld(&report), 0);
+        let settled = rows(&[("m1", false), ("m2", false), ("m4", false)]);
+        assert_eq!(held(&store).await, settled, "a later whole pass settles it");
+    }
+}
+
+/// A whole listing removes what it did not name. A withheld message the store has is named, so it
+/// stays as it was, with its unanswered flag.
+#[tokio::test]
+async fn a_listing_keeps_a_withheld_message_the_store_has() {
+    let changes = FeedChanges {
+        withheld: vec![key("m2")],
+        ..FeedChanges::default()
+    };
+    let changes = FeedItem::Changes(SyncKind::Snapshot, changes);
+    let p = Feeding::new([
+        first(),
+        said(vec![listed(&["m3"], 2), changes, complete("2")]),
+    ]);
+    let store = unanswered(&p).await;
+    let report = pass(&p, &store, full()).await;
+    assert_eq!((report.tombstoned(), withheld(&report)), (1, 1));
+    assert_eq!(held(&store).await, rows(&[("m2", true), ("m3", false)]));
+    assert_eq!(stored(&store).await.cursor().as_str(), "2");
+}
+
+/// A feed that fails still fails the pass, and what it had passed over is counted all the same.
+#[tokio::test]
+async fn a_pass_that_fails_after_a_withheld_message_counts_it() {
+    let items = broken(vec![withholding(SyncKind::Delta), checkpoint("2")]);
+    let p = Feeding::new([first(), items]);
+    let store = unanswered(&p).await;
+    let report = pass(&p, &store, full()).await;
+    assert_eq!(failure(&report).class(), FailureClass::Retryable);
+    assert_eq!(withheld(&report), 1);
+    assert_eq!(stored(&store).await.cursor().as_str(), "2");
 }
 
 /// A delta reports old mail filed anew, which the window keeps out. A snapshot was asked for the

@@ -42,8 +42,9 @@ where
     /// Commits one pass of `feed`, stamping each cursor with `stamp`. `widening` is the one whose
     /// interrupted reopen this pass continues, if it does. On an error the lease is still held.
     ///
-    /// A message the feed could not read fails the pass: the store has no place to say that it is
-    /// missing, and a cursor stored past it would lose it for good.
+    /// A message whose answer could not be read fails the pass: a cursor stored past it would lose
+    /// it for good. One the server withheld is passed over, or it would stop its scope on every
+    /// pass. It stays present, is noted in [`Run::withheld`], and leaves the pass settling nothing.
     pub(crate) async fn drain_feed(
         &mut self,
         feed: &dyn MailFeed,
@@ -69,11 +70,14 @@ where
             let step = self.keep_alive.around(pass.next()).await;
             timing.add_fetching(awaited);
             let commits = match step.map_err(failed)? {
-                PagedStep::Changes(kind, changes) => {
+                PagedStep::Changes(kind, mut changes) => {
                     if !changes.unreadable.is_empty() {
                         return Err(unreadable(changes.unreadable.len()).into());
                     }
                     progress.total = changes.total.or(progress.total);
+                    let withheld = core::mem::take(&mut changes.withheld);
+                    present.extend(withheld.iter().cloned());
+                    self.withheld.extend(withheld);
                     // An item may hold no more than the total, which the next commit reports.
                     if changes.is_empty() {
                         continue;
@@ -86,7 +90,7 @@ where
                     if let Coverage::Everything { .. } = proof.coverage() {
                         let commit = Commit {
                             update: SyncUpdate::snapshot(Vec::new(), core::mem::take(&mut present)),
-                            ends_pass: true,
+                            ends_pass: self.withheld.is_empty(),
                             ..Commit::cursor(to)
                         };
                         return self.commit(commit, &progress, widening, timing).await;
@@ -95,10 +99,10 @@ where
                         return Ok(Drained::Stale);
                     }
                     // A widening's reopen reads older mail alone, and speaks for no other.
-                    return match widening {
-                        Some(_) => Ok(Drained::Ended),
-                        None => self.end_pass().await,
-                    };
+                    if widening.is_some() || !self.withheld.is_empty() {
+                        return Ok(Drained::Ended);
+                    }
+                    return self.end_pass().await;
                 }
                 PagedStep::Unfinished(part) => {
                     let to = stored(part.resume());
