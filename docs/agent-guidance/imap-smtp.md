@@ -1665,7 +1665,9 @@ it does not re-root.
 - **Reads of the hits.** `arrivals` (`INTERNALDATE`) and `messages` (the account's
   `MessageDetail`, through the same fetch and attachment settling as a sync, with the ids and
   memberships `stream_email` gives) refuse with `NeedsResync` when the folder's `UIDVALIDITY`
-  moved. A UID gone meanwhile is left out; `messages` keeps the order of the UIDs asked.
+  moved. A UID gone meanwhile is left out; `messages` keeps the order of the UIDs asked. Dovecot
+  adds a flag row, with its UID, for each message another session changed since, whether asked for
+  or not; `messages` drops those (`FetchRow::is_message`).
 - **Criteria** (`search_criteria`): every one listed holds; the values of one field are
   alternatives (nested `OR`).
 
@@ -1698,7 +1700,8 @@ it does not re-root.
 - **Live proof** is `tests/live_imap_mail_search.rs` and `live_imap_mail_search_each.rs`, on
   the Stalwart harness and both Dovecot services: newest-first order over mail whose UIDs are not
   in arrival order, a part of a word, `Überweisung` as a literal, `from:` alternatives,
-  `$flagged`, a date bound, `arrivals` and `messages` against the ids `sync_email` gives, and
+  `$flagged`, a date bound, `arrivals` and `messages` against the ids `sync_email` gives, a flag
+  changed by another session between the search and the read, and
   forty folders in one call against forty one-folder calls.
 
 ## Known limitations (documented, not bugs)

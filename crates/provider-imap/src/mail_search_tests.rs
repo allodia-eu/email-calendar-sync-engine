@@ -412,6 +412,26 @@ async fn messages_come_back_in_the_order_asked_with_the_ids_a_sync_gives() {
     );
 }
 
+/// Dovecot's rows for a read of UID 1 after another session flagged UIDs 3 and 1.
+#[tokio::test]
+async fn a_flag_row_nobody_asked_for_is_not_a_message() {
+    let examine = examined("a3", 7);
+    let answer = concat!(
+        "* 1 FETCH (UID 1 FLAGS (\\Flagged) INTERNALDATE \"26-Dec-2026 15:48:33 +0000\" RFC822.SIZE 139)\r\n",
+        "* 3 FETCH (UID 3 MODSEQ (5) FLAGS (\\Flagged))\r\n",
+        "* 1 FETCH (UID 1 MODSEQ (6) FLAGS (\\Flagged))\r\n",
+        "a4 OK Fetch completed.\r\n"
+    );
+    let (account, _) = over(SEARCHABLE, &[&examine, answer]).await;
+    let search = account
+        .with_message_detail(MessageDetail::Identity)
+        .mail_search()
+        .unwrap();
+    let listed = search.messages(&id("INBOX"), 7, &[1]).await.unwrap();
+    let ids: Vec<&str> = listed.iter().map(|m| m.id.key().as_str()).collect();
+    assert_eq!(ids, ["imap:v7:u1@INBOX"]);
+}
+
 #[test]
 fn folders_are_spread_over_up_to_three_lanes_in_order() {
     assert_eq!([1, 8, 9, 17, 24, 25, 90].map(lanes), [1, 1, 2, 3, 3, 3, 3]);

@@ -14,7 +14,7 @@ use crate::{
     error::{ImapError, ImapResult},
     mail::{message_from_fetch, parse_internaldate},
     mail_search::FoundMail,
-    parse::{SelectData, parse_select},
+    parse::{FetchRow, SelectData, parse_select},
     parse_sort::parse_sorted,
     sync::uid_set_spec,
     transport::{Connection, Response},
@@ -150,6 +150,8 @@ where
     for set in batches(uids, size) {
         rows.extend(connection.uid_fetch_metadata(&set, detail).await?);
     }
+    // A flag change from another session comes as a row of its own, for any message.
+    rows.retain(FetchRow::is_message);
     let place = |uid: u32| uids.iter().position(|known| *known == uid);
     rows.sort_by_key(|row| place(row.uid));
     Ok(rows
