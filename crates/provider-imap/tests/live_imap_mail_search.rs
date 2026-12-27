@@ -4,8 +4,8 @@
 //! Eight messages are imported into one new folder in UID order, with arrival dates **not** in UID
 //! order, so that the newest-first order of an answer can only come from the server's `SORT`: the
 //! first four arrive in January 2024 in UID order, the next four in June 2024 in the opposite
-//! one. A second test spreads forty folders under one parent and asks for them in one pipelined
-//! call and then one at a time, and says how long each took.
+//! one. A second test flags messages from another connection between a search and the read of its
+//! hits. `live_imap_mail_search_each.rs` asks for many folders in one call.
 //!
 //! On Stalwart it runs as the scratch account `carol@`; the Dovecot harness has only Alice. Every
 //! folder made here is deleted at the end. A search term is a marker no other marker contains, so
@@ -27,7 +27,7 @@ use engine_core::{
     sync::SyncUpdate,
     time::{CalendarDate, UtcDateTime},
 };
-use engine_provider::{MailboxEdit, MailboxWrites, Provider};
+use engine_provider::{MailEdit, MailboxEdit, MailboxWrites, Provider};
 use engine_search::{MailQuery, ScopedTerm, TextField};
 use imap_live::{connect_account, connect_to};
 use provider_imap::MailSearch;
@@ -364,5 +364,62 @@ async fn a_folder_is_searched_newest_arrival_first() {
             .edit_mailbox(&account(), &MailboxEdit::Delete { target: folder })
             .await
             .unwrap_or_else(|err| panic!("delete the folder on {label}: {err}"));
+    }
+}
+
+/// Dovecot answers the read of the hits with a flag row for every message another session flagged
+/// since, one the read did not name included. Stalwart sends none.
+#[tokio::test]
+async fn a_flag_changed_elsewhere_adds_no_row_to_the_hits() {
+    let test = "mail_search_flagged_elsewhere";
+    let nanos = nanos();
+    for server in &SERVERS {
+        let Some(account_live) = connect_account(server, test).await else {
+            continue;
+        };
+        let label = server.label;
+        let search = account_live.mail_search().unwrap();
+        let importer = account_live.provider(MailboxId::try_from("INBOX").unwrap());
+        let folder: MailboxId = importer
+            .edit_mailbox(
+                &account(),
+                &MailboxEdit::create(format!("MailSearchFlagged{nanos}"), None),
+            )
+            .await
+            .unwrap_or_else(|err| panic!("create the folder on {label}: {err}"))
+            .mailbox
+            .expect("the create names its folder");
+        let marker = format!("mf{nanos}");
+        for mail in &MAILS[..3] {
+            let raw = eml(&marker, mail);
+            import(&importer, &folder, raw, arrival(mail), false).await;
+        }
+        let other = connect_to(server, folder.as_str(), test).await.unwrap();
+
+        // The search leaves the folder open on the connection the read then runs on.
+        let hits = search.search(&folder, &MailQuery::default()).await.unwrap();
+        let all = search
+            .messages(&folder, hits.validity, &hits.uids)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 3, "{label}");
+        // One the read below asks for, and one it does not.
+        for message in &all[..2] {
+            let edit = MailEdit::set_flagged(message.id.key().clone(), true);
+            other.edit_mail(&account(), &edit).await.unwrap();
+        }
+        let read = search
+            .messages(&folder, hits.validity, &hits.uids[..1])
+            .await
+            .unwrap();
+
+        importer
+            .edit_mailbox(&account(), &MailboxEdit::Delete { target: folder })
+            .await
+            .unwrap_or_else(|err| panic!("delete the folder on {label}: {err}"));
+        let ids: Vec<_> = read.iter().map(|message| &message.id).collect();
+        assert_eq!(ids, [&all[0].id], "{label}: only the message asked for");
+        assert!(read[0].envelope.subject.is_some(), "{label}");
+        eprintln!("{label}: ran");
     }
 }
