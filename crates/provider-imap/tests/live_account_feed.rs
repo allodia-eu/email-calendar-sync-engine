@@ -19,13 +19,14 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use engine_core::{
     error::FailureClass,
+    mail::{Keyword, SystemKeyword},
     sync::{MailboxWindows, SyncWindow},
     time::CalendarDate,
 };
 use engine_provider::{
     Checkpoint, FeedItem, FeedPass, ListedAfter, MailFeed, PassFailure, PassOutcome, Provider,
 };
-use engine_store::{ManualClock, StoreRead, WorkerId};
+use engine_store::{MailSelector, ManualClock, StoreRead, WorkerId};
 use engine_sync::{MailSyncReport, StreamTuning, SyncCommit, sync_mail};
 use provider_imap::ImapError;
 use store_sqlite::SqliteStore;
@@ -288,6 +289,46 @@ async fn stored(site: &Site, store: &SqliteStore<ManualClock>) -> BTreeSet<Strin
     let scope = site.provider.email_scope(&account());
     let keys = store.object_keys(&scope).await.unwrap();
     keys.iter().map(|key| key.as_str().to_owned()).collect()
+}
+
+/// The sync layer reads the feed: a first sync, a flag, a move, a removal and an arrival, and a
+/// pass over a folder nothing happened to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_synced_folder_holds_what_the_server_does_and_a_delta_opens_it_once() {
+    on_every_server("a synced folder", async |site: &mut Site| {
+        site.plant(4).await;
+        let store = open_store();
+        for pass in ["first", "changed", "unchanged"] {
+            if pass == "changed" {
+                let uids = site.uids().await;
+                site.flag(uids[0].0).await;
+                site.move_away(uids[1].0).await;
+                site.expunge(uids[2].0).await;
+                site.append("arrival", "03-Mar-2026").await;
+            }
+            site.proxy.take_sent();
+            let report = sync(site, &store, || ()).await;
+            let sent = site.proxy.take_sent();
+            let name = format!("{}, {pass}: {sent:?}", site.label);
+            assert!(report.is_ok(), "{name}: {report:?}");
+            assert_eq!(report.folders[0].withheld, 0, "{name}");
+            let rows = store
+                .list_mail(&[account()], MailSelector::Newest, 10)
+                .await;
+            let flagged = Keyword::system(SystemKeyword::Flagged);
+            let rows = rows.unwrap().into_iter().map(|row| {
+                (
+                    row.mail.key.as_str().to_owned(),
+                    row.keywords.contains(&flagged),
+                )
+            });
+            assert_eq!(rows.collect::<Mail>(), site.held().await, "{name}");
+            let last = sent.last().expect("commands");
+            let counted = pass == "first" || site.hides != Hides::Nothing;
+            assert_eq!(last.starts_with("EXAMINE "), counted, "{name}");
+        }
+    })
+    .await;
 }
 
 /// Mail expunged while a store had no cursor for its folder, whose new backfill was then cut and

@@ -26,13 +26,15 @@
 //! was built with is [`stream_email`](engine_provider::Provider::stream_email)'s default, not this
 //! feed's.
 //!
-//! **The numbering is checked again before an end a host may decide from.** A folder deleted and
+//! **[`ImapProvider::folder_feed`] checks the numbering again before an end a host may decide
+//! from.** The feed a sync reads (`Provider::mail_feed`) does not: its next pass opens the folder
+//! anyway, and starts it over under another `UIDVALIDITY`. A folder deleted and
 //! made again under one name keeps its name and changes its `UIDVALIDITY`, and a session that has
 //! the old one open need not hear of it: Stalwart answers its next `UID FETCH` with nothing and
 //! `OK`, which reads as nothing being there (Dovecot closes the session). So
 //! [`PassOutcome::Exhausted`] and [`PassOutcome::Complete`] rest on an `EXAMINE` after the last
-//! message was read, the count's own where that came last ([`crate::whole`]), and another value
-//! fails the pass ([`ImapError::Renumbered`]). The next pass starts the folder over.
+//! message was read there, the count's own where that came last ([`crate::whole`]), and another
+//! value fails the pass ([`ImapError::Renumbered`]). The next pass starts the folder over.
 
 use engine_core::{
     ids::{AccountId, MailboxId},
@@ -63,6 +65,8 @@ use crate::{
 pub struct ImapFeed<'a, S> {
     provider: &'a ImapProvider<S>,
     account: AccountId,
+    /// Whether the numbering is checked again before a conclusive end (module docs).
+    rechecks: bool,
 }
 
 impl<S> ImapProvider<S>
@@ -72,13 +76,23 @@ where
     /// The bound folder's mail as a feed whose passes end explicitly, serving the host's
     /// `account`.
     ///
-    /// [`Provider::mail_feed`](engine_provider::Provider::mail_feed) does not answer it, so a host
-    /// syncing this provider reads [`stream_email`](Provider::stream_email).
+    /// It is for a host that decides from one pass. A sync reads
+    /// [`Provider::mail_feed`](engine_provider::Provider::mail_feed), which sends no command more
+    /// than [`stream_email`](Provider::stream_email).
     #[must_use]
     pub fn folder_feed(&self, account: &AccountId) -> ImapFeed<'_, S> {
         ImapFeed {
             provider: self,
             account: account.clone(),
+            rechecks: true,
+        }
+    }
+
+    /// [`folder_feed`](Self::folder_feed) without the check of the numbering.
+    pub(crate) fn sync_feed(&self, account: &AccountId) -> ImapFeed<'_, S> {
+        ImapFeed {
+            rechecks: false,
+            ..self.folder_feed(account)
         }
     }
 }
@@ -119,7 +133,7 @@ where
         if let Some(refused) = refuse_mismatch(self, scope, from) {
             return refused;
         }
-        let provider = self.provider;
+        let (provider, rechecks) = (self.provider, self.rechecks);
         let at = |state: SyncState| Checkpoint::new(scope.clone(), state);
         FeedPass::new(Box::pin(async_stream::stream! {
             let mut connection = match provider.folder_session().await {
@@ -182,6 +196,7 @@ where
             // where nothing was read after it.
             let was_read = connection.selected.as_ref().is_none_or(|open| open.was_read);
             if let Ok(Some(End::Whole { listed_all, .. })) = ended
+                && rechecks
                 && (was_read || !listed_all)
                 && let Err(error) = numbered_as_opened(&mut connection, &provider.mailbox).await
             {

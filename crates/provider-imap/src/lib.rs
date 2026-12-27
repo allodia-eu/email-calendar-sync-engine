@@ -164,6 +164,8 @@ mod withheld;
 #[cfg(test)]
 mod detail_tests;
 #[cfg(test)]
+mod feed_sync_tests;
+#[cfg(test)]
 mod integration;
 #[cfg(test)]
 mod integration_interrupted;

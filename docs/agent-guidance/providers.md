@@ -311,10 +311,9 @@ one request or guarantee with a typed answer.
   - A feed never lists a scope it has not been given, nor accepts one it does not list.
 - **`Provider::mail_feed` is the switch, per adapter, of how its mail is synced.** `Some` means that
   the sync layer reads this adapter's mail through the feed; `None`, the default, that it reads
-  `stream_email`. `JmapProvider` is the one adapter that answers `Some`. An adapter that has a feed
-  and is not to be synced through it yet offers the feed by its `Account` alone, as Graph's does, or
-  as IMAP does by a method of its own (`ImapProvider::folder_feed`; `imap-smtp.md`, "The feed of a
-  folder").
+  `stream_email`. `JmapProvider` and `ImapProvider` answer `Some` (`jmap.md`, "The JMAP `Account`";
+  `imap-smtp.md`, "The feed of a folder"). An adapter that has a feed and is not to be synced
+  through it offers the feed by its `Account` alone, as Graph's does.
   - The feed offers the provider's `email_scope` at `RAW_STATE_FEED`: its cursors are the ones
     `stream_email` takes and returns, so an account goes from one to the other and back without a
     new sync, and `stream_email` stays implemented beside it.

@@ -248,8 +248,9 @@ is authoritative for the `provider-caldav` calendar client.
   argument** — `stream_email(…, window, …)` takes a `MailboxWindows`, of which the bound
   mailbox fetches under its own `window_for` — so a host
   changes depth without reconnecting the provider; `ImapConfig::with_since(date)`
-  survives only as the `default_sync_window` the whole-scope `sync_email` drain fetches
-  under. Either way it bounds a **snapshot/backfill** to mail delivered on or after
+  survives only as the `default_sync_window` that `sync_email`, and a `stream_email` asked for no
+  window, fetch under. The sync layer reads the folder's feed, which does not consult it.
+  Whichever it is, the depth bounds a **snapshot/backfill** to mail delivered on or after
   `date`: `UID SEARCH SINCE <dd-Mon-yyyy>` (`transport_search`, read from the dates above a
   `MESSAGELIMIT`, parsed by `parse_search`, tolerating both classic `* SEARCH` and
   extended `* ESEARCH … ALL`) yields the in-window UIDs, and the sync starts at the **lowest** of
@@ -477,19 +478,33 @@ is authoritative for the `provider-caldav` calendar client.
 
   The end rests on the cursor, not on the stream having stopped: only a pass that left nothing
   below its position unread writes `;r`, and a stream that ends without it is an interrupted pass.
-  **`Exhausted` and `Complete` rest on an `EXAMINE` after the last message was read**, and another
-  `UIDVALIDITY` fails the pass. The count's own is that one where the folder was counted last, as at
-  the end of a backfill of the whole folder. A window is counted before its messages are read, so
-  there the feed opens the folder once more, as it does for a pass that lists nothing. A session
-  holding a folder that was deleted and made again need not hear of it: observed, Stalwart v1.2.1
-  answers `UID FETCH` and `UID SEARCH` there with nothing and a plain `OK`, and Dovecot 2.4.4
-  answers the rows it has and then `* BYE FETCH failed: Mailbox was deleted under us`. On a server
-  that gives a folder a new `UIDVALIDITY` at every open, no feed pass ends, where `stream_email`
-  reads the folder afresh each time: the check cannot tell it from a folder being replaced over and
-  over. **Sync does not read this feed.** `Provider::mail_feed` answers `None` for IMAP. Moving IMAP
-  sync onto it is that one override, `Some(Box::new(self.folder_feed(account)))`, with the sync
-  suites run over it. A host that bounds its sync by `with_since` alone must then pass that depth as
-  the window.
+  **`Exhausted` and `Complete` of `folder_feed` rest on an `EXAMINE` after the last message was
+  read**, and another `UIDVALIDITY` fails the pass. The count's own is that one where the folder was
+  counted last, as at the end of a backfill of the whole folder. A window is counted before its
+  messages are read, so there it opens the folder once more, as it does for a pass that lists
+  nothing. A session holding a folder that was deleted and made again need not hear of it: observed,
+  Stalwart v1.2.1 answers `UID FETCH` and `UID SEARCH` there with nothing and a plain `OK`, and
+  Dovecot 2.4.4 answers the rows it has and then `* BYE FETCH failed: Mailbox was deleted under us`.
+  On a server that gives a folder a new `UIDVALIDITY` at every open, no pass of `folder_feed` ends,
+  where `stream_email` reads the folder afresh each time: the check cannot tell it from a folder
+  being replaced over and over.
+
+  **`engine-sync` reads IMAP mail through this feed**: `ImapProvider` answers it to
+  `Provider::mail_feed`. `stream_email` serves the default `sync_email`, a host that drives the
+  stream itself, and one whose wrapper does not forward `mail_feed`; `widen_email` serves both.
+  - **It leaves that last `EXAMINE` out**, so a pass sends the commands `stream_email` does. The check
+    is for a host that decides from one pass, such as a transfer. A sync that read nothing from a
+    replaced folder stores its cursor under the `UIDVALIDITY` it opened the folder with; its next pass
+    opens the folder again, finds another and reads it afresh. The count that proves a listing
+    (below) is the same in both.
+  - A checkpoint is stored in a commit of its own, after the mail before it, so an observer is told
+    of each fetch group twice, the second time with no messages.
+  - `FolderSync::withheld` counts the messages the server did not give.
+  - A host that bounds its sync by `with_since` alone syncs the whole folder: it passes that depth as
+    the window.
+
+  `feed_sync_tests.rs` syncs the same scripted folder both ways and holds them to the same store and
+  the same commands; `tests/live_account_feed.rs` syncs one on real servers.
 - **What proves a pass whole (`whole.rs`).** A host removes what a complete pass leaves out. A server
   may leave a message out of any answer and say `OK`, so no answer is taken for whole by its own
   shape. One check settles it, in one place, `Connection::count`: after the messages were read or

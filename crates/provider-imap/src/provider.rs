@@ -24,9 +24,9 @@ use engine_core::{
 };
 use engine_provider::{
     CalendarSync, CalendarWrites, ConnectionInfo, Draft, DraftReceipt, EmailStream, MailEdit,
-    MailEditReceipt, MailboxEdit, MailboxEditReceipt, MailboxWrites, MessageDetail, MessageReport,
-    Provider, ProviderError, ProviderResult, ReportReceipt, ScopeSync, SharedAccount,
-    SharedAccounts, SourceStream, SubmissionReceipt,
+    MailEditReceipt, MailFeed, MailboxEdit, MailboxEditReceipt, MailboxWrites, MessageDetail,
+    MessageReport, Provider, ProviderError, ProviderResult, ReportReceipt, ScopeSync,
+    SharedAccount, SharedAccounts, SourceStream, SubmissionReceipt,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -288,6 +288,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static> Provider for Ima
         chunk_size: usize,
     ) -> EmailStream<'a> {
         self.folder_stream(cursor, self.own_window(&window), fetch_batch, chunk_size)
+    }
+
+    /// The bound folder's mail as a feed that says how each pass ended (`crate::feed`), for a host
+    /// that reads the folder again.
+    fn mail_feed(&self, account: &AccountId) -> Option<Box<dyn MailFeed + '_>> {
+        Some(Box::new(self.sync_feed(account)))
     }
 
     /// Fetches the bound folder's band of `widening` (`crate::band`): only the older mail the

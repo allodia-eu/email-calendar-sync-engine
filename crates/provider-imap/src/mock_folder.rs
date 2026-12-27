@@ -59,6 +59,14 @@ impl Folder {
         }
     }
 
+    fn flags(&self, uid: u32) -> &'static str {
+        if self.flagged.contains_key(&uid) {
+            "\\Flagged"
+        } else {
+            ""
+        }
+    }
+
     /// Whole rows, as a first sync asks for them.
     pub(crate) fn whole(&self, uids: &[u32]) -> String {
         uids.iter().fold(String::new(), |mut out, uid| {
@@ -68,9 +76,10 @@ impl Folder {
             } else {
                 ""
             };
+            let flags = self.flags(*uid);
             write!(
                 out,
-                "* {uid} FETCH (UID {uid} FLAGS () INTERNALDATE \"{date} 10:00:00 +0000\" \
+                "* {uid} FETCH (UID {uid} FLAGS ({flags}) INTERNALDATE \"{date} 10:00:00 +0000\" \
                  RFC822.SIZE 10 ENVELOPE (NIL \"s{uid}\" NIL NIL NIL NIL NIL NIL NIL \
                  \"<m{uid}@h>\") BODY[HEADER.FIELDS (REFERENCES CONTENT-TYPE \
                  CONTENT-DISPOSITION)] {{{}}}\r\n{headers})\r\n",
@@ -148,8 +157,9 @@ impl Folder {
         uids.iter().fold(String::new(), |mut out, uid| {
             write!(
                 out,
-                "* {uid} FETCH (UID {uid} FLAGS () RFC822.SIZE 10 \
+                "* {uid} FETCH (UID {uid} FLAGS ({}) RFC822.SIZE 10 \
                  INTERNALDATE \"{} 10:00:00 +0000\")\r\n",
+                self.flags(*uid),
                 self.messages[uid]
             )
             .unwrap();
