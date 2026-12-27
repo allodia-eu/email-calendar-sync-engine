@@ -250,7 +250,8 @@ let mut config = ImapConfig::new(
     "app-password",
 );
 
-// Optional: sync only mail delivered on or after a date.
+// Optional: the depth of `sync_email` and `stream_email` when they are asked for no window. A sync
+// through the engine takes its depth from `StreamTuning::within` alone.
 config = config.with_since(time::macros::date!(2026-01-01));
 
 // Optional: enable SMTP submission over implicit TLS + AUTH PLAIN.

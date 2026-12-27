@@ -129,11 +129,12 @@ impl ImapConfig {
         self
     }
 
-    /// Bounds mail sync to messages delivered on or after `since` (the sync-depth
-    /// window). A snapshot then fetches only mail within the window — so a large
-    /// mailbox syncs just recent messages — via `UID SEARCH SINCE` to find the window
-    /// floor. With no cutoff (the default) the whole mailbox syncs. A delta is already
-    /// bounded to new arrivals, so the window never narrows it.
+    /// Bounds `sync_email` and `stream_email` to messages delivered on or after `since`, where
+    /// their caller asks for no window. The feed the sync layer reads (`Provider::mail_feed`)
+    /// takes the window of the pass alone, so a sync is bounded there. A snapshot then fetches
+    /// only mail within the window, so a large mailbox syncs just recent messages, via `UID SEARCH
+    /// SINCE` to find the window floor. With no cutoff (the default) the whole mailbox syncs. A
+    /// delta is already bounded to new arrivals, so the window never narrows it.
     #[must_use]
     pub fn with_since(mut self, since: time::Date) -> Self {
         self.since = Some(since);

@@ -184,10 +184,9 @@ async fn the_feed_of_a_bound_folder_offers_its_scope_alone_and_asks_nothing_to_s
         None
     );
     assert_eq!(feed.guarantee(), FeedGuarantee::EndsExplicitly);
-    assert!(
-        provider.mail_feed(&account()).is_none(),
-        "a sync host reads this provider through `stream_email`"
-    );
+    let synced = provider.mail_feed(&account()).expect("the sync's own way");
+    assert_eq!(synced.scopes(), scopes);
+    assert!(synced.guarantee().proves_absence());
 
     // Another folder's scope, another feed's version, and a checkpoint of either.
     let elsewhere = FeedScope::new(

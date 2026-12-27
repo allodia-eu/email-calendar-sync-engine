@@ -13,7 +13,6 @@ use engine_core::{
     ids::{AccountId, MailboxId, MessageId, ProviderKey},
     mail::{Message, SystemKeyword},
     membership::Memberships,
-    sync::SyncScope,
 };
 use engine_provider::Provider;
 use engine_search::MailQuery;
@@ -116,8 +115,9 @@ async fn streamed_imap_sync_lands_in_the_store_with_progress() {
         SqliteStore::open_in_memory(ManualClock::new("2026-06-08T00:00:00Z".parse().unwrap()))
             .expect("store");
     let account = AccountId::try_from("imap-acct").unwrap();
+    let email_scope = provider.email_scope(&account);
 
-    let recorded: Mutex<Vec<(usize, Option<usize>, SyncScope)>> = Mutex::new(Vec::new());
+    let recorded: Mutex<Vec<(usize, Option<usize>, usize)>> = Mutex::new(Vec::new());
     let report = sync_mail(
         core::slice::from_ref(&provider),
         &store,
@@ -126,10 +126,10 @@ async fn streamed_imap_sync_lands_in_the_store_with_progress() {
         Duration::from_mins(5),
         StreamTuning::new(2, 0),
         &|commit: &SyncCommit<'_>| {
-            recorded
-                .lock()
-                .unwrap()
-                .push((commit.fetched, commit.total, commit.scope.clone()));
+            let brought = commit.upserted.len();
+            assert_eq!(commit.scope, &email_scope);
+            let told = (commit.fetched, commit.total, brought);
+            recorded.lock().unwrap().push(told);
         },
     )
     .await;
@@ -140,7 +140,6 @@ async fn streamed_imap_sync_lands_in_the_store_with_progress() {
     assert_eq!(folders.len(), 2, "INBOX + Archive");
 
     // Members: all five messages committed under the INBOX email scope.
-    let email_scope = provider.email_scope(&account);
     let keys = store.object_keys(&email_scope).await.unwrap();
     assert_eq!(keys.len(), 5);
     assert_eq!(report.upserted(), 5);
@@ -158,16 +157,16 @@ async fn streamed_imap_sync_lands_in_the_store_with_progress() {
         .unwrap();
     assert!(!hits.hits.is_empty(), "FTS finds the synced subjects");
 
-    // Progress: three committed pages, monotonic, ending at the full set against a
-    // known denominator — a host could render mail before the sync finished.
+    // Progress: three committed pages, each followed by its cursor, monotonic, ending at the full
+    // set against a known denominator: a host could render mail before the sync finished.
     let seq = recorded.lock().unwrap();
-    assert_eq!(seq.len(), 3, "one report per committed chunk");
+    let brought: Vec<usize> = seq.iter().map(|(.., brought)| *brought).collect();
+    assert_eq!(brought, [2, 0, 2, 0, 1, 0]);
     assert!(
         seq.iter().any(|(fetched, ..)| *fetched < 5),
         "an intermediate report"
     );
     assert!(seq.windows(2).all(|w| w[0].0 <= w[1].0));
-    assert!(seq.iter().all(|(_, _, scope)| *scope == email_scope));
     assert_eq!(seq.last().unwrap().1, Some(5));
     assert_eq!(seq.last().unwrap().0, 5);
 }
