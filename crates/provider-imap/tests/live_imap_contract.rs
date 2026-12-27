@@ -18,9 +18,10 @@
 mod imap_live;
 
 use engine_core::{ids::AccountId, mail::MailboxRole, sync::SyncWindow, time::CalendarDate};
-use engine_provider::Provider;
+use engine_provider::{ConnectObserver, ConnectStep, Credential, Provider};
 use futures_util::StreamExt;
-use imap_live::{SERVERS, connect, find, folders};
+use imap_live::{SERVERS, connect, find, folders, no_verify_connector};
+use provider_imap::{ImapAccount, ImapConfig};
 
 #[tokio::test]
 async fn the_account_has_exactly_one_folder_for_each_special_role() {
@@ -313,5 +314,43 @@ async fn a_window_that_covers_the_whole_folder_streams_every_message() {
         .await;
         assert!(everything > 2, "{}: the seed holds several", server.label);
         assert_eq!(since_long_ago, everything, "{}", server.label);
+    }
+}
+
+/// Keeps the features a session reported.
+#[derive(Default)]
+struct Features(std::sync::Mutex<Vec<String>>);
+
+impl ConnectObserver for Features {
+    fn step(&self, step: &ConnectStep<'_>) {
+        if let ConnectStep::Negotiated { features, .. } = step {
+            *self.0.lock().unwrap() = features.iter().map(|f| (*f).to_owned()).collect();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_host_is_told_the_session_can_move_and_expunge_by_uid() {
+    for server in &SERVERS {
+        let Ok(addr) = std::env::var(server.addr_var) else {
+            eprintln!("skipping: {} unset", server.addr_var);
+            continue;
+        };
+        let seen = std::sync::Arc::new(Features::default());
+        let credential = Credential::password(server.account, server.password);
+        let config =
+            ImapConfig::new(&addr, "localhost", credential).with_connect_observer(seen.clone());
+        ImapAccount::connect(&config, no_verify_connector())
+            .await
+            .unwrap_or_else(|err| panic!("{}: {err}", server.label));
+
+        let features = seen.0.lock().unwrap().clone();
+        for wanted in ["MOVE", "UIDPLUS", "SPECIAL-USE"] {
+            assert!(
+                features.iter().any(|feature| feature == wanted),
+                "{}: no {wanted} in {features:?}",
+                server.label
+            );
+        }
     }
 }

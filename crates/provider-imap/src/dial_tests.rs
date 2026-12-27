@@ -139,7 +139,7 @@ async fn connect_reports_the_tls_handshake_then_the_login() {
     )
     .await;
     // The dialect step closes the trace, and shows what one ENABLE bought: this server
-    // advertised only IDLE, but rev2 folds LIST-STATUS, SPECIAL-USE and NAMESPACE in too.
+    // advertised only IDLE, but rev2 folds the others in too.
     // QRESYNC and ACL are absent because they are *not* folded in and this server never
     // offered them — which is exactly the distinction a support session needs the line to
     // make.
@@ -148,7 +148,7 @@ async fn connect_reports_the_tls_handshake_then_the_login() {
         [
             "tls Tls1_3",
             "authenticated",
-            "negotiated IMAP4rev2 [IDLE LIST-STATUS SPECIAL-USE NAMESPACE ESEARCH LITERAL-]"
+            "negotiated IMAP4rev2 [IDLE LIST-STATUS SPECIAL-USE NAMESPACE ESEARCH LITERAL- MOVE UIDPLUS]"
         ]
     );
 }
