@@ -19,6 +19,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use engine_core::{
     error::FailureClass,
+    ids::MailboxId,
     mail::{Keyword, SystemKeyword},
     sync::{MailboxWindows, SyncWindow},
     time::CalendarDate,
@@ -26,7 +27,7 @@ use engine_core::{
 use engine_provider::{
     Checkpoint, FeedItem, FeedPass, ListedAfter, MailFeed, PassFailure, PassOutcome, Provider,
 };
-use engine_store::{MailSelector, ManualClock, StoreRead, WorkerId};
+use engine_store::{MailListRow, MailSelector, ManualClock, StoreRead, WorkerId};
 use engine_sync::{MailSyncReport, StreamTuning, SyncCommit, sync_mail};
 use provider_imap::ImapError;
 use store_sqlite::SqliteStore;
@@ -379,6 +380,76 @@ async fn interrupted(cuts: usize) {
                 );
             }
         }
+    })
+    .await;
+}
+
+/// The store's rows of the folder after the last of `rows`, `limit` at a time, until none is left.
+async fn page_on(
+    site: &Site,
+    store: &SqliteStore<ManualClock>,
+    rows: &mut Vec<MailListRow>,
+    limit: usize,
+) {
+    let mailbox = MailboxId::try_from(site.folder.as_str()).unwrap();
+    let folder = [(account(), mailbox)];
+    loop {
+        let place = rows.last().map(MailListRow::place);
+        let select = MailSelector::FiledIn(&folder, place.as_ref());
+        let page = store.list_mail(&[account()], select, limit).await.unwrap();
+        if page.is_empty() {
+            return;
+        }
+        rows.extend(page);
+    }
+}
+
+fn subjects(rows: &[MailListRow]) -> Vec<&str> {
+    let subjects = rows.iter().map(|row| row.mail.subject.as_deref());
+    subjects
+        .map(|subject| subject.expect("a subject"))
+        .collect()
+}
+
+/// Newest first, and the eight of one second by key from the greatest down, which is by text: UID
+/// 9 comes before 12. A place holds after its message is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_synced_folder_is_paged_from_the_store_each_message_once_and_in_order() {
+    const ORDER: [&str; 12] = [
+        "paged 2", "paged 1", "paged 9", "paged 8", "paged 7", "paged 6", "paged 5", "paged 12",
+        "paged 11", "paged 10", "paged 4", "paged 3",
+    ];
+    on_every_server("pages of the store", async |site: &mut Site| {
+        for n in 1..=12 {
+            let day = match n {
+                1 | 2 => "05-Mar-2026",
+                3 | 4 => "01-Mar-2026",
+                _ => "03-Mar-2026",
+            };
+            site.append(&format!("paged {n}"), day).await;
+        }
+        let uids = site.uids().await;
+        assert!(uids.iter().map(|(uid, _)| *uid).eq(1..=12), "{uids:?}");
+        let store = open_store();
+        assert!(sync(site, &store, || ()).await.is_ok(), "{}", site.label);
+
+        for limit in [1, 3, 5, 12] {
+            let mut rows = Vec::new();
+            page_on(site, &store, &mut rows, limit).await;
+            assert_eq!(subjects(&rows), ORDER, "{}: by {limit}", site.label);
+        }
+
+        // The message the first page of five ended on leaves the server, then the store.
+        let mut rows = Vec::new();
+        page_on(site, &store, &mut rows, 5).await;
+        rows.truncate(5);
+        let last = rows[4].mail.key.as_str().to_owned();
+        site.expunge(7).await;
+        assert!(sync(site, &store, || ()).await.is_ok(), "{}", site.label);
+        let held = stored(site, &store).await;
+        assert!(held.len() == 11 && !held.contains(&last), "{held:?}");
+        page_on(site, &store, &mut rows, 5).await;
+        assert_eq!(subjects(&rows), ORDER, "{}: the rest follows", site.label);
     })
     .await;
 }
