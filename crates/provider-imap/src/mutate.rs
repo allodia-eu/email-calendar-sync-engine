@@ -24,6 +24,7 @@ use engine_provider::{MailEdit, MailEditReceipt, ProviderError, ProviderResult};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
+    capability::Extension,
     error::{ImapError, ImapResult},
     mail::keyword_to_flag,
     target::{reject_control_chars, select_message, select_target},
@@ -112,7 +113,7 @@ pub(crate) async fn delete_uids<S>(connection: &mut Connection<S>, set: &str) ->
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    if !connection.negotiated.may_expunge_by_uid() {
+    if !connection.negotiated.has(Extension::UidPlus) {
         return Err(ProviderError::invalid_state(
             "this server cannot delete one message for good: it has no UID EXPUNGE",
         ));

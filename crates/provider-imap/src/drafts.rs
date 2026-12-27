@@ -31,6 +31,7 @@ use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
+    capability::Extension,
     mail::message_key,
     mutate::{delete_uids, mark_deleted},
     place::{Filing, append_to_role_folder, find_placed_copy, placed_key, resolve_filing_folder},
@@ -138,7 +139,7 @@ where
 {
     let (_, uid, _) = select_target(connection, superseded).await?;
     let set = uid.to_string();
-    if connection.negotiated.may_expunge_by_uid() {
+    if connection.negotiated.has(Extension::UidPlus) {
         delete_uids(connection, &set).await
     } else {
         Ok(mark_deleted(connection, &set).await?)

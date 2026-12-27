@@ -285,3 +285,21 @@ fn the_new_extensions_need_no_enable() {
     ]);
     assert_eq!(session.enable_arguments(), ["IMAP4rev2"]);
 }
+
+#[test]
+fn moving_and_expunging_by_uid_are_reported_where_advertised_or_folded_into_rev2() {
+    let reported = |session: &Negotiated| {
+        let mut both = session.available_extensions();
+        both.retain(|atom| ["MOVE", "UIDPLUS"].contains(atom));
+        both
+    };
+    assert_eq!(reported(&caps(&["IMAP4rev1", "MOVE"])), ["MOVE"]);
+    assert_eq!(reported(&caps(&["IMAP4rev1", "UIDPLUS"])), ["UIDPLUS"]);
+
+    // RFC 9051 Appendix E item 2 folds both in, once the session speaks rev2 and not before.
+    let mut rev2 = caps(&["IMAP4rev2", "IMAP4rev1"]);
+    assert_eq!(reported(&rev2), [] as [&str; 0]);
+    assert_eq!(rev2.enable_arguments(), ["IMAP4rev2"]);
+    rev2.confirm_enabled(&["IMAP4rev2".to_owned()]);
+    assert_eq!(reported(&rev2), ["MOVE", "UIDPLUS"]);
+}

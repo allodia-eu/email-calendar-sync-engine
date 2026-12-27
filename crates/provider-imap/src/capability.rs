@@ -29,10 +29,10 @@ use std::collections::BTreeSet;
 /// and the capability that advertises it.
 const IMAP4REV2: &str = "IMAP4rev2";
 
-/// An optional IMAP extension this client changes its behaviour for.
+/// An optional IMAP extension this client uses.
 ///
-/// Deliberately only the ones something actually consults: an entry here that no code
-/// reads is a claim about a server nobody checks.
+/// Deliberately only the ones the client acts on: an entry here for one it never uses is a
+/// claim about a server nobody checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Extension {
     /// `IDLE` (RFC 2177) — a standing connection can be pushed change notifications.
@@ -89,12 +89,18 @@ pub(crate) enum Extension {
     /// `LITERAL-` (RFC 7888 §4) — as `LITERAL+`, for literals of at most 4096 bytes. IMAP4rev2
     /// folds it in (Appendix E item 3).
     LiteralMinus,
+    /// `MOVE` (RFC 6851): `UID MOVE`. A move is sent without asking this first, so it is here for
+    /// a host to read. IMAP4rev2 folds it in (Appendix E item 2).
+    Move,
+    /// `UIDPLUS` (RFC 4315): `UID EXPUNGE`, which removes the named messages and no others.
+    /// IMAP4rev2 folds it in (Appendix E item 2).
+    UidPlus,
 }
 
 impl Extension {
     /// Every extension, in declaration order — what the `ENABLE` argument list and the
     /// connect trace iterate, so a new one cannot be added here and forgotten there.
-    pub(crate) const ALL: [Self; 18] = [
+    pub(crate) const ALL: [Self; 20] = [
         Self::Idle,
         Self::ListStatus,
         Self::SpecialUse,
@@ -113,6 +119,8 @@ impl Extension {
         Self::Esearch,
         Self::LiteralPlus,
         Self::LiteralMinus,
+        Self::Move,
+        Self::UidPlus,
     ];
 
     /// The capability atom a server advertises this under.
@@ -136,6 +144,8 @@ impl Extension {
             Self::Esearch => "ESEARCH",
             Self::LiteralPlus => "LITERAL+",
             Self::LiteralMinus => "LITERAL-",
+            Self::Move => "MOVE",
+            Self::UidPlus => "UIDPLUS",
         }
     }
 
@@ -154,7 +164,9 @@ impl Extension {
             | Self::SpecialUse
             | Self::Namespace
             | Self::Esearch
-            | Self::LiteralMinus => true,
+            | Self::LiteralMinus
+            | Self::Move
+            | Self::UidPlus => true,
             Self::CreateSpecialUse
             | Self::Qresync
             | Self::Acl
@@ -191,7 +203,9 @@ impl Extension {
             | Self::Esort
             | Self::Esearch
             | Self::LiteralPlus
-            | Self::LiteralMinus => false,
+            | Self::LiteralMinus
+            | Self::Move
+            | Self::UidPlus => false,
         }
     }
 }
@@ -284,12 +298,6 @@ impl Negotiated {
             return self.enabled.contains(&ext.atom().to_lowercase());
         }
         self.advertises(ext.atom()) || (self.rev2() && ext.folded_into_rev2())
-    }
-
-    /// Whether `UID EXPUNGE` may be sent: UIDPLUS (RFC 4315), or IMAP4rev2, which holds it
-    /// (RFC 9051 §6.4.9).
-    pub(crate) fn may_expunge_by_uid(&self) -> bool {
-        self.advertises("UIDPLUS") || self.advertises(IMAP4REV2)
     }
 
     /// The most messages one command may touch (RFC 9738 `MESSAGELIMIT=<n>`), if the server

@@ -267,6 +267,8 @@ fn read(command: &str, open: &str, held: &Held) -> String {
             .to_owned()
     } else if command == "CAPABILITY" {
         format!("* CAPABILITY {}\r\n", held.site.capabilities)
+    } else if command == "ENABLE IMAP4rev2" {
+        "* ENABLED IMAP4rev2\r\n".to_owned()
     } else if command.starts_with("LIST") {
         held.site.folders.to_owned()
     } else if command.starts_with("UID SEARCH KEYWORD") {

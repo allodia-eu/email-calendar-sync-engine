@@ -1262,9 +1262,9 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   sent: an IMAP message is in one folder, and its labels are keywords (`SetKeywords`).
 - **`Delete`** (permanent, not a Trash move) → `UID STORE +FLAGS.SILENT (\Deleted)`
   then `UID EXPUNGE <uid>` (UIDPLUS, RFC 4315: only the named UID is expunged, so a
-  concurrent `\Deleted` elsewhere is not collaterally removed). **A server that advertises
-  neither `UIDPLUS` nor `IMAP4rev2` is asked nothing**: the edit, and a draft's removal, is
-  `InvalidState` before the `UID STORE` (`Negotiated::may_expunge_by_uid`). Marked and not
+  concurrent `\Deleted` elsewhere is not collaterally removed). **A session without it is
+  asked nothing** (`Extension::UidPlus`: advertised, or folded into an enabled IMAP4rev2): the
+  edit, and a draft's removal, is `InvalidState` before the `UID STORE`. Marked and not
   expunged, the message would stay in sight until any client's `EXPUNGE` destroyed it. A move to
   Trash still works there.
 - **UIDVALIDITY guard.** Every edit first `SELECT`s the target key's mailbox and
@@ -1851,7 +1851,8 @@ whole rule:
   carrying the dialect and the extensions the session may use, so a diagnostic log says which of
   the two dialects an account settled on and what came with it. It reports *usable*, not
   advertised — on rev2 that includes everything folded in, which is the distinction a support
-  report turns on.
+  report turns on. A host that requires an extension reads it here. `UIDPLUS` is the answer
+  `Delete` acts on; `MOVE` is reported only, since a move is sent without asking.
 - **The dialect reaches the data in exactly one place: mailbox names.** rev1 encodes them
   as modified UTF-7, rev2 as UTF-8 (§5.1, item 16). `utf7` handles both directions and the
   transport owns the conversion, so a `Mailbox` id is the decoded name on either dialect and
