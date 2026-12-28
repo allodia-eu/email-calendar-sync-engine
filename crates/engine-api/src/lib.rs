@@ -228,10 +228,10 @@ pub use engine_search::{
 };
 use engine_store::StoreError;
 pub use engine_store::{
-    Confirmation, ContactPhotoFile, MailFilter, MailListRow, MailListScope, MailOrder, MailPlace,
-    MailSortKey, MailboxCounts, OccurrenceRow, OpRejection, PendingOpRow, PendingOpState,
-    PruneReport, Ranked, SchemaStatus, SortDirection, SourcesDropped, SweepReport, SyncApplied,
-    TzdataVersion,
+    Confirmation, ContactPhotoFile, ConversationChanges, ConversationPage, MailConversation,
+    MailFilter, MailListRow, MailListScope, MailOrder, MailPlace, MailSortKey, MailboxCounts,
+    OccurrenceRow, OpRejection, PendingOpRow, PendingOpState, PruneReport, Ranked, SchemaStatus,
+    SortDirection, SourcesDropped, SweepReport, SyncApplied, TzdataVersion,
 };
 pub use engine_sync::{
     AccountProgress, CalendarReach, CalendarSyncReport, CalendarWriteOutcome,
@@ -240,8 +240,9 @@ pub use engine_sync::{
     EventSyncReport, FolderSync, HorizonExpansion, IgnoreCommits, LabelEditOutcome,
     MailEditOutcome, MailEditSent, MailSyncReport, MailboxChange, MailboxEditOutcome,
     MailboxNameError, MailboxPlace, PeopleRebuildReport, ProgressSnapshot, PutDraftOutcome,
-    ReportOutcome, ScopeReach, StreamTuning, SubmitOutcome, SyncCommit, SyncError, SyncObserver,
-    SyncTiming, ThreadRebuildReport, UnexpandableEvent, WithdrawnOp, validate_mailbox_name,
+    QueuedRemoval, ReportOutcome, ScopeReach, StreamTuning, SubmitOutcome, SyncCommit, SyncError,
+    SyncObserver, SyncTiming, ThreadRebuildReport, UnexpandableEvent, WithdrawnOp,
+    validate_mailbox_name,
 };
 pub use scheduling::InboundScheduling;
 

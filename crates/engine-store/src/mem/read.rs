@@ -1,16 +1,13 @@
 //! The [`StoreRead`](crate::StoreRead) query path for `MemStore`: scope and
 //! object reads, the mail list, op state, and index-row counts.
 
-use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use engine_core::{
-    ids::{AccountId, MailboxId, ProviderKey, ThreadId},
+    ids::{AccountId, MailboxId, ProviderKey},
     mail::{Category, Keyword, Label, LabelId},
-    search_index::{MailRow, MembershipKind},
+    search_index::MembershipKind,
     sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
     version::CollectionTag,
@@ -18,13 +15,15 @@ use engine_core::{
 };
 use serde_json::Value;
 
-use super::{MemStore, ScopeCell};
+use super::{MemStore, ScopeCell, list_mail::list_mail};
 use crate::{
     apply::OccurrenceRow,
+    conversation::{ConversationChanges, ConversationPage, ConversationReader},
     error::Result,
     lease::Clock,
     list_order::{MailFilter, MailListScope, MailOrder},
     outbox::{PendingOpRow, PendingOpState},
+    place::MailPlace,
     read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, StoreRead},
     schema_status::SchemaStatus,
     settle::stays_listed,
@@ -158,53 +157,31 @@ impl<C: Clock> StoreRead for MemStore<C> {
         select: MailSelector<'_>,
         limit: usize,
     ) -> Result<Vec<MailListRow>> {
-        let wanted: BTreeSet<&AccountId> = accounts.iter().collect();
+        Ok(list_mail(&self.lock(), accounts, select, limit))
+    }
+
+    async fn list_conversations(
+        &self,
+        mailboxes: &[(AccountId, MailboxId)],
+        after: Option<&MailPlace>,
+        limit: usize,
+    ) -> Result<ConversationPage> {
         let inner = self.lock();
-        // The reference store has no index to seek into, so it scans every scope of every named
-        // account and orders in memory. What it pins is the *answer*; a backend that stores an
-        // ordered index on the date column reads only the rows it returns.
-        let mut rows: Vec<(&SyncScope, MailListRow)> = Vec::new();
-        for (scope, cell) in &inner.scopes {
-            if !wanted.contains(scope.account()) {
-                continue;
-            }
-            // Mail rows are cleared on tombstone (`remove_derived`), so the stored ones are
-            // exactly the scope's live mail objects — no separate liveness join needed.
-            for (key, mail) in &cell.messages {
-                if !selects(select, scope.account(), cell, key, mail) {
-                    continue;
-                }
-                rows.push((
-                    scope,
-                    MailListRow {
-                        account: scope.account().clone(),
-                        mailboxes: mailboxes_of(cell, key),
-                        keywords: keywords_of(cell, key),
-                        categories: categories_of(cell, key),
-                        mail: mail.clone(),
-                    },
-                ));
-            }
-        }
-        // Newest first, undated last, ties broken on the row's own identity, descending like the
-        // SQLite store's `ORDER` (`date_utc, account, scope_key, provider_key`), so the sequence —
-        // and so the window `limit` cuts — is the same on every read of an unchanged store.
-        rows.sort_by(|(sa, a), (sb, b)| {
-            Reverse((a.mail.date_utc, &a.account, sa, &a.mail.key)).cmp(&Reverse((
-                b.mail.date_utc,
-                &b.account,
-                sb,
-                &b.mail.key,
-            )))
-        });
-        let mut rows: Vec<MailListRow> = rows.into_iter().map(|(_, row)| row).collect();
-        if let MailSelector::FiledIn(_, after) = select {
-            rows.retain(|row| after.is_none_or(|after| row.place() < *after));
-            rows.sort_by_key(|row| Reverse(row.place()));
-            rows.dedup_by_key(|row| row.place());
-        }
-        rows.truncate(limit);
-        Ok(rows)
+        let read =
+            |of: &[AccountId], select: MailSelector<'_>, n| Ok(list_mail(&inner, of, select, n));
+        ConversationReader::new(mailboxes, read).page(after, limit)
+    }
+
+    async fn conversations_of(
+        &self,
+        mailboxes: &[(AccountId, MailboxId)],
+        account: &AccountId,
+        keys: &[ProviderKey],
+    ) -> Result<ConversationChanges> {
+        let inner = self.lock();
+        let read =
+            |of: &[AccountId], select: MailSelector<'_>, n| Ok(list_mail(&inner, of, select, n));
+        ConversationReader::new(mailboxes, read).of_keys(account, keys)
     }
 
     async fn list_mail_ordered(
@@ -405,37 +382,6 @@ impl<C: Clock> StoreRead for MemStore<C> {
             }
         }
         Ok(in_use)
-    }
-}
-
-/// Whether one stored row is named by `select`. An empty `Threads`/`Keys` slice names nothing,
-/// which is what makes "complete these conversations" with no conversations a no-op.
-fn selects(
-    select: MailSelector<'_>,
-    account: &AccountId,
-    cell: &ScopeCell,
-    key: &ProviderKey,
-    mail: &MailRow,
-) -> bool {
-    match select {
-        MailSelector::Newest => true,
-        MailSelector::Threads(threads) => mail
-            .thread_id
-            .as_ref()
-            .is_some_and(|id: &ThreadId| threads.contains(id)),
-        MailSelector::Keys(keys) => keys.contains(key),
-        MailSelector::Mailbox {
-            mailbox,
-            since,
-            until,
-        } => {
-            mail.date_utc
-                .is_some_and(|date| since <= date && date < until)
-                && mailboxes_of(cell, key).contains(mailbox)
-        }
-        MailSelector::FiledIn(pairs, _) => mailboxes_of(cell, key)
-            .iter()
-            .any(|mailbox| pairs.iter().any(|(a, m)| a == account && m == mailbox)),
     }
 }
 

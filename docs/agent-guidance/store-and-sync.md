@@ -114,6 +114,18 @@ mailbox list is built from. Five selectors, one projection:
 - `Threads(&[ThreadId])` and `Keys(&[ProviderKey])` — targeted seeks, one cached
   statement per value, against `message_account_thread` / `message_account_key`.
 
+**A threaded list is `StoreRead::list_conversations`** (`Engine::conversation_page`): a page of
+conversations below a `MailPlace`, and whether more follow. A conversation stands at its newest
+message *filed in the folders listed*, so a reply in Sent does not move it. The rule is written once,
+in `engine_store::ConversationReader`, over the backend's own `list_mail`: walk `FiledIn` below the
+place, read each conversation met once by `Threads`, and leave out one that has a message at or above
+the place. It adds no SQL and no index. A page does not read the pages before it, but it does walk
+past the older members of conversations that stand higher up. SQLite runs it in one read
+transaction, so a commit between two statements cannot hide a conversation.
+`StoreRead::conversations_of` answers for changed keys. A tombstone deletes the message's row and its
+thread with it, so a removed key names no conversation: it comes back in `gone`, and the caller finds
+the conversation through the members that are left.
+
 Order is `date_utc DESC` with undated mail last, ties broken on the row's own identity
 so the window a `LIMIT` cuts is the same on every read of an unchanged store — a host
 reconciling by row id must not see movement a data change did not cause.
@@ -1302,6 +1314,10 @@ one event never race on either provider.
   build reads `detail` as text and clears it at its own next failure, so a row it touches loses the
   mark.
 
+- **What the queue takes out of a folder is typed.** `engine_sync::queued_removal` reads a move, a
+  permanent delete or a report back from its row (`Engine::queued_removals`), so a host does not
+  decode payloads. The folder left is there only when a move names its source; nothing else in the
+  outbox records one.
 - **The queue is readable, and withdrawable.** `StoreRead::list_pending_ops(account)` returns
   every row that has not settled, and every send that settled `Failed`
   (`engine_store::stays_listed`), in enqueue order, with its kind, payload, attempts, backoff

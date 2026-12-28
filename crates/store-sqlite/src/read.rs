@@ -16,13 +16,17 @@ use engine_core::{
     write::{PendingOpId, ResourceKey},
 };
 use engine_store::{
-    Clock, IndexRowCounts, MailFilter, MailListRow, MailListScope, MailOrder, MailSelector,
-    MailboxCounts, OccurrenceRow, PendingOpRow, PendingOpState, Result, SchemaStatus, StoreRead,
+    Clock, ConversationChanges, ConversationPage, IndexRowCounts, MailFilter, MailListRow,
+    MailListScope, MailOrder, MailPlace, MailSelector, MailboxCounts, OccurrenceRow, PendingOpRow,
+    PendingOpState, Result, SchemaStatus, StoreRead,
 };
 use serde_json::Value;
 
 use crate::{
-    SqliteStore, arrival, convert::scope_key, derived_ops, label_ops, mail_ops, mail_ops::ordered,
+    SqliteStore, arrival,
+    convert::scope_key,
+    derived_ops, label_ops, mail_ops,
+    mail_ops::{conversation, ordered},
     object_ops, outbox_ops, scope_ops,
 };
 
@@ -118,6 +122,28 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
         };
         let accounts = accounts.to_vec();
         self.read(move |conn| mail_ops::list_mail(conn, &accounts, &select, limit))
+            .await
+    }
+
+    async fn list_conversations(
+        &self,
+        mailboxes: &[(AccountId, MailboxId)],
+        after: Option<&MailPlace>,
+        limit: usize,
+    ) -> Result<ConversationPage> {
+        let (mailboxes, after) = (mailboxes.to_vec(), after.cloned());
+        self.read(move |conn| conversation::page(conn, &mailboxes, after.as_ref(), limit))
+            .await
+    }
+
+    async fn conversations_of(
+        &self,
+        mailboxes: &[(AccountId, MailboxId)],
+        account: &AccountId,
+        keys: &[ProviderKey],
+    ) -> Result<ConversationChanges> {
+        let (mailboxes, account, keys) = (mailboxes.to_vec(), account.clone(), keys.to_vec());
+        self.read(move |conn| conversation::of_keys(conn, &mailboxes, &account, &keys))
             .await
     }
 

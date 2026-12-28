@@ -50,6 +50,7 @@ use crate::{
 
 mod contact;
 mod lifecycle;
+mod list_mail;
 mod list_order;
 mod outbox;
 mod read;

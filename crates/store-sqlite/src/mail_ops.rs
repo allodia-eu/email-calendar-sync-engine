@@ -415,6 +415,7 @@ fn sql_limit(limit: usize) -> i64 {
     i64::try_from(limit).unwrap_or(-1)
 }
 
+pub(crate) mod conversation;
 pub(crate) mod mailbox;
 pub(crate) mod ordered;
 #[cfg(test)]

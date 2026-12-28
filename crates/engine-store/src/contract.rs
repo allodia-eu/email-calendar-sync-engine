@@ -200,6 +200,14 @@ where
     scope_cases::pages_after_a_place_join_into_the_list_whatever_changes_above_it(&store, &clock)
         .await;
     let (store, clock) = make();
+    scope_cases::conversations_stand_at_their_newest_message_in_the_folder(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::a_page_counts_conversations_and_not_their_messages(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::a_deleted_message_leaves_the_place_of_its_page(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::a_conversation_that_left_the_folder_is_gone_from_it(&store, &clock).await;
+    let (store, clock) = make();
     scope_cases::a_sorted_listing_ranks_the_whole_folder(&store, &clock).await;
     let (store, clock) = make();
     scope_cases::a_filtered_listing_keeps_what_it_names_and_counts_it(&store, &clock).await;

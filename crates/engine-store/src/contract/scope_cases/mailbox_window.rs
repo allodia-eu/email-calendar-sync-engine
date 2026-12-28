@@ -1,7 +1,7 @@
 //! The newest mail filed in chosen mailboxes: what a folder's list and a unified inbox read.
 
 use engine_core::{
-    ids::{AccountId, MailboxId},
+    ids::{AccountId, MailboxId, ThreadId},
     search_index::{MembershipKind, MembershipRow},
     sync::{SyncScope, SyncState, SyncUpdate},
 };
@@ -20,6 +20,9 @@ use crate::{
 /// One message to store: its key, date, and the mailboxes it is filed in.
 type Filed = (&'static str, Option<&'static str>, &'static [&'static str]);
 
+/// A [`Filed`] message and the thread it is on: its key, date, thread and mailboxes.
+pub(super) type Threaded<'a> = (&'a str, Option<&'a str>, Option<&'a str>, &'a [&'a str]);
+
 async fn apply<S: Store + StoreRead>(store: &S, account: &AccountId, cursor: &str, mail: &[Filed]) {
     apply_in(store, account, &email_scope(account), cursor, mail).await;
 }
@@ -31,9 +34,24 @@ pub(super) async fn apply_in<S: Store + StoreRead>(
     cursor: &str,
     mail: &[Filed],
 ) {
+    let alone = mail
+        .iter()
+        .map(|(key, date, filed)| (*key, *date, None, *filed));
+    apply_threaded(store, account, scope, cursor, &alone.collect::<Vec<_>>()).await;
+}
+
+/// [`apply_in`], each message on the thread it names.
+pub(super) async fn apply_threaded<S: Store + StoreRead>(
+    store: &S,
+    account: &AccountId,
+    scope: &SyncScope,
+    cursor: &str,
+    mail: &[Threaded<'_>],
+) {
     let mut derived = DerivedWrite::empty();
-    for (key, date, mailboxes) in mail {
-        derived.messages.push(row(key, *date, None));
+    for (key, date, thread, mailboxes) in mail {
+        let thread = thread.map(|thread| ThreadId::try_from(thread).unwrap());
+        derived.messages.push(row(key, *date, thread.as_ref()));
         for mailbox in *mailboxes {
             derived.memberships.push(MembershipRow {
                 key: pk(key),

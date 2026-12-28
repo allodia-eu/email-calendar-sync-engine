@@ -25,7 +25,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   a unified inbox**: filtering `mail_window` to a folder shows nothing for a quiet folder whose
   mail is older than the account's newest `limit` rows. Its next rows are `mailbox_page` after the
   last row's `place()`; fewer than `limit` is the end of what is stored, not of the server's
-  folder. A list the person sorted or narrowed
+  folder. A list drawn as conversations is `conversation_page`, kept current by `conversations_of`
+  with the keys of each commit, and `queued_removals` names the messages to hide from it while their
+  move or delete waits. A list the person sorted or narrowed
   (unread, flagged, with files, addressed to them; by sender, subject, size, importance, flag) is
   `mail_list_ordered`, counted by `mail_count`: it ranks the whole folder before the window is
   cut, so the first page is the true top of the order. Complete its conversations with

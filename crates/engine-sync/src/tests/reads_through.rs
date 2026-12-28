@@ -17,9 +17,9 @@ macro_rules! reads_through {
                 write::{PendingOpId, ResourceKey},
             };
             use engine_store::{
-                IndexRowCounts, MailFilter, MailListRow, MailListScope, MailOrder, MailSelector,
-                MailboxCounts, OccurrenceRow, PendingOpRow, PendingOpState, SchemaStatus,
-                StoreError, StoreRead,
+                ConversationChanges, ConversationPage, IndexRowCounts, MailFilter, MailListRow,
+                MailListScope, MailOrder, MailPlace, MailSelector, MailboxCounts, OccurrenceRow,
+                PendingOpRow, PendingOpState, SchemaStatus, StoreError, StoreRead,
             };
             use serde_json::Value;
 
@@ -90,6 +90,26 @@ macro_rules! reads_through {
 
                 async fn has_ungrouped_graphed_mail(&self, account: &AccountId) -> Result<bool> {
                     self.$inner.has_ungrouped_graphed_mail(account).await
+                }
+
+                async fn list_conversations(
+                    &self,
+                    mailboxes: &[(AccountId, MailboxId)],
+                    after: Option<&MailPlace>,
+                    limit: usize,
+                ) -> Result<ConversationPage> {
+                    self.$inner
+                        .list_conversations(mailboxes, after, limit)
+                        .await
+                }
+
+                async fn conversations_of(
+                    &self,
+                    mailboxes: &[(AccountId, MailboxId)],
+                    account: &AccountId,
+                    keys: &[ProviderKey],
+                ) -> Result<ConversationChanges> {
+                    self.$inner.conversations_of(mailboxes, account, keys).await
                 }
 
                 async fn list_mail_ordered(

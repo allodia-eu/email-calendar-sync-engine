@@ -5,6 +5,7 @@ mod apply;
 mod arrival;
 mod categories;
 mod collection_tag;
+mod conversations;
 mod fetch_window;
 mod forget;
 mod labels;
@@ -35,6 +36,12 @@ pub(super) use self::{
     },
     categories::categories_are_kept_until_a_change_carries_them,
     collection_tag::collection_tag_travels_with_the_cursor,
+    conversations::{
+        a_conversation_that_left_the_folder_is_gone_from_it,
+        a_deleted_message_leaves_the_place_of_its_page,
+        a_page_counts_conversations_and_not_their_messages,
+        conversations_stand_at_their_newest_message_in_the_folder,
+    },
     fetch_window::fetch_window_travels_with_the_cursor,
     forget::{
         forget_scope_drops_objects_rows_and_cursor, forget_scope_under_a_stale_lease_is_rejected,

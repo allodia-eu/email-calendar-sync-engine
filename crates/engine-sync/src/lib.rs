@@ -437,11 +437,12 @@ pub use observer::{IgnoreCommits, SyncCommit, SyncObserver};
 pub use outbox::{
     CalendarWriteOutcome, ContactWriteOutcome, DraftPut, DrainOutcome, DrainReport, DrainedOp,
     LabelEditOutcome, MailEditOutcome, MailEditSent, MailboxChange, MailboxEditOutcome,
-    MailboxNameError, MailboxPlace, PutDraftOutcome, ReportOutcome, SubmitOutcome, WithdrawnOp,
-    create_calendar_event, create_contact, delete_calendar_event, delete_contact,
+    MailboxNameError, MailboxPlace, PutDraftOutcome, QueuedRemoval, ReportOutcome, SubmitOutcome,
+    WithdrawnOp, create_calendar_event, create_contact, delete_calendar_event, delete_contact,
     delete_draft_mail, drain_outbox, edit_label, edit_mail, edit_mailbox, mail_edit_op,
     patch_calendar_event, patch_contact, put_calendar_document, put_draft_mail, queue_mail_edit,
-    report_message, rsvp_calendar_event, send_mail_edit, submit_mail, validate_mailbox_name,
+    queued_removal, report_message, rsvp_calendar_event, send_mail_edit, submit_mail,
+    validate_mailbox_name,
 };
 pub use progress::{AccountProgress, ProgressSnapshot};
 pub use reach::{CalendarReach, EventScopeReach, ScopeReach, reach_calendar};
