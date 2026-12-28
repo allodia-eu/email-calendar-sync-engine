@@ -7,6 +7,7 @@ use engine_core::{
     ids::AccountId,
     sync::{SearchDomain, SyncScope, SyncWindow},
     time::CalendarDate,
+    write::{IdempotencyKey, PendingOp, PendingOpKind, ResourceKey},
 };
 use engine_store::{
     ChangedMessages, MailChanged, MailSelector, ManualClock, Store, StoreError, StoreRead,
@@ -105,8 +106,18 @@ async fn a_prune_tells_what_it_drops() {
 #[tokio::test]
 async fn removing_an_account_or_its_mail_tells_every_message_of_it() {
     let (store, told) = seeded().await;
+    // An edit of a message no folder holds leaves its list with the account.
+    let edit = PendingOp::new(
+        IdempotencyKey::new("move").unwrap(),
+        PendingOpKind::MailEdit,
+        ResourceKey::new("mail:gone").unwrap(),
+        serde_json::json!({}),
+    );
+    store.enqueue_pending_op(account("a"), edit).await.unwrap();
+    assert_eq!(take(&told), [("a".to_owned(), vec!["gone".to_owned()])]);
     store.forget_account(&account("a")).await.unwrap();
-    assert_eq!(take(&told), [both("a")]);
+    let every = ["gone", "new", "old"].map(str::to_owned).to_vec();
+    assert_eq!(take(&told), [("a".to_owned(), every)]);
 
     let (store, told) = seeded().await;
     store.forget_accounts_except(&[account("a")]).await.unwrap();

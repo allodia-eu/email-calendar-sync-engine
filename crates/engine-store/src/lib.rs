@@ -63,8 +63,8 @@ pub use read::{IndexRowCounts, MailSelector, MailboxCounts, StoreRead};
 pub use replaced::{LeftToDo, is_replaceable, left_after, left_to_do, may_have_gone_out};
 pub use schema_status::SchemaStatus;
 pub use settle::{
-    Recorded, interrupted_outcome, is_held_when_unknown, is_unproven_send, is_withdrawable,
-    record_outcome, settles_on_attempts, stays_listed, unproven_send, was_let_go,
+    Recorded, awaits_sync, interrupted_outcome, is_held_when_unknown, is_unproven_send,
+    is_withdrawable, record_outcome, settles_on_attempts, stays_listed, unproven_send, was_let_go,
 };
 pub use source::{MessageBodyStore, MessageSourceCache, SourcesDropped};
 pub use store::Store;

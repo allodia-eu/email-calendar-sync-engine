@@ -177,8 +177,7 @@ where
         .map_err(|e| SyncError::Outbox(format!("encode draft delete: {e}")))?;
     let idempotency = IdempotencyKey::new(format!("delete-draft:{}", key.as_str()))
         .map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let resource = ResourceKey::new(format!("mail:{}", key.as_str()))
-        .map_err(|e| SyncError::Outbox(e.to_string()))?;
+    let resource = ResourceKey::of_message(key);
     let leased = enqueue_and_claim_again(
         store,
         account,

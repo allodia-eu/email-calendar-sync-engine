@@ -40,9 +40,10 @@ pub trait Store: Send + Sync {
     /// ([`MailChanged`](crate::MailChanged)).
     ///
     /// **Whatever wrote them**: a sync, a reply that joins two conversations, a queued change shown
-    /// or taken back, a label renamed, a folder forgotten, a prune. A store watches the rows a
-    /// message is read from, not the calls that change them, so no write is left out. Writes
-    /// another store object makes to the same file are not seen.
+    /// or taken back, an edit that enters or leaves
+    /// [`list_mail_edits`](crate::StoreRead::list_mail_edits), a label renamed, a folder forgotten,
+    /// a prune. A store watches the rows a message is read from, not the calls that change them, so
+    /// no write is left out. Writes another store object makes to the same file are not seen.
     ///
     /// - It runs once the write has committed, before the write returns to its caller, on the
     ///   thread that wrote. The store is free again, and a read shows the change. A write that was

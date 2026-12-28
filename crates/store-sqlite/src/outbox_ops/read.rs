@@ -7,10 +7,10 @@
 use engine_core::{
     ids::AccountId,
     time::UtcDateTime,
-    write::{IdempotencyKey, PendingOpId, PendingOpKind, ResourceKey},
+    write::{IdempotencyKey, PendingOpId, ResourceKey},
 };
-use engine_store::{PendingOpRow, PendingOpState, Recorded, Result, stays_listed};
-use rusqlite::{Connection, OptionalExtension, Params};
+use engine_store::{PendingOpRow, PendingOpState, Recorded, Result, awaits_sync, stays_listed};
+use rusqlite::{Connection, OptionalExtension, Params, Transaction};
 use serde_json::Value;
 
 use super::row::{LoadedOp, OP_COLUMNS, load_payload, parse_op_row, parse_payload, read_op_row};
@@ -67,13 +67,15 @@ pub(crate) fn list_pending_ops(
                  OR (state = 'Failed' AND kind = 'MailSubmit'))
           ORDER BY id"
     );
-    rows_of(conn, &sql, [account.as_str()], now, stays_listed)
+    rows_of(conn, &sql, [account.as_str()], now, |op, view| {
+        stays_listed(op.kind, view.state)
+    })
 }
 
-/// `account`'s queued edits and reports of stored messages (`StoreRead::list_mail_edits`).
+/// `account`'s edits and reports a list has yet to follow (`StoreRead::list_mail_edits`).
 ///
-/// Starts from the payloads' own key, which only an outstanding op has, and reads the payload of
-/// these kinds alone.
+/// Starts from the payloads' own key and reads the payload of these kinds alone. A settled op that
+/// still has one is not shown yet: [`edits_shown`] drops it.
 ///
 /// # Errors
 ///
@@ -89,12 +91,59 @@ pub(crate) fn list_mail_edits(
           WHERE account = ?1 AND kind IN ('MailEdit', 'MailReport')
           ORDER BY p.op_id"
     );
-    rows_of(conn, &sql, [account.as_str()], now, stays_listed)
+    rows_of(conn, &sql, [account.as_str()], now, |op, view| {
+        let changes_state = op.keyword_edit.is_some();
+        stays_listed(op.kind, view.state)
+            || awaits_sync(op.kind, changes_state, view.state, view.detail.as_deref())
+    })
+}
+
+/// Lists no more the edits that settled before a pass of `scope_key` that began at `observed_from`
+/// (`None`: whenever), now that it has ended, where no other scope holds the message.
+///
+/// # Errors
+///
+/// Returns [`engine_store::StoreError::Backend`] on a backend failure.
+pub(crate) fn edits_shown(
+    tx: &Transaction<'_>,
+    scope_key: &str,
+    observed_from: Option<UtcDateTime>,
+) -> Result<()> {
+    let settled = sql::query_all(
+        tx,
+        "SELECT p.op_id, account, resource_key
+           FROM pending_op_payload p CROSS JOIN pending_op ON id = p.op_id
+          WHERE account = (SELECT account FROM sync_scope WHERE scope_key = ?1)
+            AND kind IN ('MailEdit', 'MailReport') AND state IN ('Succeeded', 'Cancelled')
+            AND (?2 IS NULL OR settled_at <= ?2)",
+        (scope_key, observed_from.map(convert::instant_to_text)),
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        },
+    )?;
+    for (op, account, resource) in settled {
+        let resource = ResourceKey::new(resource).map_err(convert::backend)?;
+        let held_elsewhere = sql::query_opt(
+            tx,
+            "SELECT 1 FROM message
+              WHERE account = ?1 AND provider_key = ?2 AND scope_key <> ?3 LIMIT 1",
+            (account, resource.message(), scope_key),
+            |row| row.get::<_, i64>(0),
+        )?;
+        if held_elsewhere.is_none() {
+            sql::execute(tx, "DELETE FROM pending_op_payload WHERE op_id = ?1", [op])?;
+        }
+    }
+    Ok(())
 }
 
 /// `account`'s ops still waiting on `resource` (`StoreRead::list_waiting_ops`).
 ///
-/// Starts from the payloads' own key, which only an outstanding op has, and reads the payload of
+/// Starts from the payloads' own key, which few ops have, and reads the payload of
 /// no op that is not returned, bar one whose attempt is under way.
 ///
 /// # Errors
@@ -113,19 +162,19 @@ pub(crate) fn list_waiting_ops(
           ORDER BY p.op_id"
     );
     let of = [account.as_str(), resource.as_str()];
-    rows_of(conn, &sql, of, now, |_, state| {
-        state == PendingOpState::Pending
+    rows_of(conn, &sql, of, now, |_, view| {
+        view.state == PendingOpState::Pending
     })
 }
 
-/// The ops `sql` selects, each with its payload last, that `keep` keeps by their kind and the state
-/// they show.
+/// The ops `sql` selects, each with its payload last, that `keep` keeps by what they
+/// show.
 fn rows_of(
     conn: &Connection,
     sql: &str,
     of: impl Params,
     now: UtcDateTime,
-    keep: impl Fn(Option<PendingOpKind>, PendingOpState) -> bool,
+    keep: impl Fn(&LoadedOp, &Recorded) -> bool,
 ) -> Result<Vec<PendingOpRow>> {
     let stored = sql::query_all(conn, sql, of, |r| {
         Ok((read_op_row(r)?, r.get::<_, Option<String>>(15)?))
@@ -134,7 +183,7 @@ fn rows_of(
     for (raw, payload) in stored {
         let op = parse_op_row(raw)?;
         let view = op.view(conn, now)?;
-        if keep(op.kind, view.state) {
+        if keep(&op, &view) {
             let payload = parse_payload(op.id, payload)?;
             rows.push(row_of(op, view, payload)?);
         }
@@ -160,7 +209,7 @@ fn row_of(op: LoadedOp, view: Recorded, payload: Value) -> Result<PendingOpRow> 
 
 /// `account`'s sends awaiting confirmation (`StoreRead::list_unconfirmed_sends`).
 ///
-/// Starts from the payloads' own key, which only an outstanding op has, so neither the settled
+/// Starts from the payloads' own key, which few ops have, so neither the other settled
 /// rows nor the payload of any other op is read.
 ///
 /// # Errors

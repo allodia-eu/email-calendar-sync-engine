@@ -1,6 +1,10 @@
 //! A threaded folder list through the facade, and the queued edits it hides rows for.
 
-use engine_api::{Engine, MailConversation, MailPlace, QueuedRemoval, ThreadId, ThreadRef};
+use std::sync::{Arc, Mutex};
+
+use engine_api::{
+    ChangedMessages, Engine, MailConversation, MailPlace, QueuedRemoval, ThreadId, ThreadRef,
+};
 
 use super::*;
 
@@ -61,7 +65,7 @@ async fn a_threaded_list_is_read_a_page_at_a_time_and_by_changed_message() {
 }
 
 #[tokio::test]
-async fn queued_removals_outlast_a_restart_until_the_server_has_them() {
+async fn queued_removals_outlast_a_restart_and_the_answer_until_a_sync() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("engine.sqlite");
     let id = |name: &str| MailboxId::try_from(name).unwrap();
@@ -93,7 +97,8 @@ async fn queued_removals_outlast_a_restart_until_the_server_has_them() {
         destination: None,
     };
     let listed = engine.queued_removals(&account()).await.unwrap();
-    assert_eq!(listed, [of_the_move, of_the_delete.clone()]);
+    let both = [of_the_move, of_the_delete.clone()];
+    assert_eq!(listed, both);
 
     let provider = SubmittingProvider {
         inner: FakeProvider::new(),
@@ -104,6 +109,23 @@ async fn queued_removals_outlast_a_restart_until_the_server_has_them() {
         .send_mail_edit(&provider, &account(), moved, &archive)
         .await
         .unwrap();
+    assert_eq!(engine.queued_removals(&account()).await.unwrap(), both);
+
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::clone(&told);
+    engine.watch_mail(move |change| heard.lock().unwrap().push(change.clone()));
+    let providers = core::slice::from_ref(&provider);
+    let synced = engine
+        .sync_mail(providers, &account(), plain(), &quiet())
+        .await;
+    assert!(synced.is_ok(), "{synced:?}");
     let left = engine.queued_removals(&account()).await.unwrap();
     assert_eq!(left, [of_the_delete]);
+    let named = told.lock().unwrap().iter().any(|change| {
+        let ChangedMessages::Keys(keys) = &change.messages else {
+            return false;
+        };
+        change.account == account() && keys.contains(archive.target())
+    });
+    assert!(named, "the message is told as its removal leaves the list");
 }

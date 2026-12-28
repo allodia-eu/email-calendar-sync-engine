@@ -1,4 +1,4 @@
-//! Which queued ops take a message out of a folder, read back from their payloads.
+//! Which outbox ops take a message out of a folder, read back from their payloads.
 
 use engine_core::{
     ids::{MailboxId, ProviderKey},
@@ -7,11 +7,12 @@ use engine_core::{
 use engine_provider::{MailEdit, MessageReport};
 use engine_store::PendingOpRow;
 
-/// A queued move, permanent delete or report: a write that takes a message out of a folder, which
-/// the store still shows it in until a sync reads what the server made of it.
+/// A move, permanent delete or report that is queued, or settled and not synced yet: a write that
+/// takes a message out of a folder, which the store still shows it in until a sync reads what the
+/// server made of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedRemoval {
-    /// The queued op.
+    /// The op.
     pub op: PendingOpId,
     /// The message.
     pub message: ProviderKey,

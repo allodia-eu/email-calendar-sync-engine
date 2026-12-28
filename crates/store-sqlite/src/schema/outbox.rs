@@ -8,13 +8,17 @@
 /// in the row, a claim and a parked failure of a 2 MB one write about 4 MB. Beside it, the payload
 /// is written once, when the op is queued.
 ///
-/// A settled row stays, because it is the idempotency record, but nothing reads its payload again:
+/// A settled row stays, because it is the idempotency record, but nothing dispatches it again:
 /// a claim takes only a `Pending` op, and the queue read lists only what is outstanding. So the
 /// payload goes when the op reaches a state no verb leaves for a dispatch: the trigger's `WHEN` is
 /// the negation of `engine_store::stays_listed`, the one rule for both. A send that settled
 /// `Failed` keeps its payload, because the user may send it again; a send awaiting confirmation
 /// keeps it, because "not delivered" queues it again. Kept for ever, settled payloads are most of
 /// a store that saves drafts with attachments.
+///
+/// Settling an op whose effect a sync has yet to show (`engine_store::awaits_sync`) writes its
+/// payload back, in the same transaction, and that sync drops it: a settled op with a payload is
+/// one that is not shown yet.
 ///
 /// The fill moves the payloads the same rule keeps. Dropping the column rewrites `pending_op`
 /// once; the pages it frees are reused before the file grows, and given back at the next

@@ -87,6 +87,23 @@ nonempty_str! {
     ResourceKey
 }
 
+/// What a message's [`ResourceKey`] starts with, before its provider key.
+const MESSAGE_RESOURCE: &str = "mail:";
+
+impl ResourceKey {
+    /// The resource every write to the stored message `key` shares.
+    #[must_use]
+    pub fn of_message(key: &ProviderKey) -> Self {
+        Self(format!("{MESSAGE_RESOURCE}{}", key.as_str()).into())
+    }
+
+    /// The provider key of the message this names ([`of_message`](Self::of_message)), if it is one.
+    #[must_use]
+    pub fn message(&self) -> Option<&str> {
+        self.as_str().strip_prefix(MESSAGE_RESOURCE)
+    }
+}
+
 nonempty_str! {
     /// A client-minted local id standing in for a provider id that is not yet
     /// known, used to wire up offline create-then-edit dependency chains until

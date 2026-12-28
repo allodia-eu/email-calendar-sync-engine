@@ -15,7 +15,7 @@ async fn removals<S: StoreRead>(store: &S) -> Vec<QueuedRemoval> {
     rows.iter().filter_map(queued_removal).collect()
 }
 
-async fn a_removal_is_listed_until_it_settles<S: Store + StoreRead>(store: S) {
+async fn a_removal_is_read_back_from_its_op<S: Store + StoreRead>(store: S) {
     let (inbox, archive, junk) = (id("inbox"), id("archive"), id("junk"));
     let to_archive = |key_: &str, source: Option<&MailboxId>| MailEdit::MoveTo {
         target: key(key_),
@@ -81,7 +81,7 @@ async fn a_removal_is_listed_until_it_settles<S: Store + StoreRead>(store: S) {
 }
 
 #[tokio::test]
-async fn a_removal_is_listed_until_it_settles_in_either_store() {
-    a_removal_is_listed_until_it_settles(MemStore::new(clock())).await;
-    a_removal_is_listed_until_it_settles(SqliteStore::open_in_memory(clock()).unwrap()).await;
+async fn a_removal_is_read_back_from_its_op_in_either_store() {
+    a_removal_is_read_back_from_its_op(MemStore::new(clock())).await;
+    a_removal_is_read_back_from_its_op(SqliteStore::open_in_memory(clock()).unwrap()).await;
 }

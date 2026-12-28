@@ -1,4 +1,4 @@
-//! A folder's list drawn as conversations, what changes it, and the queued edits that empty rows
+//! A folder's list drawn as conversations, what changes it, and the removals that empty rows
 //! out of it.
 
 use std::sync::Arc;
@@ -100,12 +100,26 @@ impl Engine {
             .await?)
     }
 
-    /// `account`'s queued moves, permanent deletes and reports that have not settled, in the order
+    /// `account`'s moves, permanent deletes and reports that no sync has shown yet, in the order
     /// they were queued: the messages a host hides from the folder they leave, after a restart as
     /// before it. A message moved and moved back is listed twice; the later one stands.
     ///
-    /// One leaves this list when the server has answered, which is before the sync that takes the
-    /// message out of the folder.
+    /// One is listed from the moment it is queued. When it leaves:
+    ///
+    /// - refused by the server for good, or withdrawn: at once, and the message is in its folder;
+    /// - accepted, or its answer lost: in the same commit that ends a pass which began after that,
+    ///   so the row goes as the removal does. A removal the server never made leaves then too, and
+    ///   the message shows again. While another folder holds the message as well, it stays until a
+    ///   pass of that one ends.
+    ///
+    /// **Read this before the page.** A sync between the two reads then hides a row it has already
+    /// removed, which does no harm; the other way round, the page still holds the row and nothing
+    /// hides it. Entering and leaving this list are told to [`watch_mail`](Self::watch_mail), with
+    /// the message's key.
+    ///
+    /// ⚠️ In a folder whose passes never end (each fails, or cannot show it read the folder whole),
+    /// a removal that was accepted or lost stays listed and its message hidden, also one the server
+    /// never made. It is not dropped after a time: nothing has said where the message is.
     ///
     /// # Errors
     ///

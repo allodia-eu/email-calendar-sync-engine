@@ -4,15 +4,16 @@
 //! whose guard compares the mail rows before and after: no write path reports for itself.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ops::{Deref, DerefMut},
     sync::MutexGuard,
 };
 
 use engine_core::{
-    ids::ProviderKey,
+    ids::{AccountId, ProviderKey},
     search_index::{MailRow, MembershipRow},
     sync::{ObjectKind, SyncScope},
+    write::{PendingOpId, ResourceKey},
 };
 
 use super::{Inner, MemStore};
@@ -81,11 +82,14 @@ impl Drop for Writing<'_> {
     }
 }
 
-/// What a read of a message is made of, per scope that holds it.
+/// What a list of mail is read from: the messages, per scope that holds them, and the edits still
+/// to be followed.
 #[derive(Default)]
 struct MailRows {
     messages: BTreeMap<(SyncScope, ProviderKey), MailRow>,
     memberships: BTreeMap<(SyncScope, ProviderKey), Vec<MembershipRow>>,
+    /// The edits a list has yet to follow, each by its message.
+    edits: BTreeSet<(AccountId, ResourceKey, PendingOpId)>,
 }
 
 impl MailRows {
@@ -103,6 +107,11 @@ impl MailRows {
             rows.memberships
                 .extend(memberships.map(|(key, filed)| (at(key), filed.clone())));
         }
+        let edits = inner.ops.iter();
+        rows.edits = edits
+            .filter(|(_, op)| op.is_listed_edit(op.state, op.detail.as_deref()))
+            .map(|(id, op)| (op.account.clone(), op.op.resource_key.clone(), *id))
+            .collect();
         rows
     }
 
@@ -110,6 +119,11 @@ impl MailRows {
         let mut log = MailChangeLog::default();
         note_differences(&self.messages, &after.messages, &mut log);
         note_differences(&self.memberships, &after.memberships, &mut log);
+        for (account, resource, _) in self.edits.symmetric_difference(&after.edits) {
+            if let Some(key) = resource.message() {
+                log.note(account, key);
+            }
+        }
         log
     }
 }

@@ -699,7 +699,7 @@ that changed a message, whatever made it, each watcher is called with one `MailC
 messages }` an account: the keys, or `All` past `MAX_NAMED_MESSAGES`. A host asks
 `conversations_of` about the keys, or reads the pages shown again.
 - **No write path reports for itself.** `store-sqlite/src/mail_watch.rs` sets `TEMP` triggers on
-  `message` and `membership` on the writer connection, which is the only one that writes; the
+  `message`, `membership` and the outbox's payloads on the writer connection, which is the only one that writes; the
   commit and rollback hooks decide what is told, and `SqliteStore::call` tells it once the writer
   is free. The reference store compares its rows as its write guard is dropped
   (`mem/guard.rs`). A new write needs no line for it. ⚠️ A new **table** that a mail row is read
@@ -1143,7 +1143,7 @@ one event never race on either provider.
   | The op | What it becomes | How it ends |
   |---|---|---|
   | a send, a draft save (`is_held_when_unknown`) | held in `NeedsConfirmation`, listed, with its payload: it may be the only copy of what the user wrote | the host's answer; a send also by its copy in Sent; a draft save also by a later save of the draft, or withdrawn |
-  | any other change | **let go**: `Cancelled` with the detail kept (`was_let_go`), not listed, its payload dropped | at once; the next sync shows what the server holds, and the user may make the change again |
+  | any other change | **let go**: `Cancelled` with the detail kept (`was_let_go`), not listed as waiting | at once; the next sync shows what the server holds, and the user may make the change again |
 
   Neither blocks its resource. An op that waited on a change let go is withdrawn with it. The
   caller gets the provider's error (`ApiError::may_have_applied`), and a drain reports
@@ -1332,9 +1332,19 @@ one event never race on either provider.
   build reads `detail` as text and clears it at its own next failure, so a row it touches loses the
   mark.
 
+- **A removal stays listed until a sync has shown it.** The store shows a moved, deleted or
+  reported message where it was until a pass reads what became of it, so its op outlives its answer
+  in `list_mail_edits` (`engine_store::awaits_sync`): accepted or let go, it leaves in the commit
+  that ends a pass which began after it settled; refused or withdrawn, at once. A pass speaks for
+  its own scope, so while another scope holds the message the op stays until that one's pass ends:
+  on Graph a message keeps its key across folders, and where the destination syncs first the op
+  leaves with the destination's next pass. In a folder whose passes never end it stays.
+  The payload is the mark: a settled op that still has one is not shown yet. An op an earlier version settled, which has none, is not listed.
 - **What the queue takes out of a folder is typed.** `engine_sync::queued_removal` reads a move, a
   permanent delete or a report back from its row (`Engine::queued_removals`), so a host does not
-  decode payloads. It asks `list_mail_edits`, which leaves the payload of a queued draft unread. The folder left is there only when a move names its source; nothing else in the
+  decode payloads. It asks `list_mail_edits`, which leaves the payload of a queued draft unread.
+  A host reads it before the page. A message's resource key is `ResourceKey::of_message`, and only
+  that: the watcher reads the message back from it (`ResourceKey::message`). The folder left is there only when a move names its source; nothing else in the
   outbox records one.
 - **The queue is readable, and withdrawable.** `StoreRead::list_pending_ops(account)` returns
   every row that has not settled, and every send that settled `Failed`
@@ -1467,7 +1477,8 @@ one event never race on either provider.
   of that op, and the ops include **sends**. Its **payload** is another matter: it lives beside
   the row in `pending_op_payload` and goes when the op reaches a state nothing dispatches from,
   by a trigger whose condition is `engine_store::stays_listed` negated, so a send that settled
-  `Failed` or awaits confirmation keeps it. The payload is where the size is (a draft carries
+  `Failed` or awaits confirmation keeps it, and an edit no sync has shown yet gets it back until
+  one has. The payload is where the size is (a draft carries
   its attachments): one store with three weeks of drafts held 707 MB of settled payloads in
   1.5 GB. Beside the row it is also written once, rather than again by every claim and outcome,
   since SQLite rewrites a whole record on any `UPDATE` (schema v20).

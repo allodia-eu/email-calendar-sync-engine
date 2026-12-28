@@ -12,6 +12,7 @@ mod let_go;
 mod lifecycle;
 mod order;
 mod queue;
+mod removals;
 mod replaced;
 
 pub(super) use self::{
@@ -67,6 +68,11 @@ pub(super) use self::{
         a_retryable_failure_comes_back_when_its_backoff_elapses,
         a_retryable_failure_settles_once_its_attempts_run_out,
         the_host_verbs_refuse_what_they_cannot_act_on,
+    },
+    removals::{
+        a_removal_stays_listed_until_a_sync_has_shown_it,
+        a_removal_that_will_not_happen_leaves_at_once,
+        a_removal_waits_for_every_folder_that_holds_the_message,
     },
     replaced::{
         a_newer_change_takes_only_its_own_values, a_newer_op_replaces_what_it_repeats,

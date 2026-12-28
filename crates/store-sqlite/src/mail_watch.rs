@@ -1,6 +1,7 @@
 //! Reporting what a write changed of the stored mail, from SQLite itself.
 //!
-//! Triggers on the rows a message is read from call a function of ours for every row inserted,
+//! Triggers on the rows a message is read from, and on the payloads of the outbox (`LISTED_EDITS`),
+//! call a function of ours for every row inserted,
 //! updated or deleted, whichever statement, foreign key or other trigger did it. The writer
 //! connection is the only one that writes, so they see every change, and no write path reports for
 //! itself. They name no column, so a column added later is watched too. They are `TEMP` triggers:
@@ -23,6 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use engine_core::{
     ids::AccountId,
     sync::{ObjectKind, SyncScope},
+    write::ResourceKey,
 };
 use engine_store::{MailChangeLog, MailChanged, MailWatchers, Result};
 use rusqlite::{
@@ -35,6 +37,18 @@ use crate::convert::backend;
 /// The tables a message is read from. Each keeps the scope and the message a row belongs to as
 /// `scope_key` and `provider_key`.
 const TABLES: [&str; 2] = ["message", "membership"];
+
+/// Tells the message of an op as the op's payload comes and goes, which is when a queued edit
+/// enters `StoreRead::list_mail_edits` and leaves it. A payload that goes with its op finds no op
+/// left, so the op tells for it.
+const LISTED_EDITS: &str = "\
+CREATE TEMP TRIGGER payload_insert_told AFTER INSERT ON main.pending_op_payload
+BEGIN SELECT edit_listed(account, resource_key) FROM pending_op WHERE id = NEW.op_id; END;
+CREATE TEMP TRIGGER payload_delete_told AFTER DELETE ON main.pending_op_payload
+BEGIN SELECT edit_listed(account, resource_key) FROM pending_op WHERE id = OLD.op_id; END;
+CREATE TEMP TRIGGER op_delete_told AFTER DELETE ON main.pending_op
+BEGIN SELECT edit_listed(OLD.account, OLD.resource_key); END;
+";
 
 /// The mail changes of the writer connection, and who is told of them.
 #[derive(Debug)]
@@ -79,6 +93,20 @@ impl MailWatch {
                 .map_err(backend)?;
             }
         }
+        let seen = Arc::clone(&log);
+        conn.create_scalar_function("edit_listed", 2, FunctionFlags::SQLITE_UTF8, move |row| {
+            let (account, resource) = (row.get::<String>(0)?, row.get::<String>(1)?);
+            if let (Ok(account), Ok(resource)) = (
+                AccountId::try_from(account.as_str()),
+                ResourceKey::new(resource),
+            ) && let Some(key) = resource.message()
+            {
+                lock(&seen).open.note(&account, key);
+            }
+            Ok(true)
+        })
+        .map_err(backend)?;
+        conn.execute_batch(LISTED_EDITS).map_err(backend)?;
         let seen = Arc::clone(&log);
         conn.commit_hook(Some(move || {
             let Log {

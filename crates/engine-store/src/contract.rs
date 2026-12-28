@@ -370,7 +370,7 @@ where
     outbox_cases::a_newer_op_replaces_what_it_repeats(&store, &clock).await;
 }
 
-/// What the watcher of the stored mail is told.
+/// What the watcher of the stored mail is told, and how long a removal stays listed.
 async fn run_watch_cases<S, F>(make: &F)
 where
     S: Store + StoreRead,
@@ -388,6 +388,12 @@ where
     watch_cases::a_forgotten_folder_tells_what_it_held(&store, &clock).await;
     let (store, clock) = make();
     watch_cases::a_large_write_tells_its_account_and_a_panic_stops_nothing(&store, &clock).await;
+    let (store, clock) = make();
+    outbox_cases::a_removal_stays_listed_until_a_sync_has_shown_it(&store, &clock).await;
+    let (store, clock) = make();
+    outbox_cases::a_removal_that_will_not_happen_leaves_at_once(&store, &clock).await;
+    let (store, clock) = make();
+    outbox_cases::a_removal_waits_for_every_folder_that_holds_the_message(&store, &clock).await;
 }
 
 /// Runs contact-generation, people-CAS, and recipient-history contracts.

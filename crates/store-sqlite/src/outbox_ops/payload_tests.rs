@@ -1,6 +1,6 @@
 //! Where an op's payload lives, and for how long: beside its row while something may still
-//! dispatch it, and nowhere once nothing can. The row itself stays, because it is the
-//! idempotency record.
+//! dispatch it or a sync has yet to show what it did, and nowhere after. The row itself stays,
+//! because it is the idempotency record.
 
 use core::time::Duration;
 use std::path::Path;
@@ -8,11 +8,13 @@ use std::path::Path;
 use engine_core::{
     error::FailureClass,
     ids::{AccountId, ProviderKey},
+    mail::Message,
+    sync::{JmapDataType, SyncScope, SyncState, SyncUpdate},
     write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, PendingOutcome, ResourceKey},
 };
 use engine_store::{
-    ClaimRejection, Confirmation, LeaseRequest, LeasedPendingOp, ManualClock, PendingOpClaim,
-    Store, StoreRead, WorkerId,
+    ApplyBatch, ClaimRejection, Confirmation, DerivedWrite, LeaseRequest, LeasedPendingOp,
+    ManualClock, PendingOpClaim, Store, StoreRead, WorkerId,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -457,4 +459,38 @@ async fn looking_for_queued_edits_reads_no_other_payload() {
     let rows = store.list_mail_edits(account()).await.unwrap();
     let payloads: Vec<_> = rows.into_iter().map(|row| row.payload).collect();
     assert_eq!(payloads, [json!("edit"), json!("report")]);
+}
+
+/// A removal the server took, in a file closed before the next sync: its op is listed when the file
+/// is opened again, and leaves with that sync, its payload with it.
+#[tokio::test]
+async fn an_accepted_removal_is_listed_after_a_restart_until_a_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = file_store(&dir);
+    let removal = op(PendingOpKind::MailEdit, "move", json!(1));
+    let id = store.enqueue_pending_op(account(), removal).await.unwrap();
+    let leased = claim(&store, id).await;
+    let taken = store.mark_pending_op(&leased.lease, succeeded());
+    taken.await.unwrap();
+    drop(store);
+
+    let store = file_store(&dir);
+    store.recover_interrupted_ops().await.unwrap();
+    let rows = store.list_mail_edits(account()).await.unwrap();
+    assert_eq!((rows.len(), rows[0].id), (1, id));
+    assert_eq!(rows[0].payload, json!(1));
+
+    let scope = SyncScope::JmapType {
+        account: account(),
+        data_type: JmapDataType::Email,
+    };
+    let request = LeaseRequest::new(WorkerId::new("w"), Duration::from_mins(5));
+    let claim = store.claim_sync_scope(account(), &scope, request).await;
+    let update = SyncUpdate::<Message>::delta(vec![], vec![]);
+    let (derived, cursor) = (DerivedWrite::empty(), SyncState::new("s"));
+    let batch = ApplyBatch::new(&update, &derived, &[], &cursor);
+    let lease = claim.unwrap().lease;
+    store.apply_sync_update(&lease, batch).await.unwrap();
+    assert_eq!(store.list_mail_edits(account()).await.unwrap(), []);
+    assert_eq!(stored_payloads(&dir), 0);
 }

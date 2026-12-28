@@ -26,8 +26,39 @@ use crate::{
     place::MailPlace,
     read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, StoreRead},
     schema_status::SchemaStatus,
-    settle::stays_listed,
+    settle::{Recorded, stays_listed},
 };
+
+impl<C: Clock> MemStore<C> {
+    /// `account`'s ops that `keep` keeps by what a read shows of them, in the order queued.
+    fn rows_of(
+        &self,
+        account: &AccountId,
+        keep: impl Fn(&super::OpCell, &Recorded) -> bool,
+    ) -> Result<Vec<PendingOpRow>> {
+        let now = self.clock.now();
+        let inner = self.read();
+        let mut rows = Vec::new();
+        for (id, cell) in inner.ops.iter().filter(|(_, op)| op.account == *account) {
+            let view = cell.view(now)?;
+            if keep(cell, &view) {
+                rows.push(PendingOpRow {
+                    id: *id,
+                    kind: Some(cell.op.kind),
+                    idempotency_key: cell.op.idempotency_key.clone(),
+                    resource_key: cell.op.resource_key.clone(),
+                    payload: cell.op.payload.clone(),
+                    state: view.state,
+                    attempts: view.attempts,
+                    next_attempt_at: view.next_attempt_at,
+                    failure_class: view.failure_class,
+                    detail: view.detail,
+                });
+            }
+        }
+        Ok(rows)
+    }
+}
 
 #[async_trait]
 impl<C: Clock> StoreRead for MemStore<C> {
@@ -311,32 +342,15 @@ impl<C: Clock> StoreRead for MemStore<C> {
     }
 
     async fn list_pending_ops(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
-        let now = self.clock.now();
-        let inner = self.read();
-        // `ops` is a BTreeMap keyed by id, so this is already enqueue order.
-        let mut rows = Vec::new();
-        for (id, cell) in &inner.ops {
-            if cell.account != account {
-                continue;
-            }
-            let view = cell.view(now)?;
-            if !stays_listed(Some(cell.op.kind), view.state) {
-                continue;
-            }
-            rows.push(PendingOpRow {
-                id: *id,
-                kind: Some(cell.op.kind),
-                idempotency_key: cell.op.idempotency_key.clone(),
-                resource_key: cell.op.resource_key.clone(),
-                payload: cell.op.payload.clone(),
-                state: view.state,
-                attempts: view.attempts,
-                next_attempt_at: view.next_attempt_at,
-                failure_class: view.failure_class,
-                detail: view.detail,
-            });
-        }
-        Ok(rows)
+        self.rows_of(&account, |cell, view| {
+            stays_listed(Some(cell.op.kind), view.state)
+        })
+    }
+
+    async fn list_mail_edits(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
+        self.rows_of(&account, |cell, view| {
+            cell.is_listed_edit(view.state, view.detail.as_deref())
+        })
     }
 
     async fn index_row_counts(
