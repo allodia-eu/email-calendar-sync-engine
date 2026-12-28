@@ -106,7 +106,11 @@ const MIGRATIONS: &[Migration] = &[
 /// this build understands.
 pub(crate) fn migrate(conn: &mut Connection) -> Result<SchemaStatus> {
     let status = run(conn, MIGRATIONS)?;
-    mailbox_count::install(conn)?;
+    // Without it reads are only slower, so a full disk or a lock held too long does not fail the
+    // open; the next one tries again. What a newer build has upgraded meanwhile is refused.
+    if mailbox_count::install(conn).is_err() {
+        refuse_newer(conn)?;
+    }
     Ok(status)
 }
 
@@ -185,6 +189,7 @@ fn apply_from(conn: &mut Connection, migrations: &[Migration], mut applied: usiz
         let Some(step) = migrations.get(applied) else {
             break;
         };
+        mailbox_count::uninstall(&tx)?;
         tx.execute_batch(step.sql).map_err(backend)?;
         if let Some(fill) = step.fill {
             fill(&tx)?;
@@ -211,5 +216,7 @@ mod tests_expansion_tzdata;
 mod tests_mailbox_date;
 #[cfg(test)]
 mod tests_open_race;
+#[cfg(test)]
+mod tests_outside_version;
 #[cfg(test)]
 mod tests_server_state;

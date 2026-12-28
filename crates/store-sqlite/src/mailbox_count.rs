@@ -49,7 +49,8 @@ END";
 
 /// The counts as the rows give them. The mailbox index is walked in its own order, so nothing is
 /// sorted.
-const FROM_ROWS: &str = "SELECT b.scope_key, b.value, count(*), sum((m.flags & 5) = 0)
+const FROM_ROWS: &str = "SELECT b.scope_key, b.value AS mailbox, count(*) AS total,
+       sum((m.flags & 5) = 0) AS unread
   FROM membership b
   JOIN message m ON m.scope_key = b.scope_key AND m.provider_key = b.provider_key
  WHERE b.kind = 'mailbox' GROUP BY b.value, b.scope_key";
@@ -153,8 +154,21 @@ pub(crate) fn install(conn: &mut Connection) -> Result<()> {
     if installed(&tx, &objects)? {
         return Ok(());
     }
+    uninstall(&tx)?;
+    tx.execute_batch(&objects.join(";\n")).map_err(backend)?;
+    fill(&tx)?;
+    tx.commit().map_err(backend)
+}
+
+/// Drops all of it. A schema step runs without it: SQLite refuses to rename a table a trigger
+/// names while that name is gone, which is how a step rebuilds one.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Backend`](engine_store::StoreError::Backend) on a backend failure.
+pub(crate) fn uninstall(tx: &Transaction<'_>) -> Result<()> {
     let found = sql::query_all(
-        &tx,
+        tx,
         "SELECT type, name FROM sqlite_master WHERE name GLOB ?1",
         [NAMES],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
@@ -164,9 +178,22 @@ pub(crate) fn install(conn: &mut Connection) -> Result<()> {
         tx.execute_batch(&format!("DROP {kind} IF EXISTS \"{name}\";"))
             .map_err(backend)?;
     }
-    tx.execute_batch(&objects.join(";\n")).map_err(backend)?;
-    fill(&tx)?;
-    tx.commit().map_err(backend)
+    Ok(())
+}
+
+/// Whether the counts can be read: the file holds them as this build makes them.
+pub(crate) fn kept(conn: &Connection) -> Result<bool> {
+    installed(conn, &objects())
+}
+
+/// What a read takes the counts from, as a table: `mailbox_count`, or where it is not `kept` the
+/// rows themselves, which costs a walk of all mail.
+pub(crate) fn source(kept: bool) -> String {
+    if kept {
+        "mailbox_count".to_owned()
+    } else {
+        format!("({FROM_ROWS})")
+    }
 }
 
 /// Whether the file holds exactly `objects`.
@@ -187,12 +214,13 @@ fn fill(tx: &Transaction<'_>) -> Result<()> {
 }
 
 /// Counts the mail again and corrects what is held where it differs, and returns how many
-/// mailboxes did.
+/// mailboxes did. Counts the open could not make are made first.
 ///
 /// # Errors
 ///
 /// Returns [`StoreError::Backend`](engine_store::StoreError::Backend) on a backend failure.
 pub(crate) fn recount(conn: &mut Connection) -> Result<usize> {
+    install(conn)?;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(backend)?;

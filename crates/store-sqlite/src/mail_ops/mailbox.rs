@@ -15,7 +15,7 @@ use engine_store::{MailListRow, MailPlace, MailboxCounts, Result, StoreError};
 use rusqlite::{Connection, Row, types::Value};
 
 use super::{COLUMNS, ORDER, ordering_index, placeholders, read_row, sql_limit};
-use crate::{convert, sql};
+use crate::{convert, mailbox_count, sql};
 
 /// The membership probe both reads share: the row is filed in the mailbox bound to `?{n}`.
 fn filed_in(parameter: usize) -> String {
@@ -243,32 +243,40 @@ pub(crate) fn oldest_in_mailbox(
     oldest.map(|text| convert::parse_instant(&text)).transpose()
 }
 
-/// One account's rows of [`mailbox_count`](crate::mailbox_count), by primary key within each of its
-/// scopes (a `CROSS JOIN` keeps that order).
-const COUNTS: &str = "FROM sync_scope s CROSS JOIN mailbox_count c ON c.scope_key = s.scope_key";
+/// One account's counts, by primary key within each of its scopes (a `CROSS JOIN` keeps that
+/// order), or counted from the rows where they are not `kept`
+/// ([`source`](crate::mailbox_count::source)).
+fn counts_from(kept: bool) -> String {
+    format!(
+        "FROM sync_scope s CROSS JOIN {} c ON c.scope_key = s.scope_key",
+        mailbox_count::source(kept)
+    )
+}
 
 /// How many messages `account` holds in each mailbox and how many of them are unread. A message is
 /// counted once per scope that files it.
 ///
 /// # Errors
 ///
-/// Returns [`StoreError::Backend`] on a backend failure or a corrupt stored id or count.
+/// Returns [`StoreError::Backend`] on a backend failure or a corrupt stored id.
 pub(crate) fn mailbox_counts(
     conn: &Connection,
     account: &AccountId,
+    kept: bool,
 ) -> Result<BTreeMap<MailboxId, MailboxCounts>> {
     let sql = format!(
-        "SELECT sum(c.total), sum(c.unread), c.mailbox {COUNTS} \
-         WHERE s.account = ?1 GROUP BY c.mailbox"
+        "SELECT sum(c.total), sum(c.unread), c.mailbox {} \
+         WHERE s.account = ?1 GROUP BY c.mailbox HAVING sum(c.total) > 0",
+        counts_from(kept)
     );
     let rows = sql::query_all(conn, &sql, [account.as_str()], |row| {
-        Ok((row.get::<_, String>(2)?, row.get(0)?, row.get(1)?))
+        Ok((row.get::<_, String>(2)?, counts(row)?))
     })?;
     rows.into_iter()
-        .map(|(mailbox, total, unread)| {
+        .map(|(mailbox, counts)| {
             let mailbox = MailboxId::try_from(mailbox.as_str())
                 .map_err(|_| StoreError::Backend("a stored mailbox id is malformed".to_owned()))?;
-            Ok((mailbox, counts(total, unread)?))
+            Ok((mailbox, counts))
         })
         .collect()
 }
@@ -278,37 +286,32 @@ pub(crate) fn mailbox_counts(
 ///
 /// # Errors
 ///
-/// Returns [`StoreError::Backend`] on a backend failure or a corrupt stored count.
+/// Returns [`StoreError::Backend`] on a backend failure.
 pub(crate) fn mailbox_counts_of(
     conn: &Connection,
     account: &AccountId,
     mailbox: &MailboxId,
+    kept: bool,
 ) -> Result<MailboxCounts> {
-    let row = sql::query_opt(
-        conn,
-        &counts_of_sql(),
-        (account.as_str(), mailbox.as_str()),
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let (total, unread) = row.unwrap_or_default();
-    counts(total, unread)
+    let params = (account.as_str(), mailbox.as_str());
+    Ok(sql::query_opt(conn, &counts_of_sql(kept), params, counts)?.unwrap_or_default())
 }
 
 /// The one-mailbox read: the account, then the mailbox.
-pub(super) fn counts_of_sql() -> String {
+pub(super) fn counts_of_sql(kept: bool) -> String {
     format!(
-        "SELECT ifnull(sum(c.total), 0), ifnull(sum(c.unread), 0) {COUNTS} \
-         AND c.mailbox = ?2 WHERE s.account = ?1"
+        "SELECT ifnull(sum(c.total), 0), ifnull(sum(c.unread), 0) {} \
+         AND c.mailbox = ?2 WHERE s.account = ?1",
+        counts_from(kept)
     )
 }
 
-fn counts(total: i64, unread: i64) -> Result<MailboxCounts> {
-    let count = |n: i64| {
-        usize::try_from(n)
-            .map_err(|_| StoreError::Backend("a stored count is malformed".to_owned()))
-    };
+/// The total and the unread count a row starts with. One below zero is wrong, and reads as zero:
+/// `recount_mailboxes` puts it right, and one mailbox's fault does not take the others' counts.
+fn counts(row: &Row<'_>) -> rusqlite::Result<MailboxCounts> {
+    let count = |n: i64| usize::try_from(n).unwrap_or_default();
     Ok(MailboxCounts {
-        total: count(total)?,
-        unread: count(unread)?,
+        total: count(row.get(0)?),
+        unread: count(row.get(1)?),
     })
 }

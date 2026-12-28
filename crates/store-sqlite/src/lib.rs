@@ -94,6 +94,9 @@ pub struct SqliteStore<C> {
     /// from. Captured at open because that is the only moment the *previous* version exists.
     schema: SchemaStatus,
     pool: Arc<Pool>,
+    /// Whether opening left the stored mailbox counts there to read; without them they are
+    /// counted.
+    counts_kept: bool,
     /// What the writer changes of the stored mail, and who is told.
     watch: Arc<MailWatch>,
     /// The content-addressed blob area holding raw message sources beside (or, for
@@ -161,7 +164,9 @@ impl<C: Clock> SqliteStore<C> {
         pool::tune(&conn, path.is_some())?;
         let schema = migrations::migrate(&mut conn)?;
         reconcile_normalizer_version(&mut conn, engine_store::NORMALIZER_VERSION)?;
-        // After the migration, whose rewrites nobody can watch yet.
+        let counts_kept = mailbox_count::kept(&conn)?;
+        // After the migration, whose rewrites nobody can watch yet, and whose steps SQLite would
+        // not let rename a table these triggers name.
         let watch = MailWatch::attach(&mut conn)?;
         // After the migration, so a reader never sees a schema mid-step.
         let readers = match path {
@@ -171,6 +176,7 @@ impl<C: Clock> SqliteStore<C> {
         Ok(Self {
             clock,
             schema,
+            counts_kept,
             pool: Arc::new(Pool::new(conn, readers)),
             watch: Arc::new(watch),
             blobs: Arc::new(blobs),

@@ -191,7 +191,8 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
         account: &AccountId,
     ) -> Result<BTreeMap<MailboxId, MailboxCounts>> {
         let account = account.clone();
-        self.read(move |conn| mail_ops::mailbox::mailbox_counts(conn, &account))
+        let kept = self.counts_kept;
+        self.read(move |conn| mail_ops::mailbox::mailbox_counts(conn, &account, kept))
             .await
     }
 
@@ -202,7 +203,8 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
     ) -> Result<MailboxCounts> {
         let account = account.clone();
         let mailbox = mailbox.clone();
-        self.read(move |conn| mail_ops::mailbox::mailbox_counts_of(conn, &account, &mailbox))
+        let kept = self.counts_kept;
+        self.read(move |conn| mail_ops::mailbox::mailbox_counts_of(conn, &account, &mailbox, kept))
             .await
     }
 

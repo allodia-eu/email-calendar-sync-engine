@@ -17,7 +17,7 @@ use engine_core::{
     },
 };
 use engine_store::{
-    ApplyBatch, DerivedWrite, LeaseRequest, ManualClock, PendingOpClaim, Store, WorkerId,
+    ApplyBatch, DerivedWrite, LeaseRequest, ManualClock, PendingOpClaim, Store, StoreRead, WorkerId,
 };
 
 use super::*;
@@ -448,4 +448,37 @@ fn a_recount_corrects_what_differs_and_says_how_many() {
     assert_eq!(recount(&mut conn).unwrap(), 3);
     assert_eq!(held(&conn), counted(&conn));
     assert_eq!(recount(&mut conn).unwrap(), 0);
+}
+
+/// Another connection writes: a store that has the counts is opened without waiting for it, and one
+/// that lacks them opens too, counts from the rows, and keeps them from the next open on.
+#[tokio::test]
+async fn an_open_beside_a_writer_waits_for_nothing_it_can_do_without() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let writer = older_build(&path);
+    let mut conn = Connection::open(&path).unwrap();
+    conn.busy_timeout(Duration::ZERO).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE;").unwrap();
+    install(&mut conn).expect("takes no write lock");
+    writer
+        .execute_batch("COMMIT; DROP TRIGGER mailbox_count_message_flagged; BEGIN IMMEDIATE;")
+        .unwrap();
+    writer.execute("UPDATE message SET flags = 1", []).unwrap();
+    writer.execute_batch("COMMIT; BEGIN IMMEDIATE;").unwrap();
+    install(&mut conn).expect_err("the lock is held");
+
+    let store = SqliteStore::open(&path, clock()).expect("opens without the counts");
+    assert!(!store.counts_kept);
+    let (a, inbox) = (account("a"), MailboxId::try_from("inbox").unwrap());
+    let right = engine_store::MailboxCounts {
+        total: 3,
+        unread: 0,
+    };
+    assert_eq!(store.mailbox_counts_of(&a, &inbox).await.unwrap(), right);
+    assert_eq!(store.mailbox_counts(&a).await.unwrap()[&inbox], right);
+    writer.execute_batch("COMMIT;").unwrap();
+    let store = SqliteStore::open(&path, clock()).unwrap();
+    assert!(store.counts_kept);
+    assert_eq!(store.mailbox_counts_of(&a, &inbox).await.unwrap(), right);
 }

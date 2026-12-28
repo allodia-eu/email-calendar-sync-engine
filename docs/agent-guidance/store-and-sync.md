@@ -1821,17 +1821,20 @@ not cost that, and may stand outside the version if it is all of these:
 - **derived**: every value follows from other tables of the same file, so losing it loses nothing;
 - **rebuildable at open**: each open compares the SQL in `sqlite_master` with this build's. Where all
   of it is equal, the open takes no write lock; otherwise one `BEGIN IMMEDIATE` drops, creates and
-  fills it again, with the version read under that lock (`migrations::refuse_newer`).
+  fills it again, with the version read under that lock (`migrations::refuse_newer`);
+- **dispensable**: where that write fails (a full disk, a lock held past the busy timeout) the
+  store opens all the same, reads go without for that session, and the next open tries again.
 
 **Nothing else is added this way**; anything a build must have to understand the file is a step.
 An older build writes the file without knowing of these objects, so what keeps them current is in
 the file too: triggers, in SQL that build's SQLite runs, calling no function of ours.
 
 `mailbox_count` (`mailbox_count.rs`) is the one such object: each mailbox's total and unread count,
-kept by triggers on `message` and `membership`. They read `flags` and the keys of both tables, so
-a step that drops or reshapes those columns drops the `mailbox_count*` triggers first; the open
-makes them again after the last step. `Engine::recount_mailboxes` counts from the rows, corrects
-what differs and says how many mailboxes did, which is a fault to report unless it is zero.
+kept by triggers on `message` and `membership`. SQLite refuses to rename a table onto a name that a
+trigger uses while no table has it, so each schema step first drops the table and its triggers
+(`mailbox_count::uninstall`), and the open makes them again after the last step. A count below zero
+reads as zero. `Engine::recount_mailboxes` counts from the rows, corrects what differs and says how
+many mailboxes did, which is a fault to report unless it is zero.
 
 ### A step that rewrites keys covers every table that holds one
 
