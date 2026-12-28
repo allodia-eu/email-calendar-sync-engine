@@ -208,6 +208,10 @@ where
     let (store, clock) = make();
     scope_cases::a_conversation_that_left_the_folder_is_gone_from_it(&store, &clock).await;
     let (store, clock) = make();
+    scope_cases::a_conversation_that_moves_is_found_by_its_messages(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::a_conversation_in_two_folders_stands_once_in_both(&store, &clock).await;
+    let (store, clock) = make();
     scope_cases::a_sorted_listing_ranks_the_whole_folder(&store, &clock).await;
     let (store, clock) = make();
     scope_cases::a_filtered_listing_keeps_what_it_names_and_counts_it(&store, &clock).await;

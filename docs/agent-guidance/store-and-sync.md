@@ -124,7 +124,9 @@ past the older members of conversations that stand higher up. SQLite runs it in 
 transaction, so a commit between two statements cannot hide a conversation.
 `StoreRead::conversations_of` answers for changed keys. A tombstone deletes the message's row and its
 thread with it, so a removed key names no conversation: it comes back in `gone`, and the caller finds
-the conversation through the members that are left.
+the conversation through the members that are left. The next page starts after the last *page's* end:
+a changed conversation that stands below it is left out until its page is read, or the pages between
+would be skipped.
 
 Order is `date_utc DESC` with undated mail last, ties broken on the row's own identity
 so the window a `LIMIT` cuts is the same on every read of an unchanged store — a host
@@ -682,10 +684,13 @@ inside when the window of any mailbox it is filed in admits it** (`MailboxWindow
 
 **Change events (`SyncObserver` / `SyncCommit`).** After every committed chunk the
 orchestrator calls the caller's `SyncObserver::committed` with a `SyncCommit { scope,
-fetched, total, upserted, removed, tombstoned, widening }` — the running progress *and* the exact
+fetched, total, upserted, patched, removed, tombstoned, widening }` — the running progress *and* the exact
 rows that just landed (borrowed, zero-copy on the engine side). `widening` marks a commit of a
 widening's band, whose `fetched`/`total` count the band alone, so a host can label it older mail. A host splices its view from
-`upserted`/`removed` **without re-querying** the mailbox. (Reconcile tombstones are
+`upserted`/`removed` **without re-querying** the mailbox. `patched` holds the messages whose
+flags, categories or filing changed and nothing else: every adapter's state changes, through the one
+commit both drains share, so an archive on another device is named there and not in `upserted`.
+`changed_keys` is all three together. (Reconcile tombstones are
 computed by present-set diff inside the store, so they are not enumerated in `removed`;
 the pass's `SyncApplied::tombstoned` count signals a host may re-read to reconcile.)
 `IgnoreCommits` is the no-op sink, and a closure is a `SyncObserver` via the blanket
@@ -1316,7 +1321,7 @@ one event never race on either provider.
 
 - **What the queue takes out of a folder is typed.** `engine_sync::queued_removal` reads a move, a
   permanent delete or a report back from its row (`Engine::queued_removals`), so a host does not
-  decode payloads. The folder left is there only when a move names its source; nothing else in the
+  decode payloads. It asks `list_mail_edits`, which leaves the payload of a queued draft unread. The folder left is there only when a move names its source; nothing else in the
   outbox records one.
 - **The queue is readable, and withdrawable.** `StoreRead::list_pending_ops(account)` returns
   every row that has not settled, and every send that settled `Failed`
@@ -1596,7 +1601,8 @@ pub trait Store: Send + Sync {
         op: PendingOp,
     ) -> Result<PendingOpId>; // idempotent by (account, op key); PendingOp carries no account
     async fn list_pending_ops(&self, account: AccountId) -> Result<Vec<PendingOpRow>>;
-    // and `list_unconfirmed_sends`, its sends awaiting confirmation
+    // and `list_unconfirmed_sends`, its sends awaiting confirmation, and `list_mail_edits`, its
+    // edits and reports of messages: neither reads another op's payload
     async fn cancel_pending_op(
         &self,
         account: AccountId,

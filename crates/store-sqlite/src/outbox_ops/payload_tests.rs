@@ -435,3 +435,26 @@ async fn looking_for_unconfirmed_sends_reads_no_other_payload() {
     let other = AccountId::try_from("acct-other").unwrap();
     assert_eq!(store.list_unconfirmed_sends(other).await.unwrap(), []);
 }
+
+/// A host asks for the queued edits as often as it draws a list, and a queued draft carries its
+/// attachments: its payload is not read.
+#[tokio::test]
+async fn looking_for_queued_edits_reads_no_other_payload() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = file_store(&dir);
+    for (kind, name) in [
+        (PendingOpKind::MailDraftPut, "draft"),
+        (PendingOpKind::MailSubmit, "send"),
+        (PendingOpKind::MailEdit, "edit"),
+        (PendingOpKind::MailReport, "report"),
+    ] {
+        let queued = store.enqueue_pending_op(account(), op(kind, name, json!(name)));
+        queued.await.unwrap();
+    }
+    let unreadable = "UPDATE pending_op_payload SET payload = 'unreadable' WHERE op_id < 3";
+    raw(&dir).execute(unreadable, []).unwrap();
+
+    let rows = store.list_mail_edits(account()).await.unwrap();
+    let payloads: Vec<_> = rows.into_iter().map(|row| row.payload).collect();
+    assert_eq!(payloads, [json!("edit"), json!("report")]);
+}

@@ -70,6 +70,28 @@ pub(crate) fn list_pending_ops(
     rows_of(conn, &sql, [account.as_str()], now, stays_listed)
 }
 
+/// `account`'s queued edits and reports of stored messages (`StoreRead::list_mail_edits`).
+///
+/// Starts from the payloads' own key, which only an outstanding op has, and reads the payload of
+/// these kinds alone.
+///
+/// # Errors
+///
+/// Returns [`engine_store::StoreError::Backend`] on a backend failure.
+pub(crate) fn list_mail_edits(
+    conn: &Connection,
+    account: &AccountId,
+    now: UtcDateTime,
+) -> Result<Vec<PendingOpRow>> {
+    let sql = format!(
+        "SELECT {OP_COLUMNS}, p.payload
+           FROM pending_op_payload p CROSS JOIN pending_op ON id = p.op_id
+          WHERE account = ?1 AND kind IN ('MailEdit', 'MailReport')
+          ORDER BY p.op_id"
+    );
+    rows_of(conn, &sql, [account.as_str()], now, stays_listed)
+}
+
 /// `account`'s ops still waiting on `resource` (`StoreRead::list_waiting_ops`).
 ///
 /// Starts from the payloads' own key, which only an outstanding op has, and reads the payload of

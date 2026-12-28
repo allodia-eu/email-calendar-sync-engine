@@ -107,10 +107,10 @@ pub use engine_core::{
     mail::{
         AttachmentPartId, Category, CategoryError, EmailAddress, Envelope, Importance, InlinePart,
         Keyword, Label, LabelAxis, LabelColour, LabelColours, LabelId, LabelIdError,
-        LabelMailboxes, LabelRename, LabelSupport, Mailbox, MailboxAccess, MailboxKind,
-        MailboxRole, Message, MessageAttachment, MessageAttachmentContent, MessageBody,
-        MessageMetadata, Rgb, RgbError, SystemKeyword, ThreadProvenance, ThreadRef,
-        keyword_for_label,
+        LabelMailboxes, LabelRename, LabelSupport, MailState, MailStateChange, Mailbox,
+        MailboxAccess, MailboxKind, MailboxRole, Message, MessageAttachment,
+        MessageAttachmentContent, MessageBody, MessageMetadata, Rgb, RgbError, SystemKeyword,
+        ThreadProvenance, ThreadRef, keyword_for_label,
     },
     // The set-of-containers type an `Event`'s `calendars` and a `Message`'s mailbox memberships
     // are expressed in.

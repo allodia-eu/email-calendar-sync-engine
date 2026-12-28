@@ -11,7 +11,7 @@ fn id(name: &str) -> MailboxId {
 }
 
 async fn removals<S: StoreRead>(store: &S) -> Vec<QueuedRemoval> {
-    let rows = store.list_pending_ops(account()).await.unwrap();
+    let rows = store.list_mail_edits(account()).await.unwrap();
     rows.iter().filter_map(queued_removal).collect()
 }
 
@@ -67,6 +67,16 @@ async fn a_removal_is_listed_until_it_settles<S: Store + StoreRead>(store: S) {
     let refused = store.cancel_pending_op(account(), ops[1]).await.unwrap();
     assert_eq!(refused, None);
     listed.remove(1);
+    assert_eq!(removals(&store).await, listed);
+
+    // Moved back before the first move went out: both are listed, the later one last.
+    let back = MailEdit::MoveTo {
+        target: key("m1"),
+        destination: inbox.clone(),
+        source: Some(archive.clone()),
+    };
+    let op = queue_mail_edit(&store, &account(), "back", &back).await;
+    listed.push(removal(op.unwrap(), "m1", Some(&archive), Some(&inbox)));
     assert_eq!(removals(&store).await, listed);
 }
 

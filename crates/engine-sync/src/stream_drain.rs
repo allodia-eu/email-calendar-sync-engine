@@ -214,6 +214,7 @@ where
             fetched: progress.fetched,
             total: progress.total,
             upserted: changed_of(&update),
+            patched: update.patched(),
             removed: removed_of(&update),
             tombstoned: applied.tombstoned,
             widening: widening.is_some(),

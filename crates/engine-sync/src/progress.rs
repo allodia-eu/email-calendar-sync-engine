@@ -149,6 +149,7 @@ mod tests {
             fetched,
             total,
             upserted: &[],
+            patched: &[],
             removed: &[],
             tombstoned: 0,
             widening: false,

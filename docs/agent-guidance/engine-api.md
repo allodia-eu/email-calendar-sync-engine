@@ -454,7 +454,7 @@ Step 6 lands in small, tested slices. Order and status:
    `engine_http::RequestGate`, one per account (`http-throttling.md`).
 
    Each folder commits **chunk by chunk** under its own lease, reporting a `SyncCommit
-   { scope, fetched, total, upserted, removed, tombstoned, widening }` after each committed
+   { scope, fetched, total, upserted, patched, removed, tombstoned, widening }` after each committed
    chunk — so a UI shows recent mail before the sync finishes **and** splices its list from
    the exact rows without re-querying. An additive pass checkpoints the cursor per chunk, so a
    mid-stream crash resumes where it stopped; a reconcile re-snapshot holds the cursor

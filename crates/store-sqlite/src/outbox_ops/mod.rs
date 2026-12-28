@@ -40,7 +40,7 @@ mod row;
 
 pub(crate) use host::{cancel, confirm, retry_now};
 pub(crate) use read::{
-    list_pending_ops, list_unconfirmed_sends, list_waiting_ops, pending_op_state,
+    list_mail_edits, list_pending_ops, list_unconfirmed_sends, list_waiting_ops, pending_op_state,
 };
 pub(crate) use recover::{recover_dead, recover_interrupted};
 

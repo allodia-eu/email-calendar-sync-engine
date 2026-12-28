@@ -10,16 +10,17 @@
 use engine_core::{
     calendar::Calendar,
     ids::{AccountId, MailboxId, ProviderKey},
-    mail::Message,
+    mail::{MailStateChange, Message},
     sync::SyncScope,
 };
 
 /// One durable commit the streaming sync just made — progress plus the rows it
 /// changed, borrowed for the duration of the callback.
 ///
-/// `upserted` and `removed` describe **this commit only** (not the running set), so
-/// a host applies them incrementally: insert/update the `upserted` messages, splice
-/// out the `removed` keys. `fetched`/`total` are the running progress for the pass.
+/// `upserted`, `patched` and `removed` describe **this commit only** (not the running set), so
+/// a host applies them incrementally: insert/update the `upserted` messages, move the flags and
+/// the filing of the `patched` ones, splice out the `removed` keys. `fetched`/`total` are the
+/// running progress for the pass.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct SyncCommit<'a> {
@@ -33,6 +34,12 @@ pub struct SyncCommit<'a> {
     /// server gave no arrival for carries the one the store dates it by, or none where the store
     /// could not be asked.
     pub upserted: &'a [Message],
+    /// Messages whose flags, categories or filing changed in **this** commit, where the server
+    /// reported that and no more: each one's whole new state, on the axes the server spoke for.
+    /// Not in `upserted`, as there is no message to render. A message archived elsewhere, or
+    /// filed into a folder, can arrive as this alone. The store may hold no such message (it is
+    /// older than the window), and shows a change still queued here over the server's.
+    pub patched: &'a [MailStateChange],
     /// Keys explicitly removed in **this** commit (a delta's destroyed ids, a
     /// QRESYNC `VANISHED` set) — ready to splice out.
     ///
@@ -54,11 +61,19 @@ pub struct SyncCommit<'a> {
 }
 
 impl SyncCommit<'_> {
-    /// Whether this commit changed anything a host's view should react to (no
-    /// upserts, no enumerated removals, and no present-set tombstones).
+    /// Whether this commit changed nothing a host's view should react to: no upserts, no state
+    /// changes, no enumerated removals, and no present-set tombstones.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.upserted.is_empty() && self.removed.is_empty() && self.tombstoned == 0
+        self.changed_keys().next().is_none() && self.tombstoned == 0
+    }
+
+    /// Every message this commit names, whatever happened to it: what a host that reads its view
+    /// from the store asks about again. The rows counted by `tombstoned` are not among them.
+    pub fn changed_keys(&self) -> impl Iterator<Item = &ProviderKey> {
+        let whole = self.upserted.iter().map(|message| message.id.key());
+        let patched = self.patched.iter().map(|change| &change.key);
+        whole.chain(patched).chain(self.removed)
     }
 }
 
@@ -174,6 +189,7 @@ mod tests {
             fetched: 2,
             total: Some(5),
             upserted: &upserted,
+            patched: &[],
             removed: &removed,
             tombstoned: 0,
             widening: false,
@@ -192,6 +208,7 @@ mod tests {
             fetched: 0,
             total: None,
             upserted: &[],
+            patched: &[],
             removed: &[],
             tombstoned: 0,
             widening: false,

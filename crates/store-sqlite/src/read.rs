@@ -232,6 +232,12 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
             .await
     }
 
+    async fn list_mail_edits(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
+        let now = self.clock.now();
+        self.read(move |conn| outbox_ops::list_mail_edits(conn, &account, now))
+            .await
+    }
+
     async fn list_unconfirmed_sends(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
         let now = self.clock.now();
         self.read(move |conn| outbox_ops::list_unconfirmed_sends(conn, &account, now))

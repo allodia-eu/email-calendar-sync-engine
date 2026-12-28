@@ -75,6 +75,7 @@ mod mailbox_windows;
 mod mailbox_windows_account;
 mod order;
 mod pass_end;
+mod patched_commit;
 mod queued_edits;
 mod queued_removal;
 mod reconcile_state;

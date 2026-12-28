@@ -405,6 +405,26 @@ pub trait StoreRead: Send + Sync {
         Ok(rows)
     }
 
+    /// `account`'s queued edits and reports of stored messages: the rows of
+    /// [`list_pending_ops`](Self::list_pending_ops) of those kinds.
+    ///
+    /// A host asks this as often as it draws a list, so a backend that can leaves the payloads of
+    /// the other ops unread.
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    async fn list_mail_edits(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
+        let mut rows = self.list_pending_ops(account).await?;
+        rows.retain(|row| {
+            matches!(
+                row.kind,
+                Some(PendingOpKind::MailEdit | PendingOpKind::MailReport)
+            )
+        });
+        Ok(rows)
+    }
+
     /// `account`'s ops still waiting to run on `resource`: the rows of
     /// [`list_pending_ops`](Self::list_pending_ops) on it that are `Pending`, in id order.
     ///

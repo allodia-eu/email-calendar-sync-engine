@@ -228,3 +228,75 @@ pub(in crate::contract) async fn a_conversation_that_left_the_folder_is_gone_fro
     let none = store.conversations_of(&folder, &other, &asked[..1]).await;
     assert_eq!(none.unwrap().gone, asked[..1]);
 }
+
+/// A reply lifts a conversation past the place between two page reads: the later page is without
+/// it, and the reply's key brings it. A message that joins two conversations makes them one, and
+/// one that leaves makes them two again, each found by asking with the members that were shown.
+pub(in crate::contract) async fn a_conversation_that_moves_is_found_by_its_messages<
+    S: Store + StoreRead,
+>(
+    store: &S,
+    _clock: &ManualClock,
+) {
+    let a = acct("acct-talk-moves");
+    let (scope, folder) = (email_scope(&a), [inbox(&a)]);
+    let (d1, d2) = (Some("2026-04-01T00:00:00Z"), Some("2026-04-02T00:00:00Z"));
+    let (d3, d4) = (Some("2026-04-03T00:00:00Z"), Some("2026-04-04T00:00:00Z"));
+    let first = [
+        ("top", d3, Some("top"), INBOX),
+        ("mid", d2, Some("mid"), INBOX),
+        ("low", d1, Some("low"), INBOX),
+    ];
+    apply_threaded(store, &a, &scope, "t-1", &first).await;
+    let top = page(store, &folder, None, 1).await;
+    let reply = [("reply", d4, Some("low"), INBOX)];
+    apply_threaded(store, &a, &scope, "t-2", &reply).await;
+    let next = page(store, &folder, Some(&top.conversations[0].place), 5).await;
+    assert_eq!(places(&next.conversations), ["mid"]);
+    let lifted = store.conversations_of(&folder, &a, &[pk("reply")]).await;
+    let lifted = lifted.unwrap().current;
+    assert_eq!(places(&lifted), ["reply"]);
+    assert_eq!(keys(&lifted[0].members), [pk("reply"), pk("low")]);
+
+    let shown = ["top", "mid"].map(pk);
+    for (thread, expected) in [("top", &["top"][..]), ("mid", &["top", "mid"])] {
+        let moved = [("mid", d2, Some(thread), INBOX)];
+        apply_threaded(store, &a, &scope, thread, &moved).await;
+        let changes = store.conversations_of(&folder, &a, &shown).await.unwrap();
+        assert_eq!(places(&changes.current), expected);
+        let members = changes
+            .current
+            .iter()
+            .flat_map(|found| keys(&found.members));
+        assert_eq!(members.collect::<Vec<_>>(), shown);
+        assert_eq!(changes.gone, []);
+    }
+}
+
+/// One conversation in two folders of an account stands in each at its newest message there, and
+/// once in the two read as one list.
+pub(in crate::contract) async fn a_conversation_in_two_folders_stands_once_in_both<
+    S: Store + StoreRead,
+>(
+    store: &S,
+    _clock: &ManualClock,
+) {
+    let a = acct("acct-talk-folders");
+    let day = Some("2026-04-01T00:00:00Z");
+    let mail = [
+        ("m1", day, Some("talk"), INBOX),
+        ("m2", day, Some("talk"), SENT),
+        ("m3", day, Some("other"), INBOX),
+    ];
+    apply_threaded(store, &a, &email_scope(&a), "t-1", &mail).await;
+    let sent = (a.clone(), MailboxId::try_from("sent").unwrap());
+    assert_eq!(pages(store, &[inbox(&a)], 5).await.concat(), ["m3", "m1"]);
+    assert_eq!(
+        pages(store, std::slice::from_ref(&sent), 5).await.concat(),
+        ["m2"]
+    );
+    let both = [inbox(&a), sent];
+    for limit in [1, 5] {
+        assert_eq!(pages(store, &both, limit).await.concat(), ["m3", "m2"]);
+    }
+}

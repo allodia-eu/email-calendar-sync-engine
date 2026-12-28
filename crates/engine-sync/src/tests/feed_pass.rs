@@ -425,7 +425,13 @@ async fn a_state_change_is_applied_over_the_message_listed_beside_it() {
     let p = Feeding::new([first(), said(vec![changes, exhausted("1", "2")])]);
     let store = SqliteStore::open_in_memory(clock()).unwrap();
     pass(&p, &store, full()).await;
-    pass(&p, &store, full()).await;
+    let named = Mutex::new(Vec::new());
+    let observer = |commit: &SyncCommit<'_>| {
+        let patched = commit.patched.iter().map(|change| change.key.clone());
+        named.lock().unwrap().extend(patched);
+    };
+    watched(&p, &store, full(), &observer).await;
+    assert_eq!(named.into_inner().unwrap(), [key("m1"), key("m3")]);
     let all = rows(&[("m1", true), ("m2", false), ("m3", true)]);
     assert_eq!(held(&store).await, all);
 }

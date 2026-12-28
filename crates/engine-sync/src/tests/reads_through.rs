@@ -191,6 +191,10 @@ macro_rules! reads_through {
                     self.$inner.list_waiting_ops(account, resource).await
                 }
 
+                async fn list_mail_edits(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
+                    self.$inner.list_mail_edits(account).await
+                }
+
                 async fn list_unconfirmed_sends(
                     &self,
                     account: AccountId,
