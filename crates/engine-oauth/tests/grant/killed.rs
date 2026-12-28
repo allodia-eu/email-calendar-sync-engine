@@ -2,7 +2,7 @@
 //! what the next process makes of what it left. Unix only, as `files.rs` is.
 //!
 //! The next process goes on without asking anybody, unless the issuer took the refresh token, its
-//! answer died with the process, and the issuer does not forgive a repeat. Those cases say so, each
+//! answer was not stored, and the issuer does not forgive a repeat. Those cases say so, each
 //! with its reason.
 
 use std::{sync::Arc, time::Duration};
@@ -219,6 +219,10 @@ async fn a_process_killed_at_any_step_leaves_a_record_the_next_one_goes_on_from(
     use Step::{Before, Beside, Guarded, Stored};
 
     const DIED: End = End::Asks("the successor died in memory, and a repeat is refused");
+    const BESIDE: End = End::Asks(
+        "the successor is only in the temporary file, which a store need not recover, and a repeat \
+         is refused",
+    );
     let killed = |at, stored, presented, end| case(Reuse::Revokes, at, stored, presented, end);
     let lost = |lost, case| Case { lost, ..case };
     for case in [
@@ -247,7 +251,7 @@ async fn a_process_killed_at_any_step_leaves_a_record_the_next_one_goes_on_from(
         killed(Request(1), (1, Some(1)), SPENT, DIED),
         // Answered, and not stored.
         killed(Own(Before(2)), (1, Some(1)), SPENT, DIED),
-        killed(Own(Beside(2)), (1, Some(1)), SPENT, DIED),
+        killed(Own(Beside(2)), (1, Some(1)), SPENT, BESIDE),
         // Stored, and handed to nobody.
         killed(Own(Stored(2)), (2, None), &[1, 2], End::Works),
     ] {

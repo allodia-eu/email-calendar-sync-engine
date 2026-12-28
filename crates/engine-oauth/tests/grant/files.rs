@@ -343,9 +343,14 @@ impl Process {
         input.write_all(b"\n").expect("the child listens");
     }
 
-    /// What it ended with, once it has.
+    /// What it ended with, once it has exited by itself: a coverage run writes its profile as the
+    /// process exits, and a kill then would cut it short.
     pub(crate) async fn ends(mut self) -> String {
-        self.says(ENDED).await
+        let ended = self.says(ENDED).await;
+        while self.lines.recv().await.is_some() {}
+        let status = self.child.wait().expect("reap the child");
+        assert!(status.success(), "the child failed: {status}");
+        ended
     }
 
     /// Kills it outright, so it runs nothing more.
