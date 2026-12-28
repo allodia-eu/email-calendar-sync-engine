@@ -190,7 +190,9 @@ a network.
 `tests/grant/` runs grants against an issuer on loopback that behaves in each of the five ways
 issuers treat a replaced refresh token (never replaced, the same successor for a while, a new
 successor for a while, refused, revoked), and loses, garbles or cuts answers on request.
-`issuers.rs` runs every order of three faults against each. A change to the schedule changes the
+`issuers.rs` runs every order of three faults against each. `killed.rs` (Unix only) kills a real
+process at every step of a refresh and of a sign-out, over a record and a lock in files, and names
+the cases in which a person has to sign in again. A change to the schedule changes the
 table above and `schedule_tests.rs` with it.
 
 No live run belongs to this crate: whether an issuer forgives a repeat can only be learnt by

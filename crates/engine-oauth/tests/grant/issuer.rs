@@ -70,8 +70,8 @@ pub(crate) struct Issuer {
     base: String,
     books: Arc<Mutex<Books>>,
     clock: Arc<TestClock>,
-    /// Requests are read and not answered while this is set.
-    held: Arc<(Mutex<bool>, Condvar)>,
+    /// Requests from this one on are read and not answered.
+    held: Arc<(Mutex<usize>, Condvar)>,
     received: watch::Receiver<usize>,
 }
 
@@ -92,7 +92,7 @@ impl Issuer {
                 bytes: 0,
             })),
             clock: Arc::clone(clock),
-            held: Arc::default(),
+            held: Arc::new((Mutex::new(usize::MAX), Condvar::new())),
             received,
         };
         let own = issuer.clone();
@@ -107,7 +107,7 @@ impl Issuer {
                 }
                 let answer = own.answer(&String::from_utf8_lossy(&request));
                 count.send_modify(|count| *count += 1);
-                own.wait_while_held();
+                own.wait_while_held(*own.received.borrow());
                 let answer = answer.replacen("\r\n", "\r\nConnection: close\r\n", 1);
                 let _ = stream.write_all(answer.as_bytes());
             }
@@ -116,7 +116,12 @@ impl Issuer {
     }
 
     pub(crate) fn endpoint(&self) -> TokenEndpoint {
-        TokenEndpoint::new(&format!("{}/token", self.base), "client-1").expect("an endpoint")
+        TokenEndpoint::new(&self.url(), "client-1").expect("an endpoint")
+    }
+
+    /// The URL of its [`endpoint`](Self::endpoint).
+    pub(crate) fn url(&self) -> String {
+        format!("{}/token", self.base)
     }
 
     /// Puts `faults` before the next requests.
@@ -140,11 +145,24 @@ impl Issuer {
 
     /// Reads requests from now on and answers none until [`release`](Self::release).
     pub(crate) fn hold(&self) {
-        *self.held.0.lock().unwrap() = true;
+        self.hold_from(1);
+    }
+
+    /// As [`hold`](Self::hold), once the requests before the one numbered `first` are answered.
+    pub(crate) fn hold_from(&self, first: usize) {
+        *self.held.0.lock().unwrap() = first;
+    }
+
+    /// A copy of a request made with `token` arrives late. Nobody waits for its answer, and it is
+    /// not counted as presented.
+    #[cfg(unix)]
+    pub(crate) fn a_copy_arrives(&self, token: &str) {
+        let now = self.clock.unix();
+        let _ = self.books.lock().unwrap().redeem(token, now);
     }
 
     pub(crate) fn release(&self) {
-        *self.held.0.lock().unwrap() = false;
+        *self.held.0.lock().unwrap() = usize::MAX;
         self.held.1.notify_all();
     }
 
@@ -153,9 +171,14 @@ impl Issuer {
         received.wait_for(|seen| *seen >= count).await.unwrap();
     }
 
-    fn wait_while_held(&self) {
+    fn wait_while_held(&self, number: usize) {
         let held = self.held.0.lock().unwrap();
-        drop(self.held.1.wait_while(held, |held| *held).unwrap());
+        drop(
+            self.held
+                .1
+                .wait_while(held, |first| *first <= number)
+                .unwrap(),
+        );
     }
 
     /// The answer to `request`; empty closes the connection.

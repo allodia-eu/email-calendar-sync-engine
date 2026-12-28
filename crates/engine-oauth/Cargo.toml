@@ -44,6 +44,8 @@ tokio = { workspace = true, features = ["time", "net", "io-util", "sync", "test-
 engine-http = { workspace = true, features = ["test-server"] }
 # A `CredentialSource` over a grant, as a broker writes one.
 engine-core = { workspace = true }
+# The directory two processes share a record in.
+tempfile = { workspace = true }
 # A TLS server that sees whether anything arrives before the commit has run.
 rcgen = "0.13"
 rustls = { workspace = true }

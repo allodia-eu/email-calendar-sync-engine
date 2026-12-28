@@ -31,6 +31,10 @@ pub(crate) const LIFE: u64 = 3600;
 pub(crate) struct TestClock(AtomicU64);
 
 impl TestClock {
+    pub(crate) fn at(unix: u64) -> Arc<Self> {
+        Arc::new(Self(AtomicU64::new(unix)))
+    }
+
     pub(crate) fn unix(&self) -> u64 {
         self.0.load(Ordering::SeqCst)
     }
@@ -307,7 +311,7 @@ pub(crate) struct World {
 impl World {
     /// A signed-in person whose refresh token has yet to be used.
     pub(crate) fn new(reuse: Reuse) -> Self {
-        let clock = Arc::new(TestClock(AtomicU64::new(T0)));
+        let clock = TestClock::at(T0);
         let guard: Arc<OneAtATime> = Arc::default();
         let world = Self {
             issuer: Issuer::new(reuse, &clock),
