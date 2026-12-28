@@ -232,7 +232,8 @@ impl EmailChunk {
     }
 
     /// Marks this as the last chunk of a listing that cannot prove itself whole, and says what the
-    /// listing followed.
+    /// listing followed. A delta its server may have capped is marked as after
+    /// [`ListedAfter::LostCheckpoint`]: its cursor is past what was left out.
     #[must_use]
     pub fn with_unproven(mut self, after: ListedAfter) -> Self {
         self.unproven = Some(after);

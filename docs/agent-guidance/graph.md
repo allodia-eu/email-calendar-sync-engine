@@ -367,6 +367,8 @@ folder list the host last read, one scope each.
 nothing it leaves out is proof that a message is gone or that a write did not land. That a later
 pass reports the rest holds for a change that is late. It does not hold for one that the server's
 cap cut from a round, and `Progress` is how the feed says that this may have happened.
+`stream_email` says it by ending that delta `with_unproven` and `with_cut_short`, so a bridged feed
+ends it as `Listed(LostCheckpoint)`.
 
 | The pass | Ends as | Why | A host may conclude |
 |---|---|---|---|
