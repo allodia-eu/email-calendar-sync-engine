@@ -412,7 +412,8 @@ was never delivered or never existed, so a bridged delta is `Progress` at best, 
 unless the adapter marked it `with_unproven`: a reconcile that may lack a message or change the
 server had accepted before it began is `Listed`, and its keys are no present set to delete by. The
 mark on an additive chunk ends a pass as `Listed` too: the rest of a listing an earlier pass began
-(IMAP), or a listing that could not read its scope whole (Graph). That last chunk is marked cut
+(IMAP), a listing that could not read its scope whole, or a delta the server's cap may have cut
+(Graph, both). The last chunk of those two is marked cut
 short as well, but `Listed` wins, so the outcome does not tell a host that messages were missed.
 
 | Adapter | `Account` | A delta's end | A snapshot's end | A guarded edit |

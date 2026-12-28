@@ -243,13 +243,17 @@ async fn an_aged_out_delta_link_reads_as_a_listing_not_as_a_delta() {
     assert_eq!(first, Stopped::Listed(ListedAfter::NoCheckpoint));
 }
 
-/// A delta of the filtered cap's length or more ends as any other: additive, at the new link, and
-/// with no mark that it may have been cut.
+/// A delta of the filtered cap's length or more is additive and ends at the new link as any other,
+/// but unproven and cut short: nothing later names what the cap left out.
 #[tokio::test]
-async fn a_delta_as_long_as_the_filtered_cap_ends_as_any_other() {
+async fn a_delta_as_long_as_the_filtered_cap_ends_unproven() {
     let cursor = SyncState::new("https://graph.test/me/mailFolders/folder-inbox/delta-token-1");
     let fresh = "https://graph.test/me/mailFolders/folder-inbox/messages/delta?$deltatoken=B";
-    for named in [4_999, 5_000, 5_001] {
+    for (named, unproven) in [
+        (4_999, None),
+        (5_000, Some(ListedAfter::LostCheckpoint)),
+        (5_001, Some(ListedAfter::LostCheckpoint)),
+    ] {
         let entries: Vec<_> = (0..named)
             .map(|n| jval!({ "id": format!("m{n}"), "@removed": { "reason": "deleted" } }))
             .collect();
@@ -263,8 +267,8 @@ async fn a_delta_as_long_as_the_filtered_cap_ends_as_any_other() {
         assert!(chunks.iter().all(|c| c.mode == PassMode::Additive));
         let last = chunks.last().unwrap();
         assert_eq!(last.advance_to, Some(SyncState::new(fresh)));
-        assert!(!last.is_cut_short());
-        assert_eq!(last.unproven(), None);
+        assert_eq!(last.unproven(), unproven, "{named}");
+        assert_eq!(last.is_cut_short(), unproven.is_some(), "{named}");
     }
 }
 
@@ -285,4 +289,5 @@ async fn a_delta_without_a_new_link_ends_at_the_cursor_it_began_from() {
     assert_eq!(last.mode, PassMode::Additive);
     assert_eq!(last.advance_to, Some(cursor));
     assert!(!last.is_cut_short());
+    assert_eq!(last.unproven(), None);
 }

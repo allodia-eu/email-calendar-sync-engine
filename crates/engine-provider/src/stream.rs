@@ -225,14 +225,16 @@ impl EmailChunk {
     /// one's cursor. A snapshot that meets a passing failure fails and keeps its cursor. One that
     /// cannot list its scope whole for a reason that lasts ends cut short and
     /// [`unproven`](Self::unproven): its cursor counts as covering the scope, and no later pass
-    /// fetches what it missed until the scope is listed again.
+    /// fetches what it missed until the scope is listed again. A delta that a server's cap may
+    /// have cut ends the same way: what it left out, new mail included, is in no later pass.
     #[must_use]
     pub fn is_cut_short(&self) -> bool {
         self.cut_short
     }
 
     /// Marks this as the last chunk of a listing that cannot prove itself whole, and says what the
-    /// listing followed.
+    /// listing followed. A delta its server may have capped is marked as after
+    /// [`ListedAfter::LostCheckpoint`]: its cursor is past what was left out.
     #[must_use]
     pub fn with_unproven(mut self, after: ListedAfter) -> Self {
         self.unproven = Some(after);

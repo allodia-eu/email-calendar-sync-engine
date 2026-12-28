@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 
 use super::GraphProvider;
 use crate::{
-    mail_pass::{self, Asked, End, Step},
+    mail_pass::{self, Asked, DeltaEnd, End, Step},
     readable::Unreadable,
 };
 
@@ -70,14 +70,18 @@ pub(super) fn email<'a>(
             // The final marker carries the cursor and, for reconcile, tombstones against the
             // present set. A snapshot can be behind (graph.md, "What a snapshot does not prove").
             // One that is not whole ends additive, so nothing is removed, and cut short, so it
-            // says nothing of the messages it did not name.
+            // says nothing of the messages it did not name. So does a delta the server's cap may
+            // have cut: its new link is past whatever was left out.
             yield match end {
-                End::Delta { to, .. } => EmailChunk::additive(Vec::new(), Vec::new(), None, to),
+                End::Delta { to, end: DeltaEnd::NewLink | DeltaEnd::NoLink } => {
+                    EmailChunk::additive(Vec::new(), Vec::new(), None, to)
+                }
                 End::Listing { to, whole: true, .. } => {
                     EmailChunk::reconcile_last(Vec::new(), Vec::new(), None, to)
                         .with_unproven(after)
                 }
-                End::Listing { to, whole: false, .. } => {
+                End::Delta { to, end: DeltaEnd::MaybeCut }
+                | End::Listing { to, whole: false, .. } => {
                     EmailChunk::additive(Vec::new(), Vec::new(), None, to)
                         .with_unproven(after)
                         .with_cut_short()

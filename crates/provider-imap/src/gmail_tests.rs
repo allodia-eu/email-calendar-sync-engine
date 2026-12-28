@@ -35,7 +35,7 @@ const LIST: &str = concat!(
 fn select(tag: &str, validity: u32) -> String {
     format!(
         "* 3 EXISTS\r\n* OK [UIDVALIDITY {validity}] v\r\n* OK [UIDNEXT 9] n\r\n\
-         * OK [HIGHESTMODSEQ 70] m\r\n{tag} OK [READ-WRITE] Success\r\n"
+         * OK [HIGHESTMODSEQ 70] m\r\n{tag} OK [READ-ONLY] Success\r\n"
     )
 }
 
@@ -100,9 +100,10 @@ async fn the_folders_are_found_by_role_once_and_every_read_reuses_the_open_folde
 
     let sent = written(&recorded);
     assert_eq!(sent.matches("LIST").count(), 1, "{sent}");
-    assert_eq!(sent.matches("SELECT").count(), 1, "{sent}");
+    assert_eq!(sent.matches("EXAMINE").count(), 1, "{sent}");
+    assert!(!sent.contains("SELECT"), "a listing writes nothing: {sent}");
     assert!(
-        sent.contains(r#"a4 SELECT "[Gmail]/All Mail" (CONDSTORE)"#),
+        sent.contains(r#"a4 EXAMINE "[Gmail]/All Mail" (CONDSTORE)"#),
         "{sent}"
     );
 }

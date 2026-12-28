@@ -169,6 +169,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
         self.open_mailbox(&command, mailbox).await
     }
 
+    /// `EXAMINE mailbox (CONDSTORE)`: [`examine`](Self::examine), with the `HIGHESTMODSEQ` that
+    /// [`select_condstore`](Self::select_condstore) reads.
+    pub(crate) async fn examine_condstore(&mut self, mailbox: &str) -> ImapResult<SelectData> {
+        let command = format!("EXAMINE {} (CONDSTORE)", self.quoted_name(mailbox));
+        self.open_mailbox(&command, mailbox).await
+    }
+
     /// Notes that a pipelined `EXAMINE` left `mailbox` open ([`crate::transport_pipeline`]),
     /// as [`examine`](Self::examine) would have.
     pub(crate) fn note_examined(&mut self, mailbox: &str, data: &SelectData) {
