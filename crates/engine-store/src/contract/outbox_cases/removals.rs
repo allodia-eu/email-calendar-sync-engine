@@ -71,7 +71,8 @@ async fn listed<S: StoreRead>(store: &S, account: &AccountId) -> Vec<PendingOpId
 
 /// Accepted, or its answer lost: the op stays listed over a pass that began before it settled and
 /// over a commit that does not end its pass, and leaves with the end of a later one, whether the
-/// message went or the server never did it. It is settled all the while.
+/// message went or the server never did it. It is settled all the while. A pass and an answer
+/// within one second are told apart.
 pub(in crate::contract) async fn a_removal_stays_listed_until_a_sync_has_shown_it<
     S: Store + StoreRead,
 >(
@@ -97,11 +98,11 @@ pub(in crate::contract) async fn a_removal_stays_listed_until_a_sync_has_shown_i
         let op = remove(store, &account, name).await;
         assert_eq!(told.keys(&account), ["m1"]);
         let before = clock.now();
-        clock.advance(Duration::from_secs(5));
+        clock.advance(Duration::from_millis(120));
         settle(store, &account, op, outcome).await;
         told.keys(&account);
 
-        clock.advance(Duration::from_secs(5));
+        clock.advance(Duration::from_millis(120));
         pass(store, &scope, &[], before, true).await;
         pass(store, &scope, &[], clock.now(), false).await;
         assert_eq!(listed(store, &account).await, [op], "{name}");
@@ -154,7 +155,7 @@ pub(in crate::contract) async fn a_removal_waits_for_every_folder_that_holds_the
     held_in(store, &account, &[left.clone(), reached.clone()]).await;
     let op = remove(store, &account, "move").await;
     settle(store, &account, op, accepted(&pk("m1"))).await;
-    clock.advance(Duration::from_secs(5));
+    clock.advance(Duration::from_millis(120));
 
     pass(store, &reached, &[], clock.now(), true).await;
     assert_eq!(

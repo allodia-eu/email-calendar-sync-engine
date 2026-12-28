@@ -117,6 +117,9 @@ impl Engine {
     /// hides it. Entering and leaving this list are told to [`watch_mail`](Self::watch_mail), with
     /// the message's key.
     ///
+    /// ⚠️ On Microsoft Graph a removed row can return for one pass: Microsoft documents that a
+    /// delta may lack a change the server already accepted, and such a pass still ends as complete.
+    ///
     /// ⚠️ In a folder whose passes never end (each fails, or cannot show it read the folder whole),
     /// a removal that was accepted or lost stays listed and its message hidden, also one the server
     /// never made. It is not dropped after a time: nothing has said where the message is.

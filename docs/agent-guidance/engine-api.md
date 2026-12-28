@@ -175,8 +175,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
 - **The wall clock lives here.** `engine-store` ships only `ManualClock` for
   deterministic tests and never reads wall-clock time itself; the engine's time
   source stays one injected seam. `engine-api` supplies the real one
-  (`SystemClock`, built from `time::OffsetDateTime::now_utc()`, whole-second
-  resolution — enough for lease liveness; it is a wall clock, so cross-step
+  (`SystemClock`, built from `time::OffsetDateTime::now_utc()`, with
+  its fraction, because the store orders an accepted change and the start of a pass within one
+  second; it is a wall clock, so cross-step
   ordering rests on the TTL + `StaleLease` reclaim, not on the clock). It is
   crate-internal (`pub(crate)`) for now — nothing public accepts a clock — and
   becomes public when a clock-injection constructor lands (see deferred seams
