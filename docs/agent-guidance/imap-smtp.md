@@ -1633,7 +1633,7 @@ crate's suite can connect a real `ImapAccount` offline.
   session and are decoded; system labels keep their backslash names.
 - **CONDSTORE without QRESYNC.** Gmail offers `CONDSTORE` and no `QRESYNC`, so
   `Connection::uid_fetch_changed` sends `CHANGEDSINCE` with no `VANISHED`, and opening a folder
-  is `SELECT (CONDSTORE)`. Nothing reports a removal; a caller compares counts.
+  is `EXAMINE (CONDSTORE)`, since a pass writes nothing. Nothing reports a removal; a caller compares counts.
 - **Every read names the `UIDVALIDITY` it planned against** and fails `NeedsResync` when the
   folder was renumbered, rather than reading one message's UID as another's.
 - **Bounded commands.** A UID list is sent at most 1,000 UIDs a command, and a body read
@@ -1658,7 +1658,7 @@ it does not re-root.
   (`Negotiated::mail_search`). With `LITERAL+` a term of any length can be a literal; with
   `LITERAL-` only up to 4096 bytes, and a longer one is refused.
 - **The command** is `UID SORT RETURN (ALL) (REVERSE ARRIVAL) UTF-8 <criteria>` in the folder
-  opened with `EXAMINE` (a search writes nothing; the Gmail reader's `SELECT (CONDSTORE)` is for
+  opened with `EXAMINE` (a search writes nothing; the Gmail reader adds `(CONDSTORE)` for
   the mod-sequence its pass wants). The answer is `* ESEARCH (TAG "…") UID ALL <sequence-set>`, or
   the same with no `ALL` for no match; a plain `* SORT 3 1 2` is read too, in the order sent
   (`parse_sort`).

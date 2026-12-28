@@ -36,7 +36,8 @@ pub(crate) const SOURCE_BATCH: usize = 50;
 /// of UID set, under RFC 7162 §4's 8192 octets however scattered the UIDs are.
 const ID_BATCH: usize = 1000;
 
-/// `SELECT (CONDSTORE)` of `name`, reporting the counters a pass plans from.
+/// `EXAMINE (CONDSTORE)` of `name`, reporting the counters a pass plans from. Read-only: a pass
+/// writes nothing, and a write opens its folder itself.
 pub(crate) async fn open<S>(
     connection: &mut Connection<S>,
     name: &str,
@@ -44,7 +45,7 @@ pub(crate) async fn open<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
-    let data = connection.select_condstore(name).await?;
+    let data = connection.examine_condstore(name).await?;
     Ok(GmailFolderState {
         uid_validity: data.uid_validity,
         uid_next: data.uid_next.unwrap_or(1),

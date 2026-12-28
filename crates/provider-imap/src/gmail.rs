@@ -49,7 +49,7 @@ impl GmailFolder {
     pub const ALL: [Self; 3] = [Self::All, Self::Spam, Self::Trash];
 }
 
-/// A folder's counters as `SELECT (CONDSTORE)` reported them.
+/// A folder's counters as `EXAMINE (CONDSTORE)` reported them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GmailFolderState {
     /// `UIDVALIDITY`: a change renumbers every UID in the folder.

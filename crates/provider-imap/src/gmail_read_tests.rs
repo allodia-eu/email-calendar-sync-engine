@@ -26,7 +26,7 @@ const SELECT_ALL: &str = concat!(
     "* OK [UIDVALIDITY 11] UIDs valid.\r\n",
     "* OK [UIDNEXT 6871] Predicted next UID.\r\n",
     "* OK [HIGHESTMODSEQ 234042]\r\n",
-    "a2 OK [READ-WRITE] [Gmail]/All Mail selected. (Success)\r\n",
+    "a2 OK [READ-ONLY] [Gmail]/All Mail selected. (Success)\r\n",
 );
 
 #[tokio::test]
@@ -42,7 +42,7 @@ async fn open_reports_the_counters_a_pass_plans_from() {
             exists: 855
         }
     );
-    assert!(written(&recorded).contains("a2 SELECT \"[Gmail]/All Mail\" (CONDSTORE)"));
+    assert!(written(&recorded).contains("a2 EXAMINE \"[Gmail]/All Mail\" (CONDSTORE)"));
 }
 
 #[tokio::test]
@@ -65,7 +65,7 @@ async fn an_open_folder_at_the_same_validity_is_not_opened_again() {
         .await
         .unwrap();
     let sent = written(&recorded);
-    assert_eq!(sent.matches("SELECT").count(), 1, "{sent}");
+    assert_eq!(sent.matches("EXAMINE").count(), 1, "{sent}");
     assert!(sent.contains("a3 UID SEARCH ALL"), "{sent}");
 }
 

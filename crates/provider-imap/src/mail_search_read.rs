@@ -2,7 +2,7 @@
 //! replay them on a scripted stream.
 //!
 //! The folder is opened with `EXAMINE`: a search writes nothing, and a read-only open leaves
-//! `\Recent` and the folder's flags alone. (The Gmail reader opens with `SELECT (CONDSTORE)`
+//! `\Recent` and the folder's flags alone. (The Gmail reader opens with `EXAMINE (CONDSTORE)`
 //! because its pass wants the folder's mod-sequence; a search wants no counter.) Every read
 //! names the `UIDVALIDITY` it was planned against and checks it first, as the Gmail reader does.
 
