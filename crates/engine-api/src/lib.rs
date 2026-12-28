@@ -228,10 +228,11 @@ pub use engine_search::{
 };
 use engine_store::StoreError;
 pub use engine_store::{
-    Confirmation, ContactPhotoFile, ConversationChanges, ConversationPage, MailConversation,
-    MailFilter, MailListRow, MailListScope, MailOrder, MailPlace, MailSortKey, MailboxCounts,
-    OccurrenceRow, OpRejection, PendingOpRow, PendingOpState, PruneReport, Ranked, SchemaStatus,
-    SortDirection, SourcesDropped, SweepReport, SyncApplied, TzdataVersion,
+    ChangedMessages, Confirmation, ContactPhotoFile, ConversationChanges, ConversationPage,
+    MailChanged, MailConversation, MailFilter, MailListRow, MailListScope, MailOrder, MailPlace,
+    MailSortKey, MailboxCounts, OccurrenceRow, OpRejection, PendingOpRow, PendingOpState,
+    PruneReport, Ranked, SchemaStatus, SortDirection, SourcesDropped, SweepReport, SyncApplied,
+    TzdataVersion,
 };
 pub use engine_sync::{
     AccountProgress, CalendarReach, CalendarSyncReport, CalendarWriteOutcome,

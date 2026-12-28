@@ -25,6 +25,7 @@ use crate::{
     error::Result,
     lease::{LeaseRequest, OpLease, SyncClaim, SyncLease},
     outbox::{Confirmation, LeasedPendingOp, OpRejection, PendingOpClaim},
+    watch::MailWatcher,
 };
 
 /// The store writer, lease, and outbox contract.
@@ -34,6 +35,25 @@ use crate::{
 /// code precomputes the [`DerivedWrite`] carried in [`ApplyBatch`].
 #[async_trait]
 pub trait Store: Send + Sync {
+    /// Calls `watcher` after every write that changed the stored mail, for as long as the store is
+    /// open: with the messages stored, changed or removed, one call an account
+    /// ([`MailChanged`](crate::MailChanged)).
+    ///
+    /// **Whatever wrote them**: a sync, a reply that joins two conversations, a queued change shown
+    /// or taken back, a label renamed, a folder forgotten, a prune. A store watches the rows a
+    /// message is read from, not the calls that change them, so no write is left out. Writes
+    /// another store object makes to the same file are not seen.
+    ///
+    /// - It runs once the write has committed, before the write returns to its caller, on the
+    ///   thread that wrote. The store is free again, and a read shows the change. A write that was
+    ///   rolled back tells nothing.
+    /// - It may name a message that reads as it did. It never leaves one out.
+    /// - Two writes at once may be told in either order, so a watcher reads what is stored now
+    ///   rather than count on the order.
+    /// - It should return quickly: the write's caller waits for it. A watcher that panics is passed
+    ///   over, and the write stands.
+    fn watch_mail(&self, watcher: MailWatcher);
+
     /// Reads a scope's current cursor without taking a lease. For diagnostics and
     /// UI only — never plan a write from this; use [`Store::claim_sync_scope`].
     ///

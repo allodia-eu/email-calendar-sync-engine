@@ -25,14 +25,14 @@ use crate::{
     store::Store,
 };
 
-pub(super) const SEEN: SystemKeyword = SystemKeyword::Seen;
-pub(super) const FLAGGED: SystemKeyword = SystemKeyword::Flagged;
+pub(in crate::contract) const SEEN: SystemKeyword = SystemKeyword::Seen;
+pub(in crate::contract) const FLAGGED: SystemKeyword = SystemKeyword::Flagged;
 
 fn set(keywords: &[SystemKeyword]) -> BTreeSet<Keyword> {
     keywords.iter().map(|&k| Keyword::system(k)).collect()
 }
 
-pub(super) fn flag(key: &ProviderKey, on: bool) -> StateEdit {
+pub(in crate::contract) fn flag(key: &ProviderKey, on: bool) -> StateEdit {
     let (add, remove) = if on {
         (set(&[FLAGGED]), BTreeSet::new())
     } else {
@@ -42,7 +42,7 @@ pub(super) fn flag(key: &ProviderKey, on: bool) -> StateEdit {
 }
 
 /// Stores message `key` with `keywords`, as a first sync would.
-pub(super) async fn stored<S: Store>(
+pub(in crate::contract) async fn stored<S: Store>(
     store: &S,
     account: &AccountId,
     key: &ProviderKey,
@@ -91,7 +91,7 @@ pub(super) async fn stored<S: Store>(
 
 /// A sync reporting that `key` now holds exactly `keywords`, read by a pass that began at
 /// `observed_from`.
-pub(super) async fn server_reports<S: Store>(
+pub(in crate::contract) async fn server_reports<S: Store>(
     store: &S,
     account: &AccountId,
     key: &ProviderKey,
@@ -120,7 +120,7 @@ pub(super) async fn server_reports<S: Store>(
 }
 
 /// A finished pass that began at `observed_from` and had nothing to report.
-pub(super) async fn passes_over<S: Store>(
+pub(in crate::contract) async fn passes_over<S: Store>(
     store: &S,
     account: &AccountId,
     observed_from: UtcDateTime,
@@ -137,7 +137,7 @@ pub(super) async fn passes_over<S: Store>(
     store.release_sync_scope(claim.lease).await.unwrap();
 }
 
-pub(super) async fn queue<S: Store>(
+pub(in crate::contract) async fn queue<S: Store>(
     store: &S,
     account: &AccountId,
     idempotency: &str,
@@ -148,7 +148,7 @@ pub(super) async fn queue<S: Store>(
 }
 
 /// Claims op `op` and records `outcome` for it, as a driver would.
-pub(super) async fn settle<S: Store>(
+pub(in crate::contract) async fn settle<S: Store>(
     store: &S,
     account: &AccountId,
     op: PendingOpId,
@@ -164,14 +164,14 @@ pub(super) async fn settle<S: Store>(
     store.mark_pending_op(&leased.lease, outcome).await.unwrap();
 }
 
-pub(super) fn refused(class: FailureClass) -> PendingOutcome {
+pub(in crate::contract) fn refused(class: FailureClass) -> PendingOutcome {
     PendingOutcome::Failed {
         class,
         retry_after: None,
     }
 }
 
-pub(super) fn accepted(key: &ProviderKey) -> PendingOutcome {
+pub(in crate::contract) fn accepted(key: &ProviderKey) -> PendingOutcome {
     PendingOutcome::Succeeded {
         provider_key: key.clone(),
     }

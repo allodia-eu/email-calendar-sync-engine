@@ -18,21 +18,26 @@ use crate::{
 };
 
 /// One message to store: its key, date, and the mailboxes it is filed in.
-type Filed = (&'static str, Option<&'static str>, &'static [&'static str]);
+type Filed<'a> = (&'a str, Option<&'a str>, &'a [&'a str]);
 
 /// A [`Filed`] message and the thread it is on: its key, date, thread and mailboxes.
 pub(super) type Threaded<'a> = (&'a str, Option<&'a str>, Option<&'a str>, &'a [&'a str]);
 
-async fn apply<S: Store + StoreRead>(store: &S, account: &AccountId, cursor: &str, mail: &[Filed]) {
+async fn apply<S: Store + StoreRead>(
+    store: &S,
+    account: &AccountId,
+    cursor: &str,
+    mail: &[Filed<'_>],
+) {
     apply_in(store, account, &email_scope(account), cursor, mail).await;
 }
 
-pub(super) async fn apply_in<S: Store + StoreRead>(
+pub(in crate::contract) async fn apply_in<S: Store + StoreRead>(
     store: &S,
     account: &AccountId,
     scope: &SyncScope,
     cursor: &str,
-    mail: &[Filed],
+    mail: &[Filed<'_>],
 ) {
     let alone = mail
         .iter()

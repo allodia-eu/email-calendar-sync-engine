@@ -52,7 +52,7 @@ pub(super) use self::{
         a_stored_value_that_is_no_label_is_skipped,
         labels_in_use_come_from_the_messages_memberships,
         replacing_an_accounts_labels_replaces_the_whole_list,
-        rewriting_a_label_changes_every_message_of_the_account,
+        rewriting_a_label_changes_every_message_of_the_account, store_message,
     },
     lease::{
         a_renewed_scope_lease_keeps_a_long_pass_its_own,
@@ -77,7 +77,7 @@ pub(super) use self::{
     mailbox_counts_of::mailbox_counts_of_agrees_with_the_account_wide_counts,
     mailbox_page::pages_after_a_place_join_into_the_list_whatever_changes_above_it,
     mailbox_window::{
-        filed_in_reads_the_scopes_of_an_account_as_one_list,
+        apply_in, filed_in_reads_the_scopes_of_an_account_as_one_list,
         the_newest_mail_filed_in_chosen_mailboxes_is_one_ordered_window,
     },
     occurrences::{
@@ -97,7 +97,8 @@ pub(super) use self::{
     },
     threading::{
         a_bare_message_threads_alone_and_stays, a_provider_thread_is_never_joined_or_moved,
-        a_reply_joins_its_original_across_scopes, a_smaller_owned_id_rekeys_every_member,
-        one_page_that_shares_an_id_is_one_thread, ungrouped_graphed_mail_is_visible_to_the_store,
+        a_reply_joins_its_original_across_scopes, a_smaller_owned_id_rekeys_every_member, message,
+        one_page_that_shares_an_id_is_one_thread, other_scope, sync_page,
+        ungrouped_graphed_mail_is_visible_to_the_store,
     },
 };

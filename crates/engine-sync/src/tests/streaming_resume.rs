@@ -174,9 +174,6 @@ async fn account_progress_aggregates_two_folders() {
         fetched: 3,
         total: Some(10),
         upserted: &[],
-        patched: &[],
-        removed: &[],
-        tombstoned: 0,
         widening: false,
     });
     assert_eq!(progress.snapshot().total, None);
@@ -185,9 +182,6 @@ async fn account_progress_aggregates_two_folders() {
         fetched: 4,
         total: Some(5),
         upserted: &[],
-        patched: &[],
-        removed: &[],
-        tombstoned: 0,
         widening: false,
     });
     let snap = progress.snapshot();

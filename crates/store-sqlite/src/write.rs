@@ -13,8 +13,8 @@ use engine_core::{
     write::{PendingOp, PendingOpId, PendingOutcome},
 };
 use engine_store::{
-    ApplyBatch, Confirmation, DerivedWrite, LeaseRequest, LeasedPendingOp, OpLease, OpRejection,
-    PendingOpClaim, Result, Store, SyncApplied, SyncClaim, SyncLease,
+    ApplyBatch, Confirmation, DerivedWrite, LeaseRequest, LeasedPendingOp, MailWatcher, OpLease,
+    OpRejection, PendingOpClaim, Result, Store, SyncApplied, SyncClaim, SyncLease,
 };
 use serde::Serialize;
 
@@ -25,6 +25,10 @@ use crate::{
 
 #[async_trait]
 impl<C: Clock> Store for SqliteStore<C> {
+    fn watch_mail(&self, watcher: MailWatcher) {
+        self.watch.watchers.add(watcher);
+    }
+
     async fn load_sync_state(
         &self,
         _account: AccountId,

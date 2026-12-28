@@ -684,20 +684,33 @@ inside when the window of any mailbox it is filed in admits it** (`MailboxWindow
 
 **Change events (`SyncObserver` / `SyncCommit`).** After every committed chunk the
 orchestrator calls the caller's `SyncObserver::committed` with a `SyncCommit { scope,
-fetched, total, upserted, patched, removed, tombstoned, widening }` — the running progress *and* the exact
-rows that just landed (borrowed, zero-copy on the engine side). `widening` marks a commit of a
-widening's band, whose `fetched`/`total` count the band alone, so a host can label it older mail. A host splices its view from
-`upserted`/`removed` **without re-querying** the mailbox. `patched` holds the messages whose
-flags, categories or filing changed and nothing else: every adapter's state changes, through the one
-commit both drains share, so an archive on another device is named there and not in `upserted`.
-`changed_keys` is all three together. (Reconcile tombstones are
-computed by present-set diff inside the store, so they are not enumerated in `removed`;
-the pass's `SyncApplied::tombstoned` count signals a host may re-read to reconcile.)
+fetched, total, upserted, widening }`: the running progress and the messages that just landed
+(borrowed, zero-copy on the engine side), to announce new mail with. `widening` marks a commit of a
+widening's band, whose `fetched`/`total` count the band alone, so a host can label it older mail.
+It is not a list of what changed: that is `watch_mail`, below.
 `IgnoreCommits` is the no-op sink, and a closure is a `SyncObserver` via the blanket
 impl. `AccountProgress` is a ready-made observer that folds per-scope commits into one
 account-level "downloaded Y of X" over a concurrent per-folder fan-out — keeping the
 total indeterminate until every expected scope has reported one (so the bar never
 rebases upward as later folders start) and tracking in-flight passes via `begin`/`finish`.
+
+**What changed of the stored mail (`Store::watch_mail`, `Engine::watch_mail`).** After every write
+that changed a message, whatever made it, each watcher is called with one `MailChanged { account,
+messages }` an account: the keys, or `All` past `MAX_NAMED_MESSAGES`. A host asks
+`conversations_of` about the keys, or reads the pages shown again.
+- **No write path reports for itself.** `store-sqlite/src/mail_watch.rs` sets `TEMP` triggers on
+  `message` and `membership` on the writer connection, which is the only one that writes; the
+  commit and rollback hooks decide what is told, and `SqliteStore::call` tells it once the writer
+  is free. The reference store compares its rows as its write guard is dropped
+  (`mem/guard.rs`). A new write needs no line for it. ⚠️ A new **table** that a mail row is read
+  from does: add it to `TABLES`, and to `MailRows` of the reference store.
+- ⚠️ `INSERT OR REPLACE` deletes the row it replaces without firing its delete trigger. The writes
+  here are `ON CONFLICT DO UPDATE`, which fires; keep to it.
+- A watcher runs on the thread that wrote, before the write returns. One that panics is passed
+  over: the write is committed, so it may not look failed.
+- Another store object on the same file, another process included, is not seen.
+- It costs about 5 % on a first sync of 100,000 messages, and no measurable memory. SQLite's
+  preupdate hook costs less, but `rusqlite` builds it only where `libclang` is installed.
 
 ## Derived-data maintenance (writes not driven by sync)
 

@@ -1,25 +1,25 @@
-//! The streaming sync observer: progress **and** the exact rows that changed.
+//! The streaming sync observer: a pass's progress, and the messages it brought.
 //!
 //! A host driving a streamed sync wants two things after each commit: live
-//! "downloaded Y of X" progress, and the specific messages that just landed so it
-//! can splice them into its view **without re-querying the whole mailbox**. A
+//! "downloaded Y of X" progress, and the messages that just landed, to announce new mail. A
 //! [`SyncObserver`] receives both in one [`SyncCommit`], reported after every
 //! committed chunk. The commit borrows the just-committed data (zero-copy on the
 //! engine side); a host clones only what it keeps.
+//!
+//! It does not say everything that changed: a view of the stored mail follows
+//! [`Store::watch_mail`](engine_store::Store::watch_mail), which reports every write.
 
 use engine_core::{
     calendar::Calendar,
-    ids::{AccountId, MailboxId, ProviderKey},
-    mail::{MailStateChange, Message},
+    ids::{AccountId, MailboxId},
+    mail::Message,
     sync::SyncScope,
 };
 
-/// One durable commit the streaming sync just made — progress plus the rows it
-/// changed, borrowed for the duration of the callback.
+/// One durable commit the streaming sync just made: progress plus the messages it
+/// brought, borrowed for the duration of the callback.
 ///
-/// `upserted`, `patched` and `removed` describe **this commit only** (not the running set), so
-/// a host applies them incrementally: insert/update the `upserted` messages, move the flags and
-/// the filing of the `patched` ones, splice out the `removed` keys. `fetched`/`total` are the
+/// `upserted` describes **this commit only** (not the running set). `fetched`/`total` are the
 /// running progress for the pass.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -30,51 +30,14 @@ pub struct SyncCommit<'a> {
     pub fetched: usize,
     /// The provider's total for the pass, if known (the `X` in "Y of X").
     pub total: Option<usize>,
-    /// Messages created or updated in **this** commit — ready to render, no re-read. One the
+    /// Messages created or updated in **this** commit, whole. One the
     /// server gave no arrival for carries the one the store dates it by, or none where the store
     /// could not be asked.
     pub upserted: &'a [Message],
-    /// Messages whose flags, categories or filing changed in **this** commit, where the server
-    /// reported that and no more: each one's whole new state, on the axes the server spoke for.
-    /// Not in `upserted`, as there is no message to render. A message archived elsewhere, or
-    /// filed into a folder, can arrive as this alone. The store may hold no such message (it is
-    /// older than the window), and shows a change still queued here over the server's.
-    pub patched: &'a [MailStateChange],
-    /// Keys explicitly removed in **this** commit (a delta's destroyed ids, a
-    /// QRESYNC `VANISHED` set) — ready to splice out.
-    ///
-    /// A [`PassMode::Reconcile`](engine_provider::PassMode) pass tombstones absent
-    /// rows by a present-set diff computed inside the store, so those keys are **not**
-    /// enumerated here — [`tombstoned`](Self::tombstoned) instead reports *how many*
-    /// were removed, and a host reconciles by re-reading the scope. The common
-    /// incremental paths (delta, `VANISHED`) do carry their keys here.
-    pub removed: &'a [ProviderKey],
-    /// Rows removed by this commit that are **not** enumerated in `removed` — the
-    /// present-set tombstones of a reconcile pass. `> 0` tells a host a re-snapshot
-    /// dropped rows it cannot name individually, so it should re-read the scope; `0`
-    /// on every incremental (delta/`VANISHED`) commit, whose removals are in `removed`.
-    pub tombstoned: usize,
     /// Whether this commit belongs to a **widening**: mail older than the scope held, fetched
     /// because the window now reaches further back. A host can label such progress as older
     /// mail; [`total`](Self::total) is then the size of what the widening adds.
     pub widening: bool,
-}
-
-impl SyncCommit<'_> {
-    /// Whether this commit changed nothing a host's view should react to: no upserts, no state
-    /// changes, no enumerated removals, and no present-set tombstones.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.changed_keys().next().is_none() && self.tombstoned == 0
-    }
-
-    /// Every message this commit names, whatever happened to it: what a host that reads its view
-    /// from the store asks about again. The rows counted by `tombstoned` are not among them.
-    pub fn changed_keys(&self) -> impl Iterator<Item = &ProviderKey> {
-        let whole = self.upserted.iter().map(|message| message.id.key());
-        let patched = self.patched.iter().map(|change| &change.key);
-        whole.chain(patched).chain(self.removed)
-    }
 }
 
 /// A sink the streaming sync notifies after each committed chunk.
@@ -171,49 +134,23 @@ mod tests {
     }
 
     #[test]
-    fn closure_observer_receives_upserts_and_removals() {
+    fn closure_observer_receives_upserts() {
         let scope = SyncScope::JmapType {
             account: account(),
             data_type: JmapDataType::Email,
         };
-        let seen: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(Vec::new());
+        let seen: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
         let observer = |c: &SyncCommit<'_>| {
-            seen.lock()
-                .unwrap()
-                .push((c.fetched, c.upserted.len(), c.removed.len()));
+            seen.lock().unwrap().push((c.fetched, c.upserted.len()));
         };
         let upserted = vec![message("m1"), message("m2")];
-        let removed = vec![ProviderKey::new("gone").unwrap()];
         observer.committed(&SyncCommit {
             scope: &scope,
             fetched: 2,
             total: Some(5),
             upserted: &upserted,
-            patched: &[],
-            removed: &removed,
-            tombstoned: 0,
             widening: false,
         });
-        assert_eq!(*seen.lock().unwrap(), vec![(2, 2, 1)]);
-    }
-
-    #[test]
-    fn empty_commit_is_flagged() {
-        let scope = SyncScope::JmapType {
-            account: account(),
-            data_type: JmapDataType::Email,
-        };
-        let commit = SyncCommit {
-            scope: &scope,
-            fetched: 0,
-            total: None,
-            upserted: &[],
-            patched: &[],
-            removed: &[],
-            tombstoned: 0,
-            widening: false,
-        };
-        assert!(commit.is_empty());
-        IgnoreCommits.committed(&commit);
+        assert_eq!(*seen.lock().unwrap(), vec![(2, 2)]);
     }
 }

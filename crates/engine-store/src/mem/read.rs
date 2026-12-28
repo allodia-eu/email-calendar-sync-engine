@@ -40,7 +40,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
     }
 
     async fn has_ungrouped_graphed_mail(&self, account: &AccountId) -> Result<bool> {
-        let inner = self.lock();
+        let inner = self.read();
         Ok(inner.scopes.iter().any(|(scope, cell)| {
             scope.account() == account
                 && cell.messages.iter().any(|(key, row)| {
@@ -50,7 +50,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
     }
 
     async fn account_scopes(&self, account: AccountId) -> Result<Vec<SyncScope>> {
-        let inner = self.lock();
+        let inner = self.read();
         let mut scopes: Vec<SyncScope> = inner
             .scopes
             .keys()
@@ -86,7 +86,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
     }
 
     async fn object_keys(&self, scope: &SyncScope) -> Result<Vec<ProviderKey>> {
-        let inner = self.lock();
+        let inner = self.read();
         let mut keys: Vec<ProviderKey> = inner
             .scopes
             .get(scope)
@@ -97,7 +97,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
     }
 
     async fn object_payload(&self, scope: &SyncScope, key: &ProviderKey) -> Result<Option<Value>> {
-        let inner = self.lock();
+        let inner = self.read();
         Ok(inner
             .scopes
             .get(scope)
@@ -109,7 +109,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         scope: &SyncScope,
         keys: &[ProviderKey],
     ) -> Result<Vec<(ProviderKey, Value)>> {
-        let inner = self.lock();
+        let inner = self.read();
         let Some(cell) = inner.scopes.get(scope) else {
             return Ok(Vec::new());
         };
@@ -125,7 +125,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         scope: &SyncScope,
         keys: &[ProviderKey],
     ) -> Result<BTreeMap<ProviderKey, UtcDateTime>> {
-        let inner = self.lock();
+        let inner = self.read();
         let Some(cell) = inner.scopes.get(scope) else {
             return Ok(BTreeMap::new());
         };
@@ -136,7 +136,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
     }
 
     async fn scope_objects(&self, scope: &SyncScope) -> Result<Vec<(ProviderKey, Value)>> {
-        let inner = self.lock();
+        let inner = self.read();
         let mut objects: Vec<(ProviderKey, Value)> = inner
             .scopes
             .get(scope)
@@ -157,7 +157,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         select: MailSelector<'_>,
         limit: usize,
     ) -> Result<Vec<MailListRow>> {
-        Ok(list_mail(&self.lock(), accounts, select, limit))
+        Ok(list_mail(&self.read(), accounts, select, limit))
     }
 
     async fn list_conversations(
@@ -166,7 +166,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         after: Option<&MailPlace>,
         limit: usize,
     ) -> Result<ConversationPage> {
-        let inner = self.lock();
+        let inner = self.read();
         let read =
             |of: &[AccountId], select: MailSelector<'_>, n| Ok(list_mail(&inner, of, select, n));
         ConversationReader::new(mailboxes, read).page(after, limit)
@@ -178,7 +178,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         account: &AccountId,
         keys: &[ProviderKey],
     ) -> Result<ConversationChanges> {
-        let inner = self.lock();
+        let inner = self.read();
         let read =
             |of: &[AccountId], select: MailSelector<'_>, n| Ok(list_mail(&inner, of, select, n));
         ConversationReader::new(mailboxes, read).of_keys(account, keys)
@@ -192,7 +192,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         limit: usize,
     ) -> Result<Vec<MailListRow>> {
         Ok(super::list_order::list(
-            &self.lock(),
+            &self.read(),
             scope,
             filter,
             order,
@@ -205,7 +205,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         scope: MailListScope<'_>,
         filter: Option<MailFilter<'_>>,
     ) -> Result<usize> {
-        Ok(super::list_order::count(&self.lock(), scope, filter))
+        Ok(super::list_order::count(&self.read(), scope, filter))
     }
 
     async fn oldest_in_mailbox(
@@ -213,7 +213,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         account: &AccountId,
         mailbox: &MailboxId,
     ) -> Result<Option<UtcDateTime>> {
-        let inner = self.lock();
+        let inner = self.read();
         Ok(inner
             .scopes
             .iter()
@@ -231,7 +231,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         &self,
         account: &AccountId,
     ) -> Result<BTreeMap<MailboxId, MailboxCounts>> {
-        let inner = self.lock();
+        let inner = self.read();
         let mut counts: BTreeMap<MailboxId, MailboxCounts> = BTreeMap::new();
         for (_, cell) in inner
             .scopes
@@ -254,7 +254,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         account: &AccountId,
         mailbox: &MailboxId,
     ) -> Result<MailboxCounts> {
-        let inner = self.lock();
+        let inner = self.read();
         let mut counts = MailboxCounts::default();
         for (_, cell) in inner
             .scopes
@@ -276,7 +276,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         scope: &SyncScope,
         window: Horizon,
     ) -> Result<Vec<OccurrenceRow>> {
-        let inner = self.lock();
+        let inner = self.read();
         // Occurrences are cleared on tombstone (`remove_derived`), so the stored rows are
         // exactly the live events' — no liveness join needed, as for the mail index.
         let Some(cell) = inner.scopes.get(scope) else {
@@ -302,7 +302,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
 
     async fn pending_op_state(&self, id: PendingOpId) -> Result<Option<PendingOpState>> {
         let now = self.clock.now();
-        let inner = self.lock();
+        let inner = self.read();
         inner
             .ops
             .get(&id)
@@ -312,7 +312,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
 
     async fn list_pending_ops(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
         let now = self.clock.now();
-        let inner = self.lock();
+        let inner = self.read();
         // `ops` is a BTreeMap keyed by id, so this is already enqueue order.
         let mut rows = Vec::new();
         for (id, cell) in &inner.ops {
@@ -344,7 +344,7 @@ impl<C: Clock> StoreRead for MemStore<C> {
         scope: &SyncScope,
         key: &ProviderKey,
     ) -> Result<IndexRowCounts> {
-        let inner = self.lock();
+        let inner = self.read();
         let Some(cell) = inner.scopes.get(scope) else {
             return Ok(IndexRowCounts::default());
         };
@@ -360,11 +360,11 @@ impl<C: Clock> StoreRead for MemStore<C> {
     }
 
     async fn account_labels(&self, account: &AccountId) -> Result<Vec<Label>> {
-        Ok(self.lock().labels.get(account).cloned().unwrap_or_default())
+        Ok(self.read().labels.get(account).cloned().unwrap_or_default())
     }
 
     async fn labels_in_use(&self, account: &AccountId) -> Result<BTreeSet<LabelId>> {
-        let inner = self.lock();
+        let inner = self.read();
         let mut in_use = BTreeSet::new();
         for (_, cell) in inner
             .scopes

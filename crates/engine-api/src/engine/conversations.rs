@@ -1,12 +1,40 @@
-//! A folder's list drawn as conversations, and the queued edits that empty rows out of it.
+//! A folder's list drawn as conversations, what changes it, and the queued edits that empty rows
+//! out of it.
+
+use std::sync::Arc;
 
 use engine_core::ids::{AccountId, MailboxId, ProviderKey};
-use engine_store::{ConversationChanges, ConversationPage, MailPlace, StoreRead};
+use engine_store::{
+    ConversationChanges, ConversationPage, MailChanged, MailPlace, Store, StoreRead,
+};
 use engine_sync::{QueuedRemoval, queued_removal};
 
 use crate::{ApiError, Engine};
 
 impl Engine {
+    /// Calls `watcher` after every write that changed the stored mail, for as long as the engine
+    /// is open: **how a list on screen stays true**. Start watching before reading the first page,
+    /// so no change falls between the two.
+    ///
+    /// It is told of every write whatever made it: a sync, a reply that joins two conversations, a
+    /// queued change shown or taken back, a label renamed, a folder forgotten, a prune, an account
+    /// removed. The store watches its own rows, so nothing has to report for itself. A change made
+    /// through another `Engine` on the same file is not seen.
+    ///
+    /// - On [`ChangedMessages::Keys`](crate::ChangedMessages::Keys), ask
+    ///   [`conversations_of`](Self::conversations_of) about them.
+    /// - On [`ChangedMessages::All`](crate::ChangedMessages::All), a write of more messages than
+    ///   are named, read the pages shown again.
+    ///
+    /// It is called once the write has committed and before the call that wrote returns, on the
+    /// thread that wrote, so it should hand the change on and return. A message it names may read
+    /// as it did. Two writes at once may be told in either order: read what is stored, and do not
+    /// count on the order. A watcher that panics is passed over: the write stands, and the other
+    /// watchers are told.
+    pub fn watch_mail(&self, watcher: impl Fn(&MailChanged) + Send + Sync + 'static) {
+        self.store.watch_mail(Arc::new(watcher));
+    }
+
     /// The `limit` conversations that follow `after` in the list `mailboxes` make (one folder, or
     /// a unified inbox), newest first, and whether more follow: **the read a threaded list is
     /// built from**. `after` is the [`place`](crate::MailConversation::place) of the last
@@ -25,7 +53,7 @@ impl Engine {
     ///
     /// The place holds when its message goes. A conversation that moves down can be on a later page
     /// again: the later answer replaces it. One that moves up is on no later page, and comes from
-    /// `conversations_of` with the keys of the commit that moved it.
+    /// `conversations_of` with the keys of the write that moved it.
     ///
     /// # Errors
     ///
@@ -43,12 +71,12 @@ impl Engine {
     }
 
     /// What became of the conversations that `keys`, messages of `account`, are in, within the
-    /// list `mailboxes` make: how a threaded list follows a [`SyncCommit`](crate::SyncCommit)
-    /// without being read again.
+    /// list `mailboxes` make: how a threaded list follows [`watch_mail`](Self::watch_mail) without
+    /// being read again.
     ///
-    /// Ask with the commit's [`changed_keys`](crate::SyncCommit::changed_keys), **and the other
-    /// members of each conversation shown that holds one of them**: a message that is stored no
-    /// more does not say which conversation it was in, but the rest of it does. Then
+    /// Ask with the keys the watcher was told, **and the other members of each conversation shown
+    /// that holds one of them**: a message that is stored no more does not say which conversation
+    /// it was in, but the rest of it does. Then
     ///
     /// - a conversation of `current` replaces every one shown that shares a member with it (two can
     ///   become one, when a message arrives that joins them), and
@@ -56,10 +84,6 @@ impl Engine {
     ///
     /// One of `current` whose place is below the end of the last page read is left out while more
     /// pages follow ([`conversation_page`](Self::conversation_page)).
-    ///
-    /// A pass that lists a folder whole removes what the server no longer has without naming it:
-    /// its commit only counts them ([`tombstoned`](crate::SyncCommit::tombstoned)). When that is
-    /// above zero, read the pages shown again.
     ///
     /// # Errors
     ///

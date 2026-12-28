@@ -33,6 +33,7 @@ mod contact_cases;
 mod outbox_cases;
 mod recipient_cases;
 mod scope_cases;
+mod watch_cases;
 
 /// A trivial storable object the suite applies and reads back. Real domain types
 /// (`Message`, `CalendarEvent`, …) implement [`Keyed`] the same way.
@@ -114,7 +115,7 @@ fn pending_op_of(kind: PendingOpKind, idempotency: &str, resource: &str) -> Pend
 /// `make` returns a store wired to a [`ManualClock`] the suite advances to drive
 /// lease/TTL expiry. Every backend must pass this suite unchanged.
 ///
-/// The two halves are separate futures, each boxed at its await. Inlined, one state
+/// The parts are separate futures, each boxed at its await. Inlined, one state
 /// machine carries a variant per case and the suite's future outgrows the budget
 /// `clippy::large_futures` guards; boxing also keeps adding a case from changing how
 /// this function compiles.
@@ -125,6 +126,7 @@ where
 {
     Box::pin(run_scope_cases(&make)).await;
     Box::pin(run_outbox_cases(&make)).await;
+    Box::pin(run_watch_cases(&make)).await;
 }
 
 /// The scope half: claim, apply, reconcile, maintenance, release, and the reads over them.
@@ -366,6 +368,26 @@ where
     outbox_cases::an_older_change_never_runs_over_a_newer_one(&store, &clock).await;
     outbox_cases::a_newer_change_takes_only_its_own_values(&store, &clock).await;
     outbox_cases::a_newer_op_replaces_what_it_repeats(&store, &clock).await;
+}
+
+/// What the watcher of the stored mail is told.
+async fn run_watch_cases<S, F>(make: &F)
+where
+    S: Store + StoreRead,
+    F: Fn() -> (S, ManualClock),
+{
+    let (store, clock) = make();
+    watch_cases::a_sync_tells_what_it_stored_and_removed(&store, &clock).await;
+    let (store, clock) = make();
+    watch_cases::an_arrival_tells_the_messages_it_threads_anew(&store, &clock).await;
+    let (store, clock) = make();
+    watch_cases::a_queued_change_is_told_as_it_comes_and_goes(&store, &clock).await;
+    let (store, clock) = make();
+    watch_cases::a_label_rewrite_tells_the_messages_that_carry_it(&store, &clock).await;
+    let (store, clock) = make();
+    watch_cases::a_forgotten_folder_tells_what_it_held(&store, &clock).await;
+    let (store, clock) = make();
+    watch_cases::a_large_write_tells_its_account_and_a_panic_stops_nothing(&store, &clock).await;
 }
 
 /// Runs contact-generation, people-CAS, and recipient-history contracts.

@@ -34,11 +34,12 @@ pub(super) use self::{
         a_send_that_failed_stays_listed_until_the_host_acts,
     },
     keyword_edits::{
-        a_change_accepted_within_the_second_a_pass_began_outlasts_it,
+        FLAGGED, SEEN, a_change_accepted_within_the_second_a_pass_began_outlasts_it,
         a_change_to_a_message_not_yet_held_shows_when_it_arrives,
-        a_queued_keyword_change_shows_at_once_and_survives_a_sync,
-        an_accepted_change_outlasts_a_pass_that_read_before_it,
-        only_a_change_that_will_not_happen_goes_back, queued_changes_compose_and_one_can_drop_out,
+        a_queued_keyword_change_shows_at_once_and_survives_a_sync, accepted,
+        an_accepted_change_outlasts_a_pass_that_read_before_it, flag,
+        only_a_change_that_will_not_happen_goes_back, passes_over, queue,
+        queued_changes_compose_and_one_can_drop_out, refused, server_reports, settle, stored,
     },
     label_edits::{
         a_queued_change_never_leaves_a_message_in_no_mailbox,
@@ -47,6 +48,7 @@ pub(super) use self::{
     let_go::{
         a_change_let_go_never_covers_a_later_one, a_change_let_go_shows_until_the_server_says,
         a_change_with_an_unknown_outcome_is_let_go, a_draft_save_with_an_unknown_outcome_is_held,
+        unknown,
     },
     lifecycle::{
         claim_filters_dependencies_and_resources, claim_respects_limit, enqueue_is_idempotent,

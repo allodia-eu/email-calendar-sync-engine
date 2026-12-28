@@ -253,8 +253,8 @@ impl CalendarSync for SimProvider {}
 impl engine_provider::MailboxWrites for SimProvider {}
 impl CalendarWrites for SimProvider {}
 
-/// The client's in-memory mailbox view, updated purely from streamed change events —
-/// what a native list-view binds to. Keyed by provider key so upserts replace.
+/// The client's in-memory mailbox view, filled from the messages each commit brings. Keyed by
+/// provider key so upserts replace.
 #[derive(Default)]
 struct ClientView {
     order: Vec<ProviderKey>,
@@ -270,10 +270,6 @@ impl ClientView {
             }
             self.subjects
                 .insert(key, message.envelope.subject.clone().unwrap_or_default());
-        }
-        for key in commit.removed {
-            self.order.retain(|k| k != key);
-            self.subjects.remove(key);
         }
     }
 

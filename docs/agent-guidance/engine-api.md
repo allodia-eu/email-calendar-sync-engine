@@ -26,7 +26,7 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   mail is older than the account's newest `limit` rows. Its next rows are `mailbox_page` after the
   last row's `place()`; fewer than `limit` is the end of what is stored, not of the server's
   folder. A list drawn as conversations is `conversation_page`, kept current by `conversations_of`
-  with the keys of each commit, and `queued_removals` names the messages to hide from it while their
+  with the keys `watch_mail` tells after every write, and `queued_removals` names the messages to hide from it while their
   move or delete waits. A list the person sorted or narrowed
   (unread, flagged, with files, addressed to them; by sender, subject, size, importance, flag) is
   `mail_list_ordered`, counted by `mail_count`: it ranks the whole folder before the window is
@@ -454,9 +454,9 @@ Step 6 lands in small, tested slices. Order and status:
    `engine_http::RequestGate`, one per account (`http-throttling.md`).
 
    Each folder commits **chunk by chunk** under its own lease, reporting a `SyncCommit
-   { scope, fetched, total, upserted, patched, removed, tombstoned, widening }` after each committed
-   chunk — so a UI shows recent mail before the sync finishes **and** splices its list from
-   the exact rows without re-querying. An additive pass checkpoints the cursor per chunk, so a
+   { scope, fetched, total, upserted, widening }` after each committed chunk, so a UI shows
+   progress and recent mail before the sync finishes. Its lists follow `Engine::watch_mail`, which
+   is told of every write and not only a sync's (`store-and-sync.md`). An additive pass checkpoints the cursor per chunk, so a
    mid-stream crash resumes where it stopped; a reconcile re-snapshot holds the cursor
    until its tombstoning final chunk (`store-and-sync.md`). `StreamTuning` sets the
    per-sync depth `window` and decouples the fetch batch (round trips) from the chunk

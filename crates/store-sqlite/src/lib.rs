@@ -44,6 +44,7 @@ mod derived_ops;
 mod join;
 mod label_ops;
 mod mail_ops;
+mod mail_watch;
 mod migrations;
 mod object_ops;
 mod outbox_ops;
@@ -74,6 +75,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use crate::{
     blob::BlobArea,
     convert::{backend, scope_key},
+    mail_watch::MailWatch,
     pool::Pool,
 };
 
@@ -91,6 +93,8 @@ pub struct SqliteStore<C> {
     /// from. Captured at open because that is the only moment the *previous* version exists.
     schema: SchemaStatus,
     pool: Arc<Pool>,
+    /// What the writer changes of the stored mail, and who is told.
+    watch: Arc<MailWatch>,
     /// The content-addressed blob area holding raw message sources beside (or, for
     /// in-memory stores, instead of) the database — large bytes never enter SQLite.
     blobs: Arc<BlobArea>,
@@ -156,6 +160,8 @@ impl<C: Clock> SqliteStore<C> {
         pool::tune(&conn, path.is_some())?;
         let schema = migrations::migrate(&mut conn)?;
         reconcile_normalizer_version(&mut conn, engine_store::NORMALIZER_VERSION)?;
+        // After the migration, whose rewrites nobody can watch yet.
+        let watch = MailWatch::attach(&mut conn)?;
         // After the migration, so a reader never sees a schema mid-step.
         let readers = match path {
             Some(path) => pool::open_readers(path)?,
@@ -165,19 +171,31 @@ impl<C: Clock> SqliteStore<C> {
             clock,
             schema,
             pool: Arc::new(Pool::new(conn, readers)),
+            watch: Arc::new(watch),
             blobs: Arc::new(blobs),
         })
     }
 
     /// Runs `f` against the **writer** on a blocking thread. Every transaction and
-    /// every pragma that changes the database goes here.
+    /// every pragma that changes the database goes here, and the mail it changed is told to the
+    /// watchers from here, before it returns ([`mail_watch`]).
     async fn call<F, R>(&self, f: F) -> Result<R>
     where
         F: FnOnce(&mut Connection) -> Result<R> + Send + 'static,
         R: Send + 'static,
     {
         let pool = Arc::clone(&self.pool);
-        join::joined(tokio::task::spawn_blocking(move || f(&mut pool.writer()))).await
+        let watch = Arc::clone(&self.watch);
+        join::joined(tokio::task::spawn_blocking(move || {
+            let mut writer = pool.writer();
+            let result = f(&mut writer);
+            let changed = watch.committed();
+            // Freed first: a watcher may read, which on an in-memory database takes the writer.
+            drop(writer);
+            watch.watchers.tell(&changed);
+            result
+        }))
+        .await
     }
 
     /// Runs `f` against a free **reader** on a blocking thread, so it does not wait

@@ -23,7 +23,12 @@ use crate::{
 
 /// A message in `mailbox`, owning `owned` and referencing `references` — the IMAP shape, carrying
 /// no thread id of its own.
-fn message(key: &str, mailbox: &str, owned: &[&str], references: &[&str]) -> Message {
+pub(in crate::contract) fn message(
+    key: &str,
+    mailbox: &str,
+    owned: &[&str],
+    references: &[&str],
+) -> Message {
     let mut message = Message::new(
         MessageId::try_from(key).unwrap(),
         Memberships::of_one(MailboxId::try_from(mailbox).unwrap()),
@@ -40,7 +45,7 @@ fn message(key: &str, mailbox: &str, owned: &[&str], references: &[&str]) -> Mes
 }
 
 /// A second mail scope for the same account — the Sent folder to `email_scope`'s Inbox.
-fn other_scope(account: &engine_core::ids::AccountId) -> SyncScope {
+pub(in crate::contract) fn other_scope(account: &engine_core::ids::AccountId) -> SyncScope {
     SyncScope::ImapMailbox {
         account: account.clone(),
         mailbox: MailboxId::try_from("Sent").unwrap(),
@@ -48,7 +53,7 @@ fn other_scope(account: &engine_core::ids::AccountId) -> SyncScope {
 }
 
 /// Applies `messages` to `scope` as one page, through the engine's own projection.
-async fn sync_page<S: Store + StoreRead>(
+pub(in crate::contract) async fn sync_page<S: Store + StoreRead>(
     store: &S,
     account: &engine_core::ids::AccountId,
     scope: &SyncScope,

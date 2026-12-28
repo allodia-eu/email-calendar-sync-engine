@@ -31,6 +31,7 @@ mod schema_status;
 mod settle;
 mod source;
 mod store;
+mod watch;
 
 pub use apply::{
     ApplyBatch, DerivedWrite, FtsField, FtsRow, OccurrenceRow, PendingReconciliation, PruneReport,
@@ -67,6 +68,9 @@ pub use settle::{
 };
 pub use source::{MessageBodyStore, MessageSourceCache, SourcesDropped};
 pub use store::Store;
+pub use watch::{
+    ChangedMessages, MAX_NAMED_MESSAGES, MailChangeLog, MailChanged, MailWatcher, MailWatchers,
+};
 
 /// The version of the engine's **normalization** — how providers decode wire data and
 /// how `engine-core` projects it (subject charset decoding, header parsing, address
