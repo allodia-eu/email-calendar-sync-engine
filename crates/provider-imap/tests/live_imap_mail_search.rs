@@ -5,7 +5,8 @@
 //! order, so that the newest-first order of an answer can only come from the server's `SORT`: the
 //! first four arrive in January 2024 in UID order, the next four in June 2024 in the opposite
 //! one. A second test flags messages from another connection between a search and the read of its
-//! hits. `live_imap_mail_search_each.rs` asks for many folders in one call.
+//! hits, and a third cuts the server's order into pages. `live_imap_mail_search_each.rs` asks for
+//! many folders in one call.
 //!
 //! On Stalwart it runs as the scratch account `carol@`; the Dovecot harness has only Alice. Every
 //! folder made here is deleted at the end. A search term is a marker no other marker contains, so
@@ -421,5 +422,65 @@ async fn a_flag_changed_elsewhere_adds_no_row_to_the_hits() {
         assert_eq!(ids, [&all[0].id], "{label}: only the message asked for");
         assert!(read[0].envelope.subject.is_some(), "{label}");
         eprintln!("{label}: ran");
+    }
+}
+
+/// A page is a slice of the order the server sorts the folder in, asked for again for each page.
+/// Which of two that arrived in one second comes first is the server's to say, the same each time.
+#[tokio::test]
+async fn the_servers_order_cut_into_pages_lists_every_message_once() {
+    let test = "mail_search_pages";
+    let nanos = nanos();
+    for server in &SERVERS {
+        let Some(account_live) = connect_account(server, test).await else {
+            continue;
+        };
+        let label = server.label;
+        let search = account_live.mail_search().unwrap();
+        let importer = account_live.provider(MailboxId::try_from("INBOX").unwrap());
+        let create = MailboxEdit::create(format!("MailSearchPages{nanos}"), None);
+        let created = importer.edit_mailbox(&account(), &create).await;
+        let folder = created
+            .unwrap_or_else(|err| panic!("create the folder on {label}: {err}"))
+            .mailbox
+            .expect("the create names its folder");
+        // UIDs 1 to 12: 5 to 10 of one second, the two before them the oldest.
+        for n in 1..=12_u8 {
+            let day = match n {
+                3 | 4 => 1,
+                5..=10 => 2,
+                _ => 2 + n,
+            };
+            let raw = eml(&format!("mp{nanos}n{n:02}"), &MAILS[0]);
+            let at = UtcDateTime::new(2024, 3, day, 12, 0, 0).unwrap();
+            import(&importer, &folder, raw, at, false).await;
+        }
+
+        let everything = MailQuery::default();
+        let whole = search.search(&folder, &everything).await.unwrap();
+        eprintln!("{label}: ran, newest first {:?}", whole.uids);
+        let mut runs = whole.uids.clone();
+        runs[4..10].sort_unstable();
+        runs[10..].sort_unstable();
+        assert_eq!(runs, [12, 11, 2, 1, 5, 6, 7, 8, 9, 10, 3, 4], "{label}");
+        let all = search.messages(&folder, whole.validity, &whole.uids).await;
+        let all: Vec<_> = all.unwrap().into_iter().map(|m| m.id).collect();
+        assert_eq!(all.len(), 12, "{label}");
+
+        for limit in [1, 3, 5] {
+            let mut joined = Vec::new();
+            for n in 0..12_usize.div_ceil(limit) {
+                let found = search.search(&folder, &everything).await.unwrap();
+                let page = found.uids.chunks(limit).nth(n).expect("a page");
+                let read = search.messages(&folder, found.validity, page).await;
+                joined.extend(read.unwrap().into_iter().map(|message| message.id));
+            }
+            assert_eq!(joined, all, "{label}: pages of {limit}");
+        }
+
+        importer
+            .edit_mailbox(&account(), &MailboxEdit::Delete { target: folder })
+            .await
+            .unwrap_or_else(|err| panic!("delete the folder on {label}: {err}"));
     }
 }

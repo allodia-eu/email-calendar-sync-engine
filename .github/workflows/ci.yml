@@ -435,6 +435,7 @@ jobs:
           cargo test -p provider-imap --test live_imap_report -- --nocapture
           cargo test -p provider-imap --test live_imap_shared_contract -- --nocapture
           cargo test -p provider-imap --features import --test live_imap_import -- --nocapture
+          cargo test -p provider-imap --features import --test live_imap_mail_search -- --nocapture
           cargo test -p provider-imap --features import --test live_imap_lost_answer -- --nocapture --test-threads=1
           cargo test -p provider-imap --features import --test live_imap_waiting_writes -- --nocapture --test-threads=1
           cargo test -p provider-imap --test live_account_feed -- --nocapture --test-threads=1

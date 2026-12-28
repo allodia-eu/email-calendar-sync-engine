@@ -1,9 +1,17 @@
 //! A cursor an earlier engine stored still reads: one this adapter cannot read makes the folder
 //! start over (`store-sqlite/tests/fixtures/README.md`).
 
-use engine_core::sync::{StampedCursor, SyncScope, SyncState};
+use engine_core::{
+    ids::{AccountId, MailboxId},
+    sync::{MailboxWindows, StampedCursor, SyncScope, SyncState, SyncWindow},
+};
+use engine_provider::{Checkpoint, FeedItem, FeedTuning, MailFeed, PassOutcome};
 
-use crate::cursor::MailboxCursor;
+use crate::{
+    ImapProvider,
+    cursor::MailboxCursor,
+    mock_folder::{Folder, INSIDE, serve},
+};
 
 /// Every folder's cursor an earlier engine stored, with the folder's name, as this adapter is
 /// handed it: without the depth the sync layer stamps on it.
@@ -146,5 +154,54 @@ fn a_build_that_knows_no_mark_starts_a_marked_backfill_over() {
         assert_eq!(read(folder).lost, marked, "{folder}");
         let before = read_before_the_mark(cursor_of(folder).as_str());
         assert_eq!(before.is_none(), marked, "{folder}");
+    }
+}
+
+/// Each recorded cursor as the checkpoint of a pass over its folder, still at its numbering: it is
+/// accepted, and the pass ends as the table of [`crate::feed`] says for what the cursor holds.
+/// `Counted/No modseq` is read afresh, having no mod-sequence to ask a QRESYNC session from; the
+/// others are continued. A folder started over ends as a listing does, so what was asked tells
+/// the two apart.
+#[tokio::test]
+async fn the_folder_feed_accepts_every_recorded_cursor_and_reads_only_one_folder_afresh() {
+    let account = AccountId::try_from("imap").unwrap();
+    let recorded = recorded();
+    assert_eq!(recorded.len(), 12);
+    for (name, state) in recorded {
+        let cursor = read(&name);
+        let mut folder = Folder::of(0);
+        (folder.uid_validity, folder.uid_next) = (cursor.uid_validity, Some(cursor.uid_next));
+        folder.modseq = 715_194_045_007;
+        folder.messages = [100, 300, 449, 450, 899].map(|uid| (uid, INSIDE)).into();
+        let (connection, sent) = serve(&["QRESYNC"], folder, Box::new(|_, _| None)).await;
+        let mailbox = MailboxId::try_from(name.as_str()).unwrap();
+        let provider = ImapProvider::with_connection(connection, mailbox);
+        let feed = provider.folder_feed(&account);
+        let scope = feed.scopes().remove(0);
+        let from = Checkpoint::new(scope.clone(), state);
+        let tuning = FeedTuning {
+            fetch_batch: 500,
+            chunk_size: 0,
+        };
+        let window = MailboxWindows::new(SyncWindow::full());
+        let mut pass = feed.pass(&scope, Some(&from), window, tuning);
+        let end = loop {
+            let item = pass.next().await;
+            if let FeedItem::End(end) = item.unwrap_or_else(|e| panic!("{name}: {e:?}")) {
+                break end;
+            }
+        };
+        let documented = match name.as_str() {
+            "Counted" | "Counted/Widening" => matches!(end, PassOutcome::Exhausted { .. }),
+            _ if cursor.backfill_low.is_some() => matches!(end, PassOutcome::Listed { .. }),
+            _ => matches!(end, PassOutcome::Complete { fell_back, .. } if fell_back),
+        };
+        assert!(documented, "{name}: {end:?}");
+        // A resumed backfill asks for no changes, and its `Listed` is no fresh start's ending.
+        if cursor.backfill_low.is_none() {
+            let sent = sent.lock().unwrap();
+            let continued = sent.contains("(CHANGEDSINCE 715194045007 ");
+            assert_eq!(continued, name != "Counted/No modseq", "{name}: {sent}");
+        }
     }
 }
