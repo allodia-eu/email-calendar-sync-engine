@@ -222,6 +222,8 @@ fn every_scope_or_account_keyed_table_is_purged() {
         "person_email",
         "person_source",
         "person_alias",
+        // Follows `message` and `membership` by trigger.
+        "mailbox_count",
     ];
     let tables: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")

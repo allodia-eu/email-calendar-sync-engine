@@ -54,6 +54,7 @@ async fn a_folder_list_reads_its_badges_without_loading_messages() {
         "an empty mailbox has no entry"
     );
     assert_eq!(counts_now.len(), 2);
+    assert_eq!(engine.recount_mailboxes().await.unwrap(), 0);
 
     // Another account's mail is not counted, and an unknown account has nothing.
     let other = AccountId::try_from("acct-other").unwrap();

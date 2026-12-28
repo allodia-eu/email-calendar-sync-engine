@@ -97,16 +97,15 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   the map. It is not a second source of the list snippet: a row's `preview` stays the provider's
   or the one derived (200 chars) when the body was first cached, and both come from
   `engine_mime::preview_from_body_capped`.
-- `mailbox_counts(account)` gives each mailbox's total and unread message count from the index
-  alone, for a folder list's badges (an empty mailbox has no entry; counts are of the mail this
-  device holds, not the server's totals; the server's own counts are `Mailbox::total_count` and
-  `Mailbox::unread_count` on the mailbox itself, `None` where the provider reports none).
-- `mailbox_counts_of(account, mailbox)` is the same count for **one** mailbox, at the cost of that
-  mailbox's size rather than the account's (it seeks the mailbox's membership index per scope of
-  the account; `mailbox_counts` groups every message of the account). Use it where one folder is
-  on screen, such as a folder switch comparing the held count with the server's; use
-  `mailbox_counts` for a folder list's badges, which need every mailbox. An empty mailbox is
-  `0 / 0`, not a miss, and the two agree for every mailbox.
+- `mailbox_counts(account)` gives each mailbox's total and unread message count, for a folder list's
+  badges (an empty mailbox has no entry; counts are of the mail this device holds, not the
+  server's totals; the server's own counts are `Mailbox::total_count` and `Mailbox::unread_count`
+  on the mailbox itself, `None` where the provider reports none).
+- `mailbox_counts_of(account, mailbox)` is the same count for **one** mailbox. An empty mailbox is
+  `0 / 0`, not a miss, and the two agree for every mailbox. The store keeps the counts with every
+  write (`store-and-sync.md`, "Objects outside the schema version"), so neither walks any mail.
+- `recount_mailboxes()` counts from the messages again, corrects what differs and returns how many
+  mailboxes did. No host needs to call it; one that does logs any number but zero.
 - `forget_account(account)` removes one account's stored data; `forget_unlisted_accounts(keep)`
   garbage-collects every stored account the host does not list (`stored_accounts()` names what
   the store holds) and refuses an empty keep-set; see `store-and-sync.md`, "Forgetting an account".

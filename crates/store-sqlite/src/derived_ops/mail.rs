@@ -223,10 +223,15 @@ pub(crate) fn replace_kind(
     values: &[String],
 ) -> Result<()> {
     let kind = convert::membership_kind_text(kind);
+    // The kind is written out, not bound: SQLite compares it with the condition of the partial
+    // index `membership_mailbox_date`, and compiles the statement again, its triggers included,
+    // each time a value it compared is bound anew.
     sql::execute(
         tx,
-        "DELETE FROM membership WHERE scope_key = ?1 AND provider_key = ?2 AND kind = ?3",
-        (scope_key, provider_key, kind),
+        &format!(
+            "DELETE FROM membership WHERE scope_key = ?1 AND provider_key = ?2 AND kind = '{kind}'"
+        ),
+        (scope_key, provider_key),
     )?;
     for value in values {
         sql::execute(

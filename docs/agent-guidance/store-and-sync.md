@@ -1675,12 +1675,9 @@ named ones of a scope in one statement per 500 keys (what `Engine::messages_by_k
 mail scope, so resolving a set of keys is a query per scope, not one per key and scope), and `list_mail` to read
 a mailbox list — a window, a conversation, named messages, one mailbox over a span of time, or the newest mail filed in chosen mailboxes —
 without reading the mail around it, beside `oldest_in_mailbox`, how far back the store holds a
-mailbox, and `mailbox_counts`, each mailbox's total and unread count: one grouped read of the
-`message` rows joined to their mailbox memberships, grouped by the `flags` bits so the unread rule
-stays `MailFlags::is_unread`; a message in two mailboxes counts in both and an empty mailbox has
-no entry), and `mailbox_counts_of`, the same count for one mailbox (a seek of
-`membership_mailbox_date` per scope of the account and a primary-key probe per hit for the `flags`,
-so it costs the mailbox, not the account; zero counts for an empty mailbox) backs the contract
+mailbox, `mailbox_counts`, each mailbox's total and unread count (a message in two mailboxes counts
+in both and an empty mailbox has no entry), and `mailbox_counts_of`, the same count for one mailbox
+(zero counts for an empty one), which SQLite reads from the counts it keeps in `mailbox_count`) backs the contract
 suite and the read path.
 
 Supporting types (abbreviated):
@@ -1814,6 +1811,27 @@ its own SQL rather than borrow `derived_ops`. Sharing the live upsert means a la
 silently breaks an earlier one's backfill: adding columns in one step broke the backfill written
 two steps earlier, against a store that had none of them. The migration tests catch it because
 they build each step against the schema as of the step before.
+
+### Objects outside the schema version
+
+A higher `user_version` makes an older build refuse the file. What only makes a read cheaper need
+not cost that, and may stand outside the version if it is all of these:
+
+- **additive**: a table, index or trigger of its own; no table of the versioned schema changes;
+- **derived**: every value follows from other tables of the same file, so losing it loses nothing;
+- **rebuildable at open**: each open compares the SQL in `sqlite_master` with this build's. Where all
+  of it is equal, the open takes no write lock; otherwise one `BEGIN IMMEDIATE` drops, creates and
+  fills it again, with the version read under that lock (`migrations::refuse_newer`).
+
+**Nothing else is added this way**; anything a build must have to understand the file is a step.
+An older build writes the file without knowing of these objects, so what keeps them current is in
+the file too: triggers, in SQL that build's SQLite runs, calling no function of ours.
+
+`mailbox_count` (`mailbox_count.rs`) is the one such object: each mailbox's total and unread count,
+kept by triggers on `message` and `membership`. They read `flags` and the keys of both tables, so
+a step that drops or reshapes those columns drops the `mailbox_count*` triggers first; the open
+makes them again after the last step. `Engine::recount_mailboxes` counts from the rows, corrects
+what differs and says how many mailboxes did, which is a fault to report unless it is zero.
 
 ### A step that rewrites keys covers every table that holds one
 

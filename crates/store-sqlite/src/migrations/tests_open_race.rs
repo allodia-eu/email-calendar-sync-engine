@@ -17,14 +17,16 @@ fn two_openers() -> (tempfile::TempDir, Connection, Connection) {
     (dir, first, second)
 }
 
-/// The schema as SQLite records it, to compare two stores by.
+/// The versioned schema as SQLite records it, to compare two stores by.
 fn schema_of(conn: &Connection) -> Vec<(String, Option<String>)> {
-    conn.prepare("SELECT name, sql FROM sqlite_master ORDER BY name")
-        .unwrap()
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap()
+    conn.prepare(
+        "SELECT name, sql FROM sqlite_master WHERE name NOT GLOB 'mailbox_count*' ORDER BY name",
+    )
+    .unwrap()
+    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
 }
 
 /// The schema one opener alone makes.

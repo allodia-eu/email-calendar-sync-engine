@@ -24,6 +24,10 @@
 //! a [`backfill`](crate::backfill) step instead: it fills the new shape from `object`, which
 //! already holds the normalized record, by running the engine's own projection over it.
 //!
+//! [`mailbox_count`] is not a step: it is derived from other tables and made again at open wherever
+//! it is missing or different, so it needs no version (`store-and-sync.md`, "Objects outside the
+//! schema version").
+//!
 //! Postgres will use the same discipline later via a `schema_migrations` table
 //! (it has no `user_version`); the migration SQL stays per-store because the
 //! dialects differ, while the portable query layer lives in `engine-search`.
@@ -31,7 +35,7 @@
 use engine_store::{Result, SchemaStatus, StoreError};
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
-use crate::{backfill, convert::backend, dav_rekey, schema};
+use crate::{backfill, convert::backend, dav_rekey, mailbox_count, schema};
 
 /// One migration step: its DDL, and optionally a data move that must land with it.
 ///
@@ -94,14 +98,16 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(schema::V28),
 ];
 
-/// Brings `conn` up to the latest schema version.
+/// Brings `conn` up to the latest schema version, with the objects that stand outside it.
 ///
 /// # Errors
 ///
 /// Returns [`StoreError::Backend`] if a step fails or the database is newer than
 /// this build understands.
 pub(crate) fn migrate(conn: &mut Connection) -> Result<SchemaStatus> {
-    run(conn, MIGRATIONS)
+    let status = run(conn, MIGRATIONS)?;
+    mailbox_count::install(conn)?;
+    Ok(status)
 }
 
 /// Brings `conn` to schema `version` and no further: the shape an older build left a store in.

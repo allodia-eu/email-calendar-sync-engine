@@ -305,8 +305,8 @@ pub trait StoreRead: Send + Sync {
         mailbox: &MailboxId,
     ) -> Result<Option<UtcDateTime>>;
 
-    /// How many messages `account` holds in each mailbox, and how many of them are unread, read
-    /// from the index alone: no payload is opened and no message is built.
+    /// How many messages `account` holds in each mailbox, and how many of them are unread: no
+    /// payload is opened and no message is built.
     ///
     /// A message filed in several mailboxes (JMAP, Gmail labels) counts in each. A mailbox that
     /// holds no message has no entry: absent means `0 / 0`. Counts are of what this device
@@ -321,9 +321,9 @@ pub trait StoreRead: Send + Sync {
         account: &AccountId,
     ) -> Result<BTreeMap<MailboxId, MailboxCounts>>;
 
-    /// The counts [`mailbox_counts`](Self::mailbox_counts) gives `mailbox` alone, at the cost of
-    /// that mailbox's size rather than the account's. A mailbox that holds nothing has zero counts
-    /// (not an absent entry), as does an account the store has never seen.
+    /// The counts [`mailbox_counts`](Self::mailbox_counts) gives `mailbox` alone. A mailbox that
+    /// holds nothing has zero counts (not an absent entry), as does an account the store has never
+    /// seen.
     ///
     /// # Errors
     ///

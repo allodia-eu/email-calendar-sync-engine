@@ -45,6 +45,7 @@ mod join;
 mod label_ops;
 mod mail_ops;
 mod mail_watch;
+mod mailbox_count;
 mod migrations;
 mod object_ops;
 mod outbox_ops;
@@ -306,6 +307,18 @@ impl<C: Clock> SqliteStore<C> {
     pub async fn clear_scope_cursor(&self, scope: &SyncScope) -> Result<()> {
         let key = scope_key(scope);
         self.call(move |conn| clear_one_cursor(conn, &key)).await
+    }
+
+    /// Counts the messages of every mailbox again from their rows, corrects each stored count that
+    /// differs, and returns how many did. The store keeps the counts with every write, so any
+    /// number but zero is a fault to report. It reads every message row and holds the writer
+    /// meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`engine_store::StoreError::Backend`] on a backend failure.
+    pub async fn recount_mailboxes(&self) -> Result<usize> {
+        self.call(mailbox_count::recount).await
     }
 
     /// Compacts the database, reclaiming the free pages that deletions leave behind —

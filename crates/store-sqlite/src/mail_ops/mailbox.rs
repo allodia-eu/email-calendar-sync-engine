@@ -9,7 +9,6 @@ use std::{cmp::Ordering, collections::BTreeMap};
 
 use engine_core::{
     ids::{AccountId, MailboxId},
-    mail::MailFlags,
     time::UtcDateTime,
 };
 use engine_store::{MailListRow, MailPlace, MailboxCounts, Result, StoreError};
@@ -244,15 +243,12 @@ pub(crate) fn oldest_in_mailbox(
     oldest.map(|text| convert::parse_instant(&text)).transpose()
 }
 
-/// The counting read: one row per `(mailbox, flags)` pair of `account`'s mail, so the statement
-/// returns a handful of groups however many messages there are, and the unread rule stays
-/// [`MailFlags::is_unread`] rather than a bit mask repeated in SQL.
-const COUNTS_SQL: &str = "SELECT b.value, m.flags, count(*) FROM message m \
-     JOIN membership b ON b.scope_key = m.scope_key AND b.provider_key = m.provider_key \
-     AND b.kind = 'mailbox' \
-     WHERE m.account = ?1 GROUP BY b.value, m.flags";
+/// One account's rows of [`mailbox_count`](crate::mailbox_count), by primary key within each of its
+/// scopes (a `CROSS JOIN` keeps that order).
+const COUNTS: &str = "FROM sync_scope s CROSS JOIN mailbox_count c ON c.scope_key = s.scope_key";
 
-/// How many messages `account` holds in each mailbox and how many of them are unread.
+/// How many messages `account` holds in each mailbox and how many of them are unread. A message is
+/// counted once per scope that files it.
 ///
 /// # Errors
 ///
@@ -261,45 +257,24 @@ pub(crate) fn mailbox_counts(
     conn: &Connection,
     account: &AccountId,
 ) -> Result<BTreeMap<MailboxId, MailboxCounts>> {
-    let groups = sql::query_all(conn, COUNTS_SQL, [account.as_str()], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, i64>(2)?,
-        ))
+    let sql = format!(
+        "SELECT sum(c.total), sum(c.unread), c.mailbox {COUNTS} \
+         WHERE s.account = ?1 GROUP BY c.mailbox"
+    );
+    let rows = sql::query_all(conn, &sql, [account.as_str()], |row| {
+        Ok((row.get::<_, String>(2)?, row.get(0)?, row.get(1)?))
     })?;
-    let corrupt = |what: &str| StoreError::Backend(format!("a stored {what} is malformed"));
-    let mut counts: BTreeMap<MailboxId, MailboxCounts> = BTreeMap::new();
-    for (mailbox, flags, n) in groups {
-        let mailbox = MailboxId::try_from(mailbox.as_str()).map_err(|_| corrupt("mailbox id"))?;
-        let n = usize::try_from(n).map_err(|_| corrupt("count"))?;
-        tally(counts.entry(mailbox).or_default(), flags, n);
-    }
-    Ok(counts)
+    rows.into_iter()
+        .map(|(mailbox, total, unread)| {
+            let mailbox = MailboxId::try_from(mailbox.as_str())
+                .map_err(|_| StoreError::Backend("a stored mailbox id is malformed".to_owned()))?;
+            Ok((mailbox, counts(total, unread)?))
+        })
+        .collect()
 }
 
-/// Adds `n` messages carrying the stored `flags` to `entry`; the unread rule is
-/// [`MailFlags::is_unread`], whichever read counted them.
-fn tally(entry: &mut MailboxCounts, flags: i64, n: usize) {
-    entry.total += n;
-    if MailFlags::from_bits(u32::try_from(flags).unwrap_or_default()).is_unread() {
-        entry.unread += n;
-    }
-}
-
-/// The counting read of one mailbox in one scope: the key-only index seek of [`DATED_SQL`] (value
-/// and scope by equality, no date bound), each hit joined to its message by primary key for the
-/// `flags` alone, grouped so the statement returns a handful of rows. The cost is the mailbox's
-/// size, not the account's.
-pub(super) const COUNTS_OF_SQL: &str = "SELECT m.flags, count(*) FROM membership d \
-     INDEXED BY membership_mailbox_date \
-     JOIN message m ON m.scope_key = d.scope_key AND m.provider_key = d.provider_key \
-     WHERE d.kind = 'mailbox' AND d.value = ?1 AND d.scope_key = ?2 GROUP BY m.flags";
-
-/// How many messages `account` holds in `mailbox` and how many of them are unread; zero for a
-/// mailbox that holds nothing. One seek per scope of the account (a handful), as
-/// [`newest_filed_in`] walks, so a message is counted once per scope that files it, as
-/// [`mailbox_counts`] counts it.
+/// How many messages `account` holds in `mailbox` and how many of them are unread, as
+/// [`mailbox_counts`] counts them; zero for a mailbox that holds nothing.
 ///
 /// # Errors
 ///
@@ -309,25 +284,31 @@ pub(crate) fn mailbox_counts_of(
     account: &AccountId,
     mailbox: &MailboxId,
 ) -> Result<MailboxCounts> {
-    let scopes = sql::query_all(
+    let row = sql::query_opt(
         conn,
-        "SELECT scope_key FROM sync_scope WHERE account = ?1",
-        [account.as_str()],
-        |row| row.get::<_, String>(0),
+        &counts_of_sql(),
+        (account.as_str(), mailbox.as_str()),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let mut counts = MailboxCounts::default();
-    for scope in &scopes {
-        let groups = sql::query_all(
-            conn,
-            COUNTS_OF_SQL,
-            (mailbox.as_str(), scope.as_str()),
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-        )?;
-        for (flags, n) in groups {
-            let n = usize::try_from(n)
-                .map_err(|_| StoreError::Backend("a stored count is malformed".to_owned()))?;
-            tally(&mut counts, flags, n);
-        }
-    }
-    Ok(counts)
+    let (total, unread) = row.unwrap_or_default();
+    counts(total, unread)
+}
+
+/// The one-mailbox read: the account, then the mailbox.
+pub(super) fn counts_of_sql() -> String {
+    format!(
+        "SELECT ifnull(sum(c.total), 0), ifnull(sum(c.unread), 0) {COUNTS} \
+         AND c.mailbox = ?2 WHERE s.account = ?1"
+    )
+}
+
+fn counts(total: i64, unread: i64) -> Result<MailboxCounts> {
+    let count = |n: i64| {
+        usize::try_from(n)
+            .map_err(|_| StoreError::Backend("a stored count is malformed".to_owned()))
+    };
+    Ok(MailboxCounts {
+        total: count(total)?,
+        unread: count(unread)?,
+    })
 }

@@ -189,7 +189,7 @@ impl Engine {
     }
 
     /// How many messages `account` holds in each mailbox and how many of them are unread, for a
-    /// folder list's badges, read from the index without loading a message.
+    /// folder list's badges, from counts the store keeps.
     ///
     /// Unread follows [`Message::is_unread`](engine_core::mail::Message::is_unread): neither
     /// `$seen` nor `$draft`, with a flag change still queued in the outbox already applied. A
@@ -211,10 +211,10 @@ impl Engine {
         Ok(self.store.mailbox_counts(account).await?)
     }
 
-    /// The counts [`mailbox_counts`](Self::mailbox_counts) gives `mailbox`, read for that one
-    /// mailbox: the cost is the mailbox's size, not the account's, so a host that shows one
-    /// folder (a folder switch comparing its held count with the server's) uses this and a host
-    /// that draws every badge uses [`mailbox_counts`](Self::mailbox_counts).
+    /// The counts [`mailbox_counts`](Self::mailbox_counts) gives `mailbox`, for that one
+    /// mailbox. Both read counts the store keeps with every write, so neither costs more for a
+    /// mailbox that holds more; a host that draws every badge asks once with
+    /// [`mailbox_counts`](Self::mailbox_counts).
     ///
     /// The numbers mean the same: unread follows
     /// [`Message::is_unread`](engine_core::mail::Message::is_unread), a message filed in several
@@ -231,5 +231,21 @@ impl Engine {
         mailbox: &MailboxId,
     ) -> Result<MailboxCounts, ApiError> {
         Ok(self.store.mailbox_counts_of(account, mailbox).await?)
+    }
+
+    /// Counts the messages of every stored mailbox again and corrects the counts
+    /// [`mailbox_counts`](Self::mailbox_counts) reads where they differ, returning how many
+    /// mailboxes did.
+    ///
+    /// **Nothing is required to call this.** The store keeps the counts with every write, so the
+    /// answer is zero, and a host that gets another number logs it: that is a fault of the engine.
+    /// It is here for counts someone has reason to doubt. It reads every message row of the store
+    /// and holds other writes up meanwhile, so it is not for a hot path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiError::Store`] on a backend failure.
+    pub async fn recount_mailboxes(&self) -> Result<usize, ApiError> {
+        Ok(self.store.recount_mailboxes().await?)
     }
 }
