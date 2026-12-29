@@ -517,8 +517,9 @@ it. An adapter that can import implements the trait; there is no capability flag
   `Changed`, `Gone`, or `WouldNotify` (the target itself tells the copy's parties of changes, so
   storing over it would send them a message); only `Replaced` wrote anything. A lost answer is
   `requires_confirmation`, never sent again: the host reads the copy to decide. Any other error
-  wrote nothing. The replacement has the copy's `UID`: SabreDAV and Nextcloud store another one
-  without complaint. CalDAV and CardDAV implement both; the default refuses. Mail has none: a
+  wrote nothing. The host pairs an object with the copy that has its `UID`: SabreDAV and
+  Nextcloud store another one without complaint. Where the copy is read first (an event, on a
+  server that schedules), another `UID` there is a `Conflict`, unwritten. CalDAV and CardDAV implement both; the default refuses. Mail has none: a
   message's bytes do not change, and its keywords and mailboxes have sync verbs.
 - **Creating a container is not import.** `CalendarCollections::create_calendar` (outside the
   `import` feature, reached through `Provider::calendar_collections`) makes a new calendar from a

@@ -215,8 +215,9 @@ pub trait ContactImporter: Send + Sync {
 
     /// Stores each card of `batch` over the copy an earlier import made, whole, while the copy is
     /// still at the version the host last saw, with the answers of
-    /// [`CalendarImporter::replace_events`](super::CalendarImporter::replace_events). The default
-    /// refuses every card.
+    /// [`CalendarImporter::replace_events`](super::CalendarImporter::replace_events). The host
+    /// passes the key of the copy that has the card's `UID`: the copy is not read first, so a card
+    /// paired with another's key may be stored over it. The default refuses every card.
     async fn replace_contacts(
         &self,
         _account: &AccountId,

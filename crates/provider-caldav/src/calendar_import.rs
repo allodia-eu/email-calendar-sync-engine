@@ -163,7 +163,7 @@ impl CalDavProvider {
         let href = DavEventId::incoming(&copy.key, &self.executor().href_context())
             .map_err(|err| err.content_free("replacing an imported event"))?;
         if self.capabilities.calendar_scheduling()
-            && let Some(kept) = would_notify(self.executor(), href.href()).await?
+            && let Some(kept) = would_notify(self.executor(), href.href(), &object.uid).await?
         {
             return Ok(kept);
         }

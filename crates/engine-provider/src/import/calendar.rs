@@ -213,6 +213,10 @@ pub trait CalendarImporter: Send + Sync {
     ///   **may** have been stored. It is not sent again; the host reads the copy to decide.
     /// - Any other error: nothing was written, as for an import.
     ///
+    /// The host passes the key of the copy that has the event's `UID`. A target that reads the copy
+    /// first answers another pairing [`Conflict`](engine_core::error::FailureClass::Conflict),
+    /// unwritten; one that does not may store the event over the other.
+    ///
     /// The default refuses every event: a target that cannot replace one writes nothing.
     async fn replace_events(
         &self,

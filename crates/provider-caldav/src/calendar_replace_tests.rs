@@ -137,6 +137,28 @@ async fn a_copy_whose_parties_the_server_tells_is_not_written_over() {
     }
 }
 
+/// SabreDAV and Nextcloud store another `UID` over the copy without complaint, so the pairing is
+/// checked where the copy is read. A `UID` with its comma escaped, as Stalwart stores it, is the
+/// same one.
+#[tokio::test]
+async fn an_event_paired_with_the_copy_of_another_is_not_written() {
+    let other = copy().body.replace("capture-1@", "capture-2@");
+    let (answer, replay) = replace(vec![status(200, &other)]).await;
+    let refused = answer.unwrap_err();
+    assert_eq!(refused.class(), FailureClass::Conflict);
+    assert!(!refused.requires_confirmation());
+    assert!(replay.writes().is_empty());
+
+    let comma = EVENT.replace("capture-1@", "a,b@");
+    let marked = engine_ical::import_object(&comma).expect("one event");
+    let held = marked.ical.as_str().replace("a,b@", "a\\,b@");
+    let (provider, _) = target(vec![ok(PROPS), status(200, &held), wrote(204, None)]).await;
+    let answers = provider
+        .replace_events(&account(), &[copy_of(&comma)])
+        .await;
+    assert!(matches!(answers[0], Ok(ReplaceOutcome::Replaced(_))));
+}
+
 #[tokio::test]
 async fn a_server_that_schedules_nothing_is_not_asked_for_the_copy() {
     let (provider, replay) =

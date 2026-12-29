@@ -14,6 +14,7 @@
 use engine_core::{
     dav_href::DavHref,
     error::FailureClass,
+    ids::Uid,
     version::{ETag, RevisionTokens},
 };
 use engine_ical::import_object;
@@ -84,10 +85,12 @@ pub(crate) async fn replace(
 ///
 /// # Errors
 ///
-/// A classified [`ProviderError`] when the copy cannot be read.
+/// A classified [`ProviderError`] when the copy cannot be read, and [`FailureClass::Conflict`]
+/// when it is another event than `uid`: SabreDAV and Nextcloud would store the one over the other.
 pub(crate) async fn would_notify(
     exec: &dyn DavExecutor,
     href: &DavHref,
+    uid: &Uid,
 ) -> ProviderResult<Option<ReplaceOutcome>> {
     const WHAT: &str = "reading the copy a replacement would store over";
     let response = exec
@@ -96,8 +99,18 @@ pub(crate) async fn would_notify(
         .map_err(|err| err.content_free(WHAT))?;
     match response.status {
         200..=299 => {
-            let silent = import_object(&response.body)
-                .is_ok_and(|marked| marked.ical.as_str() == response.body);
+            let copy = import_object(&response.body).ok();
+            // Stalwart stores a `UID`'s `,` and `;` escaped, so escapes are left out of the match.
+            let bare = |uid: &Uid| uid.as_str().replace('\\', "");
+            if copy
+                .as_ref()
+                .is_some_and(|held| bare(&held.uid) != bare(uid))
+            {
+                return Err(ProviderError::conflict(
+                    "replacing an imported event: the copy named holds an event with another UID",
+                ));
+            }
+            let silent = copy.is_some_and(|marked| marked.ical.as_str() == response.body);
             Ok((!silent).then_some(ReplaceOutcome::WouldNotify))
         }
         404 | 410 => Ok(Some(ReplaceOutcome::Gone)),
