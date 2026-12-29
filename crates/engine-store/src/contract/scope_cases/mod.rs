@@ -79,7 +79,9 @@ pub(super) use self::{
         a_mailbox_span_reads_one_mailbox_between_two_instants,
         mailbox_counts_total_and_unread_per_mailbox,
     },
-    mailbox_counts_of::mailbox_counts_of_agrees_with_the_account_wide_counts,
+    mailbox_counts_of::{
+        mailbox_counts_follow_every_change, mailbox_counts_of_agrees_with_the_account_wide_counts,
+    },
     mailbox_page::pages_after_a_place_join_into_the_list_whatever_changes_above_it,
     mailbox_window::{
         apply_in, apply_threaded, filed_in_reads_the_scopes_of_an_account_as_one_list,

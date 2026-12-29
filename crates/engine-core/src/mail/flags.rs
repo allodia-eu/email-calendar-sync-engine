@@ -19,6 +19,9 @@ impl MailFlags {
     const ANSWERED: u32 = 1 << 3;
     const DRAFT: u32 = 1 << 2;
     const FLAGGED: u32 = 1 << 1;
+    /// The stored bits of which any one makes a message not unread: the whole of
+    /// [`is_unread`](Self::is_unread), for a store that asks it of a stored number.
+    pub const READ_MASK: u32 = Self::SEEN | Self::DRAFT;
     const SEEN: u32 = 1 << 0;
 
     /// Collects the recognised system keywords out of a message's keyword set.
@@ -78,7 +81,7 @@ impl MailFlags {
     /// never "unread". Mirrors [`Message::is_unread`](super::Message::is_unread).
     #[must_use]
     pub fn is_unread(self) -> bool {
-        !self.seen() && !self.draft()
+        self.0 & Self::READ_MASK == 0
     }
 }
 
@@ -127,6 +130,18 @@ mod tests {
             Keyword::system(SystemKeyword::Answered),
         ]);
         assert_eq!(MailFlags::from_bits(set.bits()), set);
+    }
+
+    #[test]
+    fn unread_is_neither_seen_nor_draft_whatever_else_is_set() {
+        for bits in 0..16 {
+            let flags = MailFlags::from_bits(bits);
+            assert_eq!(
+                flags.is_unread(),
+                !flags.seen() && !flags.draft(),
+                "{bits:#b}"
+            );
+        }
     }
 
     #[test]

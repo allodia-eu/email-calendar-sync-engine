@@ -1,5 +1,5 @@
-//! The mail row and the message-id graph: schema steps v8 through v10, v17, v21 and v27; and v18,
-//! the instants every table stores.
+//! The mail row and the message-id graph: schema steps v8 through v10, v17, v21, v27 and v29; and
+//! v18, the instants every table stores.
 //!
 //! Split from [`super`], which holds the base store, the search layer and the calendar steps.
 //! These are one story — a message's mutable half becoming a table, the graph its conversation
@@ -290,4 +290,17 @@ CREATE TABLE IF NOT EXISTS account_label (
     colour   TEXT,
     PRIMARY KEY (account, position)
 ) STRICT, WITHOUT ROWID;
+";
+
+/// Migration v29: `message_unread`, the unread mail of each scope.
+///
+/// Partial, so it holds the unread alone, and with `flags` in its key, so that a count of them is
+/// answered without a page of the wide `message` row: SQLite re-reads the mask from the index.
+/// The mask is `$seen` and `$draft` as [`MailFlags`](engine_core::mail::MailFlags) stores them. A
+/// query reaches the index by writing the same condition (`mail_ops::mailbox::unread_of_sql`).
+///
+/// Safe to run again over a store that already has it.
+pub(crate) const V29: &str = "\
+CREATE INDEX IF NOT EXISTS message_unread
+    ON message (scope_key, provider_key, flags) WHERE (flags & 5) = 0;
 ";

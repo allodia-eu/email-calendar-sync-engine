@@ -212,9 +212,9 @@ impl Engine {
     }
 
     /// The counts [`mailbox_counts`](Self::mailbox_counts) gives `mailbox`, read for that one
-    /// mailbox: the cost is the mailbox's size, not the account's, so a host that shows one
-    /// folder (a folder switch comparing its held count with the server's) uses this and a host
-    /// that draws every badge uses [`mailbox_counts`](Self::mailbox_counts).
+    /// mailbox, without counting the account's others. A host that shows one folder (a folder
+    /// switch comparing its held count with the server's) uses this, and one that draws every
+    /// badge uses [`mailbox_counts`](Self::mailbox_counts).
     ///
     /// The numbers mean the same: unread follows
     /// [`Message::is_unread`](engine_core::mail::Message::is_unread), a message filed in several
