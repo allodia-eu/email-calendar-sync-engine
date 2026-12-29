@@ -159,6 +159,7 @@ async fn move_to_a_label_replaces_membership_leaving_state_intact() {
     .await
     .unwrap();
     assert_eq!(receipt.message_key.as_str(), "message-1");
+    assert_eq!(receipt.moved_key, Some(key("message-1")));
 }
 
 #[tokio::test]

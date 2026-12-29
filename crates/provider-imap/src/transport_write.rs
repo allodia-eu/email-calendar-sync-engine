@@ -7,12 +7,14 @@
 //! [`Connection::write_command`], which says so, and which records it in the write it is part of
 //! before it goes out ([`before_change`]).
 
+use std::num::NonZeroU32;
+
 use engine_provider::before_change;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::{
     error::{ImapError, ImapResult},
-    transport::Connection,
+    transport::{Connection, Response},
 };
 
 /// Records that a change is about to go out ([`before_change`]). A failure is one of the
@@ -37,10 +39,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
     /// A connection that failed before that sent nothing, and is the failure it was, and so is a
     /// change that could not be recorded.
     pub(crate) async fn write_command(&mut self, command: &str) -> ImapResult<()> {
+        self.write_for_answer(command).await.map(|_| ())
+    }
+
+    /// [`write_command`](Self::write_command), returning what the server answered.
+    async fn write_for_answer(&mut self, command: &str) -> ImapResult<Response> {
         self.drain_pending().await?;
         record().await?;
         match self.command(command).await {
-            Ok(_) => Ok(()),
+            Ok(answer) => Ok(answer),
             Err(refused @ (ImapError::No(_) | ImapError::Bad(_))) => Err(refused),
             Err(lost) => Err(ImapError::Unanswered(Box::new(lost))),
         }
@@ -77,10 +84,43 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
             .await
     }
 
+    /// [`uid_move`](Self::uid_move) of one message, returning the `(UIDVALIDITY, UID)` it has in
+    /// `dest` where the answer's `COPYUID` pairs `uid` with exactly one.
+    pub(crate) async fn uid_move_one(
+        &mut self,
+        uid: u32,
+        dest: &str,
+    ) -> ImapResult<Option<(u32, u32)>> {
+        let command = format!("UID MOVE {uid} {}", self.quoted_name(dest));
+        let answer = self.write_for_answer(&command).await?;
+        // An untagged `OK` is where RFC 6851 §4.3 advises it, the tagged one where RFC 4315 §3
+        // puts it. `detail` has lost its `OK`.
+        let untagged = answer.untagged().iter();
+        let copied = untagged
+            .filter_map(|line| std::str::from_utf8(line).ok()?.strip_prefix("OK "))
+            .find_map(|detail| parse_copy_uid(detail, uid));
+        Ok(copied.or_else(|| parse_copy_uid(&answer.detail, uid)))
+    }
+
     /// `UID EXPUNGE <set>` permanently removes only the named `\Deleted` UIDs
     /// (UIDPLUS, RFC 4315), so a concurrent `\Deleted` mark elsewhere in the mailbox
     /// is not collaterally expunged.
     pub(crate) async fn uid_expunge(&mut self, set: &str) -> ImapResult<()> {
         self.write_command(&format!("UID EXPUNGE {set}")).await
+    }
+}
+
+/// The `(UIDVALIDITY, UID)` that `[COPYUID <validity> <source> <destination>]` (RFC 4315 §3) at the
+/// start of `detail` gives the copy of `uid`; `None` unless it names `uid` alone and one UID for
+/// it.
+fn parse_copy_uid(detail: &str, uid: u32) -> Option<(u32, u32)> {
+    let (code, _) = detail.strip_prefix("[COPYUID ")?.split_once(']')?;
+    let numbers: Vec<NonZeroU32> = code
+        .split(' ')
+        .map(|number| number.parse().ok())
+        .collect::<Option<_>>()?;
+    match numbers[..] {
+        [validity, source, copy] if source.get() == uid => Some((validity.get(), copy.get())),
+        _ => None,
     }
 }

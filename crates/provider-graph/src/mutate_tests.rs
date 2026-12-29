@@ -93,15 +93,23 @@ async fn set_keywords_patches_and_returns_the_target_key() {
 }
 
 #[tokio::test]
-async fn move_returns_the_unchanged_target_key() {
-    // Immutable ids are stable across a move (captured response confirms it), so the
-    // receipt key is the target; the destination reconciles on its next sync.
-    let client = fake_client(vec![("/messages/message-write/move", json(MOVED))]);
-    let edit = MailEdit::move_to(target(), MailboxId::try_from("folder-archive").unwrap());
-    let receipt = edit_mail(&client, &Categories::default(), &edit)
-        .await
-        .unwrap();
-    assert_eq!(receipt.message_key, target());
+async fn a_move_says_the_key_of_the_message_the_answer_names() {
+    // The captured answer keeps the immutable id. An item moved to an archive mailbox gets
+    // another one, and an answer without a message names none.
+    let renamed = serde_json::json!({ "id": "message-archived" });
+    for (answer, moved) in [
+        (json(MOVED), Some("message-write")),
+        (renamed, Some("message-archived")),
+        (serde_json::Value::Null, None),
+    ] {
+        let client = fake_client(vec![("/messages/message-write/move", answer)]);
+        let edit = MailEdit::move_to(target(), MailboxId::try_from("folder-archive").unwrap());
+        let receipt = edit_mail(&client, &Categories::default(), &edit)
+            .await
+            .unwrap();
+        assert_eq!(receipt.message_key, target());
+        assert_eq!(receipt.moved_key.as_ref().map(ProviderKey::as_str), moved);
+    }
 }
 
 #[tokio::test]

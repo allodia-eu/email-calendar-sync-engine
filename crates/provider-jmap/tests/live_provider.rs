@@ -323,10 +323,11 @@ async fn live_edit_mail_keyword_move_and_delete() {
     assert!(flagged.has_system_keyword(SystemKeyword::Flagged));
 
     // (2) MoveTo: move it into Archive; membership becomes exactly {Archive}.
-    provider
+    let receipt = provider
         .edit_mail(&account(), &MailEdit::move_to(key.clone(), archive.clone()))
         .await
         .expect("move");
+    assert_eq!(receipt.moved_key.as_ref(), Some(&key));
     let moved = find_by_message_id(&all_messages(&provider).await, mid).expect("still present");
     assert!(moved.mailboxes.contains(&archive));
     assert_eq!(moved.mailboxes.len().get(), 1);

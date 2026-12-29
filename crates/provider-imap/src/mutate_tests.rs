@@ -147,6 +147,74 @@ async fn move_issues_a_quoted_uid_move() {
     );
 }
 
+/// The key a move of INBOX UID 2 to `Archive` says the message has now, for a server answering
+/// `answer` (LF line ends, the capture's `a9` tag).
+async fn moved_key(answer: &str) -> Option<ProviderKey> {
+    let held = "* SEARCH 2\r\na3 OK SEARCH done\r\n";
+    let answer = answer.replace("a9 ", "a4 ").replace('\n', "\r\n");
+    let (mut conn, _) = logged_in(script(&[
+        GREETING,
+        LOGIN_OK,
+        SELECT_V7,
+        held,
+        answer.as_str(),
+    ]))
+    .await;
+    let key = ProviderKey::new("imap:v7:u2@INBOX").unwrap();
+    let edit = MailEdit::move_to(key.clone(), MailboxId::try_from("Archive").unwrap());
+    let receipt = edit_mail(&mut conn, &edit).await.unwrap();
+    assert_eq!(receipt.message_key, key);
+    receipt.moved_key
+}
+
+#[tokio::test]
+async fn a_move_says_the_key_the_servers_copyuid_names() {
+    for (answer, key) in [
+        (
+            include_str!("../tests/fixtures/uid_move_stalwart.txt"),
+            "imap:v2603206677:u1@Archive",
+        ),
+        (
+            include_str!("../tests/fixtures/uid_move_dovecot_rev1.txt"),
+            "imap:v1797959235:u1@Archive",
+        ),
+        (
+            include_str!("../tests/fixtures/uid_move_dovecot_rev2.txt"),
+            "imap:v1797959231:u1@Archive",
+        ),
+        // In the tagged `OK`, where RFC 4315 §3 puts it.
+        (
+            "* 2 EXPUNGE\na9 OK [COPYUID 9 2 31] Done\n",
+            "imap:v9:u31@Archive",
+        ),
+    ] {
+        assert_eq!(
+            moved_key(answer).await,
+            Some(ProviderKey::new(key).unwrap()),
+            "{answer}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_move_whose_answer_does_not_pair_the_message_with_one_uid_says_no_key() {
+    for answer in [
+        // No UIDPLUS.
+        "* 2 EXPUNGE\na9 OK Done\n",
+        // Another message, more than one, uneven sets, and values that are no UID.
+        "* OK [COPYUID 9 3 31] Moved\na9 OK Done\n",
+        "* OK [COPYUID 9 2:3 31:32] Moved\na9 OK Done\n",
+        "* OK [COPYUID 9 2 31:32] Moved\na9 OK Done\n",
+        "* OK [COPYUID 9 2 31 32] Moved\na9 OK Done\n",
+        "* OK [COPYUID 9 2] Moved\na9 OK Done\n",
+        "* OK [COPYUID 0 2 0] Moved\na9 OK Done\n",
+        // Prose, not a response code.
+        "a9 OK Done, see [COPYUID 9 2 31]\n",
+    ] {
+        assert_eq!(moved_key(answer).await, None, "{answer}");
+    }
+}
+
 #[tokio::test]
 async fn delete_stores_deleted_then_uid_expunges() {
     let server = script(&[

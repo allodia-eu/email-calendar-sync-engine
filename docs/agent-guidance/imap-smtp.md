@@ -1272,7 +1272,9 @@ connection budget (`docs/design/filters-and-out-of-office.md`, decision 7, and "
   `\Seen`/`\Flagged`/`\Answered`/`\Draft`, every other keyword (other system
   keywords, custom keywords) → a bare IMAP keyword atom. `.SILENT` suppresses the
   per-message `FETCH` echo, so no response parsing is needed.
-- **`MoveTo`** → `UID MOVE <uid> "<dest>"` (RFC 6851), an atomic server-side move.
+- **`MoveTo`** → `UID MOVE <uid> "<dest>"` (RFC 6851), an atomic server-side move. The receipt's
+  `moved_key` is built from the answer's `COPYUID`, untagged (Stalwart and both Dovecots) or in the
+  tagged `OK`; it is `None` without one, or where it does not pair the UID with exactly one.
 - **`SetMailboxes`** and **`SetCategories`** are refused (`InvalidState`) before anything is
   sent: an IMAP message is in one folder, and its labels are keywords (`SetKeywords`).
 - **`Delete`** (permanent, not a Trash move) → `UID STORE +FLAGS.SILENT (\Deleted)`

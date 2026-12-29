@@ -1,0 +1,3 @@
+* OK [COPYUID 1797959235 2 1] Moved UIDs.
+* 2 EXPUNGE
+a9 OK Move completed (0.006 + 0.000 + 0.005 secs).

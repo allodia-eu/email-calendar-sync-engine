@@ -94,7 +94,9 @@ pub(crate) async fn edit(
             }
         }
     }
-    Ok(MailEditReceipt::new(key.clone()))
+    // A message's `id` is "the immutable ID of the message" (the `users.messages` reference).
+    let moved_key = matches!(edit, MailEdit::MoveTo { .. }).then(|| key.clone());
+    Ok(MailEditReceipt::new(key.clone()).with_moved_key(moved_key))
 }
 
 /// Moves `key` to `destination`: `messages.trash` for the Trash label, otherwise a

@@ -1,0 +1,4 @@
+* OK [COPYUID 2603206677 2 1] Copied UIDs
+* 2 EXPUNGE
+* 2 EXISTS
+a9 OK UID MOVE completed
