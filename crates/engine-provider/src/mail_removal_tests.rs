@@ -65,11 +65,13 @@ fn a_move_leaves_the_mailbox_it_names() {
 }
 
 #[test]
-fn archiving_a_labelled_message_takes_it_out_of_the_inbox_too() {
-    let archived = moved(Some("work"), "archive");
-    let (mailboxes, labels) = left(&archived, &["inbox", "work", "home"]);
-    assert_eq!(mailboxes, ["inbox", "home"]);
-    assert_eq!(labels, ["home"]);
+fn archiving_or_junking_a_labelled_message_takes_it_out_of_the_inbox_too() {
+    for destination in ["archive", "junk"] {
+        let removal = moved(Some("work"), destination);
+        let (mailboxes, labels) = left(&removal, &["inbox", "work", "home"]);
+        assert_eq!(mailboxes, ["inbox", "home"]);
+        assert_eq!(labels, ["home"], "{destination}");
+    }
 }
 
 #[test]

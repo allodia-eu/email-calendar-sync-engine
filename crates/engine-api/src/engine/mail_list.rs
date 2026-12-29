@@ -51,10 +51,11 @@ impl Engine {
     /// listed without one. Which folders a write takes its message out of is what the account's
     /// provider does ([`MailRemoval::takes_out_of`](engine_provider::MailRemoval::takes_out_of)),
     /// and can be more or fewer than the one it names. Gmail deletes a message from every label,
-    /// and archives it out of the Inbox whatever label it was archived from; a move to Trash leaves
-    /// a person's own labels on, and there the message stays listed. JMAP deletes a message that is
-    /// in Trash and elsewhere from Trash alone. The message is in its destination once a sync has
-    /// stored it there. To read the store without this, use `mailbox_page`.
+    /// and a move to the archive or to Junk takes it out of the Inbox whatever label it names; a
+    /// move to Trash leaves a person's own labels on, and there the message stays listed. JMAP
+    /// deletes a message that is in Trash and elsewhere from Trash alone. The message is in its
+    /// destination once a sync has stored it there. To read the store without this, use
+    /// `mailbox_page`.
     ///
     /// **Page after the last entry this returned, not after the last row of the list as it is
     /// now.** [`mail_list_changes`](Self::mail_list_changes) can return an entry that stands far

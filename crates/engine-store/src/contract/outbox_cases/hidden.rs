@@ -265,8 +265,8 @@ pub(in crate::contract) async fn a_queued_delete_hides_from_the_stored_trash<
 }
 
 /// On an account that files by label (the kind of its stored scopes says so): a permanent delete
-/// takes a trashed message out of its label as well, and archiving one out of a label takes it out
-/// of the inbox too, but not out of another label.
+/// takes a trashed message out of its label as well, and archiving one out of a label, or moving it
+/// from there to junk, takes it out of the inbox too, but not out of another label.
 pub(in crate::contract) async fn a_labelled_message_leaves_what_its_provider_takes_off<
     S: Store + StoreRead,
 >(
@@ -278,6 +278,7 @@ pub(in crate::contract) async fn a_labelled_message_leaves_what_its_provider_tak
         with_role("inbox", MailboxRole::Inbox),
         with_role("bin", MailboxRole::Trash),
         with_role("archive", MailboxRole::Archive),
+        with_role("spam", MailboxRole::Junk),
     ];
     folders.extend(["work", "home"].map(|name| {
         let mut label = Mailbox::new(id(name), name);
@@ -289,12 +290,15 @@ pub(in crate::contract) async fn a_labelled_message_leaves_what_its_provider_tak
     let mail = [
         ("deleted", DAYS[0], None, ["bin", "work"].as_slice()),
         ("archived", DAYS[1], None, &["inbox", "work", "home"]),
+        ("junked", DAYS[2], None, &["inbox", "work"]),
     ];
     let scope = SyncScope::GmailMessages { account: of() };
     apply_threaded(store, &account, &scope, "t-1", &mail).await;
     queue(store, &account, "delete", MailEdit::delete(pk("deleted"))).await;
     let archive = MailEdit::move_from(pk("archived"), id("work"), id("archive"));
     queue(store, &account, "archive", archive).await;
+    let junk = MailEdit::move_from(pk("junked"), id("work"), id("spam"));
+    queue(store, &account, "junk", junk).await;
 
     for grouping in [Messages, Conversations] {
         for (folder, left) in [

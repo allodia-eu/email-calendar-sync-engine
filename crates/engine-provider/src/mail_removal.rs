@@ -109,7 +109,8 @@ impl MailRemoval {
     /// [`takes_out_of`](Self::takes_out_of) where a mailbox is a label. A move to Trash and a
     /// report put one label on, and the server takes the place labels off itself, but neither a
     /// person's own nor Sent. Any other move names the labels it takes off, which Sent and Drafts
-    /// cannot be. The archive is where a message without a label is, so any destination ends it.
+    /// cannot be; the Inbox goes too on a move to the archive or to Junk. The archive is where a
+    /// message without a label is, so any destination ends it.
     fn takes_off_label(&self, mailbox: &MailboxId, rules: &FilingRules) -> bool {
         let role = rules.role(mailbox);
         let to = self.destination().and_then(|id| rules.role(id));
@@ -118,7 +119,11 @@ impl MailRemoval {
             Self::Move { source, .. } if to != Some(&MailboxRole::Trash) => match role {
                 Some(MailboxRole::Sent | MailboxRole::Drafts) => false,
                 Some(MailboxRole::Archive) => true,
-                Some(MailboxRole::Inbox) if to == Some(&MailboxRole::Archive) => true,
+                Some(MailboxRole::Inbox)
+                    if matches!(to, Some(MailboxRole::Archive | MailboxRole::Junk)) =>
+                {
+                    true
+                }
                 _ => source.as_ref().is_none_or(|source| source == mailbox),
             },
             Self::Move { .. } | Self::Report { .. } => {
