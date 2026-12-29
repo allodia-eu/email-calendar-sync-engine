@@ -348,6 +348,8 @@ per user per minute, about 270 messages a minute, and IMAP bills nothing per mes
   the current place labels are fetched (`format=minimal`) and all bar the destination, the
   keyword-state labels, the unfiled labels, and the system labels `modify` cannot touch
   (`SENT`/`DRAFT`/`CHAT`) are removed while the destination is added. A `MoveTo` to `TRASH` uses `messages.trash`.
+  Which labels each write takes off is also `MailRemoval::takes_out_of`, for a list that shows the
+  write before the answer (`store-and-sync.md`): change both together.
   **A `MoveTo` to the synthetic `ALL_MAIL` (the `Archive`-role mailbox) is the archive, and adds no label at all**:
   Gmail has no Archive place — archiving *is* the absence of `INBOX` — and `ALL_MAIL` is an
   id this adapter reserves for the mailbox it synthesizes (`normalize::ALL_MAIL_ID`), so

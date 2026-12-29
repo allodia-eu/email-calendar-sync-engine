@@ -265,3 +265,7 @@ fn messages_path(key: &ProviderKey) -> String {
 #[cfg(test)]
 #[path = "mutate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mutate_removal_tests.rs"]
+mod removal_tests;

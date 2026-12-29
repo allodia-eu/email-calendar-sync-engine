@@ -94,7 +94,8 @@ pub enum MailEdit {
     /// a [`Conflict`](engine_core::error::FailureClass::Conflict). An IMAP message is deleted
     /// from the folder its key names, and is a `Conflict` where it has left that; Gmail and Graph
     /// delete it wherever it is. So a host offers this for a message it shows in Trash, and syncs
-    /// after a `Conflict`.
+    /// after a `Conflict`. Which mailboxes a queued one takes the message out of is
+    /// [`MailRemoval::takes_out_of`](crate::MailRemoval::takes_out_of), as for a move.
     Delete {
         /// The message to delete.
         target: ProviderKey,

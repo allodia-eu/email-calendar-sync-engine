@@ -6,8 +6,8 @@ use core::time::Duration;
 use engine_core::{
     error::FailureClass,
     ids::{AccountId, MailboxId, ProviderKey},
-    mail::{Mailbox, MailboxRole},
-    sync::{SyncState, SyncUpdate},
+    mail::{Mailbox, MailboxKind, MailboxRole},
+    sync::{SyncScope, SyncState, SyncUpdate},
     write::{IdempotencyKey, PendingOp, PendingOpId, PendingOpKind, ResourceKey},
 };
 use engine_provider::MailEdit;
@@ -219,6 +219,22 @@ pub(in crate::contract) async fn a_removal_hides_nothing_of_another_account<
     }
 }
 
+fn with_role(name: &str, role: MailboxRole) -> Mailbox {
+    let mut mailbox = Mailbox::new(id(name), name);
+    mailbox.role = Some(role);
+    mailbox
+}
+
+async fn list_folders<S: Store>(store: &S, scope: &SyncScope, folders: Vec<Mailbox>) {
+    let account = scope.account().clone();
+    let claim = store.claim_sync_scope(account, scope, lease_request("folders", 300));
+    let claim = claim.await.unwrap();
+    let (derived, cursor) = (DerivedWrite::empty(), SyncState::new("f-1"));
+    let update = SyncUpdate::delta(folders, vec![]);
+    let batch = ApplyBatch::new(&update, &derived, &[], &cursor);
+    store.apply_sync_update(&claim.lease, batch).await.unwrap();
+}
+
 /// A permanent delete takes a message out of the folder with the Trash role, and one that is not
 /// in it out of every folder.
 pub(in crate::contract) async fn a_queued_delete_hides_from_the_stored_trash<
@@ -228,15 +244,9 @@ pub(in crate::contract) async fn a_queued_delete_hides_from_the_stored_trash<
     _clock: &ManualClock,
 ) {
     let a = acct("acct-hidden-trash");
-    let mut trash = Mailbox::new(id("bin"), "Bin");
-    trash.role = Some(MailboxRole::Trash);
-    let folders = SyncUpdate::delta(vec![Mailbox::new(id("inbox"), "Inbox"), trash], vec![]);
-    let scope = mailbox_scope(&a);
-    let claim = store.claim_sync_scope(a.clone(), &scope, lease_request("folders", 300));
-    let claim = claim.await.unwrap();
-    let (derived, cursor) = (DerivedWrite::empty(), SyncState::new("f-1"));
-    let batch = ApplyBatch::new(&folders, &derived, &[], &cursor);
-    store.apply_sync_update(&claim.lease, batch).await.unwrap();
+    let folders = [("inbox", MailboxRole::Inbox), ("bin", MailboxRole::Trash)];
+    let folders = folders.map(|(name, role)| with_role(name, role)).to_vec();
+    list_folders(store, &mailbox_scope(&a), folders).await;
 
     let mail = [
         ("both", DAYS[0], None, ["inbox", "bin"].as_slice()),
@@ -251,6 +261,51 @@ pub(in crate::contract) async fn a_queued_delete_hides_from_the_stored_trash<
         assert_eq!(standing(store, &[inbox(&a)], grouping).await, ["both"]);
         let bin = [(a.clone(), id("bin"))];
         assert_eq!(standing(store, &bin, grouping).await, [""; 0]);
+    }
+}
+
+/// On an account that files by label (the kind of its stored scopes says so): a permanent delete
+/// takes a trashed message out of its label as well, and archiving one out of a label takes it out
+/// of the inbox too, but not out of another label.
+pub(in crate::contract) async fn a_labelled_message_leaves_what_its_provider_takes_off<
+    S: Store + StoreRead,
+>(
+    store: &S,
+    _clock: &ManualClock,
+) {
+    let account = acct("acct-hidden-labels");
+    let mut folders = vec![
+        with_role("inbox", MailboxRole::Inbox),
+        with_role("bin", MailboxRole::Trash),
+        with_role("archive", MailboxRole::Archive),
+    ];
+    folders.extend(["work", "home"].map(|name| {
+        let mut label = Mailbox::new(id(name), name);
+        label.kind = MailboxKind::Label;
+        label
+    }));
+    let of = || account.clone();
+    list_folders(store, &SyncScope::GmailLabelList { account: of() }, folders).await;
+    let mail = [
+        ("deleted", DAYS[0], None, ["bin", "work"].as_slice()),
+        ("archived", DAYS[1], None, &["inbox", "work", "home"]),
+    ];
+    let scope = SyncScope::GmailMessages { account: of() };
+    apply_threaded(store, &account, &scope, "t-1", &mail).await;
+    queue(store, &account, "delete", MailEdit::delete(pk("deleted"))).await;
+    let archive = MailEdit::move_from(pk("archived"), id("work"), id("archive"));
+    queue(store, &account, "archive", archive).await;
+
+    for grouping in [Messages, Conversations] {
+        for (folder, left) in [
+            ("bin", [].as_slice()),
+            ("work", &[]),
+            ("inbox", &[]),
+            ("home", &["archived"]),
+        ] {
+            let list = [(of(), id(folder))];
+            assert_eq!(standing(store, &list, grouping).await, left, "{folder}");
+        }
     }
 }
 

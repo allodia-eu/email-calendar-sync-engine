@@ -80,6 +80,7 @@ mod keyword_name;
 mod mail_edit;
 mod mail_labels;
 mod mail_queries;
+mod mail_removal;
 mod mail_rules;
 mod mailbox_edit;
 mod mailbox_write;
@@ -162,6 +163,7 @@ pub use mail_labels::{LabelChange, LabelReceipt, MailLabels};
 pub use mail_queries::{
     ListFolder, ListFrom, ListPage, ListState, ListThread, MailList, MailQueries,
 };
+pub use mail_removal::{FilingRules, MailRemoval};
 pub use mail_rules::{MailRules, guard_version};
 pub use mailbox_edit::{CreateRoleError, MailboxEdit, MailboxEditReceipt};
 pub use mailbox_write::MailboxWrites;

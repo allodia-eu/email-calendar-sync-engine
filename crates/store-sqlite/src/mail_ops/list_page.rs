@@ -8,7 +8,7 @@
 
 use engine_core::{
     ids::{AccountId, MailboxId},
-    sync::ObjectKind,
+    sync::SyncScope,
     time::UtcDateTime,
 };
 use engine_store::{
@@ -65,14 +65,12 @@ impl MailListSource for Source<'_> {
         outbox_ops::list_mail_edits(&self.tx, account, self.now)
     }
 
-    fn mailboxes(&self, account: &AccountId) -> Result<Vec<Value>> {
-        let mut found = Vec::new();
-        for scope in scope_ops::account_scopes(&self.tx, account)? {
-            if scope.object_kind() == Some(ObjectKind::Mailbox) {
-                let stored = scope_ops::scope_objects(&self.tx, &convert::scope_key(&scope))?;
-                found.extend(stored.into_iter().map(|(_, payload)| payload));
-            }
-        }
-        Ok(found)
+    fn account_scopes(&self, account: &AccountId) -> Result<Vec<SyncScope>> {
+        scope_ops::account_scopes(&self.tx, account)
+    }
+
+    fn objects(&self, scope: &SyncScope) -> Result<Vec<Value>> {
+        let stored = scope_ops::scope_objects(&self.tx, &convert::scope_key(scope))?;
+        Ok(stored.into_iter().map(|(_, payload)| payload).collect())
     }
 }

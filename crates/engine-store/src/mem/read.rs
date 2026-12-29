@@ -8,7 +8,7 @@ use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey},
     mail::{Category, Keyword, Label, LabelId},
     search_index::MembershipKind,
-    sync::{ObjectKind, SyncScope},
+    sync::SyncScope,
     time::{ExpansionWindow, Horizon, UtcDateTime},
     version::CollectionTag,
     write::PendingOpId,
@@ -91,13 +91,17 @@ impl MailListSource for ListSource<'_> {
         })
     }
 
-    fn mailboxes(&self, account: &AccountId) -> Result<Vec<Value>> {
-        let scopes = self.inner.scopes.iter().filter(|(scope, _)| {
-            scope.account() == account && scope.object_kind() == Some(ObjectKind::Mailbox)
-        });
+    fn account_scopes(&self, account: &AccountId) -> Result<Vec<SyncScope>> {
+        let scopes = self.inner.scopes.keys();
         Ok(scopes
-            .flat_map(|(_, cell)| cell.objects.values().cloned())
+            .filter(|scope| scope.account() == account)
+            .cloned()
             .collect())
+    }
+
+    fn objects(&self, scope: &SyncScope) -> Result<Vec<Value>> {
+        let cell = self.inner.scopes.get(scope);
+        Ok(cell.map_or_else(Vec::new, |cell| cell.objects.values().cloned().collect()))
     }
 }
 

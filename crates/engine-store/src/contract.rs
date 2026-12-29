@@ -409,6 +409,8 @@ where
     let (store, clock) = make();
     outbox_cases::a_queued_delete_hides_from_the_stored_trash(&store, &clock).await;
     let (store, clock) = make();
+    outbox_cases::a_labelled_message_leaves_what_its_provider_takes_off(&store, &clock).await;
+    let (store, clock) = make();
     outbox_cases::a_moved_message_shows_where_it_arrived(&store, &clock).await;
 }
 

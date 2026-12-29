@@ -28,8 +28,9 @@ pub(super) use self::{
         the_hand_over_is_recorded_under_the_current_lease_only,
     },
     hidden::{
-        a_conversation_stands_at_its_newest_message_left, a_moved_message_shows_where_it_arrived,
-        a_queued_delete_hides_from_the_stored_trash,
+        a_conversation_stands_at_its_newest_message_left,
+        a_labelled_message_leaves_what_its_provider_takes_off,
+        a_moved_message_shows_where_it_arrived, a_queued_delete_hides_from_the_stored_trash,
         a_queued_move_hides_its_message_until_it_is_refused,
         a_removal_hides_nothing_of_another_account, a_settled_move_hides_its_message_until_a_sync,
     },

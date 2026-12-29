@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{
     ids::{AccountId, MailboxId, ProviderKey, ThreadId},
-    mail::{Mailbox, MailboxRole},
+    sync::{ObjectKind, SyncScope},
 };
+use engine_provider::FilingRules;
 use serde_json::Value;
 
 use crate::{
@@ -18,7 +19,7 @@ use crate::{
     outbox::PendingOpRow,
     place::{MailListRow, MailPlace},
     read::MailSelector,
-    removal::{QueuedRemoval, Removals, queued_removal},
+    removal::Removals,
 };
 
 /// What one entry of a list is.
@@ -84,12 +85,19 @@ pub trait MailListSource {
     /// Returns `StoreError::Backend` on a backend failure.
     fn list_mail_edits(&self, account: &AccountId) -> Result<Vec<PendingOpRow>>;
 
-    /// The stored payload of each of `account`'s mailboxes.
+    /// [`StoreRead::account_scopes`](crate::StoreRead::account_scopes).
     ///
     /// # Errors
     ///
     /// Returns `StoreError::Backend` on a backend failure.
-    fn mailboxes(&self, account: &AccountId) -> Result<Vec<Value>>;
+    fn account_scopes(&self, account: &AccountId) -> Result<Vec<SyncScope>>;
+
+    /// The payloads of [`StoreRead::scope_objects`](crate::StoreRead::scope_objects).
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::Backend` on a backend failure.
+    fn objects(&self, scope: &SyncScope) -> Result<Vec<Value>>;
 }
 
 /// The fewest and the most rows read at once while looking for the next entries.
@@ -272,20 +280,22 @@ impl<'a, S: MailListSource> MailListReader<'a, S> {
     }
 }
 
-/// The removals `account` has queued, with its Trash where a delete is among them.
+/// The removals `account` has queued.
 fn removals_of(source: &impl MailListSource, account: &AccountId) -> Result<Removals> {
-    let queued = source.list_mail_edits(account)?;
-    let queued: Vec<QueuedRemoval> = queued.iter().filter_map(queued_removal).collect();
-    let mut trash = None;
-    if queued.iter().any(QueuedRemoval::is_delete) {
-        for payload in source.mailboxes(account)? {
-            let mailbox: Mailbox = serde_json::from_value(payload)
-                .map_err(|err| StoreError::Backend(err.to_string()))?;
-            if mailbox.role == Some(MailboxRole::Trash) {
-                trash = Some(mailbox.id);
-                break;
+    Removals::read(&source.list_mail_edits(account)?, || {
+        let mut rules = FilingRules::default();
+        for scope in source.account_scopes(account)? {
+            if scope.object_kind() != Some(ObjectKind::Mailbox) {
+                continue;
+            }
+            rules.by_label |= scope.files_by_label();
+            for payload in source.objects(&scope)? {
+                let mailbox = serde_json::from_value(payload);
+                rules
+                    .mailboxes
+                    .push(mailbox.map_err(|err| StoreError::Backend(err.to_string()))?);
             }
         }
-    }
-    Ok(Removals::new(queued, trash))
+        Ok(rules)
+    })
 }

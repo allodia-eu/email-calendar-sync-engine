@@ -128,10 +128,16 @@ statements can neither hide a conversation nor show a message that was moved awa
 **The list hides what the queue takes out of it.** A message whose removal `list_mail_edits` lists is
 left out of the folder it leaves (`removal.rs`, `Removals::hide`), so an entry stands at its newest
 message that is not hidden, and has no place without one. Nothing else decides when a removal is over.
-A delete names no folder: the reader takes the account's Trash from the stored mailbox with that
-role, as the JMAP adapter does. Where none has it, a delete hides the message in every folder. In a
-list of several folders of one account, a message moved from one to another is left out until a sync
-has stored it in the second. `mailbox_page`, `mailbox_window` and `mail_by_keys` hide nothing.
+Which folders one write takes its message out of is `MailRemoval::takes_out_of` in
+`engine-provider`, the only place that says so. It depends on whether the account files by label,
+which `SyncScope::files_by_label` tells from the stored scopes: the store holds no provider, and a
+queued write needs none to be shown offline. The mailboxes' roles and kinds come from the stored
+list. Where it is not known what a server does with a mailbox, the message is hidden until the sync.
+An adapter that sends something else for a move, a report or a delete changes that function with it;
+`provider-google` tests its moves against it.
+
+In a list of several folders of one account, a message moved from one to another is left out until a
+sync has stored it in the second. `mailbox_page`, `mailbox_window` and `mail_by_keys` hide nothing.
 
 `StoreRead::list_mail_changes` answers for changed keys, by the same rules. A tombstone deletes the
 message's row and its thread with it, so a removed key names no conversation: it comes back in `gone`,
@@ -1354,8 +1360,8 @@ one event never race on either provider.
 - **What the queue takes out of a folder is typed.** `engine_store::queued_removal` reads a move, a
   permanent delete or a report back from its row, for the list reads that hide its message and for a
   host that shows what is under way (`Engine::queued_removals`), so a host does not decode payloads.
-  It is why `engine-store` depends on `engine-provider`, which holds the request types. It asks
-  `list_mail_edits`, which leaves the payload of a queued draft unread. A message's resource key is
+  It is why `engine-store` depends on `engine-provider`, which holds the request types and the rule.
+  It asks `list_mail_edits`, which leaves the payload of a queued draft unread. A message's resource key is
   `ResourceKey::of_message`, and only that: the watcher reads the message back from it
   (`ResourceKey::message`). The folder left is there only when a move names its source; nothing else
   in the outbox records one.
