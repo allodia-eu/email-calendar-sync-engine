@@ -69,6 +69,18 @@ Three things hold that split honest, and each is load-bearing:
   statements run thousands of times, and re-parsing them was most of what they
   cost.
 
+**Every connection maps the whole file**, up to `MMAP_BYTES` (1 GiB, and 256 MiB on
+iOS, which caps a process's address space), so a read uses the system's copy of a page
+and not one per connection. Two things follow:
+
+- **Whatever shortens the file runs in `Pool::with_readers_unmapped`.** Windows refuses
+  to shorten a mapped file and SQLite reports that as success: `VACUUM` compacts the
+  database and gives no disk space back. A test sees this only on Windows, with the
+  store still open. It covers this store's own connections: while another opener maps the
+  file, a vacuum there still gives nothing back.
+- **A disk error while a mapped page is read ends the process**, where an ordinary read
+  returns an error. SQLite accepts the same trade for any window above 0.
+
 An index is part of the query that uses it. Adding one without the read that plans
 through it is write cost for no read benefit, and no test can tell the difference —
 a list read returns the same rows scanned or seeked. Assert the plan

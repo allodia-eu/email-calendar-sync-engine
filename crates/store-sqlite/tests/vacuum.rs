@@ -10,7 +10,9 @@ use engine_core::{
     ids::{AccountId, ProviderKey},
     sync::{JmapDataType, Keyed, NoPatch, SyncObject, SyncScope, SyncState, SyncUpdate},
 };
-use engine_store::{ApplyBatch, DerivedWrite, LeaseRequest, ManualClock, Store, WorkerId};
+use engine_store::{
+    ApplyBatch, DerivedWrite, LeaseRequest, ManualClock, Store, StoreRead, WorkerId,
+};
 use serde::{Deserialize, Serialize};
 use store_sqlite::SqliteStore;
 
@@ -76,27 +78,23 @@ async fn write_session(
         .expect("release");
 }
 
-#[tokio::test]
-async fn vacuum_reclaims_freed_pages_and_shrinks_the_file() {
-    // Enough ~1 KiB objects that the freed space dwarfs the empty-schema baseline.
+/// A clock for a store whose timestamps no assertion reads.
+fn clock() -> ManualClock {
+    ManualClock::new("2026-01-01T00:00:00Z".parse().expect("valid instant"))
+}
+
+/// Opens a store at `path` and leaves it at its high-water mark: a thousand objects written, then
+/// every one deleted. Enough ~1 KiB objects that the freed space dwarfs the empty-schema baseline.
+async fn store_at_its_high_water_mark(path: &std::path::Path) -> SqliteStore<ManualClock> {
     const N: usize = 1000;
 
-    let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("store.db");
-    let clock = ManualClock::new("2026-01-01T00:00:00Z".parse().expect("valid instant"));
     let account = AccountId::try_from("acct").expect("valid account");
-    let scope = SyncScope::JmapType {
-        account: account.clone(),
-        data_type: JmapDataType::Email,
-    };
-
+    let scope = email_scope(&account);
     let keys: Vec<ProviderKey> = (0..N)
         .map(|i| ProviderKey::new(format!("m{i}")).expect("non-empty key"))
         .collect();
 
-    let store = SqliteStore::open(&path, clock.clone()).expect("open file store");
-
-    // Insert N objects, then delete every one — the high-water mark the symptom describes.
+    let store = SqliteStore::open(path, clock()).expect("open file store");
     let inserts = SyncUpdate::delta(
         keys.iter()
             .map(|key| TestObject {
@@ -107,11 +105,60 @@ async fn vacuum_reclaims_freed_pages_and_shrinks_the_file() {
         vec![],
     );
     write_session(&store, &account, &scope, &inserts, "c1").await;
-    let deletes = SyncUpdate::<TestObject>::delta(vec![], keys.clone());
+    let deletes = SyncUpdate::<TestObject>::delta(vec![], keys);
     write_session(&store, &account, &scope, &deletes, "c2").await;
+    store
+}
+
+fn email_scope(account: &AccountId) -> SyncScope {
+    SyncScope::JmapType {
+        account: account.clone(),
+        data_type: JmapDataType::Email,
+    }
+}
+
+/// Reads through every connection of the pool, which is what makes each of them map the file.
+async fn read_on_every_reader(store: &SqliteStore<ManualClock>) {
+    let account = AccountId::try_from("acct").expect("valid account");
+    let key = ProviderKey::new("m1").expect("non-empty key");
+    // Round-robin over four readers; twice round, so none is left out.
+    for _ in 0..8 {
+        let payload = store
+            .object_payload(&email_scope(&account), &key)
+            .await
+            .expect("read");
+        assert!(payload.is_none(), "every object was deleted");
+    }
+}
+
+#[tokio::test]
+async fn vacuum_shrinks_the_file_while_the_readers_have_it_mapped() {
+    // Windows refuses to shorten a file any connection still maps, and SQLite takes that refusal
+    // for success: the database is compact, and the disk space stays taken until the app restarts.
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("store.db");
+    drop(store_at_its_high_water_mark(&path).await);
+    let size_before = std::fs::metadata(&path).expect("metadata").len();
+
+    let store = SqliteStore::open(&path, clock()).expect("reopen file store");
+    read_on_every_reader(&store).await;
+    store.vacuum().await.expect("vacuum");
+
+    let size_after = std::fs::metadata(&path).expect("metadata").len();
+    assert!(
+        size_after < size_before / 2,
+        "the file shrinks with the store still open ({size_after} of {size_before} bytes)"
+    );
+    read_on_every_reader(&store).await;
+}
+
+#[tokio::test]
+async fn vacuum_reclaims_freed_pages_and_shrinks_the_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("store.db");
 
     // Close so the WAL folds into the file before measuring.
-    drop(store);
+    drop(store_at_its_high_water_mark(&path).await);
     let (pages_before, free_before, size_before) = db_stats(&path);
     assert!(
         free_before > 0,
@@ -120,7 +167,7 @@ async fn vacuum_reclaims_freed_pages_and_shrinks_the_file() {
     );
 
     // Re-open and compact.
-    let store = SqliteStore::open(&path, clock).expect("reopen file store");
+    let store = SqliteStore::open(&path, clock()).expect("reopen file store");
     store.vacuum().await.expect("vacuum");
     drop(store);
 
