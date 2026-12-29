@@ -2,9 +2,13 @@
 //! test moves.
 
 mod broker;
+#[cfg(unix)]
+mod files;
 mod interrupted;
 mod issuer;
 mod issuers;
+#[cfg(unix)]
+mod killed;
 mod late;
 mod refresh;
 mod sharing;
