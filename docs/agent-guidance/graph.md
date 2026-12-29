@@ -296,7 +296,8 @@ each over its own `GraphClient` on the same token. The mail layers:
   That does not show in the answer, so the snapshot's last chunk is marked `with_unproven` and a
   feed, bridged or its own, ends it as `Listed` (`providers.md`), after `LostCheckpoint` when the
   pass was given a cursor: what was deleted between an expired deltaLink and the start of the
-  snapshot is in no pass.
+  snapshot is in no pass. A delta that lacks an accepted move or delete still ends as complete, so
+  its op leaves `Engine::queued_removals` and the removed row can return for one pass.
 - **A filtered snapshot is counted before it removes anything** (`fetch::window`). Microsoft
   documents that a message delta under a `$filter` "returns only up to 5,000 messages", and that
   its order is not guaranteed without `$orderby=receivedDateTime desc`, the one order it takes

@@ -27,6 +27,7 @@ mod contact_photo;
 mod contact_query;
 mod contact_reads;
 mod contacts;
+mod conversations;
 mod forget;
 mod identities;
 mod labels;

@@ -12,17 +12,33 @@ use engine_core::{
     mail::{Keyword, MailFlags},
     search_index::{MembershipKind, MembershipRow},
     time::UtcDateTime,
-    write::{PendingOpId, StateEdit},
+    write::{PendingOpId, PendingOpKind, StateEdit},
 };
 
 use super::{Inner, ScopeCell, outbox::cancel_waiting_on};
 use crate::{
     outbox::PendingOpState,
     replaced::{LeftToDo, is_replaceable, left_after, may_have_gone_out},
+    settle::{awaits_sync, stays_listed},
 };
 
 /// What the server last reported on one axis of one message, while a change to it is queued.
 pub(super) type ServerSetKey = (AccountId, ProviderKey, MembershipKind);
+
+impl super::OpCell {
+    /// Whether this op, in `state` with `detail`, is an edit or report a list has yet to follow
+    /// ([`StoreRead::list_mail_edits`](crate::StoreRead::list_mail_edits)).
+    pub(super) fn is_listed_edit(&self, state: PendingOpState, detail: Option<&str>) -> bool {
+        let kind = Some(self.op.kind);
+        let waits = matches!(
+            self.op.kind,
+            PendingOpKind::MailEdit | PendingOpKind::MailReport
+        ) && stays_listed(kind, state);
+        waits
+            || (!self.server_spoke
+                && awaits_sync(kind, self.op.state_edit.is_some(), state, detail))
+    }
+}
 
 impl Inner {
     /// Shows `edit`, just queued by one of `account`'s ops.
@@ -102,6 +118,35 @@ impl Inner {
         if finished {
             for (op, edit) in let_go {
                 self.unreported(account, scope, op, &edit);
+            }
+            self.edits_shown(account, scope, observed_from);
+        }
+    }
+
+    /// Lists no more the edits that settled before the pass of `scope` which just ended began,
+    /// where no other scope holds the message.
+    fn edits_shown(
+        &mut self,
+        account: &AccountId,
+        scope: &engine_core::sync::SyncScope,
+        observed_from: Option<UtcDateTime>,
+    ) {
+        let scopes = &self.scopes;
+        let held_elsewhere = |key: &str| {
+            scopes.iter().any(|(other, cell)| {
+                let mut keys = cell.messages.keys();
+                other != scope
+                    && other.account() == account
+                    && keys.any(|held| held.as_str() == key)
+            })
+        };
+        for op in self.ops.values_mut() {
+            let settled = op.account == *account
+                && op.op.state_edit.is_none()
+                && op.settled_at.is_some()
+                && observed_from.is_none_or(|from| op.settled_at <= Some(from));
+            if settled && !op.op.resource_key.message().is_some_and(held_elsewhere) {
+                op.server_spoke = true;
             }
         }
     }

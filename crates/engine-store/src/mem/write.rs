@@ -21,16 +21,21 @@ use crate::{
     lease::{Clock, FenceToken, LeaseRequest, OpLease, SyncClaim, SyncLease},
     outbox::{Confirmation, LeasedPendingOp, OpRejection, PendingOpClaim, PendingOpState},
     store::Store,
+    watch::MailWatcher,
 };
 
 #[async_trait]
 impl<C: Clock> Store for MemStore<C> {
+    fn watch_mail(&self, watcher: MailWatcher) {
+        self.watchers.add(watcher);
+    }
+
     async fn load_sync_state(
         &self,
         _account: AccountId,
         scope: &SyncScope,
     ) -> Result<Option<SyncState>> {
-        Ok(self.lock().scopes.get(scope).and_then(|c| c.state.clone()))
+        Ok(self.read().scopes.get(scope).and_then(|c| c.state.clone()))
     }
 
     async fn claim_sync_scope(

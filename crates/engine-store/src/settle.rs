@@ -242,6 +242,27 @@ pub fn stays_listed(kind: Option<PendingOpKind>, state: PendingOpState) -> bool 
         || (state == PendingOpState::Failed && kind == Some(PendingOpKind::MailSubmit))
 }
 
+/// Whether an op that settled still has its effect to show: a move, a permanent delete or a report
+/// the server took, or may have taken ([`was_let_go`]). The store shows the message where it was
+/// until a sync reads what became of it, so the op stays in
+/// [`list_mail_edits`](crate::StoreRead::list_mail_edits) until then.
+///
+/// One that `changes_state` ([`StateEdit`](engine_core::write::StateEdit)) has been shown since it
+/// was queued, and one refused or withdrawn has nothing to show.
+#[must_use]
+pub fn awaits_sync(
+    kind: Option<PendingOpKind>,
+    changes_state: bool,
+    state: PendingOpState,
+    detail: Option<&str>,
+) -> bool {
+    matches!(
+        kind,
+        Some(PendingOpKind::MailEdit | PendingOpKind::MailReport)
+    ) && !changes_state
+        && (state == PendingOpState::Succeeded || was_let_go(state, detail))
+}
+
 #[cfg(test)]
 #[path = "settle_tests.rs"]
 mod tests;

@@ -137,7 +137,7 @@ pub(super) fn load_in_flight_ops(
 
 /// The ops still waiting on the resource of `op` that were queued before op `turn`, in id order.
 ///
-/// Starts from the payloads' own key, which only an outstanding op has, as [`load_waiting`] does:
+/// Starts from the payloads' own key, which few ops have, as [`load_waiting`] does:
 /// an account's settled ops stay for ever.
 pub(super) fn load_waiting_before(
     tx: &Transaction<'_>,
@@ -271,17 +271,31 @@ pub(super) fn parse_op_row(raw: OpRow) -> Result<LoadedOp> {
 }
 
 /// The payload of op `id`. An op holds one while something may still dispatch it, which is
-/// every op a claim accepts and every op the queue read lists.
+/// every op a claim accepts and every op the queue read lists, and while its effect is still to be
+/// shown (`engine_store::awaits_sync`).
 pub(super) fn load_payload(conn: &Connection, id: i64) -> Result<Value> {
-    let text: Option<String> = conn
-        .query_row(
-            "SELECT payload FROM pending_op_payload WHERE op_id = ?1",
-            [id],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(convert::backend)?;
-    parse_payload(id, text)
+    parse_payload(id, stored_payload(conn, id)?)
+}
+
+/// The payload of op `id` as stored, if it has one.
+pub(super) fn stored_payload(conn: &Connection, id: i64) -> Result<Option<String>> {
+    conn.query_row(
+        "SELECT payload FROM pending_op_payload WHERE op_id = ?1",
+        [id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(convert::backend)
+}
+
+/// Stores `payload` beside op `id`, which has none.
+pub(super) fn store_payload(tx: &Transaction<'_>, id: i64, payload: &str) -> Result<()> {
+    tx.execute(
+        "INSERT INTO pending_op_payload (op_id, payload) VALUES (?1, ?2)",
+        (id, payload),
+    )
+    .map_err(convert::backend)?;
+    Ok(())
 }
 
 /// Decodes the stored payload of op `id`, which an outstanding op always has.

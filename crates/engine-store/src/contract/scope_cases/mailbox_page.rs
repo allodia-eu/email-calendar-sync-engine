@@ -47,7 +47,7 @@ async fn rest<S: StoreRead>(
     }
 }
 
-async fn delete<S: Store + StoreRead>(store: &S, scope: &SyncScope, key: &str) {
+pub(super) async fn delete<S: Store + StoreRead>(store: &S, scope: &SyncScope, key: &str) {
     let account = scope.account().clone();
     let claim = store
         .claim_sync_scope(account, scope, lease_request("worker", 300))

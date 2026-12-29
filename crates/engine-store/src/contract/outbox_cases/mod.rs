@@ -12,6 +12,7 @@ mod let_go;
 mod lifecycle;
 mod order;
 mod queue;
+mod removals;
 mod replaced;
 
 pub(super) use self::{
@@ -34,11 +35,12 @@ pub(super) use self::{
         a_send_that_failed_stays_listed_until_the_host_acts,
     },
     keyword_edits::{
-        a_change_accepted_within_the_second_a_pass_began_outlasts_it,
+        FLAGGED, SEEN, a_change_accepted_within_the_second_a_pass_began_outlasts_it,
         a_change_to_a_message_not_yet_held_shows_when_it_arrives,
-        a_queued_keyword_change_shows_at_once_and_survives_a_sync,
-        an_accepted_change_outlasts_a_pass_that_read_before_it,
-        only_a_change_that_will_not_happen_goes_back, queued_changes_compose_and_one_can_drop_out,
+        a_queued_keyword_change_shows_at_once_and_survives_a_sync, accepted,
+        an_accepted_change_outlasts_a_pass_that_read_before_it, flag,
+        only_a_change_that_will_not_happen_goes_back, passes_over, queue,
+        queued_changes_compose_and_one_can_drop_out, refused, server_reports, settle, stored,
     },
     label_edits::{
         a_queued_change_never_leaves_a_message_in_no_mailbox,
@@ -47,6 +49,7 @@ pub(super) use self::{
     let_go::{
         a_change_let_go_never_covers_a_later_one, a_change_let_go_shows_until_the_server_says,
         a_change_with_an_unknown_outcome_is_let_go, a_draft_save_with_an_unknown_outcome_is_held,
+        unknown,
     },
     lifecycle::{
         claim_filters_dependencies_and_resources, claim_respects_limit, enqueue_is_idempotent,
@@ -65,6 +68,11 @@ pub(super) use self::{
         a_retryable_failure_comes_back_when_its_backoff_elapses,
         a_retryable_failure_settles_once_its_attempts_run_out,
         the_host_verbs_refuse_what_they_cannot_act_on,
+    },
+    removals::{
+        a_removal_stays_listed_until_a_sync_has_shown_it,
+        a_removal_that_will_not_happen_leaves_at_once,
+        a_removal_waits_for_every_folder_that_holds_the_message,
     },
     replaced::{
         a_newer_change_takes_only_its_own_values, a_newer_op_replaces_what_it_repeats,

@@ -5,6 +5,7 @@ mod apply;
 mod arrival;
 mod categories;
 mod collection_tag;
+mod conversations;
 mod fetch_window;
 mod forget;
 mod labels;
@@ -35,6 +36,14 @@ pub(super) use self::{
     },
     categories::categories_are_kept_until_a_change_carries_them,
     collection_tag::collection_tag_travels_with_the_cursor,
+    conversations::{
+        a_conversation_in_two_folders_stands_once_in_both,
+        a_conversation_that_left_the_folder_is_gone_from_it,
+        a_conversation_that_moves_is_found_by_its_messages,
+        a_deleted_message_leaves_the_place_of_its_page,
+        a_page_counts_conversations_and_not_their_messages,
+        conversations_stand_at_their_newest_message_in_the_folder,
+    },
     fetch_window::fetch_window_travels_with_the_cursor,
     forget::{
         forget_scope_drops_objects_rows_and_cursor, forget_scope_under_a_stale_lease_is_rejected,
@@ -43,7 +52,7 @@ pub(super) use self::{
         a_stored_value_that_is_no_label_is_skipped,
         labels_in_use_come_from_the_messages_memberships,
         replacing_an_accounts_labels_replaces_the_whole_list,
-        rewriting_a_label_changes_every_message_of_the_account,
+        rewriting_a_label_changes_every_message_of_the_account, store_message,
     },
     lease::{
         a_renewed_scope_lease_keeps_a_long_pass_its_own,
@@ -68,7 +77,7 @@ pub(super) use self::{
     mailbox_counts_of::mailbox_counts_of_agrees_with_the_account_wide_counts,
     mailbox_page::pages_after_a_place_join_into_the_list_whatever_changes_above_it,
     mailbox_window::{
-        filed_in_reads_the_scopes_of_an_account_as_one_list,
+        apply_in, filed_in_reads_the_scopes_of_an_account_as_one_list,
         the_newest_mail_filed_in_chosen_mailboxes_is_one_ordered_window,
     },
     occurrences::{
@@ -88,7 +97,8 @@ pub(super) use self::{
     },
     threading::{
         a_bare_message_threads_alone_and_stays, a_provider_thread_is_never_joined_or_moved,
-        a_reply_joins_its_original_across_scopes, a_smaller_owned_id_rekeys_every_member,
-        one_page_that_shares_an_id_is_one_thread, ungrouped_graphed_mail_is_visible_to_the_store,
+        a_reply_joins_its_original_across_scopes, a_smaller_owned_id_rekeys_every_member, message,
+        one_page_that_shares_an_id_is_one_thread, other_scope, sync_page,
+        ungrouped_graphed_mail_is_visible_to_the_store,
     },
 };

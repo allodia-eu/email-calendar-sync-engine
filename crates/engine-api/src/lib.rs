@@ -107,10 +107,10 @@ pub use engine_core::{
     mail::{
         AttachmentPartId, Category, CategoryError, EmailAddress, Envelope, Importance, InlinePart,
         Keyword, Label, LabelAxis, LabelColour, LabelColours, LabelId, LabelIdError,
-        LabelMailboxes, LabelRename, LabelSupport, Mailbox, MailboxAccess, MailboxKind,
-        MailboxRole, Message, MessageAttachment, MessageAttachmentContent, MessageBody,
-        MessageMetadata, Rgb, RgbError, SystemKeyword, ThreadProvenance, ThreadRef,
-        keyword_for_label,
+        LabelMailboxes, LabelRename, LabelSupport, MailState, MailStateChange, Mailbox,
+        MailboxAccess, MailboxKind, MailboxRole, Message, MessageAttachment,
+        MessageAttachmentContent, MessageBody, MessageMetadata, Rgb, RgbError, SystemKeyword,
+        ThreadProvenance, ThreadRef, keyword_for_label,
     },
     // The set-of-containers type an `Event`'s `calendars` and a `Message`'s mailbox memberships
     // are expressed in.
@@ -228,7 +228,8 @@ pub use engine_search::{
 };
 use engine_store::StoreError;
 pub use engine_store::{
-    Confirmation, ContactPhotoFile, MailFilter, MailListRow, MailListScope, MailOrder, MailPlace,
+    ChangedMessages, Confirmation, ContactPhotoFile, ConversationChanges, ConversationPage,
+    MailChanged, MailConversation, MailFilter, MailListRow, MailListScope, MailOrder, MailPlace,
     MailSortKey, MailboxCounts, OccurrenceRow, OpRejection, PendingOpRow, PendingOpState,
     PruneReport, Ranked, SchemaStatus, SortDirection, SourcesDropped, SweepReport, SyncApplied,
     TzdataVersion,
@@ -240,8 +241,9 @@ pub use engine_sync::{
     EventSyncReport, FolderSync, HorizonExpansion, IgnoreCommits, LabelEditOutcome,
     MailEditOutcome, MailEditSent, MailSyncReport, MailboxChange, MailboxEditOutcome,
     MailboxNameError, MailboxPlace, PeopleRebuildReport, ProgressSnapshot, PutDraftOutcome,
-    ReportOutcome, ScopeReach, StreamTuning, SubmitOutcome, SyncCommit, SyncError, SyncObserver,
-    SyncTiming, ThreadRebuildReport, UnexpandableEvent, WithdrawnOp, validate_mailbox_name,
+    QueuedRemoval, ReportOutcome, ScopeReach, StreamTuning, SubmitOutcome, SyncCommit, SyncError,
+    SyncObserver, SyncTiming, ThreadRebuildReport, UnexpandableEvent, WithdrawnOp,
+    validate_mailbox_name,
 };
 pub use scheduling::InboundScheduling;
 

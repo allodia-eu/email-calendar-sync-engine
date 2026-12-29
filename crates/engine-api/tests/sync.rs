@@ -35,6 +35,8 @@ use fixtures::*;
 
 #[path = "sync/arrival.rs"]
 mod arrival;
+#[path = "sync/conversations.rs"]
+mod conversations;
 #[path = "sync/drafts.rs"]
 mod drafts;
 #[path = "sync/expansion.rs"]

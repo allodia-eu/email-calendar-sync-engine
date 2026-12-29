@@ -214,8 +214,6 @@ where
             fetched: progress.fetched,
             total: progress.total,
             upserted: changed_of(&update),
-            removed: removed_of(&update),
-            tombstoned: applied.tombstoned,
             widening: widening.is_some(),
         });
         Ok(Drained::Ended)
@@ -344,14 +342,5 @@ fn changed_of_mut(update: &mut SyncUpdate<Message>) -> &mut [Message] {
     match update {
         SyncUpdate::Delta { changed, .. } => changed,
         SyncUpdate::Snapshot { objects, .. } => objects,
-    }
-}
-
-/// The explicitly-removed keys of an update (empty for a snapshot, whose removals
-/// are computed by present-set diff inside the store).
-fn removed_of(update: &SyncUpdate<Message>) -> &[ProviderKey] {
-    match update {
-        SyncUpdate::Delta { removed, .. } => removed,
-        SyncUpdate::Snapshot { .. } => &[],
     }
 }

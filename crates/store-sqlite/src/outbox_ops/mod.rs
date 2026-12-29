@@ -40,7 +40,8 @@ mod row;
 
 pub(crate) use host::{cancel, confirm, retry_now};
 pub(crate) use read::{
-    list_pending_ops, list_unconfirmed_sends, list_waiting_ops, pending_op_state,
+    edits_shown, list_mail_edits, list_pending_ops, list_unconfirmed_sends, list_waiting_ops,
+    pending_op_state,
 };
 pub(crate) use recover::{recover_dead, recover_interrupted};
 
@@ -135,11 +136,7 @@ fn enqueue_in(conn: &mut Connection, account: &AccountId, op: &PendingOp) -> Res
     let id = tx.last_insert_rowid();
     // Beside the row, so the updates every claim and outcome make to it never write the payload
     // again (schema v20).
-    tx.execute(
-        "INSERT INTO pending_op_payload (op_id, payload) VALUES (?1, ?2)",
-        (id, payload),
-    )
-    .map_err(convert::backend)?;
+    row::store_payload(&tx, id, &payload)?;
     // In the same transaction as the op, so a change is never shown without the op that makes
     // it, nor queued without being shown.
     if let Some(edit) = &op.state_edit {

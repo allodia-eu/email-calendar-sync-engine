@@ -35,6 +35,10 @@ pub(super) struct BeforeClaim<S> {
 
 #[async_trait]
 impl<S: Store + StoreRead> Store for BeforeClaim<S> {
+    fn watch_mail(&self, watcher: engine_store::MailWatcher) {
+        self.inner.watch_mail(watcher);
+    }
+
     async fn load_sync_state(
         &self,
         account: AccountId,

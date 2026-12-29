@@ -15,6 +15,7 @@
 mod apply;
 mod contact;
 pub mod contract;
+mod conversation;
 mod error;
 mod label_rewrite;
 mod lease;
@@ -30,6 +31,7 @@ mod schema_status;
 mod settle;
 mod source;
 mod store;
+mod watch;
 
 pub use apply::{
     ApplyBatch, DerivedWrite, FtsField, FtsRow, OccurrenceRow, PendingReconciliation, PruneReport,
@@ -38,6 +40,9 @@ pub use apply::{
 pub use contact::{
     CachedContactPhoto, ContactPhotoCache, ContactPhotoFile, ContactSourceAvailability,
     ContactSourceSnapshot, ContactStore, PhotoCacheTtl,
+};
+pub use conversation::{
+    ConversationChanges, ConversationPage, ConversationReader, MailConversation,
 };
 pub use error::{Result, StoreError};
 pub use label_rewrite::LabelRewrite;
@@ -53,16 +58,19 @@ pub use outbox::{
     ClaimRejection, Confirmation, LeasedPendingOp, MAX_ATTEMPTS, OpRejection, PendingOpClaim,
     PendingOpRow, PendingOpState, retry_delay,
 };
-pub use place::MailPlace;
-pub use read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, StoreRead};
+pub use place::{MailListRow, MailPlace};
+pub use read::{IndexRowCounts, MailSelector, MailboxCounts, StoreRead};
 pub use replaced::{LeftToDo, is_replaceable, left_after, left_to_do, may_have_gone_out};
 pub use schema_status::SchemaStatus;
 pub use settle::{
-    Recorded, interrupted_outcome, is_held_when_unknown, is_unproven_send, is_withdrawable,
-    record_outcome, settles_on_attempts, stays_listed, unproven_send, was_let_go,
+    Recorded, awaits_sync, interrupted_outcome, is_held_when_unknown, is_unproven_send,
+    is_withdrawable, record_outcome, settles_on_attempts, stays_listed, unproven_send, was_let_go,
 };
 pub use source::{MessageBodyStore, MessageSourceCache, SourcesDropped};
 pub use store::Store;
+pub use watch::{
+    ChangedMessages, MAX_NAMED_MESSAGES, MailChangeLog, MailChanged, MailWatcher, MailWatchers,
+};
 
 /// The version of the engine's **normalization** — how providers decode wire data and
 /// how `engine-core` projects it (subject charset decoding, header parsing, address

@@ -46,10 +46,13 @@ use crate::{
     error::{Result, StoreError},
     lease::{Clock, FenceToken, LeaseRequest},
     outbox::PendingOpState,
+    watch::MailWatchers,
 };
 
 mod contact;
+mod guard;
 mod lifecycle;
+mod list_mail;
 mod list_order;
 mod outbox;
 mod read;
@@ -364,6 +367,7 @@ fn record_observation(
 pub struct MemStore<C> {
     clock: C,
     inner: Mutex<Inner>,
+    watchers: MailWatchers,
 }
 
 impl<C> fmt::Debug for MemStore<C> {
@@ -393,11 +397,8 @@ impl<C: Clock> MemStore<C> {
                 server_sets: HashMap::new(),
                 labels: BTreeMap::new(),
             }),
+            watchers: MailWatchers::default(),
         }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().expect("store mutex poisoned")
     }
 }
 

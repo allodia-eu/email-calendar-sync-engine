@@ -228,6 +228,9 @@ pub(crate) fn apply(
     // of it.
     let written = derived.state_written();
     crate::state_edits::synced(&tx, scope_key, &written, pass)?;
+    if pass.ends {
+        crate::outbox_ops::edits_shown(&tx, scope_key, pass.observed_from)?;
+    }
 
     for rec in reconcile {
         if reconcile_op(&tx, rec, now)? {

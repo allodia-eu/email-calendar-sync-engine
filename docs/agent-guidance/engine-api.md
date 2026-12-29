@@ -25,7 +25,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   a unified inbox**: filtering `mail_window` to a folder shows nothing for a quiet folder whose
   mail is older than the account's newest `limit` rows. Its next rows are `mailbox_page` after the
   last row's `place()`; fewer than `limit` is the end of what is stored, not of the server's
-  folder. A list the person sorted or narrowed
+  folder. A list drawn as conversations is `conversation_page`, kept current by `conversations_of`
+  with the keys `watch_mail` tells after every write, and `queued_removals`, read before the page, names the messages to hide from it
+  until a sync has shown their move or delete. A list the person sorted or narrowed
   (unread, flagged, with files, addressed to them; by sender, subject, size, importance, flag) is
   `mail_list_ordered`, counted by `mail_count`: it ranks the whole folder before the window is
   cut, so the first page is the true top of the order. Complete its conversations with
@@ -173,8 +175,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
 - **The wall clock lives here.** `engine-store` ships only `ManualClock` for
   deterministic tests and never reads wall-clock time itself; the engine's time
   source stays one injected seam. `engine-api` supplies the real one
-  (`SystemClock`, built from `time::OffsetDateTime::now_utc()`, whole-second
-  resolution — enough for lease liveness; it is a wall clock, so cross-step
+  (`SystemClock`, built from `time::OffsetDateTime::now_utc()`, with
+  its fraction, because the store orders an accepted change and the start of a pass within one
+  second; it is a wall clock, so cross-step
   ordering rests on the TTL + `StaleLease` reclaim, not on the clock). It is
   crate-internal (`pub(crate)`) for now — nothing public accepts a clock — and
   becomes public when a clock-injection constructor lands (see deferred seams
@@ -452,9 +455,9 @@ Step 6 lands in small, tested slices. Order and status:
    `engine_http::RequestGate`, one per account (`http-throttling.md`).
 
    Each folder commits **chunk by chunk** under its own lease, reporting a `SyncCommit
-   { scope, fetched, total, upserted, removed, tombstoned, widening }` after each committed
-   chunk — so a UI shows recent mail before the sync finishes **and** splices its list from
-   the exact rows without re-querying. An additive pass checkpoints the cursor per chunk, so a
+   { scope, fetched, total, upserted, widening }` after each committed chunk, so a UI shows
+   progress and recent mail before the sync finishes. Its lists follow `Engine::watch_mail`, which
+   is told of every write and not only a sync's (`store-and-sync.md`). An additive pass checkpoints the cursor per chunk, so a
    mid-stream crash resumes where it stopped; a reconcile re-snapshot holds the cursor
    until its tombstoning final chunk (`store-and-sync.md`). `StreamTuning` sets the
    per-sync depth `window` and decouples the fetch batch (round trips) from the chunk

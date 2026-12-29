@@ -81,7 +81,7 @@ pub fn mail_edit_op(idempotency: &str, edit: &MailEdit) -> Result<PendingOp, Syn
         .map_err(|e| SyncError::Outbox(format!("encode mail edit: {e}")))?;
     let idempotency_key =
         IdempotencyKey::new(idempotency).map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let resource = resource_of(edit.target())?;
+    let resource = ResourceKey::of_message(edit.target());
     let op = PendingOp::new(idempotency_key, PendingOpKind::MailEdit, resource, payload);
     Ok(match edit {
         MailEdit::SetKeywords {
@@ -101,12 +101,6 @@ pub fn mail_edit_op(idempotency: &str, edit: &MailEdit) -> Result<PendingOp, Syn
         } => op.with_state_edit(StateEdit::categories(target.clone(), add, remove)),
         MailEdit::MoveTo { .. } | MailEdit::Delete { .. } => op,
     })
-}
-
-/// The resource every write to the message `target` shares.
-fn resource_of(target: &ProviderKey) -> Result<ResourceKey, SyncError> {
-    ResourceKey::new(format!("mail:{}", target.as_str()))
-        .map_err(|e| SyncError::Outbox(e.to_string()))
 }
 
 /// Queues `edit` durably and returns its op, without reaching the server.
@@ -168,7 +162,7 @@ where
     P: Provider,
     S: Store + StoreRead,
 {
-    let resource = resource_of(edit.target())?;
+    let resource = ResourceKey::of_message(edit.target());
     let leased = match claim_in_turn(store, account, worker, ttl, op, &resource).await? {
         Ok(leased) => leased,
         Err(
@@ -302,7 +296,7 @@ where
         .map_err(|e| SyncError::Outbox(format!("encode message report: {e}")))?;
     let idempotency_key =
         IdempotencyKey::new(idempotency).map_err(|e| SyncError::Outbox(e.to_string()))?;
-    let resource = resource_of(&report.target)?;
+    let resource = ResourceKey::of_message(&report.target);
     let kind = PendingOpKind::MailReport;
     let op = PendingOp::new(idempotency_key, kind, resource.clone(), payload);
     let op = store.enqueue_pending_op(account.clone(), op).await?;

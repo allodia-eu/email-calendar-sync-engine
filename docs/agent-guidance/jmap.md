@@ -55,9 +55,8 @@ body-download concurrency. Reach for it to capture a fixture from observed bytes
   it lands — an **additive** pass (cold backfill or delta) checkpoints the cursor
   per chunk (resumable), a **reconcile** re-snapshot holds it until the tombstoning
   final chunk — and notify a `SyncObserver` with a `SyncCommit { scope, fetched,
-  total, upserted, removed }` (progress *and* the exact rows that changed) so a host
-  renders recent mail, a live "downloaded Y of X", and splices its view **without
-  re-querying**. `StreamTuning` decouples the fetch batch (round trips) from the
+  total, upserted, widening }` so a host shows a live "downloaded Y of X" and announces
+  recent mail; its lists follow `Store::watch_mail`. `StreamTuning` decouples the fetch batch (round trips) from the
   commit chunk (granularity) and carries the per-sync depth `window`;
   `AccountProgress` folds per-folder commits into one account-level figure. The full
   cross-scope orchestrator (dependency-ordered fan-out, outbox workers, tzdata

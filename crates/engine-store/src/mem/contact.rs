@@ -29,7 +29,7 @@ impl<C: Clock> ContactStore for MemStore<C> {
         ttl: PhotoCacheTtl,
     ) -> Result<ContactPhotoCache> {
         let now = self.clock.now();
-        let inner = self.lock();
+        let inner = self.read();
         let Some(cell) = inner
             .contact_photos
             .get(&(account.clone(), contact.clone(), resource.to_owned()))
@@ -98,7 +98,7 @@ impl<C: Clock> ContactStore for MemStore<C> {
         emails: &[CanonicalEmail],
     ) -> Result<BTreeMap<CanonicalEmail, Person>> {
         let wanted: BTreeSet<&CanonicalEmail> = emails.iter().collect();
-        let inner = self.lock();
+        let inner = self.read();
         let mut found = BTreeMap::new();
         for person in &inner.people.people {
             for email in &person.emails {
@@ -113,7 +113,7 @@ impl<C: Clock> ContactStore for MemStore<C> {
     }
 
     async fn contact_sources(&self) -> Result<ContactSourceSnapshot> {
-        let inner = self.lock();
+        let inner = self.read();
         let mut sources = Vec::new();
         for (scope, cell) in &inner.scopes {
             if scope.object_kind() != Some(ObjectKind::ContactCard) {
@@ -138,7 +138,7 @@ impl<C: Clock> ContactStore for MemStore<C> {
     }
 
     async fn people_snapshot(&self) -> Result<PeopleSnapshot> {
-        Ok(self.lock().people.clone())
+        Ok(self.read().people.clone())
     }
 
     async fn replace_people(
@@ -158,7 +158,7 @@ impl<C: Clock> ContactStore for MemStore<C> {
         &self,
         account: Option<AccountId>,
     ) -> Result<Vec<RecipientInteraction>> {
-        let inner = self.lock();
+        let inner = self.read();
         let mut grouped: BTreeMap<CanonicalEmail, InteractionAccumulator> = BTreeMap::new();
         for ((row_account, _, email), cell) in &inner.observations {
             if cell.suppressed || account.as_ref().is_some_and(|filter| filter != row_account) {
@@ -192,7 +192,7 @@ impl<C: Clock> ContactStore for MemStore<C> {
     }
 
     async fn recipient_index_version(&self, account: &AccountId) -> Result<Option<u32>> {
-        Ok(self.lock().recipient_versions.get(account).copied())
+        Ok(self.read().recipient_versions.get(account).copied())
     }
 
     async fn apply_recipient_backfill(
@@ -227,7 +227,7 @@ impl<C: Clock> ContactStore for MemStore<C> {
         &self,
         account: Option<AccountId>,
     ) -> Result<Vec<RecipientCoverage>> {
-        let inner = self.lock();
+        let inner = self.read();
         Ok(match account {
             Some(account) => inner
                 .recipient_coverage

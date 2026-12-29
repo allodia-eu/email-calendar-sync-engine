@@ -33,6 +33,10 @@ reads_through!(Unrecordable, 0);
 
 #[async_trait]
 impl<S: Store> Store for Unrecordable<S> {
+    fn watch_mail(&self, watcher: engine_store::MailWatcher) {
+        self.0.watch_mail(watcher);
+    }
+
     async fn load_sync_state(
         &self,
         account: AccountId,

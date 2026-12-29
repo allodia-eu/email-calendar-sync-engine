@@ -28,7 +28,7 @@ fn category_label(text: &str) -> LabelId {
 }
 
 /// Stores one message of `account` carrying the given keyword and category memberships.
-async fn store_message<S: Store>(
+pub(in crate::contract) async fn store_message<S: Store>(
     store: &S,
     account: &AccountId,
     key: &str,

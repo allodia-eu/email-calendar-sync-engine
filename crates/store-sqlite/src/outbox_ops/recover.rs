@@ -8,14 +8,17 @@ use engine_core::{
     write::{PendingOpKind, PendingOutcome},
 };
 use engine_store::{
-    FenceToken, LeftToDo, PendingOpState, Recorded, Result, interrupted_outcome, is_unproven_send,
-    may_have_gone_out, record_outcome, unproven_send,
+    FenceToken, LeftToDo, PendingOpState, Recorded, Result, awaits_sync, interrupted_outcome,
+    is_unproven_send, may_have_gone_out, record_outcome, unproven_send,
 };
 use rusqlite::{Connection, Transaction};
 
 use super::{
     replaced::{left_to, narrow, replaced},
-    row::{LoadedOp, load_in_flight_ops, load_waiting, load_waiting_before},
+    row::{
+        LoadedOp, load_in_flight_ops, load_waiting, load_waiting_before, store_payload,
+        stored_payload,
+    },
 };
 use crate::convert;
 
@@ -143,6 +146,15 @@ pub(super) fn record(
 /// ops still waiting on its resource lose what it replaced of them in the same transaction: the
 /// store shows a waiting op's change, and would show the older one over the newer.
 fn write(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime, recorded: Recorded) -> Result<()> {
+    let payload = awaits_sync(
+        op.kind,
+        op.keyword_edit.is_some(),
+        recorded.state,
+        recorded.detail.as_deref(),
+    )
+    .then(|| stored_payload(tx, op.id))
+    .transpose()?
+    .flatten();
     let gone_out = may_have_gone_out(recorded.state, recorded.detail.as_deref());
     let settled_at = recorded
         .state
@@ -167,6 +179,10 @@ fn write(tx: &Transaction<'_>, op: &LoadedOp, now: UtcDateTime, recorded: Record
         ),
     )
     .map_err(convert::backend)?;
+    if let Some(payload) = payload {
+        // Settling dropped it (schema v20).
+        store_payload(tx, op.id, &payload)?;
+    }
     if recorded.state.is_terminal()
         && let Some(edit) = &op.keyword_edit
     {

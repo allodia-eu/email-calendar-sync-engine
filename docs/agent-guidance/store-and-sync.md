@@ -114,6 +114,20 @@ mailbox list is built from. Five selectors, one projection:
 - `Threads(&[ThreadId])` and `Keys(&[ProviderKey])` — targeted seeks, one cached
   statement per value, against `message_account_thread` / `message_account_key`.
 
+**A threaded list is `StoreRead::list_conversations`** (`Engine::conversation_page`): a page of
+conversations below a `MailPlace`, and whether more follow. A conversation stands at its newest
+message *filed in the folders listed*, so a reply in Sent does not move it. The rule is written once,
+in `engine_store::ConversationReader`, over the backend's own `list_mail`: walk `FiledIn` below the
+place, read each conversation met once by `Threads`, and leave out one that has a message at or above
+the place. It adds no SQL and no index. A page does not read the pages before it, but it does walk
+past the older members of conversations that stand higher up. SQLite runs it in one read
+transaction, so a commit between two statements cannot hide a conversation.
+`StoreRead::conversations_of` answers for changed keys. A tombstone deletes the message's row and its
+thread with it, so a removed key names no conversation: it comes back in `gone`, and the caller finds
+the conversation through the members that are left. The next page starts after the last *page's* end:
+a changed conversation that stands below it is left out until its page is read, or the pages between
+would be skipped.
+
 Order is `date_utc DESC` with undated mail last, ties broken on the row's own identity
 so the window a `LIMIT` cuts is the same on every read of an unchanged store — a host
 reconciling by row id must not see movement a data change did not cause.
@@ -670,17 +684,33 @@ inside when the window of any mailbox it is filed in admits it** (`MailboxWindow
 
 **Change events (`SyncObserver` / `SyncCommit`).** After every committed chunk the
 orchestrator calls the caller's `SyncObserver::committed` with a `SyncCommit { scope,
-fetched, total, upserted, removed, tombstoned, widening }` — the running progress *and* the exact
-rows that just landed (borrowed, zero-copy on the engine side). `widening` marks a commit of a
-widening's band, whose `fetched`/`total` count the band alone, so a host can label it older mail. A host splices its view from
-`upserted`/`removed` **without re-querying** the mailbox. (Reconcile tombstones are
-computed by present-set diff inside the store, so they are not enumerated in `removed`;
-the pass's `SyncApplied::tombstoned` count signals a host may re-read to reconcile.)
+fetched, total, upserted, widening }`: the running progress and the messages that just landed
+(borrowed, zero-copy on the engine side), to announce new mail with. `widening` marks a commit of a
+widening's band, whose `fetched`/`total` count the band alone, so a host can label it older mail.
+It is not a list of what changed: that is `watch_mail`, below.
 `IgnoreCommits` is the no-op sink, and a closure is a `SyncObserver` via the blanket
 impl. `AccountProgress` is a ready-made observer that folds per-scope commits into one
 account-level "downloaded Y of X" over a concurrent per-folder fan-out — keeping the
 total indeterminate until every expected scope has reported one (so the bar never
 rebases upward as later folders start) and tracking in-flight passes via `begin`/`finish`.
+
+**What changed of the stored mail (`Store::watch_mail`, `Engine::watch_mail`).** After every write
+that changed a message, whatever made it, each watcher is called with one `MailChanged { account,
+messages }` an account: the keys, or `All` past `MAX_NAMED_MESSAGES`. A host asks
+`conversations_of` about the keys, or reads the pages shown again.
+- **No write path reports for itself.** `store-sqlite/src/mail_watch.rs` sets `TEMP` triggers on
+  `message`, `membership` and the outbox's payloads on the writer connection, which is the only one that writes; the
+  commit and rollback hooks decide what is told, and `SqliteStore::call` tells it once the writer
+  is free. The reference store compares its rows as its write guard is dropped
+  (`mem/guard.rs`). A new write needs no line for it. ⚠️ A new **table** that a mail row is read
+  from does: add it to `TABLES`, and to `MailRows` of the reference store.
+- ⚠️ `INSERT OR REPLACE` deletes the row it replaces without firing its delete trigger. The writes
+  here are `ON CONFLICT DO UPDATE`, which fires; keep to it.
+- A watcher runs on the thread that wrote, before the write returns. One that panics is passed
+  over: the write is committed, so it may not look failed.
+- Another store object on the same file, another process included, is not seen.
+- It costs about 5 % on a first sync of 100,000 messages, and no measurable memory. SQLite's
+  preupdate hook costs less, but `rusqlite` builds it only where `libclang` is installed.
 
 ## Derived-data maintenance (writes not driven by sync)
 
@@ -1113,7 +1143,7 @@ one event never race on either provider.
   | The op | What it becomes | How it ends |
   |---|---|---|
   | a send, a draft save (`is_held_when_unknown`) | held in `NeedsConfirmation`, listed, with its payload: it may be the only copy of what the user wrote | the host's answer; a send also by its copy in Sent; a draft save also by a later save of the draft, or withdrawn |
-  | any other change | **let go**: `Cancelled` with the detail kept (`was_let_go`), not listed, its payload dropped | at once; the next sync shows what the server holds, and the user may make the change again |
+  | any other change | **let go**: `Cancelled` with the detail kept (`was_let_go`), not listed as waiting | at once; the next sync shows what the server holds, and the user may make the change again |
 
   Neither blocks its resource. An op that waited on a change let go is withdrawn with it. The
   caller gets the provider's error (`ApiError::may_have_applied`), and a drain reports
@@ -1302,6 +1332,20 @@ one event never race on either provider.
   build reads `detail` as text and clears it at its own next failure, so a row it touches loses the
   mark.
 
+- **A removal stays listed until a sync has shown it.** The store shows a moved, deleted or
+  reported message where it was until a pass reads what became of it, so its op outlives its answer
+  in `list_mail_edits` (`engine_store::awaits_sync`): accepted or let go, it leaves in the commit
+  that ends a pass which began after it settled; refused or withdrawn, at once. A pass speaks for
+  its own scope, so while another scope holds the message the op stays until that one's pass ends:
+  on Graph a message keeps its key across folders, and where the destination syncs first the op
+  leaves with the destination's next pass. In a folder whose passes never end it stays.
+  The payload is the mark: a settled op that still has one is not shown yet. An op an earlier version settled, which has none, is not listed.
+- **What the queue takes out of a folder is typed.** `engine_sync::queued_removal` reads a move, a
+  permanent delete or a report back from its row (`Engine::queued_removals`), so a host does not
+  decode payloads. It asks `list_mail_edits`, which leaves the payload of a queued draft unread.
+  A host reads it before the page. A message's resource key is `ResourceKey::of_message`, and only
+  that: the watcher reads the message back from it (`ResourceKey::message`). The folder left is there only when a move names its source; nothing else in the
+  outbox records one.
 - **The queue is readable, and withdrawable.** `StoreRead::list_pending_ops(account)` returns
   every row that has not settled, and every send that settled `Failed`
   (`engine_store::stays_listed`), in enqueue order, with its kind, payload, attempts, backoff
@@ -1433,7 +1477,8 @@ one event never race on either provider.
   of that op, and the ops include **sends**. Its **payload** is another matter: it lives beside
   the row in `pending_op_payload` and goes when the op reaches a state nothing dispatches from,
   by a trigger whose condition is `engine_store::stays_listed` negated, so a send that settled
-  `Failed` or awaits confirmation keeps it. The payload is where the size is (a draft carries
+  `Failed` or awaits confirmation keeps it, and an edit no sync has shown yet gets it back until
+  one has. The payload is where the size is (a draft carries
   its attachments): one store with three weeks of drafts held 707 MB of settled payloads in
   1.5 GB. Beside the row it is also written once, rather than again by every claim and outcome,
   since SQLite rewrites a whole record on any `UPDATE` (schema v20).
@@ -1580,7 +1625,8 @@ pub trait Store: Send + Sync {
         op: PendingOp,
     ) -> Result<PendingOpId>; // idempotent by (account, op key); PendingOp carries no account
     async fn list_pending_ops(&self, account: AccountId) -> Result<Vec<PendingOpRow>>;
-    // and `list_unconfirmed_sends`, its sends awaiting confirmation
+    // and `list_unconfirmed_sends`, its sends awaiting confirmation, and `list_mail_edits`, its
+    // edits and reports of messages: neither reads another op's payload
     async fn cancel_pending_op(
         &self,
         account: AccountId,

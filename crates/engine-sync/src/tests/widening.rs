@@ -41,8 +41,8 @@ fn wide() -> MailboxWindows {
     since(2026, 1).into()
 }
 
-/// Every commit the observer saw, as `(widening, fetched, total, tombstoned)`.
-type Commits = Mutex<Vec<(bool, usize, Option<usize>, usize)>>;
+/// Every commit the observer saw, as `(widening, fetched, total)`.
+type Commits = Mutex<Vec<(bool, usize, Option<usize>)>>;
 
 async fn pass_seen(
     provider: &Banded,
@@ -51,12 +51,10 @@ async fn pass_seen(
     commits: &Commits,
 ) -> super::super::MailSyncReport {
     let observer = |commit: &SyncCommit<'_>| {
-        commits.lock().unwrap().push((
-            commit.widening,
-            commit.fetched,
-            commit.total,
-            commit.tombstoned,
-        ));
+        commits
+            .lock()
+            .unwrap()
+            .push((commit.widening, commit.fetched, commit.total));
     };
     sync_mail(
         core::slice::from_ref(provider),
@@ -177,7 +175,7 @@ async fn a_band_tombstones_nothing_and_reports_progress_against_its_own_total() 
         .collect();
     assert_eq!(
         band,
-        [(true, 1, Some(2), 0), (true, 2, Some(2), 0)],
+        [(true, 1, Some(2)), (true, 2, Some(2))],
         "one commit per band chunk, counted against the band's own total"
     );
     let keys: Vec<String> = objects(&store)
