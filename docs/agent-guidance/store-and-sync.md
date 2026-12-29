@@ -114,19 +114,30 @@ mailbox list is built from. Five selectors, one projection:
 - `Threads(&[ThreadId])` and `Keys(&[ProviderKey])` — targeted seeks, one cached
   statement per value, against `message_account_thread` / `message_account_key`.
 
-**A threaded list is `StoreRead::list_conversations`** (`Engine::conversation_page`): a page of
-conversations below a `MailPlace`, and whether more follow. A conversation stands at its newest
-message *filed in the folders listed*, so a reply in Sent does not move it. The rule is written once,
-in `engine_store::ConversationReader`, over the backend's own `list_mail`: walk `FiledIn` below the
-place, read each conversation met once by `Threads`, and leave out one that has a message at or above
-the place. It adds no SQL and no index. A page does not read the pages before it, but it does walk
-past the older members of conversations that stand higher up. SQLite runs it in one read
-transaction, so a commit between two statements cannot hide a conversation.
-`StoreRead::conversations_of` answers for changed keys. A tombstone deletes the message's row and its
-thread with it, so a removed key names no conversation: it comes back in `gone`, and the caller finds
-the conversation through the members that are left. The next page starts after the last *page's* end:
-a changed conversation that stands below it is left out until its page is read, or the pages between
-would be skipped.
+**A list on screen is `StoreRead::list_mail_page`** (`Engine::mail_list_page`): a page of entries
+below a `MailPlace`, and whether more follow. `MailListGrouping` says what an entry is, a message or
+a conversation, and nothing else differs. An entry stands at its newest message *filed in the
+folders listed*, so a reply in Sent does not move a conversation. The rule is written once, in
+`engine_store::MailListReader`, over the backend's own reads (`MailListSource`): walk `FiledIn` below
+the place, read each conversation met once by `Threads`, and list it when the walk reaches the place
+it stands at, which is never for one that stands at or above the start. It adds no SQL and no index. A
+page does not read the pages before it, but it does walk past the older members of conversations that
+stand higher up. SQLite runs it in one read transaction, the queue included, so a commit between two
+statements can neither hide a conversation nor show a message that was moved away.
+
+**The list hides what the queue takes out of it.** A message whose removal `list_mail_edits` lists is
+left out of the folder it leaves (`removal.rs`, `Removals::hide`), so an entry stands at its newest
+message that is not hidden, and has no place without one. Nothing else decides when a removal is over.
+A delete names no folder: the reader takes the account's Trash from the stored mailbox with that
+role, as the JMAP adapter does. Where none has it, a delete hides the message in every folder. In a
+list of several folders of one account, a message moved from one to another is left out until a sync
+has stored it in the second. `mailbox_page`, `mailbox_window` and `mail_by_keys` hide nothing.
+
+`StoreRead::list_mail_changes` answers for changed keys, by the same rules. A tombstone deletes the
+message's row and its thread with it, so a removed key names no conversation: it comes back in `gone`,
+as a hidden one does, and the caller finds the conversation through the members that are left. The next
+page starts after the last *page's* end: a changed entry that stands below it is left out until its
+page is read, or the pages between would be skipped.
 
 Order is `date_utc DESC` with undated mail last, ties broken on the row's own identity
 so the window a `LIMIT` cuts is the same on every read of an unchanged store — a host
@@ -697,7 +708,7 @@ rebases upward as later folders start) and tracking in-flight passes via `begin`
 **What changed of the stored mail (`Store::watch_mail`, `Engine::watch_mail`).** After every write
 that changed a message, whatever made it, each watcher is called with one `MailChanged { account,
 messages }` an account: the keys, or `All` past `MAX_NAMED_MESSAGES`. A host asks
-`conversations_of` about the keys, or reads the pages shown again.
+`mail_list_changes` about the keys, or reads the pages shown again.
 - **No write path reports for itself.** `store-sqlite/src/mail_watch.rs` sets `TEMP` triggers on
   `message`, `membership` and the outbox's payloads on the writer connection, which is the only one that writes; the
   commit and rollback hooks decide what is told, and `SqliteStore::call` tells it once the writer
@@ -1340,12 +1351,14 @@ one event never race on either provider.
   on Graph a message keeps its key across folders, and where the destination syncs first the op
   leaves with the destination's next pass. In a folder whose passes never end it stays.
   The payload is the mark: a settled op that still has one is not shown yet. An op an earlier version settled, which has none, is not listed.
-- **What the queue takes out of a folder is typed.** `engine_sync::queued_removal` reads a move, a
-  permanent delete or a report back from its row (`Engine::queued_removals`), so a host does not
-  decode payloads. It asks `list_mail_edits`, which leaves the payload of a queued draft unread.
-  A host reads it before the page. A message's resource key is `ResourceKey::of_message`, and only
-  that: the watcher reads the message back from it (`ResourceKey::message`). The folder left is there only when a move names its source; nothing else in the
-  outbox records one.
+- **What the queue takes out of a folder is typed.** `engine_store::queued_removal` reads a move, a
+  permanent delete or a report back from its row, for the list reads that hide its message and for a
+  host that shows what is under way (`Engine::queued_removals`), so a host does not decode payloads.
+  It is why `engine-store` depends on `engine-provider`, which holds the request types. It asks
+  `list_mail_edits`, which leaves the payload of a queued draft unread. A message's resource key is
+  `ResourceKey::of_message`, and only that: the watcher reads the message back from it
+  (`ResourceKey::message`). The folder left is there only when a move names its source; nothing else
+  in the outbox records one.
 - **The queue is readable, and withdrawable.** `StoreRead::list_pending_ops(account)` returns
   every row that has not settled, and every send that settled `Failed`
   (`engine_store::stays_listed`), in enqueue order, with its kind, payload, attempts, backoff

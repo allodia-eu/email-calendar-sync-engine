@@ -28,7 +28,6 @@ mod mail;
 mod mailbox;
 mod mailbox_plan;
 mod precedence;
-mod removal;
 mod sent_keywords;
 mod submit;
 mod turns;
@@ -61,7 +60,6 @@ pub use mail::{
 };
 pub use mailbox::{MailboxEditOutcome, edit_mailbox};
 pub use mailbox_plan::{MailboxChange, MailboxPlace};
-pub use removal::{QueuedRemoval, queued_removal};
 use submit::StoreHandOver;
 pub use submit::{SubmitOutcome, submit_mail};
 // Tokio's own `Instant`, so the wait's bound holds under a paused test clock too.

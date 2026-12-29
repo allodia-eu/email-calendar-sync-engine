@@ -16,9 +16,9 @@ use engine_core::{
     write::{PendingOpId, ResourceKey},
 };
 use engine_store::{
-    Clock, ConversationChanges, ConversationPage, IndexRowCounts, MailFilter, MailListRow,
-    MailListScope, MailOrder, MailPlace, MailSelector, MailboxCounts, OccurrenceRow, PendingOpRow,
-    PendingOpState, Result, SchemaStatus, StoreRead,
+    Clock, IndexRowCounts, MailFilter, MailListChanges, MailListGrouping, MailListPage,
+    MailListRow, MailListScope, MailOrder, MailPlace, MailSelector, MailboxCounts, OccurrenceRow,
+    PendingOpRow, PendingOpState, Result, SchemaStatus, StoreRead,
 };
 use serde_json::Value;
 
@@ -26,7 +26,7 @@ use crate::{
     SqliteStore, arrival,
     convert::scope_key,
     derived_ops, label_ops, mail_ops,
-    mail_ops::{conversation, ordered},
+    mail_ops::{list_page, ordered},
     object_ops, outbox_ops, scope_ops,
 };
 
@@ -125,26 +125,38 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
             .await
     }
 
-    async fn list_conversations(
+    async fn list_mail_page(
         &self,
         mailboxes: &[(AccountId, MailboxId)],
+        grouping: MailListGrouping,
         after: Option<&MailPlace>,
         limit: usize,
-    ) -> Result<ConversationPage> {
+    ) -> Result<MailListPage> {
         let (mailboxes, after) = (mailboxes.to_vec(), after.cloned());
-        self.read(move |conn| conversation::page(conn, &mailboxes, after.as_ref(), limit))
-            .await
+        let now = self.clock.now();
+        self.read(move |conn| {
+            list_page::read(conn, now, &mailboxes, grouping, |list| {
+                list.page(after.as_ref(), limit)
+            })
+        })
+        .await
     }
 
-    async fn conversations_of(
+    async fn list_mail_changes(
         &self,
         mailboxes: &[(AccountId, MailboxId)],
+        grouping: MailListGrouping,
         account: &AccountId,
         keys: &[ProviderKey],
-    ) -> Result<ConversationChanges> {
+    ) -> Result<MailListChanges> {
         let (mailboxes, account, keys) = (mailboxes.to_vec(), account.clone(), keys.to_vec());
-        self.read(move |conn| conversation::of_keys(conn, &mailboxes, &account, &keys))
-            .await
+        let now = self.clock.now();
+        self.read(move |conn| {
+            list_page::read(conn, now, &mailboxes, grouping, |list| {
+                list.of_keys(&account, &keys)
+            })
+        })
+        .await
     }
 
     async fn list_mail_ordered(

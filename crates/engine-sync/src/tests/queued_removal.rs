@@ -1,10 +1,10 @@
 //! The queued writes that take a message out of a folder, read back from either store's queue.
 
 use engine_provider::{MessageReport, ReportVerdict};
-use engine_store::mem::MemStore;
+use engine_store::{QueuedRemoval, mem::MemStore, queued_removal};
 
 use super::*;
-use crate::{QueuedRemoval, queue_mail_edit, queued_removal};
+use crate::queue_mail_edit;
 
 fn id(name: &str) -> MailboxId {
     MailboxId::try_from(name).unwrap()

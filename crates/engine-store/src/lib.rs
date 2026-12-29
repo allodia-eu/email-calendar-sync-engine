@@ -15,17 +15,18 @@
 mod apply;
 mod contact;
 pub mod contract;
-mod conversation;
 mod error;
 mod label_rewrite;
 mod lease;
 mod list_order;
+mod list_page;
 pub mod mem;
 mod order;
 mod outbox;
 mod place;
 mod read;
 mod read_counts;
+mod removal;
 mod replaced;
 mod schema_status;
 mod settle;
@@ -41,9 +42,6 @@ pub use contact::{
     CachedContactPhoto, ContactPhotoCache, ContactPhotoFile, ContactSourceAvailability,
     ContactSourceSnapshot, ContactStore, PhotoCacheTtl,
 };
-pub use conversation::{
-    ConversationChanges, ConversationPage, ConversationReader, MailConversation,
-};
 pub use error::{Result, StoreError};
 pub use label_rewrite::LabelRewrite;
 pub use lease::{
@@ -53,6 +51,9 @@ pub use list_order::{
     MailFilter, MailListScope, MailOrder, MailSortKey, Ranked, SortDirection, importance_rank,
     normalized_addresses, sender_sort_key, sort_text, subject_sort_key,
 };
+pub use list_page::{
+    MailListChanges, MailListEntry, MailListGrouping, MailListPage, MailListReader, MailListSource,
+};
 pub use order::{Standing, is_drained, will_run};
 pub use outbox::{
     ClaimRejection, Confirmation, LeasedPendingOp, MAX_ATTEMPTS, OpRejection, PendingOpClaim,
@@ -60,6 +61,7 @@ pub use outbox::{
 };
 pub use place::{MailListRow, MailPlace};
 pub use read::{IndexRowCounts, MailSelector, MailboxCounts, StoreRead};
+pub use removal::{QueuedRemoval, queued_removal};
 pub use replaced::{LeftToDo, is_replaceable, left_after, left_to_do, may_have_gone_out};
 pub use schema_status::SchemaStatus;
 pub use settle::{

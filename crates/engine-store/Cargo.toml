@@ -9,6 +9,9 @@ license.workspace = true
 
 [dependencies]
 engine-core = { workspace = true }
+# Only `MailEdit` and `MessageReport`, the payloads `queued_removal` reads back: a list leaves out
+# what a queued move, delete or report takes out of its folder.
+engine-provider = { workspace = true }
 async-trait = { workspace = true }
 icu_normalizer = { workspace = true }
 serde = { workspace = true }

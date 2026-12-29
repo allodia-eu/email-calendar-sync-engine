@@ -602,6 +602,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "engine-core",
+ "engine-provider",
  "icu_normalizer",
  "serde",
  "serde_json",

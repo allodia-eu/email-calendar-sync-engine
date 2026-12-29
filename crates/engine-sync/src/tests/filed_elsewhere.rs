@@ -1,7 +1,7 @@
 //! A change of filing reaches the store's watcher, so a list kept by changed message follows it.
 
 use engine_core::mail::MailState;
-use engine_store::{ChangedMessages, MailChanged};
+use engine_store::{ChangedMessages, MailChanged, MailListGrouping};
 
 use super::*;
 
@@ -55,7 +55,9 @@ async fn a_message_filed_elsewhere_is_told_to_the_watcher() {
     };
     assert_eq!(*told.lock().unwrap(), [named]);
     let inbox = [(account(), id("a"))];
-    let changes = store.conversations_of(&inbox, &account(), &both).await;
+    let changes = store
+        .list_mail_changes(&inbox, MailListGrouping::Conversations, &account(), &both)
+        .await;
     let changes = changes.unwrap();
     assert_eq!(changes.gone, [key("out")]);
     assert_eq!(changes.current[0].place.key, key("in"));
