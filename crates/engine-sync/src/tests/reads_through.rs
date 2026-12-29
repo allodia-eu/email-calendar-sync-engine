@@ -17,9 +17,9 @@ macro_rules! reads_through {
                 write::{PendingOpId, ResourceKey},
             };
             use engine_store::{
-                ConversationChanges, ConversationPage, IndexRowCounts, MailFilter, MailListRow,
-                MailListScope, MailOrder, MailPlace, MailSelector, MailboxCounts, OccurrenceRow,
-                PendingOpRow, PendingOpState, SchemaStatus, StoreError, StoreRead,
+                IndexRowCounts, MailFilter, MailListChanges, MailListGrouping, MailListPage,
+                MailListRow, MailListScope, MailOrder, MailPlace, MailSelector, MailboxCounts,
+                OccurrenceRow, PendingOpRow, PendingOpState, SchemaStatus, StoreError, StoreRead,
             };
             use serde_json::Value;
 
@@ -92,24 +92,28 @@ macro_rules! reads_through {
                     self.$inner.has_ungrouped_graphed_mail(account).await
                 }
 
-                async fn list_conversations(
+                async fn list_mail_page(
                     &self,
                     mailboxes: &[(AccountId, MailboxId)],
+                    grouping: MailListGrouping,
                     after: Option<&MailPlace>,
                     limit: usize,
-                ) -> Result<ConversationPage> {
+                ) -> Result<MailListPage> {
                     self.$inner
-                        .list_conversations(mailboxes, after, limit)
+                        .list_mail_page(mailboxes, grouping, after, limit)
                         .await
                 }
 
-                async fn conversations_of(
+                async fn list_mail_changes(
                     &self,
                     mailboxes: &[(AccountId, MailboxId)],
+                    grouping: MailListGrouping,
                     account: &AccountId,
                     keys: &[ProviderKey],
-                ) -> Result<ConversationChanges> {
-                    self.$inner.conversations_of(mailboxes, account, keys).await
+                ) -> Result<MailListChanges> {
+                    self.$inner
+                        .list_mail_changes(mailboxes, grouping, account, keys)
+                        .await
                 }
 
                 async fn list_mail_ordered(

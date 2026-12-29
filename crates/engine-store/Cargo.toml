@@ -9,6 +9,9 @@ license.workspace = true
 
 [dependencies]
 engine-core = { workspace = true }
+# Only `MailEdit` and `MessageReport`, the payloads `queued_removal` reads back, and `MailRemoval`,
+# the rule for which folders each takes its message out of.
+engine-provider = { workspace = true }
 async-trait = { workspace = true }
 icu_normalizer = { workspace = true }
 serde = { workspace = true }

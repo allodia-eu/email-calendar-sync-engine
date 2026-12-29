@@ -21,9 +21,9 @@ pub(crate) use crate::place::MailListRow;
 pub use crate::read_counts::{IndexRowCounts, MailboxCounts};
 use crate::{
     apply::OccurrenceRow,
-    conversation::{ConversationChanges, ConversationPage},
     error::Result,
     list_order::{MailFilter, MailListScope, MailOrder},
+    list_page::{MailListChanges, MailListGrouping, MailListPage},
     outbox::{PendingOpRow, PendingOpState},
     place::MailPlace,
     schema_status::SchemaStatus,
@@ -233,31 +233,34 @@ pub trait StoreRead: Send + Sync {
         limit: usize,
     ) -> Result<Vec<MailListRow>>;
 
-    /// The first `limit` conversations of the list `mailboxes` make that stand below `after`
-    /// ([`MailConversation`](crate::MailConversation)), read from one state of the store.
+    /// The first `limit` entries of the list `mailboxes` make that stand below `after`
+    /// ([`MailListEntry`](crate::MailListEntry)), without what a queued removal takes out of it,
+    /// read from one state of the store.
     ///
     /// # Errors
     ///
     /// Returns `StoreError::Backend` on a backend failure.
-    async fn list_conversations(
+    async fn list_mail_page(
         &self,
         mailboxes: &[(AccountId, MailboxId)],
+        grouping: MailListGrouping,
         after: Option<&MailPlace>,
         limit: usize,
-    ) -> Result<ConversationPage>;
+    ) -> Result<MailListPage>;
 
-    /// The conversations of that list that `keys`, messages of `account`, are in now, and the keys
-    /// that are in none of them, read from one state of the store.
+    /// The entries of that list that `keys`, messages of `account`, are in now, and the keys that
+    /// are in none of them, read from one state of the store.
     ///
     /// # Errors
     ///
     /// Returns `StoreError::Backend` on a backend failure.
-    async fn conversations_of(
+    async fn list_mail_changes(
         &self,
         mailboxes: &[(AccountId, MailboxId)],
+        grouping: MailListGrouping,
         account: &AccountId,
         keys: &[ProviderKey],
-    ) -> Result<ConversationChanges>;
+    ) -> Result<MailListChanges>;
 
     /// The rows of `scope` that meet `filter` (every row when `None`), ranked by `order`
     /// ([`MailOrder::compare`]) and capped at `limit`: a folder's list sorted or narrowed by the

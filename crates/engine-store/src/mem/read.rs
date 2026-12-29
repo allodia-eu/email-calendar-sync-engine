@@ -15,13 +15,13 @@ use engine_core::{
 };
 use serde_json::Value;
 
-use super::{MemStore, ScopeCell, list_mail::list_mail};
+use super::{Inner, MemStore, ScopeCell, list_mail::list_mail};
 use crate::{
     apply::OccurrenceRow,
-    conversation::{ConversationChanges, ConversationPage, ConversationReader},
     error::Result,
     lease::Clock,
     list_order::{MailFilter, MailListScope, MailOrder},
+    list_page::{MailListChanges, MailListGrouping, MailListPage, MailListReader, MailListSource},
     outbox::{PendingOpRow, PendingOpState},
     place::MailPlace,
     read::{IndexRowCounts, MailListRow, MailSelector, MailboxCounts, StoreRead},
@@ -36,27 +36,72 @@ impl<C: Clock> MemStore<C> {
         account: &AccountId,
         keep: impl Fn(&super::OpCell, &Recorded) -> bool,
     ) -> Result<Vec<PendingOpRow>> {
-        let now = self.clock.now();
-        let inner = self.read();
-        let mut rows = Vec::new();
-        for (id, cell) in inner.ops.iter().filter(|(_, op)| op.account == *account) {
-            let view = cell.view(now)?;
-            if keep(cell, &view) {
-                rows.push(PendingOpRow {
-                    id: *id,
-                    kind: Some(cell.op.kind),
-                    idempotency_key: cell.op.idempotency_key.clone(),
-                    resource_key: cell.op.resource_key.clone(),
-                    payload: cell.op.payload.clone(),
-                    state: view.state,
-                    attempts: view.attempts,
-                    next_attempt_at: view.next_attempt_at,
-                    failure_class: view.failure_class,
-                    detail: view.detail,
-                });
-            }
+        rows_of(&self.read(), account, self.clock.now(), keep)
+    }
+}
+
+/// `account`'s ops in `inner` that `keep` keeps by what a read at `now` shows of them, in the order
+/// queued.
+fn rows_of(
+    inner: &Inner,
+    account: &AccountId,
+    now: UtcDateTime,
+    keep: impl Fn(&super::OpCell, &Recorded) -> bool,
+) -> Result<Vec<PendingOpRow>> {
+    let mut rows = Vec::new();
+    for (id, cell) in inner.ops.iter().filter(|(_, op)| op.account == *account) {
+        let view = cell.view(now)?;
+        if keep(cell, &view) {
+            rows.push(PendingOpRow {
+                id: *id,
+                kind: Some(cell.op.kind),
+                idempotency_key: cell.op.idempotency_key.clone(),
+                resource_key: cell.op.resource_key.clone(),
+                payload: cell.op.payload.clone(),
+                state: view.state,
+                attempts: view.attempts,
+                next_attempt_at: view.next_attempt_at,
+                failure_class: view.failure_class,
+                detail: view.detail,
+            });
         }
-        Ok(rows)
+    }
+    Ok(rows)
+}
+
+/// A list's reads, over one locked state.
+struct ListSource<'a> {
+    inner: &'a Inner,
+    now: UtcDateTime,
+}
+
+impl MailListSource for ListSource<'_> {
+    fn list_mail(
+        &self,
+        accounts: &[AccountId],
+        select: MailSelector<'_>,
+        limit: usize,
+    ) -> Result<Vec<MailListRow>> {
+        Ok(list_mail(self.inner, accounts, select, limit))
+    }
+
+    fn list_mail_edits(&self, account: &AccountId) -> Result<Vec<PendingOpRow>> {
+        rows_of(self.inner, account, self.now, |cell, view| {
+            cell.is_listed_edit(view.state, view.detail.as_deref())
+        })
+    }
+
+    fn account_scopes(&self, account: &AccountId) -> Result<Vec<SyncScope>> {
+        let scopes = self.inner.scopes.keys();
+        Ok(scopes
+            .filter(|scope| scope.account() == account)
+            .cloned()
+            .collect())
+    }
+
+    fn objects(&self, scope: &SyncScope) -> Result<Vec<Value>> {
+        let cell = self.inner.scopes.get(scope);
+        Ok(cell.map_or_else(Vec::new, |cell| cell.objects.values().cloned().collect()))
     }
 }
 
@@ -191,28 +236,30 @@ impl<C: Clock> StoreRead for MemStore<C> {
         Ok(list_mail(&self.read(), accounts, select, limit))
     }
 
-    async fn list_conversations(
+    async fn list_mail_page(
         &self,
         mailboxes: &[(AccountId, MailboxId)],
+        grouping: MailListGrouping,
         after: Option<&MailPlace>,
         limit: usize,
-    ) -> Result<ConversationPage> {
+    ) -> Result<MailListPage> {
         let inner = self.read();
-        let read =
-            |of: &[AccountId], select: MailSelector<'_>, n| Ok(list_mail(&inner, of, select, n));
-        ConversationReader::new(mailboxes, read).page(after, limit)
+        let now = self.clock.now();
+        let source = ListSource { inner: &inner, now };
+        MailListReader::new(source, mailboxes, grouping)?.page(after, limit)
     }
 
-    async fn conversations_of(
+    async fn list_mail_changes(
         &self,
         mailboxes: &[(AccountId, MailboxId)],
+        grouping: MailListGrouping,
         account: &AccountId,
         keys: &[ProviderKey],
-    ) -> Result<ConversationChanges> {
+    ) -> Result<MailListChanges> {
         let inner = self.read();
-        let read =
-            |of: &[AccountId], select: MailSelector<'_>, n| Ok(list_mail(&inner, of, select, n));
-        ConversationReader::new(mailboxes, read).of_keys(account, keys)
+        let now = self.clock.now();
+        let source = ListSource { inner: &inner, now };
+        MailListReader::new(source, mailboxes, grouping)?.of_keys(account, keys)
     }
 
     async fn list_mail_ordered(
@@ -348,9 +395,9 @@ impl<C: Clock> StoreRead for MemStore<C> {
     }
 
     async fn list_mail_edits(&self, account: AccountId) -> Result<Vec<PendingOpRow>> {
-        self.rows_of(&account, |cell, view| {
-            cell.is_listed_edit(view.state, view.detail.as_deref())
-        })
+        let now = self.clock.now();
+        let inner = self.read();
+        ListSource { inner: &inner, now }.list_mail_edits(&account)
     }
 
     async fn index_row_counts(

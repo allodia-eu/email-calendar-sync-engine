@@ -44,7 +44,7 @@ async fn remove<S: Store>(store: &S, account: &AccountId, name: &str) -> Pending
 
 /// A commit of a pass of `scope` that began at `began`, and `ends` with it, in which the server no
 /// longer lists `gone`.
-async fn pass<S: Store>(
+pub(super) async fn pass<S: Store>(
     store: &S,
     scope: &SyncScope,
     gone: &[&str],

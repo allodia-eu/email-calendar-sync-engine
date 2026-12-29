@@ -1,63 +1,17 @@
 //! A folder's list as conversations: a page at a time, and by the messages that changed.
 
-use engine_core::{
-    ids::{AccountId, MailboxId},
-    sync::SyncScope,
-};
+use engine_core::{ids::MailboxId, sync::SyncScope};
 
 use super::{
     super::{acct, email_scope, pk},
+    list_page::{INBOX, SENT, inbox, page, pages, places},
     mail::keys,
     mailbox_page::delete,
     mailbox_window::apply_threaded,
 };
-use crate::{
-    conversation::{ConversationPage, MailConversation},
-    lease::ManualClock,
-    place::MailPlace,
-    read::StoreRead,
-    store::Store,
-};
+use crate::{lease::ManualClock, list_page::MailListGrouping, read::StoreRead, store::Store};
 
-type Folder = [(AccountId, MailboxId)];
-
-const INBOX: &[&str] = &["inbox"];
-const SENT: &[&str] = &["sent"];
-
-fn inbox(account: &AccountId) -> (AccountId, MailboxId) {
-    (account.clone(), "inbox".try_into().unwrap())
-}
-
-/// The key each conversation stands at.
-fn places(conversations: &[MailConversation]) -> Vec<&str> {
-    let keys = conversations.iter().map(|found| found.place.key.as_str());
-    keys.collect()
-}
-
-async fn page<S: StoreRead>(
-    store: &S,
-    folders: &Folder,
-    after: Option<&MailPlace>,
-    limit: usize,
-) -> ConversationPage {
-    let page = store.list_conversations(folders, after, limit);
-    page.await.unwrap()
-}
-
-/// Where the conversations stand on each page from the top, `limit` a page.
-async fn pages<S: StoreRead>(store: &S, folders: &Folder, limit: usize) -> Vec<Vec<String>> {
-    let (mut read, mut after) = (Vec::new(), None);
-    loop {
-        let page = page(store, folders, after.as_ref(), limit).await;
-        let keys = places(&page.conversations);
-        read.push(keys.into_iter().map(str::to_owned).collect());
-        if !page.more {
-            return read;
-        }
-        assert!(read.len() < 20, "pages that do not end: {read:?}");
-        after = page.conversations.last().map(|last| last.place.clone());
-    }
-}
+const CONVERSATIONS: MailListGrouping = MailListGrouping::Conversations;
 
 /// Five pages over two accounts' inboxes, all but one conversation of one second: each stands once,
 /// in the order of the message list (account, then key, descending), wherever a page ends. One
@@ -94,21 +48,21 @@ pub(in crate::contract) async fn conversations_stand_at_their_newest_message_in_
 
     let both = [inbox(&a), inbox(&b)];
     let standing = ["b4", "b3", "b1", "a6", "a5", "a4", "a3", "a2", "old"];
-    assert_eq!(pages(store, &both, 2).await.len(), 5);
+    assert_eq!(pages(store, &both, CONVERSATIONS, 2).await.len(), 5);
     for limit in 1..=10 {
-        let read = pages(store, &both, limit).await;
+        let read = pages(store, &both, CONVERSATIONS, limit).await;
         assert!(read.iter().rev().skip(1).all(|page| page.len() == limit));
         assert_eq!(read.concat(), standing, "{limit} a page");
     }
 
-    let last = page(store, &both, None, 9)
+    let last = page(store, &both, CONVERSATIONS, None, 9)
         .await
-        .conversations
+        .entries
         .pop()
         .unwrap();
     assert_eq!(keys(&last.members), [pk("reply"), pk("old")]);
-    let nothing = page(store, &[], None, 9).await;
-    assert!(nothing.conversations.is_empty() && !nothing.more);
+    let nothing = page(store, &[], CONVERSATIONS, None, 9).await;
+    assert!(nothing.entries.is_empty() && !nothing.more);
 }
 
 /// Thirty messages of one conversation on top, and more of them than are read at once further
@@ -132,14 +86,14 @@ pub(in crate::contract) async fn a_page_counts_conversations_and_not_their_messa
     apply_threaded(store, &a, &email_scope(&a), "t-1", &rows).await;
 
     let folder = [inbox(&a)];
-    let first = page(store, &folder, None, 3).await;
-    assert_eq!(places(&first.conversations), ["top29", "next", "low299"]);
+    let first = page(store, &folder, CONVERSATIONS, None, 3).await;
+    assert_eq!(places(&first.entries), ["top29", "next", "low299"]);
     assert!(first.more);
-    let sizes = first.conversations.iter().map(|found| found.members.len());
+    let sizes = first.entries.iter().map(|found| found.members.len());
     assert_eq!(sizes.collect::<Vec<_>>(), [30, 1, 300]);
-    let after = &first.conversations[2].place;
-    let rest = page(store, &folder, Some(after), 3).await;
-    assert_eq!(places(&rest.conversations), ["last"]);
+    let after = &first.entries[2].place;
+    let rest = page(store, &folder, CONVERSATIONS, Some(after), 3).await;
+    assert_eq!(places(&rest.entries), ["last"]);
     assert!(!rest.more);
 }
 
@@ -163,15 +117,15 @@ pub(in crate::contract) async fn a_deleted_message_leaves_the_place_of_its_page<
         ("m5", Some(days[4].as_str()), Some("nine"), INBOX),
     ];
     apply_threaded(store, &a, &scope, "t-1", &first).await;
-    let top = page(store, &folder, None, 2).await;
-    assert_eq!(places(&top.conversations), ["m9", "m8"]);
-    let after = &top.conversations[1].place;
+    let top = page(store, &folder, CONVERSATIONS, None, 2).await;
+    assert_eq!(places(&top.entries), ["m9", "m8"]);
+    let after = &top.entries[1].place;
 
     delete(store, &scope, "m8").await;
     let new = [("m10", Some("2026-05-01T00:00:00Z"), None, INBOX)];
     apply_threaded(store, &a, &scope, "t-2", &new).await;
-    let next = page(store, &folder, Some(after), 5).await;
-    assert_eq!(places(&next.conversations), ["m7", "m6"]);
+    let next = page(store, &folder, CONVERSATIONS, Some(after), 5).await;
+    assert_eq!(places(&next.entries), ["m7", "m6"]);
 }
 
 /// Changed messages, to the conversations they are in now. One archived, or deleted, out of a
@@ -213,7 +167,10 @@ pub(in crate::contract) async fn a_conversation_that_left_the_folder_is_gone_fro
         "stays", "left", "archived", "deleted", "rest", "single", "unknown",
     ]
     .map(pk);
-    let changes = store.conversations_of(&folder, &a, &asked).await.unwrap();
+    let changes = store
+        .list_mail_changes(&folder, CONVERSATIONS, &a, &asked)
+        .await
+        .unwrap();
     assert_eq!(places(&changes.current), ["rest", "stays"]);
     assert_eq!(keys(&changes.current[0].members), [pk("rest")]);
     let part = keys(&changes.current[1].members);
@@ -225,7 +182,9 @@ pub(in crate::contract) async fn a_conversation_that_left_the_folder_is_gone_fro
 
     // The same keys on another account name nothing in this folder.
     let other = acct("acct-talk-other");
-    let none = store.conversations_of(&folder, &other, &asked[..1]).await;
+    let none = store
+        .list_mail_changes(&folder, CONVERSATIONS, &other, &asked[..1])
+        .await;
     assert_eq!(none.unwrap().gone, asked[..1]);
 }
 
@@ -248,12 +207,21 @@ pub(in crate::contract) async fn a_conversation_that_moves_is_found_by_its_messa
         ("low", d1, Some("low"), INBOX),
     ];
     apply_threaded(store, &a, &scope, "t-1", &first).await;
-    let top = page(store, &folder, None, 1).await;
+    let top = page(store, &folder, CONVERSATIONS, None, 1).await;
     let reply = [("reply", d4, Some("low"), INBOX)];
     apply_threaded(store, &a, &scope, "t-2", &reply).await;
-    let next = page(store, &folder, Some(&top.conversations[0].place), 5).await;
-    assert_eq!(places(&next.conversations), ["mid"]);
-    let lifted = store.conversations_of(&folder, &a, &[pk("reply")]).await;
+    let next = page(
+        store,
+        &folder,
+        CONVERSATIONS,
+        Some(&top.entries[0].place),
+        5,
+    )
+    .await;
+    assert_eq!(places(&next.entries), ["mid"]);
+    let lifted = store
+        .list_mail_changes(&folder, CONVERSATIONS, &a, &[pk("reply")])
+        .await;
     let lifted = lifted.unwrap().current;
     assert_eq!(places(&lifted), ["reply"]);
     assert_eq!(keys(&lifted[0].members), [pk("reply"), pk("low")]);
@@ -262,7 +230,10 @@ pub(in crate::contract) async fn a_conversation_that_moves_is_found_by_its_messa
     for (thread, expected) in [("top", &["top"][..]), ("mid", &["top", "mid"])] {
         let moved = [("mid", d2, Some(thread), INBOX)];
         apply_threaded(store, &a, &scope, thread, &moved).await;
-        let changes = store.conversations_of(&folder, &a, &shown).await.unwrap();
+        let changes = store
+            .list_mail_changes(&folder, CONVERSATIONS, &a, &shown)
+            .await
+            .unwrap();
         assert_eq!(places(&changes.current), expected);
         let members = changes
             .current
@@ -290,13 +261,21 @@ pub(in crate::contract) async fn a_conversation_in_two_folders_stands_once_in_bo
     ];
     apply_threaded(store, &a, &email_scope(&a), "t-1", &mail).await;
     let sent = (a.clone(), MailboxId::try_from("sent").unwrap());
-    assert_eq!(pages(store, &[inbox(&a)], 5).await.concat(), ["m3", "m1"]);
     assert_eq!(
-        pages(store, std::slice::from_ref(&sent), 5).await.concat(),
+        pages(store, &[inbox(&a)], CONVERSATIONS, 5).await.concat(),
+        ["m3", "m1"]
+    );
+    assert_eq!(
+        pages(store, std::slice::from_ref(&sent), CONVERSATIONS, 5)
+            .await
+            .concat(),
         ["m2"]
     );
     let both = [inbox(&a), sent];
     for limit in [1, 5] {
-        assert_eq!(pages(store, &both, limit).await.concat(), ["m3", "m2"]);
+        assert_eq!(
+            pages(store, &both, CONVERSATIONS, limit).await.concat(),
+            ["m3", "m2"]
+        );
     }
 }

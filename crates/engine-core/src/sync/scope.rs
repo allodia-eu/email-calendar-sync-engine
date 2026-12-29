@@ -328,6 +328,17 @@ impl SyncScope {
         }
     }
 
+    /// Whether the mailboxes of this scope's account are labels on one message, so that a write may
+    /// take off others than the one it names (Gmail). `false` for folders, and for JMAP, where a
+    /// message can be in several mailboxes and leaves exactly those a write names.
+    #[must_use]
+    pub fn files_by_label(&self) -> bool {
+        matches!(
+            self,
+            Self::GmailMessages { .. } | Self::GmailLabelList { .. }
+        )
+    }
+
     /// The kind of member object this scope holds, or `None` for a scope whose objects
     /// are not host-facing view objects (a JMAP `Thread` or `EmailSubmission`).
     ///

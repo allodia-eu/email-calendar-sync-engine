@@ -11,6 +11,7 @@ mod forget;
 mod labels;
 mod lease;
 mod list_ordered;
+mod list_page;
 mod mail;
 mod mailbox;
 mod mailbox_counts_of;
@@ -64,6 +65,10 @@ pub(super) use self::{
         a_filtered_listing_keeps_what_it_names_and_counts_it,
         a_sorted_listing_ranks_the_whole_folder,
     },
+    list_page::{
+        INBOX, a_changed_message_is_in_the_list_or_gone_from_it,
+        a_list_of_messages_is_paged_by_message, inbox, page, places,
+    },
     mail::{
         a_resent_object_keeps_the_columns_no_provider_supplies,
         list_mail_by_keys_resolves_named_messages, list_mail_merges_accounts_into_one_order,
@@ -77,7 +82,7 @@ pub(super) use self::{
     mailbox_counts_of::mailbox_counts_of_agrees_with_the_account_wide_counts,
     mailbox_page::pages_after_a_place_join_into_the_list_whatever_changes_above_it,
     mailbox_window::{
-        apply_in, filed_in_reads_the_scopes_of_an_account_as_one_list,
+        apply_in, apply_threaded, filed_in_reads_the_scopes_of_an_account_as_one_list,
         the_newest_mail_filed_in_chosen_mailboxes_is_one_ordered_window,
     },
     occurrences::{

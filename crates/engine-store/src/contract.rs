@@ -214,6 +214,10 @@ where
     let (store, clock) = make();
     scope_cases::a_conversation_in_two_folders_stands_once_in_both(&store, &clock).await;
     let (store, clock) = make();
+    scope_cases::a_list_of_messages_is_paged_by_message(&store, &clock).await;
+    let (store, clock) = make();
+    scope_cases::a_changed_message_is_in_the_list_or_gone_from_it(&store, &clock).await;
+    let (store, clock) = make();
     scope_cases::a_sorted_listing_ranks_the_whole_folder(&store, &clock).await;
     let (store, clock) = make();
     scope_cases::a_filtered_listing_keeps_what_it_names_and_counts_it(&store, &clock).await;
@@ -394,6 +398,20 @@ where
     outbox_cases::a_removal_that_will_not_happen_leaves_at_once(&store, &clock).await;
     let (store, clock) = make();
     outbox_cases::a_removal_waits_for_every_folder_that_holds_the_message(&store, &clock).await;
+    let (store, clock) = make();
+    outbox_cases::a_conversation_stands_at_its_newest_message_left(&store, &clock).await;
+    let (store, clock) = make();
+    outbox_cases::a_queued_move_hides_its_message_until_it_is_refused(&store, &clock).await;
+    let (store, clock) = make();
+    outbox_cases::a_settled_move_hides_its_message_until_a_sync(&store, &clock).await;
+    let (store, clock) = make();
+    outbox_cases::a_removal_hides_nothing_of_another_account(&store, &clock).await;
+    let (store, clock) = make();
+    outbox_cases::a_queued_delete_hides_from_the_stored_trash(&store, &clock).await;
+    let (store, clock) = make();
+    outbox_cases::a_labelled_message_leaves_what_its_provider_takes_off(&store, &clock).await;
+    let (store, clock) = make();
+    outbox_cases::a_moved_message_shows_where_it_arrived(&store, &clock).await;
 }
 
 /// Runs contact-generation, people-CAS, and recipient-history contracts.
