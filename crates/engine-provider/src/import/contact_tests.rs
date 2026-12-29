@@ -11,7 +11,10 @@ use engine_core::{
 };
 
 use super::{ContactImport, ContactImportLimits, ContactImporter, ImportedContact};
-use crate::{AddressBookCollections, NewAddressBook, ProviderResult};
+use crate::{
+    AddressBookCollections, NewAddressBook, ProviderResult,
+    import::{ContactReplacement, ReplaceOutcome},
+};
 
 fn account() -> AccountId {
     AccountId::try_from("acct").unwrap()
@@ -112,6 +115,17 @@ impl ContactImporter for Fixed {
             .map(|_| Ok(ImportedContact::existing(None)))
             .collect()
     }
+
+    async fn replace_contacts(
+        &self,
+        _account: &AccountId,
+        batch: &[ContactReplacement],
+    ) -> Vec<ProviderResult<ReplaceOutcome>> {
+        batch
+            .iter()
+            .map(|copy| Ok(ReplaceOutcome::Replaced(copy.last_seen.clone())))
+            .collect()
+    }
 }
 
 #[async_trait]
@@ -136,6 +150,16 @@ async fn drive(importer: &dyn ContactImporter) -> (Option<NonZeroU64>, SyncState
     let answers = importer
         .import_contacts(&account(), &[card("4.0", 1), card("3.0", 1)])
         .await;
+    let copy = ContactReplacement::new(
+        card("4.0", 1),
+        ContactId::try_from("/card/u/friends/c.vcf").unwrap(),
+        RevisionTokens::from_etag(ETag::new("\"1\"")),
+    );
+    let replaced = importer.replace_contacts(&account(), &[copy]).await;
+    assert_eq!(
+        replaced[0].as_ref().expect("the adapter's own answer"),
+        &ReplaceOutcome::Replaced(RevisionTokens::from_etag(ETag::new("\"1\"")))
+    );
     (limits.max_card_size(), cursor, answers.len())
 }
 

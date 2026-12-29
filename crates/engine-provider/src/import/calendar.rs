@@ -31,6 +31,7 @@ use engine_core::{
     version::RevisionTokens,
 };
 
+use super::replace::{EventReplacement, ReplaceOutcome, unsupported};
 use crate::{ProviderError, ProviderResult};
 
 /// One event to import: its iCalendar, exactly as the source held it, and the calendar it goes
@@ -200,6 +201,26 @@ pub trait CalendarImporter: Send + Sync {
         account: &AccountId,
         batch: &[EventImport],
     ) -> Vec<ProviderResult<ImportedEvent>>;
+
+    /// Stores each event of `batch` over the copy an earlier import made, whole, while the copy
+    /// is still at the version the host last saw. Answers in order and tells nobody, as
+    /// [`import_events`](Self::import_events) does.
+    ///
+    /// What an answer means:
+    ///
+    /// - `Ok`: what the target said became of it ([`ReplaceOutcome`]).
+    /// - An error with [`requires_confirmation`](ProviderError::requires_confirmation): the event
+    ///   **may** have been stored. It is not sent again; the host reads the copy to decide.
+    /// - Any other error: nothing was written, as for an import.
+    ///
+    /// The default refuses every event: a target that cannot replace one writes nothing.
+    async fn replace_events(
+        &self,
+        _account: &AccountId,
+        batch: &[EventReplacement],
+    ) -> Vec<ProviderResult<ReplaceOutcome>> {
+        unsupported(batch.len())
+    }
 }
 
 /// A boxed importer is an importer, as for [`MailImporter`](super::MailImporter).
@@ -228,6 +249,14 @@ impl<T: CalendarImporter + ?Sized> CalendarImporter for Box<T> {
     ) -> Vec<ProviderResult<ImportedEvent>> {
         (**self).import_events(account, batch).await
     }
+
+    async fn replace_events(
+        &self,
+        account: &AccountId,
+        batch: &[EventReplacement],
+    ) -> Vec<ProviderResult<ReplaceOutcome>> {
+        (**self).replace_events(account, batch).await
+    }
 }
 
 /// A shared importer is an importer, as for [`Box`].
@@ -255,6 +284,14 @@ impl<T: CalendarImporter + ?Sized> CalendarImporter for Arc<T> {
         batch: &[EventImport],
     ) -> Vec<ProviderResult<ImportedEvent>> {
         (**self).import_events(account, batch).await
+    }
+
+    async fn replace_events(
+        &self,
+        account: &AccountId,
+        batch: &[EventReplacement],
+    ) -> Vec<ProviderResult<ReplaceOutcome>> {
+        (**self).replace_events(account, batch).await
     }
 }
 

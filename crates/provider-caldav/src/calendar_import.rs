@@ -27,6 +27,9 @@
 //! - **The point of no return is the `PUT` going out**: a `PUT` that may have reached the server
 //!   and got no answer of its own is "may be stored" (`CalDavError::after_write`).
 //!
+//! An event that changed at its source is stored over the copy by `dav_replace`, prepared the same
+//! way.
+//!
 //! The import cursor is the calendar's `sync-token`, the token a `sync-collection` delta starts
 //! from, or its CTag where the server has no report, in the form [`crate::ctag_sync`] reads.
 //! Errors carry a class and an HTTP status, never what the server said
@@ -42,17 +45,21 @@ use engine_core::{
     sync::SyncState,
     version::{ETag, RevisionTokens},
 };
-use engine_ical::{import_object, object_uid};
+use engine_ical::{ImportObject, import_object, object_uid};
 use engine_provider::{
     ProviderError, ProviderResult,
-    import::{CalendarImportLimits, CalendarImporter, EventImport, ImportedEvent, not_sent},
+    import::{
+        CalendarImportLimits, CalendarImporter, EventImport, EventReplacement, ImportedEvent,
+        ReplaceOutcome,
+    },
 };
 
 use crate::{
     CalDavProvider,
     dav::MultiStatus,
     dav_ids::{DavCalendarId, DavEventId},
-    dav_import::{PutAnswer, cursor_of, ending, holder, max_size, name_held_by, read_put},
+    dav_import::{PutAnswer, cursor_of, holder, max_size, name_held_by, read_put, settle},
+    dav_replace::{replace, would_notify},
     epoch::wrap,
     error::CalDavError,
     request::{CALENDAR_IMPORT_PROPFIND, uid_query, uid_sync_report},
@@ -108,12 +115,24 @@ impl CalendarImporter for CalDavProvider {
                 asked.insert(&event.calendar, self.limits_of(&event.calendar).await);
             }
             let answer = self.import_one(event, &asked[&event.calendar]).await;
-            if let Some(ended) = ending(&answer).map(not_sent) {
-                answers.push(answer);
-                answers.resize_with(batch.len(), || Err(not_sent(&ended)));
+            if settle(&mut answers, answer, batch.len()) {
                 break;
             }
-            answers.push(answer);
+        }
+        answers
+    }
+
+    async fn replace_events(
+        &self,
+        _account: &AccountId,
+        batch: &[EventReplacement],
+    ) -> Vec<ProviderResult<ReplaceOutcome>> {
+        let mut answers = Vec::with_capacity(batch.len());
+        for copy in batch {
+            let answer = self.replace_one(copy).await;
+            if settle(&mut answers, answer, batch.len()) {
+                break;
+            }
         }
         answers
     }
@@ -137,6 +156,27 @@ impl CalDavProvider {
         }
     }
 
+    /// Stores one event over its copy (`dav_replace`). A server that schedules nothing has nobody
+    /// to tell, so the copy is read only where one does.
+    async fn replace_one(&self, copy: &EventReplacement) -> ProviderResult<ReplaceOutcome> {
+        let object = silenced(&copy.event, self.limits_of(&copy.event.calendar).await)?;
+        let href = DavEventId::incoming(&copy.key, &self.executor().href_context())
+            .map_err(|err| err.content_free("replacing an imported event"))?;
+        if self.capabilities.calendar_scheduling()
+            && let Some(kept) = would_notify(self.executor(), href.href()).await?
+        {
+            return Ok(kept);
+        }
+        replace(
+            self.executor(),
+            href.href().clone(),
+            &copy.last_seen,
+            ICALENDAR,
+            object.ical.as_str().to_owned(),
+        )
+        .await
+    }
+
     /// Imports one event: prepare it, check what will be stored, look its `UID` up, then `PUT` it
     /// where nothing is.
     async fn import_one(
@@ -144,17 +184,7 @@ impl CalDavProvider {
         event: &EventImport,
         limits: &CalendarImportLimits,
     ) -> ProviderResult<ImportedEvent> {
-        let object = import_object(event.ical.as_str()).map_err(|_| {
-            ProviderError::item_unavailable(
-                "importing an event: the object is not one event whose parties can be left to \
-                 the client",
-            )
-        })?;
-        // The size that counts is the size stored, parameters added included.
-        limits.check(&EventImport::new(
-            object.ical.clone(),
-            event.calendar.clone(),
-        ))?;
+        let object = silenced(event, *limits)?;
         let href = self
             .minted(&event.calendar, &object.uid)
             .map_err(|err| err.content_free("importing an event"))?;
@@ -239,6 +269,22 @@ impl CalDavProvider {
     }
 }
 
+/// `event` as it is stored: telling nobody, and inside `limits` at the size stored, parameters
+/// added included.
+fn silenced(event: &EventImport, limits: CalendarImportLimits) -> ProviderResult<ImportObject> {
+    let object = import_object(event.ical.as_str()).map_err(|_| {
+        ProviderError::item_unavailable(
+            "importing an event: the object is not one event whose parties can be left to the \
+             client",
+        )
+    })?;
+    limits.check(&EventImport::new(
+        object.ical.clone(),
+        event.calendar.clone(),
+    ))?;
+    Ok(object)
+}
+
 /// What an event's data says of its `UID`: an object with no event (a task) holds none to
 /// conflict with, and one with an event whose `UID` does not read cannot be said to.
 fn member_uid(data: &str) -> MemberUid {
@@ -284,6 +330,10 @@ mod refusal_tests;
 #[cfg(test)]
 #[path = "calendar_import_limits_tests.rs"]
 mod limits_tests;
+
+#[cfg(test)]
+#[path = "calendar_replace_tests.rs"]
+mod replace_tests;
 
 #[cfg(test)]
 #[path = "calendar_uid_listing_tests.rs"]

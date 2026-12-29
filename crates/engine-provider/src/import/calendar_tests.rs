@@ -11,7 +11,10 @@ use engine_core::{
 };
 
 use super::{CalendarImportLimits, CalendarImporter, EventImport, ImportedEvent};
-use crate::{CalendarCollections, NewCalendar, ProviderResult};
+use crate::{
+    CalendarCollections, NewCalendar, ProviderResult,
+    import::{EventReplacement, ReplaceOutcome},
+};
 
 fn account() -> AccountId {
     AccountId::try_from("acct").unwrap()
@@ -96,6 +99,17 @@ impl CalendarImporter for Fixed {
             .map(|_| Ok(ImportedEvent::existing(None)))
             .collect()
     }
+
+    async fn replace_events(
+        &self,
+        _account: &AccountId,
+        batch: &[EventReplacement],
+    ) -> Vec<ProviderResult<ReplaceOutcome>> {
+        batch
+            .iter()
+            .map(|copy| Ok(ReplaceOutcome::Replaced(copy.last_seen.clone())))
+            .collect()
+    }
 }
 
 #[async_trait]
@@ -124,6 +138,16 @@ async fn drive(importer: &dyn CalendarImporter) -> (Option<NonZeroU64>, SyncStat
     let answers = importer
         .import_events(&account(), &[event_of(1), event_of(2)])
         .await;
+    let copy = EventReplacement::new(
+        event_of(1),
+        EventId::try_from("/cal/work/a.ics").unwrap(),
+        RevisionTokens::from_etag(ETag::new("\"1\"")),
+    );
+    let replaced = importer.replace_events(&account(), &[copy]).await;
+    assert_eq!(
+        replaced[0].as_ref().expect("the adapter's own answer"),
+        &ReplaceOutcome::Replaced(RevisionTokens::from_etag(ETag::new("\"1\"")))
+    );
     (limits.max_event_size(), cursor, answers.len())
 }
 

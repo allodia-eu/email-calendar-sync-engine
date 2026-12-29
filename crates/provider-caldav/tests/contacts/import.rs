@@ -11,10 +11,11 @@ use engine_core::{
     ids::{AccountId, AddressBookId, ContactId},
     raw::RawVcard,
     sync::SyncUpdate,
+    version::RevisionTokens,
 };
 use engine_provider::{
     ContactSourceSync, ContactsProvider, NewAddressBook, Provider,
-    import::{ContactImport, ImportedContact},
+    import::{ContactImport, ContactReplacement, ImportedContact, ReplaceOutcome},
 };
 use futures_util::FutureExt;
 use provider_caldav::{CardDavConfig, CardDavProvider, Credentials};
@@ -240,6 +241,49 @@ async fn steps(
         .expect("the rich card");
     every_property_kept(stored, &rich(person));
     a_deleted_card_is_stored_again(provider, account, book, server).await;
+    a_changed_card_is_stored_over_its_copy(provider, account, book, server).await;
+}
+
+/// The importer's replacement: stored while the copy is at the version last seen, refused once it
+/// is not, and refused where the copy was deleted.
+async fn a_changed_card_is_stored_over_its_copy(
+    provider: &CardDavProvider,
+    account: &AccountId,
+    book: &AddressBookId,
+    server: &DavServer,
+) {
+    let source = three("live-import-replaced@example.com");
+    let item = |text: &str| ContactImport::new(RawVcard::new(text), book.clone());
+    let importer = provider.contact_importer().expect("CardDAV imports cards");
+    let stored = importer.import_contacts(account, &[item(&source)]).await;
+    let stored = stored[0].as_ref().expect("stored");
+    let key = stored.key.clone().expect("named");
+    let replace = async |text: &str, seen: &RevisionTokens| {
+        let copy = ContactReplacement::new(item(text), key.clone(), seen.clone());
+        let mut answers = importer.replace_contacts(account, &[copy]).await;
+        answers.remove(0).expect("answered")
+    };
+
+    let renamed = source.replace("FN:Three Person", "FN:Renamed Person");
+    let ReplaceOutcome::Replaced(now) = replace(&renamed, &stored.revisions).await else {
+        panic!("the copy is at the version the import answered");
+    };
+    assert!(now.etag.is_some(), "every harness names a new version");
+    let read = client(server, reqwest::Method::GET, key.as_str())
+        .send()
+        .await
+        .expect("read the copy");
+    assert!(read.text().await.unwrap().contains("Renamed Person"));
+    assert_eq!(
+        replace(&source, &stored.revisions).await,
+        ReplaceOutcome::Changed
+    );
+    assert!(matches!(
+        replace(&source, &now).await,
+        ReplaceOutcome::Replaced(_)
+    ));
+    remove(server, key.as_str()).await;
+    assert_eq!(replace(&source, &now).await, ReplaceOutcome::Gone);
 }
 
 /// A card the provider stored and listed, deleted by another client: importing it again stores it,

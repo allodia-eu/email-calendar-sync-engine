@@ -66,6 +66,8 @@ mod dav_endpoint_tests;
 mod dav_ids;
 #[cfg(feature = "import")]
 mod dav_import;
+#[cfg(feature = "import")]
+mod dav_replace;
 mod default_calendar;
 mod delete_guard;
 mod discovery;

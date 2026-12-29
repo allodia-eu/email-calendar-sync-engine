@@ -20,10 +20,11 @@ use engine_core::{
     ids::{AccountId, CalendarId, EventId, Uid},
     raw::RawIcal,
     sync::SyncUpdate,
+    version::{ETag, RevisionTokens},
 };
 use engine_provider::{
     CalendarSync, CalendarWrites, EventWrite, NewCalendar, Provider,
-    import::{EventImport, ImportedEvent},
+    import::{EventImport, EventReplacement, ImportedEvent, ReplaceOutcome},
 };
 use provider_caldav::{CalDavConfig, CalDavProvider, Credentials};
 
@@ -225,6 +226,62 @@ async fn steps(
     }
     stored_as_sent(stored, &meeting(standup), calendar);
     a_deleted_object_is_stored_again(provider, account, calendar, server).await;
+    a_changed_event_is_stored_over_its_copy(provider, account, calendar, server).await;
+}
+
+/// The importer's replacement: stored while the copy is at the version last seen, refused once it
+/// is not, and refused where the copy was deleted. The parties are the harness's own.
+async fn a_changed_event_is_stored_over_its_copy(
+    provider: &CalDavProvider,
+    account: &AccountId,
+    calendar: &CalendarId,
+    server: &DavServer,
+) {
+    let source = meeting("live-import-replaced@example.com").replace("@example.com", "@test.local");
+    let item = |text: &str| EventImport::new(RawIcal::new(text), calendar.clone());
+    let importer = provider.calendar_importer().expect("CalDAV imports");
+    let stored = importer.import_events(account, &[item(&source)]).await;
+    let stored = stored[0].as_ref().expect("stored");
+    let key = stored.key.clone().expect("named");
+    let url = format!("{}{}", server.base, key.as_str());
+    let replace = async |text: &str, seen: &RevisionTokens| {
+        let copy = EventReplacement::new(item(text), key.clone(), seen.clone());
+        let mut answers = importer.replace_events(account, &[copy]).await;
+        answers.remove(0).expect("answered")
+    };
+
+    let renamed = source.replace("SUMMARY:Imported standup", "SUMMARY:Renamed standup");
+    let ReplaceOutcome::Replaced(now) = replace(&renamed, &stored.revisions).await else {
+        panic!("the copy is at the version the import answered");
+    };
+    assert!(now.etag.is_some(), "every harness names a new version");
+    let read = reqwest::Client::new()
+        .get(&url)
+        .basic_auth(&server.user, Some(&server.pass))
+        .send()
+        .await
+        .expect("read the copy");
+    let listed = read.headers()["etag"].to_str().unwrap().to_owned();
+    assert_eq!(now.etag.as_ref().map(ETag::as_str), Some(listed.as_str()));
+    assert!(read.text().await.unwrap().contains("Renamed standup"));
+
+    assert_eq!(
+        replace(&source, &stored.revisions).await,
+        ReplaceOutcome::Changed
+    );
+    // The same bytes again: Stalwart stores nothing and leaves the `ETag` out.
+    assert!(matches!(
+        replace(&renamed, &now).await,
+        ReplaceOutcome::Replaced(_)
+    ));
+    let gone = reqwest::Client::new()
+        .delete(&url)
+        .basic_auth(&server.user, Some(&server.pass))
+        .send()
+        .await
+        .expect("another client deletes the copy");
+    assert!(gone.status().is_success(), "{}", gone.status());
+    assert_eq!(replace(&source, &now).await, ReplaceOutcome::Gone);
 }
 
 /// An object the provider stored and listed, deleted by another client: importing its event again

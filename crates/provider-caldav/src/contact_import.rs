@@ -30,7 +30,10 @@ use engine_core::{
 };
 use engine_provider::{
     ProviderError, ProviderResult,
-    import::{ContactImport, ContactImportLimits, ContactImporter, ImportedContact, not_sent},
+    import::{
+        ContactImport, ContactImportLimits, ContactImporter, ContactReplacement, ImportedContact,
+        ReplaceOutcome,
+    },
 };
 use quick_xml::{Reader, events::Event};
 
@@ -38,7 +41,8 @@ use crate::{
     CardDavProvider,
     dav::MultiStatus,
     dav_ids::{DavAddressBookId, DavContactId},
-    dav_import::{PutAnswer, cursor_of, ending, holder, max_size, name_held_by, read_put},
+    dav_import::{PutAnswer, cursor_of, holder, max_size, name_held_by, read_put, settle},
+    dav_replace::replace,
     epoch::wrap,
     error::CalDavError,
     href::hashed_name,
@@ -47,6 +51,9 @@ use crate::{
     transport::{DavExecutor, DavMethod, Precondition, WriteRequest},
     uid_listing::{Held, MemberUid, is_there, list_uids},
 };
+
+/// The vCard media type a card is stored as.
+const VCARD: &str = "text/vcard; charset=utf-8";
 
 #[async_trait]
 impl ContactImporter for CardDavProvider {
@@ -95,13 +102,24 @@ impl ContactImporter for CardDavProvider {
                 Ok(()) => self.import_card(card).await,
                 Err(refused) => Err(refused),
             };
-            // A throttle or a refused credential reaches every card after it.
-            if let Some(ended) = ending(&answer).map(not_sent) {
-                answers.push(answer);
-                answers.resize_with(batch.len(), || Err(not_sent(&ended)));
+            if settle(&mut answers, answer, batch.len()) {
                 break;
             }
-            answers.push(answer);
+        }
+        answers
+    }
+
+    async fn replace_contacts(
+        &self,
+        _account: &AccountId,
+        batch: &[ContactReplacement],
+    ) -> Vec<ProviderResult<ReplaceOutcome>> {
+        let mut answers = Vec::with_capacity(batch.len());
+        for copy in batch {
+            let answer = self.replace_card(copy).await;
+            if settle(&mut answers, answer, batch.len()) {
+                break;
+            }
         }
         answers
     }
@@ -125,17 +143,34 @@ impl CardDavProvider {
         }
     }
 
+    /// Stores one card over its copy (`dav_replace`).
+    async fn replace_card(&self, copy: &ContactReplacement) -> ProviderResult<ReplaceOutcome> {
+        let text = copy.card.vcard.as_str();
+        if one_card(text).is_none() {
+            return Err(not_a_card());
+        }
+        self.limits_of(&copy.card.address_book)
+            .await
+            .check(&copy.card)?;
+        let href = DavContactId::incoming(&copy.key, &self.executor.href_context())
+            .map_err(|err| err.content_free("replacing an imported card"))?;
+        replace(
+            self.executor.as_ref(),
+            href.href().clone(),
+            &copy.last_seen,
+            VCARD,
+            text.to_owned(),
+        )
+        .await
+    }
+
     /// Imports one card: look its `UID` up, then `PUT` it where nothing is.
     async fn import_card(&self, card: &ContactImport) -> ProviderResult<ImportedContact> {
         let text = card.vcard.as_str();
         let uid = match one_card(text) {
             Some(OneCard::Uid(uid)) => Some(uid),
             Some(OneCard::NoUid) => None,
-            None => {
-                return Err(ProviderError::item_unavailable(
-                    "importing a card: the text is not one vCard",
-                ));
-            }
+            None => return Err(not_a_card()),
         };
         let collection =
             DavAddressBookId::incoming(&card.address_book, &self.executor.href_context())
@@ -208,7 +243,7 @@ impl CardDavProvider {
             .send_write(WriteRequest {
                 method: DavMethod::Put,
                 href: href.clone().into(),
-                content_type: Some("text/vcard; charset=utf-8"),
+                content_type: Some(VCARD),
                 precondition: Precondition::IfNoneMatch,
                 body: text.to_owned(),
             })
@@ -244,6 +279,11 @@ impl CardDavProvider {
             PutAnswer::Failed(err) => Err(err.refused_write("importing a card")),
         }
     }
+}
+
+/// The refusal of a text that is not one vCard.
+fn not_a_card() -> ProviderError {
+    ProviderError::item_unavailable("importing a card: the text is not one vCard")
 }
 
 /// What the one vCard a text holds is named by.
@@ -340,6 +380,10 @@ mod tests;
 #[cfg(test)]
 #[path = "contact_import_limits_tests.rs"]
 mod limits_tests;
+
+#[cfg(test)]
+#[path = "contact_replace_tests.rs"]
+mod replace_tests;
 
 #[cfg(test)]
 #[path = "contact_uid_listing_tests.rs"]

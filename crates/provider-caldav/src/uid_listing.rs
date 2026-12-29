@@ -179,13 +179,13 @@ pub(crate) async fn is_there(exec: &dyn DavExecutor, at: &DavHref) -> ProviderRe
             MEMBER_ETAGS_PROPFIND.to_owned(),
         )
         .await
-        .map_err(|err| err.content_free("checking an object a listing named"))?;
+        .map_err(|err| err.content_free("checking whether an object is still there"))?;
     match response.status {
         200..=299 => Ok(true),
         404 | 410 => Ok(false),
         _ => Err(CalDavError::status(response.status, response.body)
             .with_retry_after(response.retry_after)
-            .content_free("checking an object a listing named")),
+            .content_free("checking whether an object is still there")),
     }
 }
 
