@@ -1694,13 +1694,8 @@ named ones of a scope in one statement per 500 keys (what `Engine::messages_by_k
 mail scope, so resolving a set of keys is a query per scope, not one per key and scope), and `list_mail` to read
 a mailbox list — a window, a conversation, named messages, one mailbox over a span of time, or the newest mail filed in chosen mailboxes —
 without reading the mail around it, beside `oldest_in_mailbox`, how far back the store holds a
-mailbox, and `mailbox_counts`, each mailbox's total and unread count: one grouped read of the
-`message` rows joined to their mailbox memberships, grouped by the `flags` bits so the unread rule
-stays `MailFlags::is_unread`; a message in two mailboxes counts in both and an empty mailbox has
-no entry), and `mailbox_counts_of`, the same count for one mailbox (a seek of
-`membership_mailbox_date` per scope of the account and a primary-key probe per hit for the `flags`,
-so it costs the mailbox, not the account; zero counts for an empty mailbox) backs the contract
-suite and the read path.
+mailbox, and the counts, `mailbox_counts` for every mailbox and `mailbox_counts_of` for one; see
+"Counting a mailbox") backs the contract suite and the read path.
 
 Supporting types (abbreviated):
 
@@ -1782,6 +1777,29 @@ Lock these as failing tests before implementing the store:
   tombstoning. (The store enforces per-scope snapshot tombstoning and keeps
   scopes independent; the cross-scope *apply order* itself is an orchestrator
   invariant, locked in `engine-sync` rather than in the store.)
+
+### Counting a mailbox
+
+`StoreRead::mailbox_counts` gives each mailbox's total and unread count, `mailbox_counts_of` those
+of one mailbox. A message in two mailboxes counts in both, and one held in two scopes counts once
+per scope. An empty mailbox has no entry in the first and is `0 / 0` in the second. The counts are
+queries over indexes, not stored numbers, so there is nothing to keep in step. SQLite answers them
+per scope of the account, in one read transaction, and reads no page of the wide `message` row:
+
+- **The total** is a range of `membership_lookup`, so it costs the mailbox's size (the account's,
+  for every mailbox), a few bytes a message. It does not look the message up: every path that
+  writes a mailbox membership writes its message in the same transaction, and every delete takes
+  both. No foreign key holds this, so a new write path must (`derived_ops`' tests pin it).
+- **The unread** walk the partial index `message_unread (scope_key, provider_key, flags) WHERE
+  (flags & 5) = 0` (v29) and probe the membership of each. This costs **the scope's unread mail**,
+  not the mailbox's: where one scope holds all of an account's mail, a small mailbox costs what a
+  large one does. An account that has read nothing is the slowest case. In return, marking a
+  message read or unread writes an index entry too.
+
+The unread rule is `MailFlags::is_unread`. The queries take its mask from `MailFlags::READ_MASK`;
+the index holds the mask as a literal, as a schema step never changes. SQLite uses a partial index
+only where the query's condition is the index's, and the queries name the index, so a rule that
+moved without a new index fails every count rather than answering wrongly.
 
 ### A store says where its schema stands
 

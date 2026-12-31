@@ -324,8 +324,8 @@ pub trait StoreRead: Send + Sync {
         account: &AccountId,
     ) -> Result<BTreeMap<MailboxId, MailboxCounts>>;
 
-    /// The counts [`mailbox_counts`](Self::mailbox_counts) gives `mailbox` alone, at the cost of
-    /// that mailbox's size rather than the account's. A mailbox that holds nothing has zero counts
+    /// The counts [`mailbox_counts`](Self::mailbox_counts) gives `mailbox` alone, without
+    /// counting the account's others. A mailbox that holds nothing has zero counts
     /// (not an absent entry), as does an account the store has never seen.
     ///
     /// # Errors

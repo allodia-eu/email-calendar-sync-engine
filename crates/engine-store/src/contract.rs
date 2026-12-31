@@ -194,6 +194,8 @@ where
     let (store, clock) = make();
     scope_cases::mailbox_counts_of_agrees_with_the_account_wide_counts(&store, &clock).await;
     let (store, clock) = make();
+    scope_cases::mailbox_counts_follow_every_change(&store, &clock).await;
+    let (store, clock) = make();
     scope_cases::the_newest_mail_filed_in_chosen_mailboxes_is_one_ordered_window(&store, &clock)
         .await;
     let (store, clock) = make();

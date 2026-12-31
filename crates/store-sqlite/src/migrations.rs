@@ -92,6 +92,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration::filled(schema::V26, dav_rekey::dav_hrefs),
     Migration::sql(schema::V27),
     Migration::sql(schema::V28),
+    Migration::sql(schema::V29),
 ];
 
 /// Brings `conn` up to the latest schema version.
@@ -203,6 +204,8 @@ mod tests_account_label;
 mod tests_expansion_tzdata;
 #[cfg(test)]
 mod tests_mailbox_date;
+#[cfg(test)]
+mod tests_message_unread;
 #[cfg(test)]
 mod tests_open_race;
 #[cfg(test)]
