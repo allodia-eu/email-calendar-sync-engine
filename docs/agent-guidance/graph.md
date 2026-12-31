@@ -676,6 +676,8 @@ shapes (Graph models mail state as typed properties, not a keyword set):
   across a move (live-verified: the `201` echo keeps the id, updates `parentFolderId`),
   so the receipt key is the **unchanged** target and the destination folder reconciles
   the new membership on its next sync — the JMAP shape, not IMAP's synthesize-a-new-key.
+  `moved_key` is the `id` in the answer, and `None` where the answer carries none: Microsoft
+  documents that a move to an archive mailbox changes the immutable id.
 
   A consequence worth knowing before writing a read: because the id survives and mail sync
   is **per folder**, one provider key is legitimately held by **two** scopes between the

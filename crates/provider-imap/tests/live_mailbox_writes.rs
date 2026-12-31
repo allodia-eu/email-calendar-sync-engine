@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use engine_core::{
     error::FailureClass,
-    ids::{AccountId, MailboxId, MessageIdHeader},
+    ids::{AccountId, MailboxId, MessageIdHeader, ProviderKey},
     mail::{EmailAddress, Mailbox, MailboxRole, MessageMetadata},
     sync::SyncUpdate,
 };
@@ -70,10 +70,17 @@ fn listed(all: &[Mailbox], id: &MailboxId) -> Option<Mailbox> {
 
 /// How many messages the folder at `path` holds, read through a provider bound to it.
 async fn count(server: &Server, path: &str, test: &str) -> usize {
+    keys(server, path, test).await.len()
+}
+
+/// The keys of the messages the folder at `path` holds.
+async fn keys(server: &Server, path: &str, test: &str) -> Vec<ProviderKey> {
     let provider = connect_to(server, path, test).await.expect("configured");
     match provider.sync_email(&account(), None).await {
         Ok(scope) => match scope.update {
-            SyncUpdate::Snapshot { objects, .. } => objects.len(),
+            SyncUpdate::Snapshot { objects, .. } => {
+                objects.iter().map(|m| m.id.key().clone()).collect()
+            }
             SyncUpdate::Delta { .. } => panic!("a first pass is a snapshot"),
         },
         Err(err) => panic!("sync {path} on {}: {err}", server.label),
@@ -265,11 +272,13 @@ async fn a_trashed_folder_lands_in_trash_with_its_mail_and_a_delete_removes_it_f
             .await
             .unwrap_or_else(|err| panic!("store a draft on {label}: {err}"))
             .key;
-        provider
+        let moved = provider
             .edit_mail(&account(), &MailEdit::move_to(key, inner.clone()))
             .await
             .unwrap_or_else(|err| panic!("move it into {inner} on {label}: {err}"));
-        assert_eq!(count(server, inner.as_str(), test).await, 1, "{label}");
+        let held = keys(server, inner.as_str(), test).await;
+        assert_eq!(held.len(), 1, "{label}");
+        assert_eq!(moved.moved_key.as_ref(), held.first(), "{label}");
 
         let receipt = edit(
             &provider,

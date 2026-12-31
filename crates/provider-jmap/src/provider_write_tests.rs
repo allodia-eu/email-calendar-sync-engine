@@ -238,6 +238,27 @@ async fn edit_mail_marks_seen_through_the_real_set_flow() {
 }
 
 #[tokio::test]
+async fn a_move_keeps_the_key_and_says_so() {
+    use engine_core::ids::{MailboxId, ProviderKey};
+    use engine_provider::MailEdit;
+
+    // The harness's answer to a move, before and after which the message has the same id.
+    let answer = json!({ "accountId": "e", "oldState": "svzjq", "newState": "sv0jq",
+        "updated": { "v1uaaafpv": null } });
+    let p = provider(vec![
+        json!({ "methodResponses": [["Email/set", answer.clone(), "0"]] }),
+        json!({ "methodResponses": [["Email/set", answer, "0"]] }),
+    ]);
+    let key = ProviderKey::new("v1uaaafpv").unwrap();
+    let to = MailEdit::move_to(key.clone(), MailboxId::try_from("b12").unwrap());
+    let moved = p.edit_mail(&account(), &to).await.unwrap();
+    assert_eq!(moved.moved_key, Some(key.clone()));
+    let read = MailEdit::mark_seen(key, true);
+    let marked = p.edit_mail(&account(), &read).await.unwrap();
+    assert_eq!(marked.moved_key, None, "not a move");
+}
+
+#[tokio::test]
 async fn edit_mail_delete_destroys_via_set() {
     use engine_core::ids::ProviderKey;
     use engine_provider::MailEdit;

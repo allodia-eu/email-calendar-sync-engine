@@ -156,7 +156,9 @@ fn apply_keyword(
 
 /// `POST /messages/{id}/move { destinationId }`. Immutable ids survive a move, so the
 /// receipt carries the unchanged target key and the destination folder reconciles the new
-/// membership on its next sync (the JMAP shape, not IMAP's new-key-on-move).
+/// membership on its next sync (the JMAP shape, not IMAP's new-key-on-move). The moved key is the
+/// `id` of the message the answer carries: a move to an archive mailbox changes even an immutable
+/// id (`outlook-immutable-id`, "Lifetime of immutable IDs").
 async fn move_to(
     client: &GraphClient,
     target: &ProviderKey,
@@ -170,8 +172,12 @@ async fn move_to(
             serde_json::to_vec(&body).map_err(GraphError::from)?,
         )
         .await;
-    GraphError::optional_answer(sent)?;
-    Ok(MailEditReceipt::new(target.clone()))
+    let answer = GraphError::optional_answer(sent)?;
+    let moved_key = answer
+        .as_ref()
+        .and_then(|message| message["id"].as_str())
+        .and_then(|id| ProviderKey::new(id).ok());
+    Ok(MailEditReceipt::new(target.clone()).with_moved_key(moved_key))
 }
 
 /// `POST /messages/{id}/permanentDelete`, an irreversible hard delete. A message that is not there

@@ -241,17 +241,31 @@ fn side<T>(pair: &mut (BTreeSet<T>, BTreeSet<T>), adding: bool) -> &mut BTreeSet
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailEditReceipt {
     /// The provider key the outbox records as resolved. The edited message's key —
-    /// for a move that is the source key (the destination copy reconciles on the
-    /// next sync of that mailbox, since IMAP move synthesizes a new key there), and
-    /// for a delete it is the now-removed key (the next snapshot tombstones it).
+    /// for a move that is the key it was moved from ([`moved_key`](Self::moved_key) is the
+    /// one it has now), and for a delete it is the now-removed key (the next snapshot
+    /// tombstones it).
     pub message_key: ProviderKey,
+    /// The key a moved message has now, where the provider said it or guarantees it: a new one on
+    /// IMAP, the same one where ids survive a move. `None` after a move means the adapter does not
+    /// know, and a host finds the message by listing the destination. `None` for every other edit.
+    pub moved_key: Option<ProviderKey>,
 }
 
 impl MailEditReceipt {
     /// Records a successful edit.
     #[must_use]
     pub fn new(message_key: ProviderKey) -> Self {
-        Self { message_key }
+        Self {
+            message_key,
+            moved_key: None,
+        }
+    }
+
+    /// Records the key the moved message has now, or `None` where it is not known.
+    #[must_use]
+    pub fn with_moved_key(mut self, moved_key: Option<ProviderKey>) -> Self {
+        self.moved_key = moved_key;
+        self
     }
 }
 

@@ -80,7 +80,10 @@ pub(crate) async fn edit_mail_guarded(
     } else {
         crate::mail_delete::delete(executor, mail_account, target, guard).await?
     };
-    Ok((MailEditReceipt::new(target.clone()), new_state))
+    // `id` is "immutable; server-set" (RFC 8621 §4.1.1), so a move leaves it.
+    let moved_key = matches!(edit, MailEdit::MoveTo { .. }).then(|| target.clone());
+    let receipt = MailEditReceipt::new(target.clone()).with_moved_key(moved_key);
+    Ok((receipt, new_state))
 }
 
 /// The state a write's answer says it left its type in (`newState`, RFC 8620 §5.3).

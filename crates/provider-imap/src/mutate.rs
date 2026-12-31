@@ -26,13 +26,13 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::{
     capability::Extension,
     error::{ImapError, ImapResult},
-    mail::keyword_to_flag,
+    mail::{keyword_to_flag, message_key},
     target::{reject_control_chars, select_message, select_target},
     transport::Connection,
 };
 
 /// Applies `edit` to its target message over `connection`, returning a receipt
-/// carrying the edited message's key.
+/// carrying the edited message's key, and for a move the one the server's `COPYUID` gives it.
 ///
 /// # Errors
 ///
@@ -74,6 +74,7 @@ where
     };
 
     let set = uid.to_string();
+    let mut moved_key = None;
     match edit {
         MailEdit::SetKeywords { add, remove, .. } => {
             if !add.is_empty() {
@@ -92,14 +93,16 @@ where
         }
         MailEdit::SetMailboxes { .. } | MailEdit::SetCategories { .. } => {}
         MailEdit::MoveTo { destination, .. } => {
-            connection.uid_move(&set, destination.as_str()).await?;
+            let destination = destination.as_str();
+            let moved = connection.uid_move_one(uid, destination).await?;
+            moved_key = moved.map(|(validity, uid)| message_key(destination, validity, uid));
         }
         MailEdit::Delete { .. } => {
             delete_uids(connection, &set).await?;
         }
     }
 
-    Ok(MailEditReceipt::new(key.clone()))
+    Ok(MailEditReceipt::new(key.clone()).with_moved_key(moved_key))
 }
 
 /// Deletes the messages `set` names in the open mailbox: `\Deleted`, then `UID EXPUNGE`.

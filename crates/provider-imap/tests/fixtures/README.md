@@ -48,6 +48,15 @@ All three list every system flag in `PERMANENTFLAGS` and end it with `\*`. `src/
 reads them as a `SELECT` answer and asserts which keywords each server keeps. Stored LF; nothing
 in them is content.
 
+## `uid_move_*.txt`
+
+What each harness server answered `UID MOVE 2 "<folder>"` with, the tagged completion included: the
+second of three messages `APPEND`ed to a scratch mailbox, moved to an empty one, both deleted
+afterwards. `uid_move_stalwart.txt` is the **Stalwart harness** (v1.2.1), the other two the
+**Dovecot harness** (2.4.4) speaking IMAP4rev1 and IMAP4rev2. All three send `COPYUID` in an untagged
+`OK` before the `EXPUNGE`, as RFC 6851 §4.3 advises, and a `UID MOVE` of a UID the mailbox does not
+hold gets a tagged `OK` alone. Stored LF; `src/mutate_tests.rs` restores the CRLF and its own tag.
+
 ## `managesieve/`
 
 What the two harness servers' ManageSieve services (RFC 5804) answered, byte for byte, CRLF

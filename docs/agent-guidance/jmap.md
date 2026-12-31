@@ -1011,7 +1011,7 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   before sending (JMAP has no categories: a label is a keyword), `MoveTo` with a `source` →
   `mailboxIds/<id>` patches, so the message leaves the source and stays in its other mailboxes;
   without one, a `mailboxIds` **replacement**, so it ends up in exactly the destination. A JMAP id is
-  account-global and **stable across a move**, so the receipt key is unchanged and the
+  account-global and **stable across a move**, so the receipt key (and `moved_key`) is unchanged and the
   next sync reconciles the new membership (contrast IMAP, which synthesizes a new
   `(mailbox, UIDVALIDITY, UID)` key). A per-object `SetError` (RFC 8620 §5.3)
   classifies through `FailureClass` — `notFound`/`stateMismatch` → `Conflict`
