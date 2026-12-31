@@ -23,7 +23,10 @@ use core::time::Duration;
 use std::time::Instant;
 
 use engine_core::{ids::Uid, raw::RawIcal};
-use engine_provider::{CalendarWrites, EventWrite, Provider, import::EventImport};
+use engine_provider::{
+    CalendarWrites, EventWrite, Provider,
+    import::{EventImport, EventReplacement, ReplaceOutcome},
+};
 
 use super::{Parties, clean_up, invitation, poll_until, scheduling_inbox_hrefs};
 use crate::common;
@@ -176,6 +179,112 @@ async fn an_imported_invitation_reaches_nobody(parties: &Parties) {
         "while the organizer's calendar holds it"
     );
     clean_up(parties, &imported).await;
+}
+
+/// A replacement tells nobody: not over an imported copy, and over a copy the server schedules it
+/// is not made, because there the marked object alone sends the attendee a `CANCEL` (the control).
+async fn a_replacement_reaches_nobody(parties: &Parties) {
+    let importer = parties.organizer.calendar_importer().expect("imports");
+    let account = &parties.organizer_account;
+    let document = |uid: &Uid, summary: &str| {
+        RawIcal::new(invitation(
+            uid.as_str(),
+            summary,
+            "Europe/Amsterdam",
+            parties,
+        ))
+    };
+    let item = |uid: &Uid, text: &str| {
+        EventImport::new(document(uid, text), parties.organizer.calendar_id())
+    };
+
+    let scheduled = Uid::new("caldav-replace-control@test.local").unwrap();
+    let (first, second) = (summary("replaced"), summary("replacement"));
+    clean_up(parties, &scheduled).await;
+    let href = parties.organizer.event_href(&scheduled).unwrap();
+    parties
+        .organizer
+        .put_event(
+            account,
+            &EventWrite::creating(
+                href.clone(),
+                scheduled.clone(),
+                document(&scheduled, &first),
+            ),
+        )
+        .await
+        .expect("the organizer stores a meeting the server schedules");
+    until("the invitation mail", || {
+        mailed(parties, &parties.attendee_auth, &first)
+    })
+    .await;
+    let told = scheduling_inbox_hrefs(parties, scheduled.as_str()).len();
+    let copy = common::require(&parties.organizer, account, scheduled.as_str()).await;
+    let over = |uid: &Uid, copy: &engine_core::calendar::Event| {
+        EventReplacement::new(item(uid, &second), copy.id.clone(), copy.revisions.clone())
+    };
+    let answers = importer
+        .replace_events(account, &[over(&scheduled, &copy)])
+        .await;
+    assert_eq!(
+        answers[0].as_ref().expect("answered"),
+        &ReplaceOutcome::WouldNotify
+    );
+    tokio::time::sleep(LEAST_WATCH).await;
+    assert_eq!(
+        scheduling_inbox_hrefs(parties, scheduled.as_str()).len(),
+        told
+    );
+    // The control: the write the importer declined, made without it.
+    let started = Instant::now();
+    let marked = engine_ical::import_object(document(&scheduled, &second).as_str()).unwrap();
+    parties
+        .organizer
+        .put_event(
+            account,
+            &EventWrite::unconditional(href, scheduled.clone(), marked.ical),
+        )
+        .await
+        .expect("the marked object stored over the scheduled one");
+    until("the CANCEL the marked object sends", || {
+        scheduling_inbox_hrefs(parties, scheduled.as_str()).len() > told
+    })
+    .await;
+    let watch = (started.elapsed() * 5).max(LEAST_WATCH);
+    clean_up(parties, &scheduled).await;
+
+    let silent = Uid::new("caldav-replace-silent@test.local").unwrap();
+    clean_up(parties, &silent).await;
+    let stored = importer
+        .import_events(account, &[item(&silent, &first)])
+        .await;
+    assert!(!stored[0].as_ref().expect("imported").already_there);
+    let copy = common::require(&parties.organizer, account, silent.as_str()).await;
+    let answers = importer
+        .replace_events(account, &[over(&silent, &copy)])
+        .await;
+    assert!(
+        matches!(answers[0], Ok(ReplaceOutcome::Replaced(_))),
+        "{answers:?}"
+    );
+    tokio::time::sleep(watch).await;
+    assert_eq!(
+        scheduling_inbox_hrefs(parties, silent.as_str()),
+        Vec::<String>::new()
+    );
+    assert!(!mailed(parties, &parties.attendee_auth, &second));
+    clean_up(parties, &silent).await;
+    unmail(parties, &parties.attendee_auth, &first);
+}
+
+/// A replaced event tells nobody, beside the write that does.
+#[tokio::test]
+async fn caldav_a_replaced_meeting_tells_nobody() {
+    let Some(parties) = super::parties("caldav_a_replaced_meeting_tells_nobody").await else {
+        return;
+    };
+    let _serial = common::serial_guard().await;
+    a_replacement_reaches_nobody(&parties).await;
 }
 
 /// Calendar import against Stalwart (`common::import`), in the scratch account Bob's home, so

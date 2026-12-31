@@ -755,16 +755,25 @@ it (`calendar-semantics.md`, "Writing an event as iCalendar").
   `need-privileges` or nothing are the calendar's (`ProviderError::refused_by_target` with
   `StorageFull`, `NoSuchContainer`, `ReadOnlyContainer`); Stalwart's `400` concurrency refusal is
   a throttle. Errors carry a class and a status, never the server's text.
+- **Replacing an imported event** (`dav_replace.rs`, shared with cards) prepares the object as an
+  import does, then sends one `PUT` with `If-Match`. Stalwart, SabreDAV and Nextcloud answer `204`
+  with the new `ETag` (Stalwart leaves it out when the bytes are the ones it holds), and `412` for
+  a stale tag and for a deleted object alike, so a `PROPFIND` after a `412` tells `Changed` from
+  `Gone`. Marking the new object does not make it silent: a server that schedules sends a `CANCEL`
+  to a party that goes from its own scheduling to `SCHEDULE-AGENT=CLIENT` (RFC 6638 §3.2.1.2;
+  Stalwart does, by inbox and by mail). So where the server advertises scheduling the copy is read
+  first, and one an import would have had to mark is `WouldNotify`, unwritten.
 - **The import cursor** is the calendar's `sync-token`, or `ctag:<getctag>` where it has none: what
   `sync_events` deltas from.
 - **Silence is proven live** on Stalwart with a control (`tests/scheduling/import.rs`): the plain
   create of a meeting reaches the attendee's calendar, scheduling inbox and mailbox; the import of
-  the same meeting reaches none of them. The attendee's direction has no control there: Stalwart
+  the same meeting reaches none of them, and neither does replacing it, beside a control that
+  sends the `CANCEL`. The attendee's direction has no control there: Stalwart
   sent the organizer no `REPLY` when the attendee stored an accepted copy plainly. The stored
   object keeps `SCHEDULE-AGENT=CLIENT`, so the server never schedules that meeting later either
   while a client keeps the parameter.
 - **Live on all three servers**: `tests/common/import.rs` (create, import, re-import, a `UID`
-  another client stored, the delta from the cursor), run in the scratch account Bob's home by
+  another client stored, the delta from the cursor, a replacement), run in the scratch account Bob's home by
   `tests/scheduling/import.rs` (in the `live_caldav` binary), and by `live_sabredav.rs` and
   `live_nextcloud.rs`. All three need the `import` feature (`--all-features`).
 

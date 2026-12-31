@@ -12,7 +12,7 @@
 use std::num::NonZeroU64;
 
 use engine_core::{dav_href::DavHref, error::FailureClass, sync::SyncState};
-use engine_provider::{ProviderError, ProviderResult};
+use engine_provider::{ProviderError, ProviderResult, import::not_sent};
 
 use crate::{
     created::{Created, created},
@@ -163,9 +163,22 @@ pub(crate) fn max_size(props: &MultiStatus) -> Option<NonZeroU64> {
 }
 
 /// The failure in `answer` that ends a batch, if it is one: one every later object would meet
-/// too ([`ProviderError::ends_batch`]; `providers.md` → "Import"). The rest
-/// of the batch is then answered [`not_sent`](engine_provider::import::not_sent) without a
-/// request.
+/// too ([`ProviderError::ends_batch`]; `providers.md` → "Import").
 pub(crate) fn ending<T>(answer: &ProviderResult<T>) -> Option<&ProviderError> {
     answer.as_ref().err().filter(|failed| failed.ends_batch())
+}
+
+/// Adds `answer` to a batch's `answers` and says whether it ended the batch ([`ending`]): the
+/// rest, up to `len`, is then answered [`not_sent`] without a request.
+pub(crate) fn settle<T>(
+    answers: &mut Vec<ProviderResult<T>>,
+    answer: ProviderResult<T>,
+    len: usize,
+) -> bool {
+    let ended = ending(&answer).map(not_sent);
+    answers.push(answer);
+    if let Some(unsent) = &ended {
+        answers.resize_with(len, || Err(not_sent(unsent)));
+    }
+    ended.is_some()
 }

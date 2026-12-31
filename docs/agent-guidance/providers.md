@@ -510,6 +510,17 @@ it. An adapter that can import implements the trait; there is no capability flag
   read from a source with no vCard (Graph, Google People) is written by `engine_vcard::write` in a
   version the book takes (`contacts.md` → "vCard"). Reached through
   `Provider::contact_importer`. CardDAV implements it (`contacts.md` → "CardDAV").
+- **Bringing an imported object up to date: `replace_events` and `replace_contacts`** on the same two
+  traits. Each stores the source's changed object whole over the copy, only while the copy is at
+  the version the host last saw (`last_seen`), and tells nobody. `ReplaceOutcome` is what the
+  target said: `Replaced` with the new revisions (empty where it named none: read the copy),
+  `Changed`, `Gone`, or `WouldNotify` (the target itself tells the copy's parties of changes, so
+  storing over it would send them a message); only `Replaced` wrote anything. A lost answer is
+  `requires_confirmation`, never sent again: the host reads the copy to decide. Any other error
+  wrote nothing. The host pairs an object with the copy that has its `UID`: SabreDAV and
+  Nextcloud store another one without complaint. Where the copy is read first (an event, on a
+  server that schedules), another `UID` there is a `Conflict`, unwritten. CalDAV and CardDAV implement both; the default refuses. Mail has none: a
+  message's bytes do not change, and its keywords and mailboxes have sync verbs.
 - **Creating a container is not import.** `CalendarCollections::create_calendar` (outside the
   `import` feature, reached through `Provider::calendar_collections`) makes a new calendar from a
   name, a description and a colour, and answers it as the target holds it, which is the receipt of
