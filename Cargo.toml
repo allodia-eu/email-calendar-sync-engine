@@ -109,7 +109,7 @@ tempfile = "3.27.0"
 # pinned release recorded on each occurrence, so `jiff-tzdb` must stay on the same
 # major as the one `jiff` bundles (one entry in `Cargo.lock`); a test in
 # `engine-recurrence`'s `zone.rs` fails otherwise.
-jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 jiff-tzdb = "1.0.0"
 # Product HTTP stack for JMAP, CalDAV, and Graph. `rustls-no-provider` gives the
 # rustls integration WITHOUT aws-lc-rs and without reqwest's own platform-verifier
