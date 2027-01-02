@@ -289,6 +289,19 @@ fn a_3_0_media_format_reads_as_its_media_type() {
     );
 }
 
+/// Nextcloud's example contact names its picture inline and has two `PHOTO` lines with no value,
+/// whose ids (`photo-10`) would sort before the picture's: a line that names nothing is no
+/// resource.
+#[test]
+fn a_media_line_with_no_value_is_no_resource() {
+    let card = read(
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nPHOTO;ENCODING=b;TYPE=PNG:iVBORw0KGgo=\r\n\
+         PHOTO;VALUE=URI:\r\nPHOTO;ENCODING=b;TYPE=PNG: \r\nEND:VCARD\r\n",
+    );
+    let media: Vec<_> = card.media.values().map(|media| &media.value.uri).collect();
+    assert_eq!(media, ["data:image/png;base64,iVBORw0KGgo="]);
+}
+
 fn phonetics(card: &engine_core::contact::ContactCard) -> Vec<(NameComponentKind, String, String)> {
     card.name
         .as_ref()

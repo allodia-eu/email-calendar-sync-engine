@@ -12,6 +12,7 @@ committing: these come from throwaway harness accounts only
 | `calendar-home.xml` | Stalwart | The calendar-home listing, and the writable `DAV:current-user-privilege-set`. |
 | `calendar-home-sabredav.xml` | SabreDAV | The same listing with **two** answers to "what may I do here": Alice's own calendar and Bob's read-only share. |
 | `sync-initial.xml` / `sync-noop.xml` | Stalwart | The RFC 6578 `sync-collection` snapshot, and the held-token empty delta. |
+| `sync-collection-refused-nextcloud.xml` | Nextcloud | The body of the `415` the recently contacted address book answers a `sync-collection` with: `DAV:supported-report`, so the book is read through its CTag (`ctag_sync_tests.rs`). Byte-for-byte; it names no account. |
 | `truncated/stalwart-sync-page{1,2}.xml` | Stalwart | A `sync-collection` cut at the server's limit and its continuation: page 1 ends with the request-URI's `507 Insufficient Storage` (`number-of-matches-within-limits`) and a token, page 2 has none. Captured from a 9,136-event calendar on 2026-12-02, cut to a few members; the hrefs, UIDs and events are made up in the observed shape (`sync_pages.rs`). |
 | `options-dav-stalwart.txt` | Stalwart | The `DAV:` response header of an `OPTIONS` on the calendar home — **with** `calendar-auto-schedule` (RFC 6638 §2). |
 | `options-dav-sabredav.txt` | SabreDAV | The same header **without** it. |

@@ -132,11 +132,13 @@ v1.2.1, December 2026; an entry names another version where it was seen on one.
 
 ## Nextcloud
 
-Nextcloud's CalDAV, as the engine's harness runs it (`docker/nextcloud`). Last observed December 2026.
+Nextcloud's CalDAV and CardDAV, as the engine's harness runs it (`docker/nextcloud`). Last observed
+January 2027.
 
 | Id | What the server does | What the RFC requires | How the engine copes | Reported |
 |---|---|---|---|---|
 | NEXTCLOUD-1 | Answers a free/busy request whose window does not start at UTC midnight with `BUSY-UNAVAILABLE` over the hours outside the user's working hours, wrongly: only a window that starts at midnight UTC is answered correctly. Probed December 2026 on a user with working hours set. | RFC 5545 §3.6.4, RFC 6638 §5: the reply covers the window asked, and a period is busy only where the user has something at that time. | `FreeBusy::busy_times` always asks whole UTC days covering the range and clips the answer back to it, on every CalDAV server (`provider-caldav/src/free_busy.rs`), which costs nothing where the server answers any window. | nextcloud/server#61191 |
+| PENDING-5 | CardDAV: refuses a `sync-collection` REPORT on the recently contacted address book (`z-app-generated--contactsinteraction--recent`) with `415` and the `DAV:supported-report` precondition. The report is not in the book's `supported-report-set`. The body is SabreDAV's (`ReportNotSupported`). Observed 2027-01-02 on 35.0.2 (`provider-caldav/tests/fixtures/sync-collection-refused-nextcloud.xml`). | RFC 3253 §3.6 makes the report being supported a precondition (`DAV:supported-report`), and §1.6 says a failed precondition MUST be answered `403` or `409`. | A `415` carrying the precondition is read as the report being unsupported, and the book is read through its CTag (`ctag_sync::refuses_sync_collection`). A `415` without it is an error. | Not yet |
 
 ## Dovecot
 
