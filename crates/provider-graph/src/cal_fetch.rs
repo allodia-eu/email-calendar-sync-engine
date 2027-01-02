@@ -35,7 +35,7 @@ use serde_json::Value;
 use crate::{
     cal_normalize::{calendar_from_json, event_from_json},
     cal_override::{self, PendingOverride},
-    cal_utc,
+    cal_utc, cal_zone,
     error::GraphError,
     json::{bool_field, opt_str, req_str, wrap_id},
     transport::GraphClient,
@@ -135,8 +135,9 @@ pub(crate) struct EventsPage {
 /// encodes the window). `display_zone` (an IANA name) rides a `Prefer: outlook.timezone`
 /// header so Graph returns each event's wall clock in that zone rather than UTC — a
 /// zoneless UTC reading expands a recurring master DST-incorrectly
-/// (`calendar-semantics.md`). The same header asks for each body as text, Exchange's own
-/// rendering of the whole of it ([`delta_prefer`]). It must be re-sent on every request
+/// (`calendar-semantics.md`). Graph gives most entries in UTC all the same; they are put in that
+/// zone first ([`cal_zone::read_as_asked`]). The same header asks for each body as text, Exchange's
+/// own rendering of the whole of it ([`delta_prefer`]). It must be re-sent on every request
 /// (headers are not encoded in the deltaLink). A series master is then re-read in its own
 /// authoring zone (see this module's header).
 pub(crate) async fn events_page(
@@ -152,12 +153,16 @@ pub(crate) async fn events_page(
     } else {
         SyncKind::Delta
     };
-    let doc = client
+    let mut doc = client
         .get_with_prefer(
             &page_url(client, calendar, cursor, page, window),
             Some(&delta_prefer(display_zone)),
         )
         .await?;
+    let entries = doc.get_mut("value").and_then(Value::as_array_mut);
+    for entry in entries.into_iter().flatten() {
+        cal_zone::read_as_asked(entry, display_zone);
+    }
 
     let mut changed = Vec::new();
     let mut removed = Vec::new();
@@ -360,3 +365,7 @@ fn odata_link(doc: &Value, key: &str) -> Option<String> {
 #[cfg(test)]
 #[path = "cal_fetch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cal_fetch_utc_tests.rs"]
+mod utc_tests;

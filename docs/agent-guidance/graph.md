@@ -1272,11 +1272,35 @@ Layers: `cal_fetch` (calendar list + `calendarView/delta` paging), `cal_normaliz
 - **Authoring-zone times via `Prefer: outlook.timezone`.** A plain read returns UTC,
   which expands a recurring master DST-incorrectly. The provider sends `Prefer:
   outlook.timezone="<display_zone IANA>"` (the host's home/display zone) on every
-  `calendarView` request, so Graph returns each event's wall clock in that zone (echoing
-  the IANA name), which the adapter stores. Windows zone names (a read without the header)
+  `calendarView` request, and every entry is read as that zone's wall clock (the next point
+  says which ones Graph answers that way). Windows zone names (a read without the header)
   still map through the CLDR `windowsZones` table (`windows_zones`, CLDR 49); an unknown
   or `tzone://Microsoft/Custom` zone is preserved as a custom zone, never guessed.
-- **A timed event is stored in the zone it was authored in.** Every endpoint comes back in
+- **Most entries of a delta page come in UTC, whatever `Prefer` names.** Measured on 2 January
+  2027 on a personal and a work account, with `Europe/Amsterdam`, `Pacific/Auckland` and `UTC`
+  asked for:
+
+  | Entry | `dateTime` | `timeZone` |
+  |---|---|---|
+  | `occurrence` | `2027-03-10T00:30:00.0000000`, in the zone asked for | its Windows name |
+  | `seriesMaster`, `singleInstance`, `exception`, timed | `2027-03-09T23:30:00.0000000Z`, the instant | `tzone://Microsoft/Utc` |
+  | the same, all-day | `2027-03-12T00:00:00.0000000Z`, the event's own date | `tzone://Microsoft/Utc` |
+
+  `originalStartTimeZone` still names a timed event's authoring zone. A single
+  `GET /events/{id}`, the plain `calendarView` and the echo of a create follow the headers and
+  carry no `Z`; so do `getSchedule` and `automaticRepliesSetting`, which are read in UTC. A delta
+  page can also give every entry in the zone asked for (`tests/fixtures/calendar/events_delta.json`,
+  July 2026), so both forms are read. **The rule is in one place, `cal_zone::read_as_asked`**,
+  which `events_page` runs over each entry before anything reads it: a `dateTime` ending in `Z` is
+  an instant in UTC and is rewritten to the display zone's wall clock, the form asked for, in the
+  raw event as well. An all-day event keeps its date. Where the display zone's clock cannot name
+  the instants (the hour a DST change repeats) they stay in UTC.
+  `tests/live_calendar_entry_forms.rs` compares a page's entries with what was read from it.
+- **An event that cannot be read fails its calendar's pass.** Nothing is stored and the cursor
+  stays, so no event is lost without a word; the calendar does not sync until the adapter can read
+  the entry. `SyncPage` has no place to name such an event (mail's `FeedChanges::unreadable` is for
+  the account feed).
+- **A timed event is stored in the zone it was authored in.** Every endpoint is read in
   the display zone, whatever zone the event was written in, so `event_from_json` (and an
   exception, which shares `cal_zone::parse_span`) moves a timed event to the same instants in its
   `originalStartTimeZone` when the bundled tzdb places that zone (Graph's own UTC name, a
