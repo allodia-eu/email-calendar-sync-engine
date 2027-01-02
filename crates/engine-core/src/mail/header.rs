@@ -62,7 +62,8 @@ pub struct Envelope {
     /// The importance the message carries, read by [`Importance::from_headers`].
     ///
     /// Defaulted, so a payload stored before the engine read it loads as
-    /// [`Normal`](Importance::Normal) until `NORMALIZER_VERSION` 16 re-reads it.
+    /// [`Normal`](Importance::Normal) until its scope is read again
+    /// ([`SyncScope::reader_version`](crate::sync::SyncScope::reader_version)).
     #[serde(default)]
     pub importance: Importance,
 }

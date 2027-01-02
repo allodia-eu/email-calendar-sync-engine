@@ -94,7 +94,7 @@ async fn a_stored_uid_that_is_no_uid_loads_as_none() {
     let long = "u".repeat(Uid::MAX_OCTETS + 1);
     assert_eq!(stored_as(&path, &serde_json::json!(long)).await, None);
     // A provider id an earlier build stored as the UID is a string a `Uid` takes: it loads as one
-    // until `NORMALIZER_VERSION` 18's re-snapshot re-reads the card without it.
+    // until its scope is read again (`SyncScope::reader_version`).
     assert_eq!(
         stored_as(&path, &serde_json::json!("people/c1")).await,
         Some(Uid::new("people/c1").unwrap())

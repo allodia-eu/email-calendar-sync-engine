@@ -183,8 +183,9 @@ fn pairs(conn: &Connection, sql: &str) -> Vec<(String, String)> {
     .collect()
 }
 
-/// Every row of every table, as text: what "unchanged" is compared on.
-pub(crate) fn dump(conn: &Connection, only: impl Fn(&str, &[Value]) -> bool) -> BTreeSet<String> {
+/// Every row of every table, as text: what "unchanged" is compared on. Without the column a later
+/// step adds, which the store has only afterwards.
+pub(crate) fn dump(conn: &Connection, only: impl Fn(&[Value]) -> bool) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let tables = strings(
         conn,
@@ -195,17 +196,20 @@ pub(crate) fn dump(conn: &Connection, only: impl Fn(&str, &[Value]) -> bool) -> 
         let mut stmt = conn
             .prepare(&format!("SELECT * FROM {table}"))
             .expect("prepare");
-        let width = stmt.column_count();
+        let columns: Vec<usize> = (0..stmt.column_count())
+            .filter(|i| stmt.column_name(*i).expect("name") != "reader_version")
+            .collect();
         let rows = stmt
             .query_map([], |row| {
-                (0..width)
-                    .map(|i| row.get::<_, Value>(i))
+                columns
+                    .iter()
+                    .map(|i| row.get::<_, Value>(*i))
                     .collect::<Result<Vec<_>, _>>()
             })
             .expect("query");
         for row in rows {
             let row = row.expect("row");
-            if only(&table, &row) {
+            if only(&row) {
                 out.insert(format!("{table}: {row:?}"));
             }
         }
@@ -214,10 +218,10 @@ pub(crate) fn dump(conn: &Connection, only: impl Fn(&str, &[Value]) -> bool) -> 
 }
 
 /// Rows that belong to the account that is not DAV, or to no account at all.
-pub(crate) fn not_dav(table: &str, row: &[Value]) -> bool {
+pub(crate) fn not_dav(row: &[Value]) -> bool {
     let text = format!("{row:?}");
     let dav = DAV
         .iter()
         .any(|a| text.contains(&format!("\"{a}\"")) || text.contains(&format!("{a}\\\"")));
-    !dav && (text.contains("jmap") || table == "meta")
+    !dav && text.contains("jmap")
 }

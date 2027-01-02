@@ -1017,8 +1017,9 @@ true at the moment of asking.
 
 `Calendar::is_visible` is an `Option<bool>`: whether the user has the calendar shown, or `None`
 where the transport does not say. `is_subscribed` is a separate fact (JMAP keeps both). A host
-must not read `None` as hidden or as shown. A calendar stored before `NORMALIZER_VERSION` 19 holds a
-`bool`, which loads as `Some`; the version bump's re-snapshot rewrites every stored calendar.
+must not read `None` as hidden or as shown. A stored calendar from
+before that holds a `bool`, which loads as `Some` until its list is read again
+(`SyncScope::reader_version`).
 
 | Provider | What it reports | `is_visible` |
 |---|---|---|

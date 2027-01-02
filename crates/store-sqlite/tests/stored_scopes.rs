@@ -190,9 +190,16 @@ async fn a_store_holding_the_recorded_rows_returns_every_cursor() {
     drop(open(&path));
     let conn = Connection::open(&path).expect("raw open");
     for row in recorded() {
+        let scope: SyncScope = serde_json::from_str(&row.scope_key).expect("a scope");
         conn.execute(
-            "INSERT INTO sync_scope (scope_key, account, token, cursor) VALUES (?1, ?2, 1, ?3)",
-            (row.scope_key, row.account, row.cursor),
+            "INSERT INTO sync_scope (scope_key, account, token, cursor, reader_version)
+             VALUES (?1, ?2, 1, ?3, ?4)",
+            (
+                row.scope_key,
+                row.account,
+                row.cursor,
+                scope.reader_version(),
+            ),
         )
         .expect("insert");
     }

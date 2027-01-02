@@ -289,9 +289,9 @@ Consequences that the orchestrator must not paper over:
   skips the scope without a request; a tag read after the fetch could claim a change the pass
   never saw. A streaming page leaves the recorded tag alone, a cursor written without one
   clears it, and a forgotten scope loses it. A post-write reconcile records none, so the next
-  pass reads the calendar's new tag rather than trusting the old one. Clearing a cursor (a
-  `NORMALIZER_VERSION` change, `clear_scope_cursor`) clears the tag with it: an unchanged tag
-  says the server's contents have not moved, never that the stored projection is current.
+  pass reads the calendar's new tag rather than trusting the old one. Clearing a cursor
+  (`clear_scope_cursor`) clears the tag with it, and a cursor another reader version recorded
+  takes the tag with it: an unchanged tag says the server's contents have not moved, never that the stored projection is current.
 - **Referential apply order.** Container scopes (mailboxes, calendars, address
   books) are applied before the member scopes that reference them (emails,
   events, contacts). Membership rows resolve against already-applied containers,
@@ -953,42 +953,48 @@ through **separate, lease-free** traits in `engine-store` (beside `Store`), keye
   to conclude there is nothing to do. The warming loop itself (pacing, retry, when to
   run) is host policy, not engine state.
 
-## Re-normalization on a normalizer-version change
+## Reading a scope again when its reader changes
 
-The store is a re-derivable cache of **normalized** provider data — how a provider
-decodes wire bytes into objects (subject charset, header parsing) and how
-`engine-core` projects them. When that logic changes, already-synced objects hold the
-*old* normalization and an incremental delta sync will never refresh them (it only
-fetches what changed on the server, not what the engine now decodes differently).
+The store is a re-derivable cache of **normalized** provider data: how a provider decodes wire
+bytes into objects, and how `engine-core` projects them. When that logic changes, objects already
+stored hold the *old* reading, and a delta never refreshes them (it brings only what changed on the
+server, not what the engine now decodes differently).
 
-`engine_store::NORMALIZER_VERSION` is the marker for that logic. A backend records it
-(store-sqlite: a `meta` row) and, **on open**, clears every scope cursor when the stored
-value differs — so the next sync re-snapshots and re-normalizes everything. A pre-marker
-database (no row) reads as a mismatch and gets exactly that one-time re-sync. Bump
-`NORMALIZER_VERSION` whenever a change alters the bytes-to-object mapping in any provider
-or in `engine-core` (e.g. the Windows-1252 subject fix), one that reads an event the adapter
-named as unreadable before included (`providers.md`, "One event that cannot be read"); a purely
-additive change need not. The cursor clear leaves scope rows and objects in place — the re-snapshot overwrites
-and tombstones them — so nothing is orphaned, and the durable outbox is untouched.
+**`SyncScope::reader_version`** (`engine_core::sync`, `reader.rs`) is the one place that says which
+version of its reader each kind of scope is read by: one exhaustive match, one number per adapter
+and kind, so a new kind does not compile until it has one. **Raise the number of each kind whose
+stored objects a change reads differently, and of no other**; the file says when that is, and what
+version 1 of each kind reads. A fix to Graph events re-reads the Graph calendars and no mail.
+
+**The store compares it where it reads a cursor.** A cursor is recorded with the version of the
+reader that took it (`sync_scope.reader_version`), and a cursor or collection tag another version
+recorded reads as none (store-sqlite: `window_ops::recorded`, the only query for either). The next
+pass over the scope is then a snapshot, which overwrites and tombstones the stored objects; they
+stay readable until it does, and the outbox is untouched.
+
+- **Nothing happens at open.** There is no scan, and no order in which two openers can undo each
+  other's work.
+- **A pass of an older build cannot put its cursor back.** The claim that begins the re-read takes
+  a new fencing token, as every claim does, so the older pass is refused from then on. What it
+  commits before that is recorded as the older version's, and does not count.
+- **A re-read broken off is begun again** unless the adapter recorded a cursor on the way, which
+  then carries the new version.
+- **Another version, older or newer, does not count.** A build that opens a store a later one
+  synced re-reads those scopes too.
+- **The in-memory store records no version**: it ends with its process, so no other build wrote to
+  it.
+
+A store from before v30 held one number for every reader. That step marks the cursors of a store at
+the last one (23) as version 1, and leaves those of an older store without a version, so each of
+its scopes is read again once.
 
 A fix to one adapter's **sync**, rather than to decoding, does not need this: the adapter
 versions its own cursor and reads an older one as no cursor, or as one whose position holds and
-whose claims do not, so only its scopes re-sync (IMAP: `CURSOR_VERSION`, `imap-smtp.md`).
+whose claims do not (IMAP: `CURSOR_VERSION`, `imap-smtp.md`).
 
-Version **6** is a bump that is not about decoding bytes: a mailbox now carries the caller's
-rights (`Mailbox::access`, `modeling.md`), read from JMAP `myRights` and the IMAP `MYRIGHTS`
-letters. A mailbox stored before that holds none and loads as the `owner()` default. IMAP and
-Graph re-list their folders every pass and would correct it on their own, but a JMAP folder
-list is a `Mailbox/changes` delta, so an unchanged mailbox would keep the default for good —
-the re-snapshot is what makes each one say what it really allows. The cost is the usual one
-and is not small: the clear is global, so every account's **mail** re-snapshots once too,
-not only its folder lists. A per-scope-kind invalidation would make a folder-only change
-cheaper; it does not exist, and building it belongs in its own change. (No schema change.)
-
-The **host-triggered reset** (`Engine::reset`) uses the same primitive: clear the cursors
-so the next sync is a full refetch. It is the manual counterpart of the automatic
-version-driven clear — a "reset / clean state" action a host exposes, and the escape hatch
-if a store is ever suspected stale.
+The **host-triggered reset** (`Engine::reset`) clears every cursor and tag and fences off running
+passes, so the next sync is a full refetch. It is a "reset / clean state" action a host exposes,
+and the escape hatch if a store is ever suspected stale.
 
 ## Forgetting an account, or one domain of it
 
@@ -1827,9 +1833,6 @@ writes with, never on what was read before it:
   left out if another opener applied it. An opener that applied no step reports no
   `migrated_from`. A store already current is opened without the write lock, so an open does not
   wait for a sync that is committing.
-- **The normalizer version** is compared again under the lock, so a second opener does not clear
-  the cursors a first one's sync has written since. The schema version is read there too: an
-  older build does not record its normalizer version in a store a newer one has upgraded.
 - **The switch to WAL** is tried again on `SQLITE_BUSY` (`pool::enter_wal`): the busy timeout
   does not cover it on a file not yet in WAL.
 

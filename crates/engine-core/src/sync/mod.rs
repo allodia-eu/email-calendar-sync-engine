@@ -7,6 +7,7 @@
 //! this module fixes only the data shapes: [`SyncScope`], the opaque
 //! [`SyncState`] cursor, and the [`SyncUpdate`] delta/snapshot batch.
 
+mod reader;
 mod scope;
 mod stamp;
 mod state;

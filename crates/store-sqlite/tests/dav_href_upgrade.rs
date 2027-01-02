@@ -17,6 +17,17 @@ use store_sqlite::SqliteStore;
 
 const BEFORE: i64 = 25;
 
+/// Puts a current store back at the schema before the step, for the steps from there to run again.
+fn rewind(conn: &Connection) {
+    conn.execute_batch(&format!(
+        "ALTER TABLE sync_scope DROP COLUMN reader_version;
+         CREATE TABLE meta (key TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL) STRICT;
+         INSERT INTO meta (key, value) VALUES ('normalizer_version', '23');
+         PRAGMA user_version = {BEFORE};"
+    ))
+    .expect("rewind");
+}
+
 fn open(path: &Path) -> SqliteStore<ManualClock> {
     let clock = ManualClock::new("2026-07-01T00:00:00Z".parse().expect("instant"));
     SqliteStore::open(path, clock).expect("open")
@@ -143,15 +154,12 @@ fn assert_migrated(path: &Path, not_dav_before: &std::collections::BTreeSet<Stri
     assert!(cursors.iter().all(|c| c == "cursor-1"), "{cursors:?}");
 
     // Idempotent: run it again.
-    let all = dump(&conn, |_, _| true);
+    let all = dump(&conn, |_| true);
     drop(conn);
-    Connection::open(path)
-        .expect("raw open")
-        .pragma_update(None, "user_version", BEFORE)
-        .expect("rewind");
+    rewind(&Connection::open(path).expect("raw open"));
     drop(open(path));
     let again = Connection::open(path).expect("raw open");
-    assert_eq!(dump(&again, |_, _| true), all, "a second run changed rows");
+    assert_eq!(dump(&again, |_| true), all, "a second run changed rows");
 }
 
 #[tokio::test]
@@ -165,13 +173,6 @@ async fn a_store_an_earlier_build_wrote_is_migrated() {
         &dir.path().join("store.db.blobs"),
     );
     let raw = Connection::open(&path).expect("raw open");
-    // At this build's normalizer, so opening it runs the schema steps and not the full re-read a
-    // normalizer change brings, which clears every account's cursors.
-    raw.execute(
-        "UPDATE meta SET value = ?1 WHERE key = 'normalizer_version'",
-        [engine_store::NORMALIZER_VERSION.to_string()],
-    )
-    .expect("normalizer");
     let before = dump(&raw, not_dav);
     drop(raw);
     assert!(!before.is_empty());
@@ -197,8 +198,7 @@ async fn a_store_this_build_wrote_is_migrated_when_the_step_runs_over_it() {
     .expect("embedding");
     raw.execute("UPDATE sync_scope SET collection_tag = 'tag-1'", [])
         .expect("tag");
-    raw.pragma_update(None, "user_version", BEFORE)
-        .expect("rewind");
+    rewind(&raw);
     let before = dump(&raw, not_dav);
     drop(raw);
     drop(open(&path));

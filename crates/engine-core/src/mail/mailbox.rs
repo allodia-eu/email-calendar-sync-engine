@@ -71,7 +71,8 @@ pub struct Mailbox {
     ///
     /// `#[serde(default)]`, so a mailbox stored before rights existed still loads — as
     /// [`owner`](MailboxAccess::owner), which is what every caller implicitly assumed while
-    /// there was no field. `NORMALIZER_VERSION` 6 re-snapshots such rows, so the default is
+    /// there was no field. Its scope is then read again
+    /// ([`SyncScope::reader_version`](crate::sync::SyncScope::reader_version)), so the default is
     /// what a row says only until the next sync replaces it with the server's answer.
     #[serde(default)]
     pub access: MailboxAccess,

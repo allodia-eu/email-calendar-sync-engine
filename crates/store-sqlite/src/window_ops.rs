@@ -14,6 +14,7 @@
 //! are the server's whole calendar, outside it only what happened to arrive.
 
 use engine_core::{
+    sync::SyncState,
     time::{ExpansionWindow, Horizon, TimeZoneId, TzdataVersion},
     version::CollectionTag,
 };
@@ -26,6 +27,10 @@ use crate::{convert, scope_ops, sql};
 pub(crate) struct CursorRecord {
     /// The cursor itself.
     pub(crate) cursor: String,
+    /// The version of the reader that took it ([`SyncScope::reader_version`]).
+    ///
+    /// [`SyncScope::reader_version`]: engine_core::sync::SyncScope::reader_version
+    pub(crate) reader_version: u32,
     /// The collection tag; `None` clears the recorded one.
     pub(crate) collection_tag: Option<String>,
     /// The window the cursor was opened over; `None` leaves the recorded one.
@@ -38,6 +43,7 @@ impl CursorRecord {
     pub(crate) fn bare(cursor: &str) -> Self {
         Self {
             cursor: cursor.to_owned(),
+            reader_version: 1,
             collection_tag: None,
             fetch_window: None,
         }
@@ -56,8 +62,14 @@ pub(crate) fn record_cursor(
 ) -> Result<()> {
     sql::execute(
         tx,
-        "UPDATE sync_scope SET cursor = ?1, collection_tag = ?2 WHERE scope_key = ?3",
-        (&record.cursor, record.collection_tag.as_deref(), scope_key),
+        "UPDATE sync_scope SET cursor = ?1, collection_tag = ?2, reader_version = ?3
+          WHERE scope_key = ?4",
+        (
+            &record.cursor,
+            record.collection_tag.as_deref(),
+            record.reader_version,
+            scope_key,
+        ),
     )?;
     if let Some(window) = record.fetch_window {
         sql::execute(
@@ -145,21 +157,30 @@ pub(crate) fn expansion_window(
     Ok(Some(ExpansionWindow::new(horizon, zone, tzdata)))
 }
 
-/// The collection tag recorded with a scope's cursor, if one was.
+/// The cursor and the collection tag recorded for a scope, where the reader that recorded them has
+/// version `reader_version`; neither where another did, so the next pass is a snapshot.
+///
+/// The one place a stored cursor or tag is read, which makes it the one place the version is
+/// compared. Nothing clears the row: a pass of a build with another reader may still record a
+/// cursor after this build opened the store, and that one does not count either.
 ///
 /// # Errors
 ///
-/// Returns [`StoreError::Backend`] on a backend failure.
-pub(crate) fn collection_tag(conn: &Connection, scope_key: &str) -> Result<Option<CollectionTag>> {
-    let tag: Option<Option<String>> = conn
-        .query_row(
-            "SELECT collection_tag FROM sync_scope WHERE scope_key = ?1",
-            [scope_key],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(convert::backend)?;
-    Ok(tag.flatten().map(CollectionTag::new))
+/// Returns [`StoreError::Backend`](engine_store::StoreError::Backend) on a backend failure.
+pub(crate) fn recorded(
+    conn: &Connection,
+    scope_key: &str,
+    reader_version: u32,
+) -> Result<(Option<SyncState>, Option<CollectionTag>)> {
+    let row: Option<(Option<String>, Option<String>)> = sql::query_opt(
+        conn,
+        "SELECT cursor, collection_tag FROM sync_scope
+          WHERE scope_key = ?1 AND reader_version = ?2",
+        (scope_key, reader_version),
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (cursor, tag) = row.unwrap_or_default();
+    Ok((cursor.map(SyncState::new), tag.map(CollectionTag::new)))
 }
 
 /// The window a windowed event scope's cursor was opened over, if one was recorded.

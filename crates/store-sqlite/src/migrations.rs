@@ -93,6 +93,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(schema::V27),
     Migration::sql(schema::V28),
     Migration::sql(schema::V29),
+    Migration::sql(schema::V30),
 ];
 
 /// Brings `conn` up to the latest schema version.
@@ -139,12 +140,6 @@ fn applied_steps(conn: &Connection, migrations: &[Migration]) -> Result<usize> {
         )));
     }
     Ok(applied)
-}
-
-/// Refuses a database whose schema is newer than this build's, for a write whose meaning a newer
-/// build may have changed. Inside a write transaction the answer holds until it ends.
-pub(crate) fn refuse_newer(conn: &Connection) -> Result<()> {
-    applied_steps(conn, MIGRATIONS).map(drop)
 }
 
 /// Applies every step after the first `applied` that the database does not hold yet, and says
@@ -208,5 +203,7 @@ mod tests_mailbox_date;
 mod tests_message_unread;
 #[cfg(test)]
 mod tests_open_race;
+#[cfg(test)]
+mod tests_reader_version;
 #[cfg(test)]
 mod tests_server_state;

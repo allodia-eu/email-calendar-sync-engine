@@ -14,7 +14,8 @@
 //! It ends with its process, so no other build of the engine ever wrote to it. The rules a store
 //! on disk adds for what an older one left behind have nothing to act on here: a send attempted
 //! without saying what came of it ([`is_unproven_send`](crate::is_unproven_send)), a write in
-//! flight with no mark, a message synced past its own unsettled change.
+//! flight with no mark, a message synced past its own unsettled change, a cursor another reader
+//! version recorded ([`SyncScope::reader_version`]).
 //!
 //! [`contract`]: crate::contract
 

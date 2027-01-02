@@ -5,7 +5,8 @@
 //! read an older way stays so until a snapshot replaces it. A cursor says which reading took
 //! it: [`READING`] before its link. A cursor with no mark is from a build that read a series in
 //! a zone Graph will not name another way ([`crate::cal_utc`]), so it is not followed and the
-//! scope starts over as a snapshot, which re-reads every event.
+//! scope starts over as a snapshot, which re-reads every event. A later change to how an event is
+//! read needs no other mark: it raises `SyncScope::reader_version`.
 
 use engine_core::sync::SyncState;
 

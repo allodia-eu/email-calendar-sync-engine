@@ -34,8 +34,8 @@ impl<C: Clock> Store for SqliteStore<C> {
         _account: AccountId,
         scope: &SyncScope,
     ) -> Result<Option<SyncState>> {
-        let key = scope_key(scope);
-        self.read(move |conn| scope_ops::load_state(conn, &key))
+        let (key, reader) = (scope_key(scope), scope.reader_version());
+        self.read(move |conn| Ok(window_ops::recorded(conn, &key, reader)?.0))
             .await
     }
 
@@ -71,8 +71,10 @@ impl<C: Clock> Store for SqliteStore<C> {
         let contact_scope = lease.scope().object_kind() == Some(ObjectKind::ContactCard);
         // `None` (a streaming page) leaves the cursor unchanged.
         let next_state = batch.next_state.map(|s| s.as_str().to_owned());
+        let reader_version = lease.scope().reader_version();
         let next_state = next_state.map(|cursor| CursorRecord {
             cursor,
+            reader_version,
             collection_tag: batch.collection_tag.map(|tag| tag.as_str().to_owned()),
             fetch_window: batch.fetch_window,
         });

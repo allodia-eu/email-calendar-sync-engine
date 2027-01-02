@@ -102,7 +102,8 @@ pub struct Event {
     /// Physical locations.
     pub locations: Vec<Location>,
     /// The meetings the event can be joined at. A stored event from before the field existed
-    /// reads with none until the next sync re-projects it (`NORMALIZER_VERSION` 7).
+    /// reads with none until its scope is read again
+    /// ([`SyncScope::reader_version`](crate::sync::SyncScope::reader_version)).
     #[serde(default)]
     pub conferences: Vec<Conference>,
     /// Alerts/reminders.

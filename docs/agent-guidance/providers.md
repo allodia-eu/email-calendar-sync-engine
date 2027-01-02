@@ -266,11 +266,10 @@ If product pressure changes the order, the domain model tests still need JMAP an
     first sync, on every pass for as long as the event exists. The event comes again when it changes
     on the server, and when the scope is read afresh.
   - **So a change that lets an adapter read what it could not must ask for that re-read**, in the
-    same change: raise `engine_store::NORMALIZER_VERSION` (`store-and-sync.md`), or the mark an
-    adapter keeps in its own cursor where it has one that reaches every event scope (Graph's
-    `cal_cursor::READING`, Google's `cal_fetch::CURSOR_VERSION`), which re-reads only its calendars.
-    CalDAV's epoch does not do: a calendar whose collection tag has not moved is skipped before its
-    cursor is read. Without it the skipped events stay missing.
+    same change: raise that kind's `SyncScope::reader_version` (`store-and-sync.md`), which re-reads
+    only its scopes. A mark in the adapter's own cursor does not do on CalDAV: a calendar whose
+    collection tag has not moved is skipped before its cursor is read. Without the re-read the
+    skipped events stay missing.
   - An entry without a usable key, an answer that is no listing and a request that fails still fail
     the pass, and the cursor stays.
 

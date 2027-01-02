@@ -72,6 +72,12 @@ pub trait Store: Send + Sync {
     /// no load-then-claim race. Each claim bumps the scope's fencing generation,
     /// staling any older lease.
     ///
+    /// A cursor recorded by another version of the scope's reader
+    /// ([`SyncScope::reader_version`]) is returned as `None`, here, by
+    /// [`load_sync_state`](Self::load_sync_state) and, for the tag recorded with it, by
+    /// [`StoreRead::collection_tag`](crate::StoreRead::collection_tag): the scope is to be read
+    /// again from scratch.
+    ///
     /// # Errors
     ///
     /// Returns `StoreError::ScopeHeld` if a live (unexpired) lease already exists

@@ -45,8 +45,8 @@ cached; photo upload and deletion are deferred.
 
 - `ContactCard::uid` is a `Uid` (as an event's `UID` is): the vCard `UID` (RFC 6350 §6.7.6) or
   JSContact `uid` (RFC 9553 §2.1.9). CardDAV and JMAP give one; Google People and Graph have
-  none, so theirs is `None` (`NORMALIZER_VERSION` 18 re-reads the provider ids stored there
-  before). A value no `Uid` takes (empty, over 1024 octets) reads as `None`, from a source or
+  none, so theirs is `None` (a stored card that holds a provider id there is read again,
+  `SyncScope::reader_version`). A value no `Uid` takes (empty, over 1024 octets) reads as `None`, from a source or
   any JSON; CardDAV's sync and import read it with one function (`vcard::card_uid`).
 - A create on CardDAV (RFC 6352 §5.1: "vCard components in an address book collection MUST
   have a UID property value") or JMAP (RFC 9553 §2.1.9: `uid` is mandatory) always sends one.
@@ -573,8 +573,8 @@ observations atomically.
 Observations are keyed by `(account, source message, canonical email)`, so replay
 does not increase counts. A replay changes nothing but a sent instant the stored observation
 lacks, which it fills in: the instant is the source message's and never changes, so a stored
-observation without one was recorded from a read that could not see it (an IMAP message before
-`NORMALIZER_VERSION` 17), and the re-snapshot that reads the message again is what dates it. Moving or deleting a message does not delete an
+observation without one was recorded from a read that could not see it (an older reading of an
+IMAP message), and the re-snapshot that reads the message again is what dates it. Moving or deleting a message does not delete an
 observation. Self-addressed recipients are retained. Existing stored messages
 are backfilled once through an interaction-index version marker; no mail resync
 is forced.

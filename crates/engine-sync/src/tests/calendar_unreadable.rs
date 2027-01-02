@@ -196,8 +196,8 @@ async fn a_delta_leaves_an_unreadable_event_as_it_was_and_moves_on() {
     );
 }
 
-/// The events come back through the re-read every change of `NORMALIZER_VERSION` brings: the store
-/// clears its cursors when it is opened, and nobody resets anything.
+/// The events come back through the re-read a raised reader version brings: the store no longer
+/// counts the cursor an older reader recorded, and nobody resets anything.
 #[tokio::test]
 async fn a_build_that_reads_an_unreadable_event_gets_it_on_its_next_pass() {
     let dir = tempfile::tempdir().unwrap();
@@ -218,12 +218,12 @@ async fn a_build_that_reads_an_unreadable_event_gets_it_on_its_next_pass() {
     assert_eq!(held, rows(&[("a", "v2"), ("b", "v1")]));
     drop(store);
 
-    // The store as a build with an older normalizer left it, opened by one that reads both.
+    // The store as a build with an older reader left it, opened by one that reads both.
     rusqlite::Connection::open(&path)
         .unwrap()
         .execute(
-            "UPDATE meta SET value = ?1 WHERE key = 'normalizer_version'",
-            [(engine_store::NORMALIZER_VERSION - 1).to_string()],
+            "UPDATE sync_scope SET reader_version = reader_version - 1",
+            [],
         )
         .unwrap();
     server.cannot_read(&[]);
