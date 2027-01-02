@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use engine_core::{
     ids::{AccountId, ProviderKey},
     recipient::RecipientObservation,
-    sync::{SyncObject, SyncScope, SyncState, SyncUpdate},
+    sync::{SyncObject, SyncScope, SyncUpdate},
     time::UtcDateTime,
 };
 use engine_store::{
@@ -24,7 +24,9 @@ use rusqlite::{Connection, Transaction};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{contact_ops, convert, derived_ops, source_ops, sql, window_ops::CursorRecord};
+use crate::{
+    contact_ops, convert, derived_ops, source_ops, sql, window_ops, window_ops::CursorRecord,
+};
 
 /// An owned, type-erased projection of a [`SyncUpdate`], built before the work is
 /// offloaded to the blocking thread (where the generic object type `T` is gone).
@@ -112,19 +114,13 @@ pub(crate) fn claim(
     let tx = conn.transaction().map_err(convert::backend)?;
     let row = sql::query_opt(
         &tx,
-        "SELECT token, lease_expiry, cursor FROM sync_scope WHERE scope_key = ?1",
+        "SELECT token, lease_expiry FROM sync_scope WHERE scope_key = ?1",
         [scope_key],
-        |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(2)?,
-            ))
-        },
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)),
     )?;
-    let (current, lease_expiry, cursor) = match row {
-        Some((token, expiry, cursor)) => (convert::generation_from_i64(token)?, expiry, cursor),
-        None => (0, None, None),
+    let (current, lease_expiry) = match row {
+        Some((token, expiry)) => (convert::generation_from_i64(token)?, expiry),
+        None => (0, None),
     };
     if convert::is_live(convert::parse_opt_instant(lease_expiry)?, now) {
         return Err(StoreError::ScopeHeld);
@@ -133,8 +129,8 @@ pub(crate) fn claim(
     let token = FenceToken::from_generation(current).bump();
     sql::execute(
         &tx,
-        "INSERT INTO sync_scope (scope_key, account, token, lease_expiry, cursor)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO sync_scope (scope_key, account, token, lease_expiry)
+         VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(scope_key)
          DO UPDATE SET token = excluded.token, lease_expiry = excluded.lease_expiry",
         (
@@ -142,31 +138,26 @@ pub(crate) fn claim(
             account.as_str(),
             convert::generation_to_i64(token.get())?,
             convert::instant_to_text(expiry),
-            cursor.as_deref(),
         ),
     )?;
+    let (state, tag) = window_ops::recorded(&tx, scope_key, scope.reader_version())?;
+    if state.is_none() && tag.is_none() {
+        // What another reader version recorded goes before anything is written under this claim: a
+        // page that records no cursor would leave this reader's objects under that one's cursor,
+        // whose delta never brings them again.
+        sql::execute(
+            &tx,
+            "UPDATE sync_scope SET cursor = NULL, collection_tag = NULL, reader_version = NULL
+              WHERE scope_key = ?1",
+            [scope_key],
+        )?;
+    }
     tx.commit().map_err(convert::backend)?;
 
-    let state = cursor.map(SyncState::new);
     Ok(SyncClaim::new(
         SyncLease::new(account, scope, token, owner, expiry),
         state,
     ))
-}
-
-/// Reads a scope's cursor without taking a lease.
-///
-/// # Errors
-///
-/// Returns [`StoreError::Backend`] on a backend failure.
-pub(crate) fn load_state(conn: &Connection, scope_key: &str) -> Result<Option<SyncState>> {
-    let cursor: Option<Option<String>> = sql::query_opt(
-        conn,
-        "SELECT cursor FROM sync_scope WHERE scope_key = ?1",
-        [scope_key],
-        |r| r.get::<_, Option<String>>(0),
-    )?;
-    Ok(cursor.flatten().map(SyncState::new))
 }
 
 /// Commits one scope's atomic apply, gated by the lease token.
@@ -246,7 +237,7 @@ pub(crate) fn apply(
     // A streaming page (`next_state == None`) leaves the cursor unchanged so a
     // crash mid-stream re-syncs from the prior cursor rather than skipping pages.
     if let Some(record) = next_state {
-        crate::window_ops::record_cursor(&tx, scope_key, record)?;
+        window_ops::record_cursor(&tx, scope_key, record)?;
     }
     tx.commit().map_err(convert::backend)?;
     Ok(applied)

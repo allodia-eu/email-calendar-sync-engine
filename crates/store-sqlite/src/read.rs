@@ -51,8 +51,8 @@ impl<C: Clock> StoreRead for SqliteStore<C> {
     }
 
     async fn collection_tag(&self, scope: &SyncScope) -> Result<Option<CollectionTag>> {
-        let key = scope_key(scope);
-        self.read(move |conn| crate::window_ops::collection_tag(conn, &key))
+        let (key, reader) = (scope_key(scope), scope.reader_version());
+        self.read(move |conn| Ok(crate::window_ops::recorded(conn, &key, reader)?.1))
             .await
     }
 

@@ -40,8 +40,8 @@ const CALENDAR_BASE: &str = "/calendar/v3";
 const PENDING_CURSOR: &str = "google-cal-pending";
 
 /// What every cursor this adapter writes starts with, ahead of Google's `syncToken`. A cursor
-/// without it is read as no cursor, so its calendar is synced afresh once. Change it when a
-/// sync leaves stored events that only a fresh sync corrects.
+/// without it is read as no cursor, so its calendar is synced afresh once. A change to how an event
+/// is read does not change it: that raises `SyncScope::reader_version`.
 ///
 /// - `v1;`: event ids name their calendar ([`cal_id`](crate::cal_id)). A delta on an older cursor
 ///   would store each changed event a second time beside its old id.

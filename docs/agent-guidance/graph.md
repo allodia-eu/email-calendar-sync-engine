@@ -138,7 +138,7 @@ each over its own `GraphClient` on the same token. The mail layers:
   one child and lists none: `tests/fixtures/mail/mailfolders_children_hidden.json`), so
   neither the folder list nor this role reaches them. Gmail's chats (`CHAT`) are the same
   thing and do **not** behave alike: the Gmail adapter treats `CHAT` as a label that files
-  nothing (`NORMALIZER_VERSION` 12), so a chat appears only in the synthetic archive home (role
+  nothing, so a chat appears only in the synthetic archive home (role
   `Archive`) and nothing marks it as a chat. A host that leaves `ChatHistory` out still copies
   Gmail's chats. They are two roles, not one, because a host may treat stored chats
   differently from bookkeeping and cannot tell them apart by their localized names
@@ -1299,7 +1299,8 @@ Layers: `cal_fetch` (calendar list + `calendarView/delta` paging), `cal_normaliz
 - **An event that cannot be read is named and the rest of the page is read** (`providers.md`, "One
   event that cannot be read"). An exception names its series, by `seriesMasterId`, and so does a
   master whose re-read came and cannot be read; a re-read that fails fails the pass. A change that
-  reads such an entry changes `cal_cursor::READING`, so every calendar is read afresh once.
+  reads such an entry raises `GraphCalendar`'s `SyncScope::reader_version`, so every Graph calendar
+  is read afresh once.
 - **A timed event is stored in the zone it was authored in.** Every endpoint is read in
   the display zone, whatever zone the event was written in, so `event_from_json` (and an
   exception, which shares `cal_zone::parse_span`) moves a timed event to the same instants in its

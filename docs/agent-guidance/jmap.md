@@ -1481,8 +1481,7 @@ the shares the user has **subscribed** to, so a share appears there once accepte
 - **A calendar's rights are its `myRights`.** `Calendar.myRights` becomes `Calendar::access`
   (`crate::calendar_rights`), the way a mailbox's becomes `Mailbox::access`: a missing right is
   withheld and a missing object is `owner()`. `may_write` is `mayWriteAll` alone — `mayWriteOwn`
-  covers only the user's own events. Before `NORMALIZER_VERSION` 15 no JMAP calendar's rights
-  were read, so dave's read-only calendar claimed it could be written. A shared calendar also
+  covers only the user's own events. A shared calendar also
   arrives `isSubscribed: false`, read into `Calendar::is_subscribed`, which no host reads yet.
   `isVisible` (JMAP Calendars; Stalwart returns it unasked since v0.16.21) is read
   into `Calendar::is_visible` (`Option<bool>`), apart from `isSubscribed`: a calendar can be subscribed and hidden.

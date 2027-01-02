@@ -1,7 +1,8 @@
 //! Schema steps that add a column to `sync_scope`: facts about what one scope's rows currently
 //! are, written under that scope's lease. v6, the expansion window; v19, the collection tag;
-//! v23, the fetch window; v25, the tzdata release of the expansion window. v26 adds no column: it
-//! is the scope-keyed rewrite of DAV hrefs, which lives beside them.
+//! v23, the fetch window; v25, the tzdata release of the expansion window; v30, the reader version
+//! of the cursor. v26 adds no column: it is the scope-keyed rewrite of DAV hrefs, which lives
+//! beside them.
 
 /// Migration v6: the per-scope **expansion window** — the horizon an event scope's
 /// occurrence rows are materialized over, and the zone they were resolved through.
@@ -55,3 +56,20 @@ ALTER TABLE sync_scope ADD COLUMN expansion_tzdata TEXT;
 /// No DDL: the step rewrites keys and payloads in place, in the same transaction as the version
 /// bump ([`crate::dav_rekey`]).
 pub(crate) const V26: &str = "";
+
+/// Migration v30: the **reader version** that recorded each scope's cursor
+/// (`SyncScope::reader_version`).
+///
+/// Before this step one number in `meta` stood for every reader. A store at the last of them, 23,
+/// holds what version 1 of each reader reads, so its cursors are marked with that and nothing is
+/// read again. Any other store holds an older reading somewhere: its cursors keep no version, which
+/// no reader has, and each scope is read again once. That number was all `meta` held, so the table
+/// goes.
+pub(crate) const V30: &str = "\
+ALTER TABLE sync_scope ADD COLUMN reader_version INTEGER;
+
+UPDATE sync_scope SET reader_version = 1
+ WHERE EXISTS (SELECT 1 FROM meta WHERE key = 'normalizer_version' AND value = '23');
+
+DROP TABLE meta;
+";

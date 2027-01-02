@@ -181,7 +181,7 @@ CREATE TABLE source_attachment (
 /// (`low`, `normal`, `high`).
 ///
 /// A list row draws it, so it sits in the row rather than only in the payload. No backfill: a row
-/// written before reads `normal` until `NORMALIZER_VERSION` 16's re-snapshot rewrites it.
+/// written before reads `normal` until its scope is read again (`SyncScope::reader_version`).
 pub(crate) const V22: &str = "\
 ALTER TABLE message ADD COLUMN importance TEXT NOT NULL DEFAULT 'normal';
 ";

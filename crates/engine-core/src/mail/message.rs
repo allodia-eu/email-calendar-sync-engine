@@ -79,8 +79,7 @@ pub struct Message {
     /// ([`StoredState::arrived`](super::StoredState::arrived)).
     pub received_at: Option<UtcDateTime>,
     /// The instant from the `Date` header (JMAP `sentAt`), normalized to UTC; `None` when the
-    /// header is absent or does not parse. A message read over IMAP before `NORMALIZER_VERSION`
-    /// 17 has none until the re-snapshot re-reads it (`modeling.md` maps each transport).
+    /// header is absent or does not parse. `modeling.md` maps each transport.
     pub sent_at: Option<UtcDateTime>,
     /// When the object was last modified at the provider.
     ///

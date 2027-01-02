@@ -178,8 +178,9 @@ impl Engine {
     /// durable outbox (queued sends) is preserved. Sync afterwards to repopulate; until
     /// then the previously-synced objects remain readable and are reconciled by that
     /// re-snapshot. A sync running meanwhile is stopped at its next commit rather than
-    /// writing its cursor back. The same clear happens automatically when the engine's
-    /// `NORMALIZER_VERSION` changes (`store-and-sync.md`).
+    /// writing its cursor back. An engine that reads one kind of scope differently than the one
+    /// that synced it re-fetches the scopes of that kind by itself, and needs no reset
+    /// ([`SyncScope::reader_version`](engine_core::sync::SyncScope::reader_version)).
     ///
     /// # Errors
     ///

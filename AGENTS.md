@@ -50,6 +50,12 @@ Read the matching doc in `docs/agent-guidance/` before the work it covers:
   split, or carries an `allow` with its reason beside it.
 - Prefer small, testable modules over broad abstractions.
 - Do not add speculative features, knobs, or provider shortcuts.
+- **No patchwork.** When a fix would put a second mechanism beside one that exists (another flag,
+  marker, retry or special case for a job something already does), change or streamline the existing
+  one so that it covers the case, and leave one. A refactor that a fix needs is part of the fix.
+- **A change to how stored data is read raises the reader version of the scopes it affects**, and
+  no other (`SyncScope::reader_version`; `store-and-sync.md`, "Reading a scope again when its
+  reader changes").
 - Do not refactor unrelated code. Mention unrelated issues in the final answer instead.
 - Do not write provider-specific assumptions into generic types unless a primary spec or provider doc proves they are universal (see "Provider-neutral by default", a required step).
 - Lock identity, sync, store, search, and recurrence invariants in tests before writing implementation code.

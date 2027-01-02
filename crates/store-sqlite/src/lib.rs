@@ -70,7 +70,7 @@ use std::{path::Path, sync::Arc};
 use engine_core::sync::SyncScope;
 use engine_search::{CalendarQuery, MailQuery, SearchResults};
 use engine_store::{Clock, Result, SchemaStatus};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::Connection;
 
 use crate::{
     blob::BlobArea,
@@ -159,7 +159,6 @@ impl<C: Clock> SqliteStore<C> {
     ) -> Result<Self> {
         pool::tune(&conn, path.is_some())?;
         let schema = migrations::migrate(&mut conn)?;
-        reconcile_normalizer_version(&mut conn, engine_store::NORMALIZER_VERSION)?;
         // After the migration, whose rewrites nobody can watch yet.
         let watch = MailWatch::attach(&mut conn)?;
         // After the migration, so a reader never sees a schema mid-step.
@@ -363,57 +362,6 @@ fn clear_one_cursor(conn: &Connection, scope_key: &str) -> Result<()> {
     )
     .map_err(backend)?;
     Ok(())
-}
-
-/// On open, compares the stored `normalizer_version` to the build's `current`; on a
-/// mismatch (including a pre-V4 database with no row) it clears the sync cursors so the
-/// next sync re-normalizes everything, then records `current`. See
-/// [`engine_store::NORMALIZER_VERSION`].
-fn reconcile_normalizer_version(conn: &mut Connection, current: u32) -> Result<()> {
-    if normalizer_version_is(conn, current)? {
-        return Ok(());
-    }
-    record_normalizer_version(conn, current)
-}
-
-/// Whether the store's objects were normalized by version `current`.
-fn normalizer_version_is(conn: &Connection, current: u32) -> Result<bool> {
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT value FROM meta WHERE key = 'normalizer_version'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(backend)?;
-    Ok(stored.as_deref() == Some(current.to_string().as_str()))
-}
-
-/// Clears the sync cursors and records `current`, unless another opener of the store has done both
-/// since this one looked: clearing again would only fence off a pass started since then and fetch
-/// everything once more.
-///
-/// # Errors
-///
-/// Refuses a store whose schema a newer build has moved past this one's since it was opened. The
-/// normalizer version there is the newer build's, and recording an older one would clear its
-/// cursors now and again when it next opens the store.
-fn record_normalizer_version(conn: &mut Connection, current: u32) -> Result<()> {
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(backend)?;
-    migrations::refuse_newer(&tx)?;
-    if normalizer_version_is(&tx, current)? {
-        return Ok(());
-    }
-    clear_sync_cursors(&tx)?;
-    tx.execute(
-        "INSERT INTO meta (key, value) VALUES ('normalizer_version', ?1)
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        [current.to_string()],
-    )
-    .map_err(backend)?;
-    tx.commit().map_err(backend)
 }
 
 #[cfg(test)]

@@ -216,8 +216,8 @@ is authoritative for the `provider-caldav` calendar client.
     sync corrects (mail an older sync never fetched, or state it never read).
 
   Say in the doc comment of `CURSOR_VERSION` what a bump repairs. It is per folder and IMAP
-  only; `NORMALIZER_VERSION` (`store-and-sync.md`) re-syncs every scope of every provider,
-  and is for a change in how stored data is decoded.
+  only, and is for a change in how the folder is *synced*. A change in how a message is decoded
+  raises `ImapMailbox`'s `SyncScope::reader_version` (`store-and-sync.md`).
 - **Streaming cold backfill (resumable).** `stream_email` (`stream.rs`) `SELECT`s the
   mailbox once and splits into two paths. A **cold backfill** (a first sync, one that replaces a
   cursor nothing can continue (`continued`: another `UIDVALIDITY`, an older sync's, one without a
