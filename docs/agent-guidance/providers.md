@@ -256,7 +256,9 @@ If product pressure changes the order, the domain model tests still need JMAP an
   - It is left as the store has it: not stored, not deleted, present in a snapshot. One the same
     delta removes is removed.
   - A series is one entry. When its master, its re-read or one edited occurrence cannot be read, the
-    series is not stored, since a series without that part is drawn on the wrong days.
+    series is not stored, since a series without that part is drawn on the wrong days. CalDAV is
+    the exception for one case: an edited occurrence whose `RECURRENCE-ID` does not parse is left
+    out and the series is stored without it.
   - `EventSyncReport::unreadable` carries it to the host. The reason holds no value of the event
     (`UnreadableItem::new` takes out what an error quotes). The key can hold an address, so a host
     logs the count and the reasons.
