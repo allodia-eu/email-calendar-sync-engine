@@ -279,3 +279,33 @@ async fn a_photo_url_that_refuses_a_request_without_the_credential_is_no_picture
         .expect_err("a refusal on the account's own server is");
     assert_eq!(own.class(), FailureClass::Authentication);
 }
+
+/// A stored card may hold a `PHOTO` with no value. An empty reference resolves to the address of
+/// the connection itself, so nothing is asked for it: the card has no picture there.
+#[tokio::test]
+async fn a_photo_that_names_nothing_is_no_picture_and_is_not_requested() {
+    let provider = CardDavProvider::with_executor(
+        Box::new(Replay::new(vec![
+            ok(PRINCIPAL),
+            options(Some("1, 3, addressbook")),
+            ok(BOOKS),
+            status(302, ""),
+        ])),
+        "/.well-known/carddav",
+        "default",
+        &IgnoreConnectSteps,
+    )
+    .await
+    .unwrap();
+    let card = ContactCard::new(
+        ContactId::try_from("/addressbooks/alice/default/ada.vcf").unwrap(),
+        Memberships::of_one(AddressBookId::try_from("/addressbooks/alice/default/").unwrap()),
+    );
+    assert!(
+        provider
+            .fetch_contact_photo(&account(), &card, &ContactResource::default())
+            .await
+            .expect("nothing was asked, so nothing failed")
+            .is_none()
+    );
+}

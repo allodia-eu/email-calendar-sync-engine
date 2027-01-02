@@ -353,7 +353,7 @@ are split escape-aware so the writer and the parser agree.
 - **A server without `sync-collection`** is read through its CTag (`ctag_sync`), for
   calendars and address books alike. It counts as one when the report is refused with the
   `DAV:supported-report` precondition in a `403` or `409` (RFC 3253 §3.6, the answer the RFC
-  requires), with a `405` or `501`, or with a `400` to the first request of a collection (one
+  requires) or in the `415` Nextcloud's recently contacted book gives (PENDING-5), with a `405` or `501`, or with a `400` to the first request of a collection (one
   carrying a token is not read that way: a server that never did the report never issued
   one), or when the answer carries no sync-token. Yahoo does the last for a calendar, an
   empty `207`, and answers an address book's report with a `400`; it refuses

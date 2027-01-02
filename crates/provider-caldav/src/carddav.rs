@@ -393,6 +393,10 @@ impl ContactsProvider for CardDavProvider {
         _card: &ContactCard,
         media: &ContactResource,
     ) -> ProviderResult<Option<ContactPhoto>> {
+        // An empty reference resolves to the connection's own address, which is no picture.
+        if media.uri.is_empty() {
+            return Ok(None);
+        }
         let bytes = if let Some(data) = media.uri.strip_prefix("data:") {
             decode_data_uri(data)?
         } else {

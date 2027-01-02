@@ -226,18 +226,21 @@ fn only_a_first_request_reads_a_400_as_a_refusal() {
         &CalDavError::status(500, ""),
         true
     ));
-    assert!(!refuses_sync_collection(
-        &CalDavError::status(403, ""),
-        true
-    ));
+    for status in [403, 415] {
+        assert!(!refuses_sync_collection(
+            &CalDavError::status(status, ""),
+            true
+        ));
+    }
 }
 
 #[test]
 fn an_unsupported_report_precondition_is_a_refusal() {
     // RFC 3253 §3.6 and §1.6: a server that does not support a report answers `403` or `409`
-    // with the `DAV:supported-report` precondition, with or without a token.
-    let body = r#"<D:error xmlns:D="DAV:"><D:supported-report/></D:error>"#;
-    for status in [403, 409] {
+    // with the `DAV:supported-report` precondition, with or without a token. SabreDAV answers it
+    // with a `415`, recorded from Nextcloud's recently contacted book.
+    let body = include_str!("../tests/fixtures/sync-collection-refused-nextcloud.xml");
+    for status in [403, 409, 415] {
         for first in [true, false] {
             assert!(refuses_sync_collection(
                 &CalDavError::status(status, body),

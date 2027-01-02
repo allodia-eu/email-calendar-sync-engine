@@ -226,7 +226,12 @@ mail/calendar/identity scopes.
   `addressbook` class, and only then list collections: a home without it offers
   no contacts. Prefer RFC 6578 `sync-collection`; a server without it is read through
   its CTag, a member listing and a multiget (`caldav.md`, "A server without
-  `sync-collection`").
+  `sync-collection`"). On Nextcloud one book of an account can need this while the
+  others do not: the recently contacted book (`z-app-generated--contactsinteraction--recent`)
+  lists no `sync-collection` in its `supported-report-set` and refuses it with a `415`, and has a
+  `getctag`; the system address book (`z-server-generated--system`) does the report. A host learns
+  that both are read-only from `AddressBook::is_writable` and from `contact_destination`, which is
+  `None` there. Observed on 35.0.2 (`live_nextcloud_contacts.rs`).
 - A changed card the sync returned without `address-data` (iCloud returns every card
   that way) is fetched with `addressbook-multiget`, requesting `getetag` and
   `address-data` (`multiget::fill_bodies`).
@@ -513,7 +518,7 @@ adapter per contact source, each knows only its own ids, and Graph refuses anoth
 | Graph | The card advertises a photo resource with an **empty** URI; the URL is derived from the card id. `user` items (directory) offer `photos/{size}/$value` and are asked for `240x240`; a `contact` has only the singular `photo/$value` | 404 — `ErrorItemNotFound` on a contact, `ImageNotFound` on a user |
 | Google People | `photos[].url`, with a `=s240` **path suffix** appended | 404/410 on the CDN URL; a person with no picture has only a `default: true` entry, which the normalizer drops |
 | JMAP | `media[].blobId` through the session `downloadUrl`, **or** an inline `data:` URI when the card has no blob | 404/410 on the blob download |
-| CardDAV | A `PHOTO` property: an inline `data:` URI, or a remote href | 404/410 on the remote href; a card with no `PHOTO` advertises no media at all |
+| CardDAV | A `PHOTO` property: an inline `data:` URI, or a remote href | 404/410 on the remote href; a card with no `PHOTO`, or only one with no value, advertises no media at all |
 
 Two shapes of absence follow from that table, and a host needs both: a card that
 **advertises no photo resource** (answerable without a request) and a card that
@@ -540,6 +545,14 @@ the offline fakes** (which answer canned bytes whatever URL they are sent):
   Measured on a real photo: bare URL 512x512 / 65 KB, `=s240` 240x240 / 17 KB,
   `?sz=240` identical to bare. Nothing offline can tell a working size request from an
   ignored one, so the live test asserts the returned image's **dimensions**.
+
+**A vCard `PHOTO` with no value is no photo.** The example contact Nextcloud puts in a new
+account's book (35.0.2) has one inline picture and two lines reading `PHOTO;VALUE=URI:`.
+`engine-vcard` reads no resource from a line with no value, so the picture is the card's only one.
+A card stored with such a resource keeps it until the card is synced again, so the CardDAV adapter
+answers an empty URI with no photo and sends nothing: resolved as a reference it names the
+server's own address, which Nextcloud redirects (`302`) to its sign-in page or dashboard. In the
+neutral model an empty URI is Graph's alone.
 
 A JSContact `media` entry may carry its image inline as a `data:` URI instead of
 naming a blob — a card that reached the server as a vCard with `PHOTO;ENCODING=b` has

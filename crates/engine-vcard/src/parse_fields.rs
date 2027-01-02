@@ -183,7 +183,8 @@ pub(crate) fn relation(line: &Line) -> ContactRelation {
 }
 
 /// Reads a URI-valued property into `target`. A 3.0 inline value (`ENCODING=b`) becomes the
-/// `data:` URI 4.0 writes, its media type from `TYPE` (`JPEG` is `image/jpeg`).
+/// `data:` URI 4.0 writes, its media type from `TYPE` (`JPEG` is `image/jpeg`). A line with no
+/// value names no resource and is not read; Nextcloud's example contact has two such `PHOTO`s.
 pub(crate) fn resource(
     target: &mut BTreeMap<PropertyId, ContactProperty<ContactResource>>,
     read: &Read<'_>,
@@ -191,6 +192,9 @@ pub(crate) fn resource(
     kind: Option<&str>,
 ) {
     let line = read.line;
+    if line.value.trim().is_empty() {
+        return;
+    }
     let encoded = line
         .params
         .get("ENCODING")
