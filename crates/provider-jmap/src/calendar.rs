@@ -76,9 +76,8 @@ pub(crate) fn event_from_json(value: &Value) -> Result<Event, JmapError> {
     let calendar_ids = true_keys(value, "calendarIds")
         .map(|k| wrap_id(CalendarId::try_from(k), "calendar id"))
         .collect::<Result<Vec<_>, _>>()?;
-    let calendars = Memberships::new(calendar_ids).map_err(|_| {
-        JmapError::protocol(format!("event {} has empty calendarIds", uid.as_str()))
-    })?;
+    let calendars = Memberships::new(calendar_ids)
+        .map_err(|_| JmapError::protocol("event has empty calendarIds"))?;
 
     let start = parse_start(value)?;
     let mut event = Event::new(id, uid, calendars, start);

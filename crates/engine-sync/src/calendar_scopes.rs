@@ -11,7 +11,7 @@ use engine_core::{
     time::{ExpansionWindow, Horizon},
     version::CollectionTag,
 };
-use engine_provider::{Provider, ProviderError, ScopeSync};
+use engine_provider::{Provider, ProviderError, ScopeSync, UnreadableItem};
 use engine_recurrence::expand;
 use engine_store::{DerivedWrite, StoreRead};
 
@@ -51,7 +51,8 @@ impl<P: Provider> ScopeSyncer for CalendarScope<'_, P> {
 }
 
 /// The event-member scope syncer: fetches one event scope through `calendar`, projects each
-/// event and expands its occurrences over the store's window.
+/// event and expands its occurrences over the store's window. Its meta is the events the
+/// adapter could not read.
 ///
 /// What it fetches and expands over is read from the store **under the scope's lease**
 /// ([`ScopeSyncer::prepare`]), never before the claim: the pass that held the lease may have
@@ -208,7 +209,7 @@ impl<P: Provider> EventScope<'_, P> {
 #[async_trait::async_trait]
 impl<P: Provider> ScopeSyncer for EventScope<'_, P> {
     type Halt = Covered;
-    type Meta = ();
+    type Meta = Vec<UnreadableItem>;
     type Object = Event;
 
     fn scope(&self, account: &AccountId) -> SyncScope {
@@ -235,14 +236,17 @@ impl<P: Provider> ScopeSyncer for EventScope<'_, P> {
         &self,
         account: &AccountId,
         cursor: Option<&SyncState>,
-    ) -> Result<ScopeFetch<Event, (), Covered>, ProviderError> {
+    ) -> Result<ScopeFetch<Event, Self::Meta, Covered>, ProviderError> {
         let fetch = self.resolved().fetch;
         let cursor = if fetch.reopen { None } else { cursor };
         let sync = self
             .provider
             .sync_events(account, &self.calendar, cursor, fetch.window)
             .await;
-        sync.map(|sync| ScopeFetch::Proceed { sync, meta: () })
+        sync.map(|sync| ScopeFetch::Proceed {
+            meta: sync.unreadable().to_vec(),
+            sync,
+        })
     }
 
     fn fetch_window(&self, sync: &ScopeSync<Event>) -> Option<Horizon> {

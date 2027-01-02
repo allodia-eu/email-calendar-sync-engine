@@ -34,7 +34,7 @@ use crate::{
     cal_conference, cal_normalize,
     cal_zone::parse_span,
     error::GraphError,
-    json::{bool_field, opt_str, req_str},
+    json::{bool_field, opt_str, req_str, wrap_id},
 };
 
 /// One occurrence-level entry, waiting for the master it belongs to.
@@ -57,14 +57,21 @@ pub(crate) struct PendingOverride {
 /// Returns [`GraphError::Protocol`] if the entry has no `seriesMasterId`, no usable
 /// `occurrenceId`, or times that will not parse.
 pub(crate) fn pending_override(entry: &Value) -> Result<PendingOverride, GraphError> {
-    let master = ProviderKey::new(req_str(entry, "seriesMasterId")?)
-        .map_err(|e| GraphError::protocol(format!("bad seriesMasterId: {e}")))?;
+    let master = series_key(entry)?;
     let on = occurrence_date(req_str(entry, "occurrenceId")?)?;
     Ok(PendingOverride {
         master,
         on,
         what: patch_of(entry)?,
     })
+}
+
+/// The key of the series an `exception` entry belongs to (its `seriesMasterId`).
+pub(crate) fn series_key(entry: &Value) -> Result<ProviderKey, GraphError> {
+    wrap_id(
+        ProviderKey::new(req_str(entry, "seriesMasterId")?),
+        "seriesMasterId",
+    )
 }
 
 /// Reads a series master's `cancelledOccurrences` as one exclusion per entry.

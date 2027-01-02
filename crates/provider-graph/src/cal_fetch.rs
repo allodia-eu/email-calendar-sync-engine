@@ -28,7 +28,7 @@ use engine_core::{
     sync::SyncState,
     time::{CalendarDate, Horizon, resolve_zone_name},
 };
-use engine_provider::{PageToken, SyncKind, SyncPage};
+use engine_provider::{PageToken, SyncKind, SyncPage, UnreadableItem, readable};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use serde_json::Value;
 
@@ -117,7 +117,7 @@ pub(crate) async fn calendars(client: &GraphClient) -> Result<Vec<Calendar>, Gra
     Ok(calendars)
 }
 
-/// One page of events, plus the occurrence-level entries on it.
+/// One page of events, plus the occurrence-level entries on it and the events it could not read.
 ///
 /// The overrides ride beside the page rather than inside it because they cannot be applied
 /// yet: an entry names its master by id, and the master may be on another page (see
@@ -128,6 +128,9 @@ pub(crate) struct EventsPage {
     pub(crate) page: SyncPage<Event>,
     /// The occurrence-level entries this page carried, unfolded.
     pub(crate) overrides: Vec<PendingOverride>,
+    /// The events this page carried that could not be read. A series is one of them when its
+    /// master, its re-read or one of its exceptions could not be.
+    pub(crate) unreadable: Vec<UnreadableItem>,
 }
 
 /// Fetches one page of the bound calendar's events via `calendarView/delta`. `window`
@@ -168,6 +171,7 @@ pub(crate) async fn events_page(
     let mut removed = Vec::new();
     let mut overrides = Vec::new();
     let mut masters = Vec::new();
+    let mut unreadable = Vec::new();
     for entry in value_array(&doc, "calendarView delta")? {
         if entry.get("@removed").is_some() {
             removed.push(entry_key(entry)?);
@@ -178,15 +182,25 @@ pub(crate) async fn events_page(
             Some("occurrence") => {}
             // An occurrence somebody changed. Not an object of its own to this engine —
             // it is an exception *of* its series — so it is folded in once the pass is in.
-            Some("exception") => overrides.push(cal_override::pending_override(entry)?),
+            Some("exception") => overrides.extend(readable(
+                cal_override::pending_override(entry),
+                || cal_override::series_key(entry),
+                &mut unreadable,
+            )?),
             // Deferred: it needs a second request, which the whole page then runs at once.
             Some("seriesMaster") => masters.push(entry.clone()),
-            _ => changed.push(event_from_json(entry, calendar)?),
+            _ => changed.extend(readable(
+                event_from_json(entry, calendar),
+                || entry_key(entry),
+                &mut unreadable,
+            )?),
         }
     }
-    for (event, cancelled) in read_masters(client, calendar, masters, display_zone).await? {
-        changed.push(event);
-        overrides.extend(cancelled);
+    for (key, read) in read_masters(client, calendar, masters, display_zone).await? {
+        if let Some((event, cancelled)) = readable(read, || Ok(key), &mut unreadable)? {
+            changed.push(event);
+            overrides.extend(cancelled);
+        }
     }
 
     let present = if kind == SyncKind::Snapshot {
@@ -203,6 +217,7 @@ pub(crate) async fn events_page(
     };
     Ok(EventsPage {
         overrides,
+        unreadable,
         page: SyncPage {
             kind,
             changed,
@@ -219,14 +234,18 @@ pub(crate) async fn events_page(
 /// Graph's name for UTC in `originalStartTimeZone`.
 pub(crate) const GRAPH_UTC: &str = "tzone://Microsoft/Utc";
 
+/// A series master with the occurrences it says were removed, or why it cannot be read.
+type ReadMaster = Result<(Event, Vec<PendingOverride>), GraphError>;
+
 /// Re-reads each series master in its own zone, up to [`MAX_CONCURRENT_MASTER_READS`] at a
-/// time, returning each with the occurrences it says were removed.
+/// time, returning each by its key. A request that fails fails them all; a series that came and
+/// cannot be read is its own.
 async fn read_masters(
     client: &GraphClient,
     calendar: &CalendarId,
     masters: Vec<Value>,
     display_zone: &str,
-) -> Result<Vec<(Event, Vec<PendingOverride>)>, GraphError> {
+) -> Result<Vec<(ProviderKey, ReadMaster)>, GraphError> {
     stream::iter(masters)
         .map(|entry| async move { read_master(client, calendar, entry, display_zone).await })
         .buffered(MAX_CONCURRENT_MASTER_READS)
@@ -246,9 +265,9 @@ async fn read_masters(
 async fn read_master(
     client: &GraphClient,
     calendar: &CalendarId,
-    mut entry: Value,
+    entry: Value,
     display_zone: &str,
-) -> Result<(Event, Vec<PendingOverride>), GraphError> {
+) -> Result<(ProviderKey, ReadMaster), GraphError> {
     let key = entry_key(&entry)?;
     // A series with no authoring zone of its own has nothing to disagree with the display
     // zone, so the header the rest of the pass uses stands. One authored in a zone with no name
@@ -280,29 +299,41 @@ async fn read_master(
             Some(&prefer(&zone)),
         )
         .await?;
+    let read = merge_master(calendar, &key, entry, &doc, unplaceable.as_deref());
+    Ok((key, read))
+}
 
+/// The series `entry` listed, with its start, end and removed occurrences from `doc`, its
+/// re-read: in UTC where its authoring zone is `unplaceable`.
+fn merge_master(
+    calendar: &CalendarId,
+    key: &ProviderKey,
+    mut entry: Value,
+    doc: &Value,
+    unplaceable: Option<&str>,
+) -> ReadMaster {
     // An all-day series has no zone to read in: its own dates stand, and a UTC midnight would
     // be the day before east of UTC.
     let all_day = bool_field(&entry, "isAllDay");
-    let in_utc = unplaceable.is_some() && !all_day && cal_utc::same_date_in_utc(&entry, &doc);
+    let in_utc = unplaceable.is_some() && !all_day && cal_utc::same_date_in_utc(&entry, doc);
     for endpoint in ["start", "end"] {
         if all_day && unplaceable.is_some() {
             break;
         }
         if let Some(value) = doc.get(endpoint) {
             entry[endpoint] = value.clone();
-            if let (Some(own), false) = (&unplaceable, in_utc) {
-                entry[endpoint]["timeZone"] = own.as_str().into();
+            if let (Some(own), false) = (unplaceable, in_utc) {
+                entry[endpoint]["timeZone"] = own.into();
             }
         }
     }
     let mut event = event_from_json(&entry, calendar)?;
-    if let (Some(own), true) = (&unplaceable, in_utc) {
+    if let (Some(own), true) = (unplaceable, in_utc) {
         event.source_zone = Some(
             resolve_zone_name(own).map_err(|e| GraphError::protocol(format!("bad zone: {e}")))?,
         );
     }
-    Ok((event, cal_override::cancellations(&key, &doc)?))
+    Ok((event, cal_override::cancellations(key, doc)?))
 }
 
 /// The `Prefer` header value asking Graph for wall clocks in `zone`.

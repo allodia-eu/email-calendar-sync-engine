@@ -19,9 +19,10 @@ use engine_provider::{
 
 use crate::{
     JmapProvider,
-    calendar::{calendar_from_json, event_from_json},
+    calendar::calendar_from_json,
     fetch::MemberFetch,
     fetch_scope,
+    readable::{read_events, readable_event},
     request::capability,
 };
 
@@ -75,7 +76,8 @@ impl CalendarSync for JmapProvider {
             type_name: "CalendarEvent",
             properties: None,
         };
-        Ok(fetch_scope::member_sync(&fetch, cursor, event_from_json).await?)
+        let sync = fetch_scope::member_sync(&fetch, cursor, readable_event).await?;
+        Ok(read_events(sync))
     }
 }
 

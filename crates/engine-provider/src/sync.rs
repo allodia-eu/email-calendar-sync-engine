@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 
 use engine_core::{
     calendar::Calendar,
-    ids::{AccountId, CalendarId},
-    sync::{JmapDataType, SyncObject, SyncScope, SyncState, SyncUpdate},
+    ids::{AccountId, CalendarId, ProviderKey},
+    sync::{JmapDataType, Keyed, SyncObject, SyncScope, SyncState, SyncUpdate},
     version::CollectionTag,
 };
+
+use crate::UnreadableItem;
 
 /// The JMAP `(account, data_type)` scope, which the [`Provider`](crate::Provider) scope accessors
 /// default to.
@@ -35,6 +37,9 @@ pub struct ScopeSync<T: SyncObject> {
     pub update: SyncUpdate<T>,
     /// The provider cursor to persist once `update` is applied.
     pub next_cursor: SyncState,
+    /// Private, so that only [`with_unreadable`](Self::with_unreadable) sets it and `update`
+    /// always agrees with it.
+    unreadable: Vec<UnreadableItem>,
 }
 
 impl<T: SyncObject> ScopeSync<T> {
@@ -44,7 +49,52 @@ impl<T: SyncObject> ScopeSync<T> {
         Self {
             update,
             next_cursor,
+            unreadable: Vec::new(),
         }
+    }
+
+    /// Names the entries of the listing that could not be read, and makes the update leave each
+    /// of them as the store has it. The one place that rule is written:
+    ///
+    /// - It is not stored: an object of the update under the same key (a series one of whose
+    ///   occurrences could not be read) is taken out, since it would be stored wrong.
+    /// - It is not deleted: a snapshot counts it as present.
+    /// - One the same delta removes is removed, and is not named.
+    ///
+    /// A key given more than once is named once, with its first reason. The cursor moves on
+    /// regardless, so the entry comes again when it changes on the server or when the scope is
+    /// read afresh: a build that learns to read it asks for that (`providers.md`).
+    #[must_use]
+    pub fn with_unreadable(mut self, items: Vec<UnreadableItem>) -> Self {
+        let mut named: BTreeMap<ProviderKey, UnreadableItem> = BTreeMap::new();
+        for item in items {
+            named.entry(item.key().clone()).or_insert(item);
+        }
+        match &mut self.update {
+            SyncUpdate::Delta {
+                changed,
+                patched,
+                removed,
+            } => {
+                for key in removed.iter() {
+                    named.remove(key);
+                }
+                changed.retain(|object| !named.contains_key(object.provider_key()));
+                patched.retain(|patch| !named.contains_key(patch.provider_key()));
+            }
+            SyncUpdate::Snapshot { objects, present } => {
+                objects.retain(|object| !named.contains_key(object.provider_key()));
+                present.extend(named.keys().cloned());
+            }
+        }
+        self.unreadable = named.into_values().collect();
+        self
+    }
+
+    /// The entries of the listing that could not be read.
+    #[must_use]
+    pub fn unreadable(&self) -> &[UnreadableItem] {
+        &self.unreadable
     }
 
     /// Whether this result is a full/bounded snapshot (so the store must tombstone
@@ -112,5 +162,47 @@ mod tests {
             SyncState::new("s2"),
         );
         assert!(snapshot.is_snapshot());
+    }
+
+    fn key(id: &str) -> ProviderKey {
+        ProviderKey::new(id).unwrap()
+    }
+
+    fn unreadable(id: &str) -> UnreadableItem {
+        UnreadableItem::new(key(id), &format!("bad {id}"))
+    }
+
+    #[test]
+    fn an_unreadable_entry_of_a_snapshot_is_present_and_not_stored() {
+        let sync = ScopeSync::new(
+            SyncUpdate::snapshot(
+                vec![message("m1"), message("m2")],
+                BTreeSet::from([key("m1"), key("m2")]),
+            ),
+            SyncState::new("s"),
+        )
+        .with_unreadable(vec![unreadable("m2"), unreadable("m3"), unreadable("m3")]);
+        assert_eq!(sync.unreadable(), [unreadable("m2"), unreadable("m3")]);
+        assert_eq!(
+            sync.update,
+            SyncUpdate::snapshot(
+                vec![message("m1")],
+                BTreeSet::from([key("m1"), key("m2"), key("m3")]),
+            )
+        );
+    }
+
+    #[test]
+    fn an_unreadable_entry_of_a_delta_is_left_alone_unless_it_is_removed() {
+        let sync = ScopeSync::new(
+            SyncUpdate::delta(vec![message("m1"), message("m2")], vec![key("m3")]),
+            SyncState::new("s"),
+        )
+        .with_unreadable(vec![unreadable("m2"), unreadable("m3")]);
+        assert_eq!(sync.unreadable(), [unreadable("m2")]);
+        assert_eq!(
+            sync.update,
+            SyncUpdate::delta(vec![message("m1")], vec![key("m3")])
+        );
     }
 }

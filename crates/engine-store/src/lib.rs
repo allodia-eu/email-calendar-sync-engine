@@ -84,7 +84,9 @@ pub use watch::{
 ///
 /// **Bump it** whenever a change alters the bytes-to-object mapping in any provider or in
 /// `engine-core`'s projection (e.g. the Windows-1252 subject fix), so existing stores
-/// re-sync. A pure additive feature that does not change existing objects need not bump it.
+/// re-sync. Reading an event the adapter named as unreadable before is such a change: the cursor
+/// has passed it, and the re-sync is what fetches it again (`providers.md`). A pure additive
+/// feature that does not change existing objects need not bump it.
 ///
 /// History:
 /// - `2`: the mail FTS `body` now folds in sender/recipient address text, and FTS terms are

@@ -404,3 +404,62 @@ async fn mailbox_sync_asks_for_every_property() {
     assert_eq!(objects[0].total_count, Some(1200));
     assert_eq!(objects[0].unread_count, Some(545));
 }
+
+/// An event whose start is no time is named beside the others, in a snapshot and in a delta.
+#[tokio::test]
+async fn an_event_that_cannot_be_read_is_named_and_the_others_are_read() {
+    let bad = |n| {
+        let mut event = event(n);
+        event["start"] = "after lunch".into();
+        event
+    };
+    let server = Arc::new(BoundedServer::new(LIMIT));
+    server.seed("CalendarEvent", [event(0), bad(1), event(2)]);
+    let provider = provider_over(&server);
+
+    let sync = provider
+        .sync_events(&account(), &any_calendar(), None, whole())
+        .await
+        .unwrap();
+    let SyncUpdate::Snapshot { objects, present } = &sync.update else {
+        panic!("a first sync is a snapshot");
+    };
+    assert_eq!(
+        keys(objects),
+        BTreeSet::from(["e00000".into(), "e00002".into()])
+    );
+    assert_eq!(present.len(), 3);
+    let [item] = sync.unreadable() else {
+        panic!("one event is named: {:?}", sync.unreadable());
+    };
+    assert_eq!(item.key().as_str(), "e00001");
+    assert!(item.reason().contains("start") && !item.reason().contains("lunch"));
+
+    server.change("CalendarEvent", |store| {
+        store.upsert(event(1));
+        store.upsert(bad(2));
+        store.destroy("e00000");
+    });
+    let delta = provider
+        .sync_events(
+            &account(),
+            &any_calendar(),
+            Some(&sync.next_cursor),
+            whole(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        keys(delta.update.changed()),
+        BTreeSet::from(["e00001".into()])
+    );
+    assert_eq!(delta.update.removed().len(), 1);
+    assert_eq!(delta.unreadable()[0].key().as_str(), "e00002");
+    assert_eq!(delta.next_cursor.as_str(), server.state("CalendarEvent"));
+}
+
+#[test]
+fn an_event_without_a_usable_id_fails_the_pass() {
+    let nameless = serde_json::json!({ "uid": "u1", "start": "after lunch" });
+    assert!(crate::readable::readable_event(&nameless).is_err());
+}

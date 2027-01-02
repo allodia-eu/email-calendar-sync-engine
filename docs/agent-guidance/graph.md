@@ -1296,10 +1296,10 @@ Layers: `cal_fetch` (calendar list + `calendarView/delta` paging), `cal_normaliz
   raw event as well. An all-day event keeps its date. Where the display zone's clock cannot name
   the instants (the hour a DST change repeats) they stay in UTC.
   `tests/live_calendar_entry_forms.rs` compares a page's entries with what was read from it.
-- **An event that cannot be read fails its calendar's pass.** Nothing is stored and the cursor
-  stays, so no event is lost without a word; the calendar does not sync until the adapter can read
-  the entry. `SyncPage` has no place to name such an event (mail's `FeedChanges::unreadable` is for
-  the account feed).
+- **An event that cannot be read is named and the rest of the page is read** (`providers.md`, "One
+  event that cannot be read"). An exception names its series, by `seriesMasterId`, and so does a
+  master whose re-read came and cannot be read; a re-read that fails fails the pass. A change that
+  reads such an entry changes `cal_cursor::READING`, so every calendar is read afresh once.
 - **A timed event is stored in the zone it was authored in.** Every endpoint is read in
   the display zone, whatever zone the event was written in, so `event_from_json` (and an
   exception, which shares `cal_zone::parse_span`) moves a timed event to the same instants in its

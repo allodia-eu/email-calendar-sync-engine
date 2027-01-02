@@ -52,9 +52,9 @@ impl Continuation {
 }
 
 /// `sync` with its next cursor in the current epoch.
-pub(crate) fn in_epoch<T: SyncObject>(sync: ScopeSync<T>) -> ScopeSync<T> {
-    let next = wrap(&sync.next_cursor);
-    ScopeSync::new(sync.update, next)
+pub(crate) fn in_epoch<T: SyncObject>(mut sync: ScopeSync<T>) -> ScopeSync<T> {
+    sync.next_cursor = wrap(&sync.next_cursor);
+    sync
 }
 
 #[cfg(test)]

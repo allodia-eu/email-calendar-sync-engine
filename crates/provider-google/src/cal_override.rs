@@ -59,7 +59,7 @@ pub(crate) fn pending_override(
     calendar: &CalendarId,
     default_zone: Option<&str>,
 ) -> Result<PendingOverride, GoogleError> {
-    let master = crate::cal_id::key(calendar.key().as_str(), req_str(value, "recurringEventId")?)?;
+    let master = series_key(value, calendar)?;
     let original = parse_endpoint(value, "originalStartTime", default_zone)?;
     let at = local_of(&original);
 
@@ -77,6 +77,11 @@ pub(crate) fn pending_override(
         at,
         what: patch_of(value, default_zone)?,
     })
+}
+
+/// The key of the series an occurrence-level entry belongs to (its `recurringEventId`).
+pub(crate) fn series_key(value: &Value, calendar: &CalendarId) -> Result<ProviderKey, GoogleError> {
+    crate::cal_id::key(calendar.key().as_str(), req_str(value, "recurringEventId")?)
 }
 
 /// The patch an overridden occurrence carries: where it is, how long it runs, what it is

@@ -72,6 +72,14 @@ pub(crate) fn present(sync: &ScopeSync<Event>) -> Vec<&str> {
         .collect()
 }
 
+/// What a pass could not read: each entry's key and reason.
+pub(crate) fn unreadable(sync: &ScopeSync<Event>) -> Vec<(&str, &str)> {
+    let named = sync.unreadable().iter();
+    named
+        .map(|item| (item.key().as_str(), item.reason()))
+        .collect()
+}
+
 /// A raw `é`, a `%` that starts no escape and a trailing `%` read as the bytes they are and are
 /// written canonically: a request is always ASCII, which SabreDAV needs and Nextcloud's `400` on
 /// a stray `%` asks for. Red when a listed href is kept as it came.
@@ -132,6 +140,10 @@ async fn a_refused_member_is_kept_in_present_and_never_stored() {
         .collect();
     assert_eq!(ids, ["/c/good.ics"], "the refused member is not stored");
     assert_eq!(present(&sync), ["/c/../bad.ics", "/c/good.ics"]);
+    assert_eq!(
+        unreadable(&sync),
+        [("/c/../bad.ics", "the href cannot be read")]
+    );
 }
 
 /// A report that lists one id under two raw spellings keeps the first: the store holds one row
