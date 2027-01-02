@@ -161,8 +161,8 @@ pub(crate) fn expansion_window(
 /// version `reader_version`; neither where another did, so the next pass is a snapshot.
 ///
 /// The one place a stored cursor or tag is read, which makes it the one place the version is
-/// compared. Nothing clears the row: a pass of a build with another reader may still record a
-/// cursor after this build opened the store, and that one does not count either.
+/// compared. Reading changes nothing; a claim that gets neither drops what the row holds
+/// ([`scope_ops::claim`]).
 ///
 /// # Errors
 ///

@@ -972,6 +972,10 @@ recorded reads as none (store-sqlite: `window_ops::recorded`, the only query for
 pass over the scope is then a snapshot, which overwrites and tombstones the stored objects; they
 stay readable until it does, and the outbox is untouched.
 
+- **The claim drops what does not count**, cursor, tag and version, in its own transaction. A page
+  that records no cursor would otherwise leave this build's reading under the other version's
+  cursor, and a build of that version would go on from it with a delta and keep those objects.
+  Reading without a claim changes nothing.
 - **Nothing happens at open.** There is no scan, and no order in which two openers can undo each
   other's work.
 - **A pass of an older build cannot put its cursor back.** The claim that begins the re-read takes

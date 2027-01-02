@@ -140,7 +140,18 @@ pub(crate) fn claim(
             convert::instant_to_text(expiry),
         ),
     )?;
-    let (state, _) = window_ops::recorded(&tx, scope_key, scope.reader_version())?;
+    let (state, tag) = window_ops::recorded(&tx, scope_key, scope.reader_version())?;
+    if state.is_none() && tag.is_none() {
+        // What another reader version recorded goes before anything is written under this claim: a
+        // page that records no cursor would leave this reader's objects under that one's cursor,
+        // whose delta never brings them again.
+        sql::execute(
+            &tx,
+            "UPDATE sync_scope SET cursor = NULL, collection_tag = NULL, reader_version = NULL
+              WHERE scope_key = ?1",
+            [scope_key],
+        )?;
+    }
     tx.commit().map_err(convert::backend)?;
 
     Ok(SyncClaim::new(

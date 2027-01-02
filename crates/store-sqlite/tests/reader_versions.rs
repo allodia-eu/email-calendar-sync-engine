@@ -181,3 +181,49 @@ async fn a_pass_from_before_the_re_read_cannot_commit_over_it() {
     let state = newer.load_sync_state(account, &scope).await;
     assert_eq!(state.expect("state"), None);
 }
+
+/// The store of a build with a later reader, claimed by this one and given back. A page that
+/// records no cursor leaves objects as this build reads them, so the later build's cursor must not
+/// be there for it to go on from: its delta would never bring those objects again.
+#[tokio::test]
+async fn a_claim_drops_the_cursor_another_reader_version_recorded() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("store.db");
+    let (scope, cursor) = scopes()
+        .into_iter()
+        .find(|(scope, _)| is_graph_calendar(scope))
+        .expect("a Graph calendar");
+    let store = open(&path);
+    sync(&store, &scope, &cursor).await;
+    let later = scope.reader_version() + 1;
+    let raw = Connection::open(&path).expect("raw open");
+    raw.execute("UPDATE sync_scope SET reader_version = ?1", [later])
+        .expect("mark");
+    let held_by_the_later_reader = || -> i64 {
+        raw.query_row(
+            "SELECT count(*) FROM sync_scope
+              WHERE reader_version = ?1 AND (cursor IS NOT NULL OR collection_tag IS NOT NULL)",
+            [later],
+            |r| r.get(0),
+        )
+        .expect("count")
+    };
+
+    // Reading without a claim changes nothing: no object is written under it.
+    let account = scope.account().clone();
+    let state = store.load_sync_state(account.clone(), &scope).await;
+    assert_eq!(state.expect("state"), None);
+    assert_eq!(store.collection_tag(&scope).await.expect("tag"), None);
+    assert_eq!(held_by_the_later_reader(), 1);
+
+    let claim = store
+        .claim_sync_scope(account, &scope, request())
+        .await
+        .expect("claim");
+    commit(&store, &claim.lease, None).await.expect("a page");
+    store
+        .release_sync_scope(claim.lease)
+        .await
+        .expect("release");
+    assert_eq!(held_by_the_later_reader(), 0);
+}
