@@ -241,7 +241,10 @@ public repo must not ship a working join link (see Finding 10).
    recurring master DST-incorrectly. Sending `Prefer: outlook.timezone="<IANA>"` returns
    each event's wall clock in that zone (and echoes the IANA name in `timeZone`), which
    is what the provider stores. `originalStartTimeZone` carries the true authoring zone
-   but not a usable wall clock, so the display-zone request is the mechanism.
+   but not a usable wall clock, so the display-zone request is the mechanism. On a
+   `calendarView/delta` page only an `occurrence` is certain to follow the header: every other
+   entry can come in UTC with a trailing `Z` (`graph.md`, "Calendar"; the hand-written entries
+   of `src/cal_fetch_utc_tests.rs`).
 7. **`calendarView/delta` returns the series master *and* its expanded occurrences.**
    The initial delta carries the `seriesMaster` (with `patternedRecurrence`), every
    pre-expanded `occurrence` (a UTC instant, `seriesMasterId` set), any `exception`, and

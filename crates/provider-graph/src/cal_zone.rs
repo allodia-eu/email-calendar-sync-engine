@@ -1,23 +1,74 @@
-//! A timed Graph event in the zone it was authored in.
+//! A Graph event's start and end in the zone the pass asked for, then in the one it was authored
+//! in.
 
 use engine_core::time::{CalendarDateTime, Duration, TimeZoneId, UtcDateTime, resolve_zone_name};
 use engine_recurrence::{is_supported_zone, resolve_instant_in, to_local, zone_transitions};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
-    cal_fetch::GRAPH_UTC, cal_normalize::parse_endpoint, error::GraphError, json::opt_str,
+    cal_fetch::GRAPH_UTC,
+    cal_normalize::parse_endpoint,
+    error::GraphError,
+    json::{bool_field, opt_str},
 };
+
+/// Rewrites a delta entry whose `start` and `end` are given in UTC to the form `Prefer:
+/// outlook.timezone="<asked>"` asks for, so every reader after it meets one form.
+///
+/// `calendarView/delta` gives a `seriesMaster`, a `singleInstance` and an `exception` as
+/// `{ "dateTime": "…Z", "timeZone": "tzone://Microsoft/Utc" }` whatever zone is asked for
+/// (`graph.md`, "Calendar"). The trailing `Z` marks that form; an entry without it is left alone,
+/// and so is one that cannot be read, for its reader to refuse.
+///
+/// An all-day event's dates are those of its UTC midnights, in no zone. A timed event becomes the
+/// same instants on `asked`'s wall clock. Where that clock cannot hold them (an endpoint in an
+/// hour a DST change repeats, a zone the tzdb does not place) they stay in UTC, which can.
+pub(crate) fn read_as_asked(entry: &mut Value, asked: &str) {
+    let all_day = bool_field(entry, "isAllDay");
+    let mut read = json!({});
+    for key in ["start", "end"] {
+        let Some(wall) = entry
+            .get(key)
+            .and_then(|endpoint| opt_str(endpoint, "dateTime"))
+            .and_then(|at| at.strip_suffix('Z'))
+        else {
+            return;
+        };
+        let zone = if all_day { asked } else { "UTC" };
+        read[key] = json!({ "dateTime": wall, "timeZone": zone });
+    }
+    if !all_day && let Some((start, end)) = on_clock_of(&read, asked) {
+        read["start"] = json!({ "dateTime": start, "timeZone": asked });
+        read["end"] = json!({ "dateTime": end, "timeZone": asked });
+    }
+    for key in ["start", "end"] {
+        entry[key] = read[key].take();
+    }
+}
+
+/// The wall clocks of `event`'s start and end in `zone`, when they lead back to its instants.
+fn on_clock_of(event: &Value, zone: &str) -> Option<(String, String)> {
+    let zone = resolve_zone_name(zone).ok()?;
+    let start = parse_endpoint(event, "start", false).ok()?;
+    let end = parse_endpoint(event, "end", false).ok()?;
+    let (start, duration) = moved(&start, &end, &zone)?;
+    let wall = |at: &CalendarDateTime| match at {
+        CalendarDateTime::Zoned { local, .. } => Some(local.to_string()),
+        _ => None,
+    };
+    Some((wall(&start)?, wall(&start.checked_add(duration).ok()?)?))
+}
 
 /// The `{ start, duration }` of a Graph event, a timed one in the zone it was authored in.
 ///
-/// Graph answers every endpoint in the zone the pass asked for (`Prefer: outlook.timezone`),
-/// not the one the event was authored in (`originalStartTimeZone`), so a timed event is moved
-/// to the same instant in the authoring zone when the bundled tzdb places it. The end follows
-/// the start into that zone, because the duration is the wall-clock gap between two values of
-/// one zone. A zone the tzdb cannot place (a legacy `tzone://Microsoft/Custom`, an unknown
-/// name), one with the offsets of the zone already read in, or a move whose start and wall-clock
-/// end do not lead back to the instants read (an endpoint in an hour a DST change repeats or
-/// skips) leaves both as read.
+/// Every endpoint is in the zone the pass asked for (`Prefer: outlook.timezone`,
+/// [`read_as_asked`]), not the one the event was authored in (`originalStartTimeZone`), so a timed
+/// event is moved to the same instant in the authoring zone when the bundled tzdb places it. The
+/// end follows the start into that zone, because the duration is the wall-clock gap between two
+/// values of one zone. A zone the tzdb cannot place (a legacy `tzone://Microsoft/Custom`, an
+/// unknown name), one with the offsets of the zone already read in, or a move whose start and
+/// wall-clock end do not lead back to the instants read (an endpoint in an hour a DST change
+/// repeats or skips) leaves both as read.
 ///
 /// # Errors
 ///

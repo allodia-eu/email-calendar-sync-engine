@@ -284,3 +284,34 @@ fn an_exception_read_in_the_display_zone_is_stored_in_the_series_zone() {
         Some("Europe/Berlin")
     );
 }
+
+/// A 00:30 occurrence in Amsterdam is the day before in UTC: the key is the date its id names, and
+/// the time it moved to is on the series' own clock.
+#[test]
+fn an_exception_given_in_utc_keys_on_its_day_in_the_series_zone() {
+    let mut series = weekly_master();
+    series.start = CalendarDateTime::Zoned {
+        local: local("2026-08-03T00:30:00"),
+        zone: engine_core::time::TimeZoneId::iana("Europe/Amsterdam").unwrap(),
+    };
+    let mut entry = exception_entry();
+    for (key, at) in [
+        ("start", "2026-08-09T22:45:00.0000000Z"),
+        ("end", "2026-08-09T23:15:00.0000000Z"),
+    ] {
+        entry[key] = sjson!({ "dateTime": at, "timeZone": "tzone://Microsoft/Utc" });
+    }
+    entry["originalStartTimeZone"] = "Europe/Amsterdam".into();
+    crate::cal_zone::read_as_asked(&mut entry, "Pacific/Auckland");
+
+    let mut events = [series];
+    fold_into(&mut events, vec![pending_override(&entry).unwrap()]);
+    let overrides = &events[0].recurrence.as_ref().unwrap().overrides;
+    let RecurrenceOverride::Patch(patch) = &overrides[&local("2026-08-10T00:30:00")] else {
+        panic!("expected a patch");
+    };
+    assert_eq!(
+        patch.get("start").and_then(Value::as_str),
+        Some("2026-08-10T00:45:00")
+    );
+}
