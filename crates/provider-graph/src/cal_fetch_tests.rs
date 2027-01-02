@@ -63,7 +63,9 @@ async fn events_snapshot_keeps_masters_and_singles_and_drops_occurrences() {
     // master and singles are stored; the occurrences are dropped (the engine re-expands
     // the master) and the exception becomes an override of its series, not an object.
     let client = fake_client(delta_routes());
-    let EventsPage { page, overrides } = events_page(
+    let EventsPage {
+        page, overrides, ..
+    } = events_page(
         &client,
         &calendar_id(),
         None,
@@ -88,7 +90,9 @@ async fn events_snapshot_keeps_masters_and_singles_and_drops_occurrences() {
 #[tokio::test]
 async fn a_pass_folds_the_edited_and_the_removed_occurrences_onto_the_series() {
     let client = fake_client(delta_routes());
-    let EventsPage { page, overrides } = events_page(
+    let EventsPage {
+        page, overrides, ..
+    } = events_page(
         &client,
         &calendar_id(),
         None,
@@ -415,7 +419,9 @@ async fn a_delta_tombstones_a_removed_event() {
         "value": [ { "id": "evt-gone", "@removed": { "reason": "deleted" } } ]
     });
     let client = fake_client(vec![("token=1", removed)]);
-    let EventsPage { page, overrides } = events_page(
+    let EventsPage {
+        page, overrides, ..
+    } = events_page(
         &client,
         &calendar_id(),
         Some(&cursor),

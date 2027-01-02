@@ -118,7 +118,9 @@ async fn read(form: Form) -> Vec<Event> {
             asked("2027-03-10T00:00:00", "2027-03-11T00:00:00", true),
         ),
     ]);
-    let EventsPage { page, overrides } = events_page(
+    let EventsPage {
+        page, overrides, ..
+    } = events_page(
         &client,
         &CalendarId::try_from("cal-1").unwrap(),
         None,

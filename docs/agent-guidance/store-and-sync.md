@@ -966,8 +966,9 @@ fetches what changed on the server, not what the engine now decodes differently)
 value differs — so the next sync re-snapshots and re-normalizes everything. A pre-marker
 database (no row) reads as a mismatch and gets exactly that one-time re-sync. Bump
 `NORMALIZER_VERSION` whenever a change alters the bytes-to-object mapping in any provider
-or in `engine-core` (e.g. the Windows-1252 subject fix); a purely additive change need
-not. The cursor clear leaves scope rows and objects in place — the re-snapshot overwrites
+or in `engine-core` (e.g. the Windows-1252 subject fix), one that reads an event the adapter
+named as unreadable before included (`providers.md`, "One event that cannot be read"); a purely
+additive change need not. The cursor clear leaves scope rows and objects in place — the re-snapshot overwrites
 and tombstones them — so nothing is orphaned, and the durable outbox is untouched.
 
 A fix to one adapter's **sync**, rather than to decoding, does not need this: the adapter

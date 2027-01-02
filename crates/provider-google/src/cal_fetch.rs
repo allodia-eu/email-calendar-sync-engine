@@ -20,13 +20,13 @@ use engine_core::{
     sync::SyncState,
     time::{CalendarDate, Horizon},
 };
-use engine_provider::{PageToken, SyncKind, SyncPage};
+use engine_provider::{PageToken, SyncKind, SyncPage, UnreadableItem, readable};
 use serde_json::Value;
 
 use crate::{
     cal_id,
     cal_normalize::{calendar_from_json, event_from_json},
-    cal_override::{PendingOverride, pending_override},
+    cal_override::{PendingOverride, pending_override, series_key},
     error::GoogleError,
     json::{opt_str, req_str},
     transport::{GoogleClient, encode_query_value},
@@ -114,7 +114,7 @@ pub(crate) async fn primary_calendar_address(client: &GoogleClient) -> Result<St
     Ok(req_str(&doc, "id")?.to_owned())
 }
 
-/// One page of events, plus the occurrence-level entries on it.
+/// One page of events, plus the occurrence-level entries on it and the events it could not read.
 ///
 /// The overrides ride beside the page rather than inside it because they cannot be applied
 /// yet: an entry names its master by id, and the master may be on another page (see
@@ -125,6 +125,9 @@ pub(crate) struct EventsPage {
     pub(crate) page: SyncPage<Event>,
     /// The occurrence-level entries this page carried, unfolded.
     pub(crate) overrides: Vec<PendingOverride>,
+    /// The events this page carried that could not be read. A series is one of them when its
+    /// master or one of its occurrence-level entries could not be.
+    pub(crate) unreadable: Vec<UnreadableItem>,
 }
 
 /// Fetches one page of the bound calendar's events via `events.list`. `window` bounds the
@@ -154,19 +157,28 @@ pub(crate) async fn events_page(
     let mut removed = Vec::new();
     let mut present = Vec::new();
     let mut overrides = Vec::new();
+    let mut unreadable = Vec::new();
+    let key = |entry| cal_id::key(calendar.key().as_str(), req_str(entry, "id")?);
     for entry in array(&doc, "items", "events.list")? {
         // An occurrence somebody changed or cancelled. It is not an object of its own to
         // this engine — it is an exception *of* its series — so it is collected here and
         // folded into that series once the pass is in.
         if entry.get("recurringEventId").is_some() {
-            overrides.push(pending_override(entry, calendar, default_zone)?);
+            overrides.extend(readable(
+                pending_override(entry, calendar, default_zone),
+                || series_key(entry, calendar),
+                &mut unreadable,
+            )?);
             continue;
         }
         if opt_str(entry, "status") == Some("cancelled") {
-            removed.push(cal_id::key(calendar.key().as_str(), req_str(entry, "id")?)?);
+            removed.push(key(entry)?);
             continue;
         }
-        let event = event_from_json(entry, calendar, default_zone)?;
+        let read = event_from_json(entry, calendar, default_zone);
+        let Some(event) = readable(read, || key(entry), &mut unreadable)? else {
+            continue;
+        };
         if kind == SyncKind::Snapshot {
             present.push(event.id.key().clone());
         }
@@ -180,6 +192,7 @@ pub(crate) async fn events_page(
     });
     Ok(EventsPage {
         overrides,
+        unreadable,
         page: SyncPage {
             kind,
             changed,

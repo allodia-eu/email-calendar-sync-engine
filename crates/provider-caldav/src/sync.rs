@@ -9,8 +9,8 @@
 //! (RFC 6578 §3.2 `valid-sync-token`) is recovered by re-running as a snapshot,
 //! inside the adapter — the same self-healing the JMAP adapter does for
 //! `cannotCalculateChanges`. A server that does not do the report is read through its CTag
-//! instead (`ctag_sync`). A single malformed resource is skipped, never failing
-//! the whole pass (`calendar-semantics.md`).
+//! instead (`ctag_sync`). A single resource that cannot be read is named
+//! ([`ScopeSync::with_unreadable`]), never failing the whole pass.
 
 use std::collections::BTreeSet;
 
@@ -22,8 +22,8 @@ use engine_core::{
     sync::{SyncState, SyncUpdate},
     version::{ETag, RevisionTokens, ScheduleTag},
 };
-use engine_ical::parse_calendar_object;
-use engine_provider::ScopeSync;
+use engine_ical::{holds_no_event, parse_calendar_object};
+use engine_provider::{ScopeSync, UnreadableItem};
 
 use crate::{
     ctag_sync::{CtagSync, Members, ctag_sync, is_ctag_cursor, refuses_sync_collection},
@@ -98,8 +98,7 @@ async fn read_events(
         .clone()
         .map(SyncState::new)
         .ok_or_else(|| CalDavError::protocol("sync-collection response had no sync-token"))?;
-    let update = build_update(&multistatus, calendar, snapshot);
-    Ok(ScopeSync::new(update, next_cursor))
+    Ok(build_sync(&multistatus, calendar, snapshot, next_cursor))
 }
 
 /// Syncs `calendar` through its CTag, as a snapshot whenever it moved.
@@ -123,9 +122,7 @@ async fn by_ctag(
         CtagSync::Unchanged(next) => {
             ScopeSync::new(SyncUpdate::delta(Vec::new(), Vec::new()), next)
         }
-        CtagSync::Changed { members, next } => {
-            ScopeSync::new(build_update(&members, calendar, true), next)
-        }
+        CtagSync::Changed { members, next } => build_sync(&members, calendar, true, next),
     })
 }
 
@@ -138,22 +135,24 @@ async fn report(
     sync_report(exec, collection, token, sync_collection_report).await
 }
 
-/// Turns the REPORT's responses into a snapshot or delta [`SyncUpdate`].
+/// Turns the REPORT's responses into a snapshot or a delta ending in `next_cursor`.
 ///
-/// Infallible: a malformed or empty-href resource is skipped (never failing the
-/// whole pass), consistent with the per-resource degrade elsewhere. A member whose href does not
-/// read is not stored, and stays in a snapshot's `present` under the href as listed, so a row
-/// stored under it survives.
-fn build_update(
+/// Infallible: a member that cannot be read (no body even after the multiget, iCalendar that does
+/// not parse, an href that does not) is named, under the href as listed where that is all there is.
+/// A response without any href names nothing and is passed over. A member that holds a task or
+/// another component beside the events is no event, so it is neither stored nor named.
+fn build_sync(
     multistatus: &MultiStatus,
     calendar: &DavCalendarId,
     snapshot: bool,
-) -> SyncUpdate<Event> {
+    next_cursor: SyncState,
+) -> ScopeSync<Event> {
     let public = CalendarId::from(calendar.clone());
     let mut changed = Vec::new();
     let mut removed = Vec::new();
     let mut present = BTreeSet::new();
     let mut stored = BTreeSet::new();
+    let mut unreadable = Vec::new();
     for response in &multistatus.responses {
         if response.is_removed() {
             // A removal may cover several hrefs (RFC 4918 §14.16); tombstone each.
@@ -169,22 +168,34 @@ fn build_update(
         // missing from it is deleted locally, so an unreadable event must not be. CardDAV
         // keeps the same rule (`carddav_ops::contact_update`).
         present.extend(response.listed.iter().filter_map(listed_key));
+        // A collection inside this one is listed with a trailing slash, and is no event.
+        let members = || response.listed.iter().filter(|it| !it.raw.ends_with('/'));
+        let mut name = |reason: &dyn core::fmt::Display| {
+            let keys = members().filter_map(listed_key);
+            unreadable.extend(keys.map(|key| UnreadableItem::new(key, reason)));
+        };
         let Some(data) = response.props.get("calendar-data") else {
+            name(&"listed without calendar-data");
             continue;
         };
-        // A single malformed/empty-href resource is skipped, never failing the
-        // whole pass (consistent with the malformed-iCal skip below).
         let Some(href) = response.member() else {
+            name(&"the href cannot be read");
             continue;
         };
         let id = EventId::from(DavEventId::from(href.clone()));
         // A report that lists one id under two raw spellings keeps the first: the store holds one
         // row per id.
-        if !stored.insert(id.key().clone()) {
+        if stored.contains(id.key()) {
             continue;
         }
-        let Ok(mut event) = parse_calendar_object(data, id, public.clone()) else {
-            continue;
+        let mut event = match parse_calendar_object(data, id, public.clone()) {
+            Ok(event) => event,
+            Err(error) => {
+                if !holds_no_event(data) {
+                    name(&error);
+                }
+                continue;
+            }
         };
         if let Some(etag) = response.props.get("getetag") {
             event.revisions = RevisionTokens::from_etag(ETag::new(etag));
@@ -192,13 +203,17 @@ fn build_update(
         if let Some(schedule_tag) = response.props.get("schedule-tag") {
             event.revisions.schedule_tag = Some(ScheduleTag::new(schedule_tag));
         }
+        stored.insert(event.id.key().clone());
         changed.push(event);
     }
-    if snapshot {
+    // Of an id listed twice, the entry that was read stands: the multiget fills only one of them.
+    unreadable.retain(|item: &UnreadableItem| !stored.contains(item.key()));
+    let update = if snapshot {
         SyncUpdate::snapshot(changed, present)
     } else {
         SyncUpdate::delta(changed, without_listed(removed, &present))
-    }
+    };
+    ScopeSync::new(update, next_cursor).with_unreadable(unreadable)
 }
 
 /// Drops from a delta's `removed` every key the same report also lists as present.
@@ -404,5 +419,6 @@ mod tests {
         };
         assert_eq!(objects.len(), 1, "the empty-href resource is skipped");
         assert_eq!(objects[0].title, "Kept");
+        assert_eq!(result.unreadable(), [], "nothing names it");
     }
 }

@@ -220,6 +220,7 @@ impl GraphCalendarProvider {
         let mut removed = Vec::new();
         let mut present = BTreeSet::new();
         let mut overrides = Vec::new();
+        let mut unreadable = Vec::new();
         let mut kind: Option<SyncKind> = None;
         let next_cursor = loop {
             let page = match cal_fetch::events_page(
@@ -249,12 +250,14 @@ impl GraphCalendarProvider {
             let EventsPage {
                 page,
                 overrides: page_overrides,
+                unreadable: page_unreadable,
             } = page;
             kind.get_or_insert(page.kind);
             changed.extend(page.changed);
             removed.extend(page.removed);
             present.extend(page.present);
             overrides.extend(page_overrides);
+            unreadable.extend(page_unreadable);
             if page.next_page.is_none() {
                 break page.next_cursor;
             }
@@ -267,10 +270,10 @@ impl GraphCalendarProvider {
             SyncKind::Snapshot => SyncUpdate::snapshot(changed, present),
             SyncKind::Delta => SyncUpdate::delta(changed, removed),
         };
-        Ok(ScopeSync::new(
-            update,
-            cal_cursor::taken(next_cursor.as_str()),
-        ))
+        Ok(
+            ScopeSync::new(update, cal_cursor::taken(next_cursor.as_str()))
+                .with_unreadable(unreadable),
+        )
     }
 }
 
@@ -345,3 +348,7 @@ impl CalendarWrites for GraphCalendarProvider {
 #[cfg(test)]
 #[path = "calendar_provider_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cal_unreadable_tests.rs"]
+mod unreadable_tests;

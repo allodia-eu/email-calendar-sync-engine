@@ -226,6 +226,22 @@ fn synthetic_ids(uid: &Uid) -> Result<(EventId, CalendarId), IcalError> {
     Ok((id, calendar))
 }
 
+/// Whether a calendar object resource holds another kind of component and no event: a task, a
+/// journal entry, or published availability, which a calendar collection may hold beside its events
+/// (RFC 4791 §4.1). [`parse_calendar_object`] refuses it as it refuses an event that cannot be
+/// read; this tells the two apart.
+#[must_use]
+pub fn holds_no_event(text: &str) -> bool {
+    let roots = parse_components(text);
+    let other = |component: &Component| {
+        matches!(
+            component.name.as_str(),
+            "VTODO" | "VJOURNAL" | "VFREEBUSY" | "VAVAILABILITY"
+        )
+    };
+    collect_vevents(&roots).is_empty() && roots.iter().flat_map(|root| &root.children).any(other)
+}
+
 /// Gathers every `VEVENT`, looking inside each `VCALENDAR` but also tolerating a
 /// bare top-level `VEVENT`.
 fn collect_vevents(roots: &[Component]) -> Vec<&Component> {
@@ -368,6 +384,11 @@ mod tests {
             )
             .is_err()
         );
+        assert!(holds_no_event(text));
+        // An event that cannot be read is an event, and text that is no calendar is no task.
+        for unreadable in [&text.replace("VTODO", "VEVENT"), "", "not a calendar"] {
+            assert!(!holds_no_event(unreadable), "{unreadable}");
+        }
     }
 
     // --- iMIP / iTIP scheduling parse (parse_scheduling_message) -------------

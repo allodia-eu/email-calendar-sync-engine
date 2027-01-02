@@ -54,6 +54,7 @@ mod calendar_expansion_wait;
 mod calendar_fanout;
 mod calendar_reach;
 mod calendar_sync;
+mod calendar_unreadable;
 mod calendar_write;
 mod contact_sync;
 mod draft_keywords;

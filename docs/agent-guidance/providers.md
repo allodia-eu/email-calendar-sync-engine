@@ -249,6 +249,33 @@ If product pressure changes the order, the domain model tests still need JMAP an
 - Provider errors should classify retryable, authentication, rate-limit, invalid-state, conflict, and permanent failures.
 - Provider adapters must expose whether a sync response is a delta or a complete snapshot.
 - Provider object ids may not be stable across container moves; adapters expose a stable or immutable id as the `ProviderKey`, plus a version token (ETag, `changeKey`, MODSEQ) for concurrency.
+- **One event that cannot be read does not stop its calendar.** All four calendar adapters name it
+  (`UnreadableItem`: its key and a reason) and read the rest. The rule for what that means is in one
+  place, `ScopeSync::with_unreadable`; an adapter only sorts its entries, with
+  `engine_provider::readable`:
+  - It is left as the store has it: not stored, not deleted, present in a snapshot. One the same
+    delta removes is removed.
+  - A series is one entry. When its master, its re-read or one edited occurrence cannot be read, the
+    series is not stored, since a series without that part is drawn on the wrong days.
+  - `EventSyncReport::unreadable` carries it to the host. The reason holds no value of the event
+    (`UnreadableItem::new` takes out what an error quotes). The key can hold an address, so a host
+    logs the count and the reasons.
+  - **The cursor moves on.** Kept back, it would fetch the same page, or the whole calendar on a
+    first sync, on every pass for as long as the event exists. The event comes again when it changes
+    on the server, and when the scope is read afresh.
+  - **So a change that lets an adapter read what it could not must ask for that re-read**, in the
+    same change: raise `engine_store::NORMALIZER_VERSION` (`store-and-sync.md`), or the mark an
+    adapter keeps in its own cursor where it has one that reaches every event scope (Graph's
+    `cal_cursor::READING`, Google's `cal_fetch::CURSOR_VERSION`), which re-reads only its calendars.
+    CalDAV's epoch does not do: a calendar whose collection tag has not moved is skipped before its
+    cursor is read. Without it the skipped events stay missing.
+  - An entry without a usable key, an answer that is no listing and a request that fails still fail
+    the pass, and the cursor stays.
+
+  The type and the rule are not about events: an adapter of another kind of object uses them by
+  calling `with_unreadable` and giving its report the field. Contacts do not yet. The account mail
+  feed keeps its own list (`FeedChanges::unreadable`, below), because it means something else there:
+  a mail sync fails on such a message and keeps its cursor.
 - Sync cursors are provider-specific (state strings, MODSEQ, sync-tokens, history ids, delta tokens); calendar sync may be inherently time-windowed (a date-bounded view). Such an adapter advertises `Capabilities::windowed_events` and takes the window from the engine (the `window` of `CalendarSync::sync_events`, which a transport fetching whole ignores), which records the window each cursor was opened over and reopens it over a wider one when a host reaches past it (`store-and-sync.md` → "The fetch window is the store's too"). Graph and Google are windowed; CalDAV and JMAP fetch a calendar whole.
 - Providers that support push or idle signals emit wake hints; the engine still performs pull sync to fetch changes. This is a **provider-neutral** capability: the `idle` capability flag advertises it, and a `Watch` session (`engine-provider`) yields a `WatchEvent` stream (`Changed` | `KeepAlive`) for one scope. A watch event carries **no data** and is never a source of truth — it means only "run the scope's normal sync," which is the authoritative, idempotent reconciliation. So a missed/coalesced/spurious notification cannot corrupt the store; push only lowers the *latency* of seeing a change, and a poll-only host is fully correct. (**Implemented** for IMAP `IDLE` — `imap-smtp.md` — and for **JMAP EventSource** (`StateChange`, RFC 8620 §7.3) via `JmapWatcher` — `jmap.md`; a Graph webhook is a later slice over the same `Watch` contract.)
 

@@ -189,6 +189,7 @@ impl GoogleCalendarProvider {
         let mut removed = Vec::new();
         let mut present = BTreeSet::new();
         let mut overrides = Vec::new();
+        let mut unreadable = Vec::new();
         let mut kind: Option<SyncKind> = None;
         let next_cursor = loop {
             let page = match cal_fetch::events_page(
@@ -217,12 +218,14 @@ impl GoogleCalendarProvider {
             let EventsPage {
                 page,
                 overrides: page_overrides,
+                unreadable: page_unreadable,
             } = page;
             kind.get_or_insert(page.kind);
             changed.extend(page.changed);
             removed.extend(page.removed);
             present.extend(page.present);
             overrides.extend(page_overrides);
+            unreadable.extend(page_unreadable);
             if page.next_page.is_none() {
                 break page.next_cursor;
             }
@@ -235,7 +238,7 @@ impl GoogleCalendarProvider {
             SyncKind::Snapshot => SyncUpdate::snapshot(changed, present),
             SyncKind::Delta => SyncUpdate::delta(changed, removed),
         };
-        Ok(ScopeSync::new(update, next_cursor))
+        Ok(ScopeSync::new(update, next_cursor).with_unreadable(unreadable))
     }
 }
 

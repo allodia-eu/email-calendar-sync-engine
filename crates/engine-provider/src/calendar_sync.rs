@@ -71,6 +71,11 @@ pub trait CalendarSync: Send + Sync {
     /// one the server expired) over it, and a delta keeps the window its cursor was opened over;
     /// one that fetches a calendar whole ignores it.
     ///
+    /// One event that cannot be read does not fail the others: it is named
+    /// ([`readable`](crate::readable), [`ScopeSync::with_unreadable`]), a series as one entry
+    /// whichever part of it could not be read. An entry without a usable key, and an answer that
+    /// is no listing, fail the fetch.
+    ///
     /// # Errors
     ///
     /// Returns a classified [`ProviderError`]; the default returns

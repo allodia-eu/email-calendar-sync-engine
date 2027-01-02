@@ -546,7 +546,9 @@ read/sync **and** writes guarded by `If-Match` (`WriteGuard::Enforced`).
   **masters with an `RRULE`** (`singleEvents=false`), the master + rule + local-expansion
   model the engine wants — cleaner than Graph's pre-expanded `calendarView` (no
   data-loss). A per-instance override (`recurringEventId` set) is dropped (deferred —
-  `calendar-semantics.md`); a `status:"cancelled"` entry is a tombstone.
+  `calendar-semantics.md`); a `status:"cancelled"` entry is a tombstone. An entry that cannot be
+  read is named and the rest is read, an occurrence's under its series (`recurringEventId`;
+  `providers.md`, "One event that cannot be read").
 - **Sync** (`cal_fetch`): `events.list` with a per-calendar `nextSyncToken`. The window
   (`timeMin`/`timeMax`) applies only to the initial snapshot (a `syncToken` request cannot
   also carry a window). Google takes it as optional, but the provider advertises

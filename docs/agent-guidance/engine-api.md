@@ -125,7 +125,10 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   or tzdata change. Call it on launch even over an unchanged window: a calendar expanded
   under an older tzdata release is redone then, and every other one is skipped. Both it and
   `sync_calendar` report the events they could **not** expand (`unexpandable`): those materialize zero occurrences and so render nowhere, and
-  the host is expected to surface that rather than lose them silently. A calendar another
+  the host is expected to surface that rather than lose them silently. `sync_calendar` also names
+  the events it could not **read** (`EventSyncReport::unreadable`, `providers.md`), only in the pass
+  that met them: log the count and each reason, and not the key, which can hold an address. A
+  calendar another
   pass holds is **waited for**, not answered `Busy`: the holder expands only what it changes,
   so nothing else would widen it, and a host has nothing better to do than ask again.
 - **Fetch a further range with `reach_calendar`; expanding will not.** `expand_horizon`

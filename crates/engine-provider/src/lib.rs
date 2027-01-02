@@ -106,6 +106,7 @@ mod stream;
 mod stream_update;
 mod submit;
 mod sync;
+mod unreadable;
 mod vacation;
 mod watch;
 mod write_guard;
@@ -197,6 +198,7 @@ pub use submit::{
     DraftCalendar, SentCopy, SubmissionReceipt,
 };
 pub use sync::{CalendarListing, ScopeSync};
+pub use unreadable::{UnreadableItem, readable};
 pub use vacation::{Vacation, VacationPrecondition, refuse_unheld_vacation};
 pub use watch::{Watch, WatchEvent};
 pub use write_guard::WriteGuard;

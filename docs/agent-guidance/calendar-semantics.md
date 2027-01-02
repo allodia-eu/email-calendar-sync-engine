@@ -1045,6 +1045,10 @@ carry the refusals out by key and reason — `CalendarSyncReport::unexpandable` 
 can't be shown") rather than drop them. Discarding the error at the call site (an
 `if let Ok(..)`) is the bug this exists to prevent.
 
+An event the **adapter** could not read is a different list, `EventSyncReport::unreadable`: it is
+missing from the store or there as it was before, where an unexpandable one is stored as it is now
+(`providers.md`, "One event that cannot be read").
+
 Implemented: `FREQ` ∈ {`DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY`}; `INTERVAL`;
 `COUNT`/`UNTIL`/unbounded (the unbounded case capped by the horizon); `BYDAY`
 including an nth-of-period (e.g. last Friday) for `MONTHLY`, and for `YEARLY` when

@@ -859,6 +859,9 @@ Fixtures: `sieve_get_rules_and_reply_response.json`, `sieve_set_create_rules_res
   - `stream_email` and `widen_email` fail, `Permanent`. An `EmailChunk` cannot name it, and the
     cursor would pass the message for good: a later `Email/changes` reports it as a state change
     to a message the store never had.
+- **An event that cannot be read is named** through the same `readable.rs`
+  (`ScopeSync::unreadable`), and the other events are read (`providers.md`, "One event that cannot
+  be read"). One without an `id` fails the pass.
 - **Drafts.** `put_draft` is the first half of submission and nothing else: the same
   `Email/set` create, into the mailbox carrying the Drafts **role**, with
   `keywords: { "$draft": true, "$seen": true }` plus the keywords `put_draft` is given —

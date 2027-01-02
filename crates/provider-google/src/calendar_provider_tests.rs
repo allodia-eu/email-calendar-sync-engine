@@ -295,3 +295,64 @@ async fn sync_events_opens_over_the_window_the_engine_names() {
         .unwrap();
     assert!(!delta.is_snapshot());
 }
+
+/// One single event, one series and two entries that cannot be read: a single event with no time in
+/// its start, and an occurrence of the series with none either.
+fn with_unreadable() -> serde_json::Value {
+    let at = |time: &str| serde_json::json!({ "dateTime": time, "timeZone": "Europe/Amsterdam" });
+    let event = |id: &str, start: &str| {
+        serde_json::json!({
+            "id": id, "iCalUID": format!("{id}@example.com"), "summary": id,
+            "start": at(start), "end": at("2026-12-07T10:00:00+01:00"),
+        })
+    };
+    let nine = "2026-12-07T09:00:00+01:00";
+    let mut series = event("series", nine);
+    series["recurrence"] = serde_json::json!(["RRULE:FREQ=DAILY;COUNT=3"]);
+    let mut moved = event("series_1", "after lunch");
+    moved["recurringEventId"] = "series".into();
+    moved["originalStartTime"] = at(nine);
+    serde_json::json!({
+        "nextSyncToken": "t1",
+        "items": [event("good", nine), event("bad", "after lunch"), series, moved],
+    })
+}
+
+#[tokio::test]
+async fn an_event_that_cannot_be_read_is_named_and_the_others_are_read() {
+    let p = provider(vec![
+        ("/events?singleEvents=false", with_unreadable()),
+        ("syncToken=", with_unreadable()),
+    ]);
+    for cursor in [None, Some(SyncState::new("v1;t0"))] {
+        let sync = p
+            .sync_events(&account(), &calendar(), cursor.as_ref(), whole())
+            .await
+            .unwrap();
+        let read: Vec<&str> = sync
+            .update
+            .changed()
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(read, ["me@example.com/good"]);
+        let named: Vec<&str> = sync.unreadable().iter().map(|i| i.key().as_str()).collect();
+        assert_eq!(named, ["me@example.com/bad", "me@example.com/series"]);
+        for item in sync.unreadable() {
+            assert!(item.reason().contains("start dateTime"), "{item:?}");
+            assert!(!item.reason().contains("lunch"), "{item:?}");
+        }
+        assert_eq!(sync.update.removed(), []);
+        assert_eq!(sync.next_cursor.as_str(), "v1;t1");
+    }
+}
+
+#[tokio::test]
+async fn an_entry_without_a_usable_id_fails_the_pass() {
+    let mut page = with_unreadable();
+    page["items"][1]["id"] = serde_json::Value::Null;
+    let pass = provider(vec![("/events?singleEvents=false", page)])
+        .sync_events(&account(), &calendar(), None, whole())
+        .await;
+    assert!(pass.is_err());
+}

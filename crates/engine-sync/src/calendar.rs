@@ -51,7 +51,7 @@ use engine_core::{
     time::{ExpansionWindow, TimeZoneId},
     version::CollectionTag,
 };
-use engine_provider::Provider;
+use engine_provider::{Provider, UnreadableItem};
 use engine_recurrence::{Horizon, tzdata_version};
 use engine_store::{LeaseRequest, Store, StoreRead, SyncApplied, WorkerId};
 use futures_util::{StreamExt, stream};
@@ -74,9 +74,9 @@ pub(crate) const MAX_CONCURRENT_EVENT_SCOPES: usize = 4;
 pub struct CalendarSyncReport {
     /// The calendar-container apply result.
     pub calendars: SyncApplied,
-    /// The event scopes that synced, summed: every scope's applied counts and everything the
-    /// expander refused. A scope that failed or was unchanged adds nothing; see
-    /// [`scopes`](Self::scopes) and [`failures`](Self::failures).
+    /// The event scopes that synced, summed: every scope's applied counts, everything the
+    /// expander refused and everything no adapter could read. A scope that failed or was unchanged
+    /// adds nothing; see [`scopes`](Self::scopes) and [`failures`](Self::failures).
     pub events: EventSyncReport,
     /// Each event scope's outcome, one per scope the account's calendars answer.
     pub scopes: Vec<EventScopeSync>,
@@ -140,6 +140,12 @@ pub struct EventSyncReport {
     /// grid. Reported so a host can say "this event can't be shown" rather than lose it
     /// without a trace.
     pub unexpandable: Vec<UnexpandableEvent>,
+    /// The events the server listed and the adapter could not read, each by key and reason.
+    ///
+    /// Such an event is missing from the store, or is there as it was before: a pass that cannot
+    /// read one goes on with the others and deletes nothing for it. Only the pass that met it
+    /// names it; the next one does when it changes again, or when the scope is read afresh.
+    pub unreadable: Vec<UnreadableItem>,
 }
 
 impl EventSyncReport {
@@ -149,6 +155,7 @@ impl EventSyncReport {
         self.applied.tombstoned += other.applied.tombstoned;
         self.applied.reconciled += other.applied.reconciled;
         self.unexpandable.extend(other.unexpandable.iter().cloned());
+        self.unreadable.extend(other.unreadable.iter().cloned());
     }
 }
 
@@ -172,7 +179,8 @@ impl EventSyncReport {
 ///
 /// An event whose recurrence is outside the expander's supported subset is still stored —
 /// it just materializes no occurrences yet (`calendar-semantics.md`), never failing the
-/// sync.
+/// sync. One the adapter could not read is left as the store has it and named in
+/// [`EventSyncReport::unreadable`].
 ///
 /// Once the list is stored, and before any calendar's events are asked for, `observer` hears
 /// [`calendar_list_synced`](SyncObserver::calendar_list_synced), so a host can draw a new
@@ -429,7 +437,7 @@ where
     sync_event_scope(store, account, &req, scope).await
 }
 
-/// Runs one event scope once, collecting what the expander refused: `None` when the pass
+/// Runs one event scope once, collecting what could not be read or expanded: `None` when the pass
 /// found nothing to fetch, which only an [`EventPlan::Reach`] does.
 pub(crate) async fn run_event_scope<P, S>(
     store: &S,
@@ -442,9 +450,13 @@ where
     S: Store + StoreRead,
 {
     Ok(match run_scope(store, account, &scope, req).await? {
-        ScopeRun::Applied { applied, meta: () } => Some(EventSyncReport {
+        ScopeRun::Applied {
+            applied,
+            meta: unreadable,
+        } => Some(EventSyncReport {
             applied,
             unexpandable: scope.into_unexpandable(),
+            unreadable,
         }),
         ScopeRun::Halted(Covered) => None,
     })

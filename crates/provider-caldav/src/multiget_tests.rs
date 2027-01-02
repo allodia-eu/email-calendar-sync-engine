@@ -113,6 +113,7 @@ async fn an_event_the_multiget_returns_without_a_body_stays_present() {
         panic!("expected a snapshot");
     };
     assert_eq!(objects.as_slice(), []);
+    assert_eq!(result.unreadable().len(), 1, "it is named");
     assert_eq!(
         present.len(),
         1,
