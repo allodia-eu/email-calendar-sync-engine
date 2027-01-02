@@ -18,7 +18,7 @@ use super::{
 use crate::{
     apply::{ApplyBatch, DerivedWrite, SyncApplied, UnreadableNote},
     error::{Result, StoreError},
-    lease::{Clock, FenceToken, LeaseRequest, OpLease, SyncClaim, SyncLease},
+    lease::{BuildId, Clock, FenceToken, LeaseRequest, OpLease, SyncClaim, SyncLease},
     outbox::{Confirmation, LeasedPendingOp, OpRejection, PendingOpClaim, PendingOpState},
     store::Store,
     watch::MailWatcher,
@@ -159,7 +159,8 @@ impl<C: Clock> Store for MemStore<C> {
                 UnreadableNote::Clear => cell.unreadable_by = None,
                 UnreadableNote::Replace(build) => cell.unreadable_by = Some(build),
                 UnreadableNote::Add(build) => {
-                    cell.unreadable_by.get_or_insert(build);
+                    let another = cell.unreadable_by.as_ref().is_some_and(|by| *by != build);
+                    cell.unreadable_by = Some(if another { BuildId::several() } else { build });
                 }
             }
         }

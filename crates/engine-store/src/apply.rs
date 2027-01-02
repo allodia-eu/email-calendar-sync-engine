@@ -372,8 +372,9 @@ pub enum UnreadableNote {
     /// Names this build, whatever stood there: the scope was read afresh, and this build is the
     /// one that could not read some of it.
     Replace(BuildId),
-    /// Names this build where no build is named. A delta does not show what an earlier build
-    /// skipped, so that one's note stays and still brings the fresh read.
+    /// Names this build where no build is named, and [`BuildId::several`] where another one is. A
+    /// delta does not show what the other skipped, and either may read what the other could not,
+    /// so the next open by any build has to bring the fresh read.
     Add(BuildId),
 }
 

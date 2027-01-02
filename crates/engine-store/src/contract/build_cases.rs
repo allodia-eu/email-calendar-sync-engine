@@ -16,7 +16,7 @@ use crate::{
     store::Store,
 };
 
-fn build(id: &str) -> BuildId {
+fn build(id: &str) -> Option<BuildId> {
     BuildId::new(id)
 }
 
@@ -84,18 +84,18 @@ where
     F: Fn(Option<S>, Option<BuildId>) -> S,
 {
     let (scope, other) = (scope(), email_scope(&acct("acct-build")));
-    let store = open(None, Some(build("A")));
+    let store = open(None, build("A"));
     let whole = SyncUpdate::snapshot(vec![TestObject::new("b", "old")], BTreeSet::from([pk("b")]));
     pass(&store, &scope, &whole, false).await;
     pass(&store, &other, &whole, false).await;
     pass(&store, &scope, &fresh(), true).await;
 
-    let store = open(Some(store), Some(build("A")));
+    let store = open(Some(store), build("A"));
     assert!(follows(&store, &scope).await, "the same build goes on");
 
     // An older pass is fenced off, or it would write its cursor back over the clear.
     let held = claim(&store, &scope).await;
-    let store = open(Some(store), Some(build("B")));
+    let store = open(Some(store), build("B"));
     assert!(!follows(&store, &scope).await, "another build reads afresh");
     assert!(follows(&store, &other).await, "and only what was skipped");
     let (derived, cursor) = (DerivedWrite::empty(), SyncState::new("late"));
@@ -106,18 +106,18 @@ where
     // The pass reading it afresh is not fenced off by a second opener of the same build. It still
     // cannot read `b`, so the note names the new build, which does not read it afresh again.
     let held = claim(&store, &scope).await;
-    let store = open(Some(store), Some(build("B")));
+    let store = open(Some(store), build("B"));
     commit(&store, held, &fresh(), true).await;
-    let store = open(Some(store), Some(build("B")));
+    let store = open(Some(store), build("B"));
     assert!(follows(&store, &scope).await, "once for each build");
     let objects = store.scope_objects(&scope).await.unwrap();
     assert_eq!(objects.len(), 2, "what could not be read stays stored");
 
     // A build that reads everything leaves no note.
-    let store = open(Some(store), Some(build("C")));
+    let store = open(Some(store), build("C"));
     assert!(!follows(&store, &scope).await);
     pass(&store, &scope, &fresh(), false).await;
-    let store = open(Some(store), Some(build("D")));
+    let store = open(Some(store), build("D"));
     assert!(follows(&store, &scope).await, "nothing is skipped any more");
 }
 
@@ -127,16 +127,41 @@ where
     F: Fn(Option<S>, Option<BuildId>) -> S,
 {
     let scope = scope();
-    let store = open(None, Some(build("A")));
+    let store = open(None, build("A"));
     pass(&store, &scope, &fresh(), false).await;
     // A delta that reads all it is given does not say the skipped item can be read.
     pass(&store, &scope, &delta(), true).await;
     pass(&store, &scope, &delta(), false).await;
-    let store = open(Some(store), Some(build("B")));
+    let store = open(Some(store), build("B"));
     assert!(
         !follows(&store, &scope).await,
         "the first delta's note stands"
     );
+}
+
+/// `A` still runs after `B` took the store over, and its delta skips what `B` could read. The suite
+/// has one handle at a time, so `A` opens the store again to do it.
+pub(super) async fn a_delta_of_an_older_build_brings_one_more_fresh_read<S, F>(open: &F)
+where
+    S: Store + StoreRead,
+    F: Fn(Option<S>, Option<BuildId>) -> S,
+{
+    let scope = scope();
+    let store = open(None, build("A"));
+    pass(&store, &scope, &fresh(), true).await;
+    let store = open(Some(store), build("B"));
+    pass(&store, &scope, &fresh(), true).await;
+    let store = open(Some(store), build("A"));
+    pass(&store, &scope, &delta(), true).await;
+    // Neither a further skip nor a delta that reads everything takes it back.
+    pass(&store, &scope, &delta(), true).await;
+    pass(&store, &scope, &delta(), false).await;
+
+    let store = open(Some(store), build("B"));
+    assert!(!follows(&store, &scope).await, "`B` reads what `A` skipped");
+    pass(&store, &scope, &fresh(), true).await;
+    let store = open(Some(store), build("B"));
+    assert!(follows(&store, &scope).await, "once");
 }
 
 pub(super) async fn only_a_named_build_writes_or_acts_on_a_note<S, F>(open: &F)
@@ -147,14 +172,14 @@ where
     let scope = scope();
     let store = open(None, None);
     pass(&store, &scope, &fresh(), true).await;
-    let store = open(Some(store), Some(build("A")));
+    let store = open(Some(store), build("A"));
     assert!(follows(&store, &scope).await, "no build was noted");
 
     pass(&store, &scope, &fresh(), true).await;
     let store = open(Some(store), None);
     assert!(follows(&store, &scope).await, "no build to compare with");
     pass(&store, &scope, &fresh(), true).await;
-    let store = open(Some(store), Some(build("B")));
+    let store = open(Some(store), build("B"));
     assert!(!follows(&store, &scope).await, "the note of `A` stayed");
 }
 
@@ -164,12 +189,12 @@ where
     F: Fn(Option<S>, Option<BuildId>) -> S,
 {
     let scope = scope();
-    let store = open(None, Some(build("A")));
+    let store = open(None, build("A"));
     pass(&store, &scope, &fresh(), true).await;
     let lease = claim(&store, &scope).await;
     store.forget_scope(lease).await.unwrap();
     // A delta, which keeps whatever note is there.
     pass(&store, &scope, &delta(), false).await;
-    let store = open(Some(store), Some(build("B")));
+    let store = open(Some(store), build("B"));
     assert!(follows(&store, &scope).await);
 }

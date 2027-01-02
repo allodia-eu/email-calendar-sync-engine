@@ -1005,16 +1005,19 @@ The rule for the note is `ApplyBatch::unreadable_note`, applied with the cursor:
 | Pass | Named some | Named none |
 |---|---|---|
 | snapshot | names this build | cleared |
-| delta | names this build if none is named | kept |
+| delta | names this build if none is named, `BuildId::several` if another is | kept |
 
 So an item no build can read costs one fresh read of its scope for each build, never one for each
-pass. A delta keeps another build's note because it does not show what that one skipped. A scope
-without a cursor is left alone at open: it is read afresh anyway, and a second opener would only
-fence off the pass doing so.
+pass. Two builds can skip items of one scope while both have the store open, and either may read
+what the other could not. A delta shows only its own, so the note then becomes a mark equal to no
+build's id (the empty string, which `BuildId::new` refuses): the next open by any build clears the
+cursor, and the fresh read settles the note. A scope without a cursor is left alone at open: it is
+read afresh anyway, and a second opener would only fence off the pass doing so.
 
 The engine's own version does not move between releases, so the id is the host's. A store opened
-without one (`None`) writes no note and clears nothing: its skipped items come back with a change on
-the server or a new `NORMALIZER_VERSION`. An in-memory store ends with its process and takes none.
+without one (`None`) adds no note, leaves one that is there unless a fresh read finds everything
+readable, and clears nothing at open: its skipped items come back with a change on the server or a
+new `NORMALIZER_VERSION`. An in-memory store ends with its process and takes none.
 
 ## Forgetting an account, or one domain of it
 

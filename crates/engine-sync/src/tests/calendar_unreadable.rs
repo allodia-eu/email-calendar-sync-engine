@@ -118,7 +118,7 @@ fn event(id: &str, version: usize) -> Event {
 
 fn open(path: &Path, build: &str) -> SqliteStore<ManualClock> {
     let clock = ManualClock::new("2026-03-01T00:00:00Z".parse().unwrap());
-    SqliteStore::open_by(path, clock, Some(BuildId::new(build))).unwrap()
+    SqliteStore::open_by(path, clock, BuildId::new(build)).unwrap()
 }
 
 /// Syncs, and returns the keys the report names and what the store then holds.

@@ -101,7 +101,7 @@ fn apply_batch_borrows_its_parts() {
 #[test]
 fn a_fresh_read_settles_the_note_and_a_delta_only_adds_one() {
     let (derived, next) = (DerivedWrite::empty(), SyncState::new("s"));
-    let build = BuildId::new("B");
+    let build = BuildId::new("B").unwrap();
     let delta = SyncUpdate::<Message>::delta(vec![], vec![]);
     let fresh = SyncUpdate::<Message>::snapshot(vec![], std::collections::BTreeSet::new());
     let note = |update, unreadable, build| {
@@ -119,4 +119,10 @@ fn a_fresh_read_settles_the_note_and_a_delta_only_adds_one() {
     assert_eq!(note(&delta, false, Some(&build)), UnreadableNote::Keep);
     assert_eq!(note(&fresh, true, None), UnreadableNote::Keep);
     assert_eq!(note(&fresh, false, None), UnreadableNote::Clear);
+}
+
+#[test]
+fn an_empty_build_id_names_no_build() {
+    assert_eq!(BuildId::new(""), None);
+    assert_ne!(BuildId::new("B"), Some(BuildId::several()));
 }

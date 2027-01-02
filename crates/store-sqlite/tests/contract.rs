@@ -78,35 +78,42 @@ async fn sqlite_store_rereads_what_another_build_skipped() {
     .await;
 }
 
-/// Two builds have one file open at once. What the older one skipped is read afresh by the newer
-/// one's next open, though the newer one has since skipped something itself.
+/// Two builds have one file open at once, and each skips something: one in a fresh read, the other
+/// in a delta after it. Whichever came last, the newer one's next open reads the scope afresh.
 #[tokio::test]
-async fn a_delta_leaves_the_note_of_another_build_in_place() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("store.sqlite");
-    let open = |build: &str| {
-        SqliteStore::open_by(&path, clock(), Some(BuildId::new(build))).expect("open file store")
-    };
-    let (older, newer) = (open("A"), open("B"));
-    let account = AccountId::try_from("acct").unwrap();
-    let scope = SyncScope::JmapType {
-        account: account.clone(),
-        data_type: JmapDataType::CalendarEvent,
-    };
-    let fresh = SyncUpdate::<Event>::snapshot(vec![], std::collections::BTreeSet::new());
-    let delta = SyncUpdate::<Event>::delta(vec![], vec![]);
-    for (store, update) in [(&older, &fresh), (&newer, &delta)] {
-        let request = LeaseRequest::new(WorkerId::new("w"), core::time::Duration::from_mins(1));
-        let claim = store.claim_sync_scope(account.clone(), &scope, request);
-        let lease = claim.await.unwrap().lease;
-        let (derived, cursor) = (DerivedWrite::empty(), SyncState::new("c"));
-        let batch = ApplyBatch::new(update, &derived, &[], &cursor).with_unreadable(true);
-        store.apply_sync_update(&lease, batch).await.unwrap();
-        store.release_sync_scope(lease).await.unwrap();
+async fn what_two_builds_skipped_is_read_afresh_by_the_next_open() {
+    for newer_last in [true, false] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("store.sqlite");
+        let open =
+            |build: &str| SqliteStore::open_by(&path, clock(), BuildId::new(build)).expect("open");
+        let (older, newer) = (open("A"), open("B"));
+        let (first, last) = if newer_last {
+            (&older, &newer)
+        } else {
+            (&newer, &older)
+        };
+        let account = AccountId::try_from("acct").unwrap();
+        let scope = SyncScope::JmapType {
+            account: account.clone(),
+            data_type: JmapDataType::CalendarEvent,
+        };
+        let fresh = SyncUpdate::<Event>::snapshot(vec![], std::collections::BTreeSet::new());
+        let delta = SyncUpdate::<Event>::delta(vec![], vec![]);
+        for (store, update) in [(first, &fresh), (last, &delta)] {
+            let ttl = core::time::Duration::from_mins(1);
+            let request = LeaseRequest::new(WorkerId::new("w"), ttl);
+            let claim = store.claim_sync_scope(account.clone(), &scope, request);
+            let lease = claim.await.unwrap().lease;
+            let (derived, cursor) = (DerivedWrite::empty(), SyncState::new("c"));
+            let batch = ApplyBatch::new(update, &derived, &[], &cursor).with_unreadable(true);
+            store.apply_sync_update(&lease, batch).await.unwrap();
+            store.release_sync_scope(lease).await.unwrap();
+        }
+        drop((older, newer));
+        let state = open("B").load_sync_state(account, &scope).await.unwrap();
+        assert_eq!(state, None, "newer build last: {newer_last}");
     }
-    drop((older, newer));
-    let state = open("B").load_sync_state(account, &scope).await.unwrap();
-    assert_eq!(state, None);
 }
 
 /// Every value the suite left that reads as an instant is in the one form that sorts as text

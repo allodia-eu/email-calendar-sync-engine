@@ -457,6 +457,7 @@ where
 {
     build_cases::another_build_rereads_what_one_could_not_read(&open).await;
     build_cases::a_delta_notes_what_it_skips_and_clears_no_note(&open).await;
+    build_cases::a_delta_of_an_older_build_brings_one_more_fresh_read(&open).await;
     build_cases::only_a_named_build_writes_or_acts_on_a_note(&open).await;
     build_cases::forgetting_a_scope_drops_its_note(&open).await;
 }

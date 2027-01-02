@@ -130,7 +130,7 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   the events it could not **read** (`EventSyncReport::unreadable`, `providers.md`), only in the pass
   that met them: log the count and each reason, and not the key, which can hold an address. They
   come back by themselves with a release that reads them, if the host names its release at open
-  (`Engine::open(path, Some(BuildId::new(…)))`). A calendar another
+  (`Engine::open(path, BuildId::new(…))`). A calendar another
   pass holds is **waited for**, not answered `Busy`: the holder expands only what it changes,
   so nothing else would widen it, and a host has nothing better to do than ask again.
 - **Fetch a further range with `reach_calendar`; expanding will not.** `expand_horizon`

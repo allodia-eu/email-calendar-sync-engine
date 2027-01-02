@@ -74,7 +74,7 @@ use engine_api::{AccountId, BuildId, Engine};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Your release: a new one reads afresh what an older one could not read.
     let build = BuildId::new(env!("CARGO_PKG_VERSION"));
-    let engine = Engine::open("engine.sqlite", Some(build))?;
+    let engine = Engine::open("engine.sqlite", build)?;
     let account = AccountId::try_from("alice@example.com")?;
     // ... connect a provider and sync
     Ok(())

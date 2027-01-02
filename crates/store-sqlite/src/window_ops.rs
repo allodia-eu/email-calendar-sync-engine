@@ -18,7 +18,7 @@ use engine_core::{
     time::{ExpansionWindow, Horizon, TimeZoneId, TzdataVersion},
     version::CollectionTag,
 };
-use engine_store::{Result, UnreadableNote};
+use engine_store::{BuildId, Result, UnreadableNote};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::{convert, scope_ops, sql};
@@ -85,11 +85,16 @@ pub(crate) fn record_cursor(
             "UPDATE sync_scope SET unreadable_by = ?1 WHERE scope_key = ?2",
             Some(build.as_str()),
         ),
-        UnreadableNote::Add(build) => (
-            "UPDATE sync_scope SET unreadable_by = ?1
-             WHERE scope_key = ?2 AND unreadable_by IS NULL",
-            Some(build.as_str()),
-        ),
+        UnreadableNote::Add(build) => {
+            sql::execute(
+                tx,
+                "UPDATE sync_scope
+                 SET unreadable_by = CASE WHEN unreadable_by <> ?1 THEN ?3 ELSE ?1 END
+                 WHERE scope_key = ?2",
+                (build.as_str(), scope_key, BuildId::several().as_str()),
+            )?;
+            return Ok(());
+        }
     };
     sql::execute(tx, sql, (build, scope_key))?;
     Ok(())

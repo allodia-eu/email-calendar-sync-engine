@@ -53,10 +53,19 @@ impl WorkerId {
 pub struct BuildId(Box<str>);
 
 impl BuildId {
-    /// Wraps a build identity string.
+    /// Wraps a build identity string. An empty one names no build and is `None`, which is what an
+    /// opener without a build passes.
     #[must_use]
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into().into_boxed_str())
+    pub fn new(value: impl Into<String>) -> Option<Self> {
+        Some(Self(value.into().into_boxed_str())).filter(|id| !id.0.is_empty())
+    }
+
+    /// The mark a scope's note holds once more than one build has skipped items of it: equal to no
+    /// build's id, so the next open by any build reads the scope afresh. It is the empty string,
+    /// which [`new`](Self::new) never makes.
+    #[must_use]
+    pub fn several() -> Self {
+        Self(Box::default())
     }
 
     /// Returns the identity as a string slice.
