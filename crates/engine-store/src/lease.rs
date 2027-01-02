@@ -42,6 +42,30 @@ impl WorkerId {
     }
 }
 
+/// Identifies the build of the host that opens a store, so that the store knows when a different
+/// one has taken it over.
+///
+/// Host-assigned, short and opaque: only whether two are equal matters. It changes with every
+/// release, since any of them may carry an engine that reads more, and is the same in every
+/// process of one release: two that alternate on one store would each read afresh what the other
+/// skipped ([`ApplyBatch::unreadable`](crate::ApplyBatch::unreadable)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildId(Box<str>);
+
+impl BuildId {
+    /// Wraps a build identity string.
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into().into_boxed_str())
+    }
+
+    /// Returns the identity as a string slice.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A monotonic fencing token.
 ///
 /// Each scope or op *claim* bumps the stored generation; an older lease's token

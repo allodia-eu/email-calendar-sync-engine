@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use engine_provider::UnreadableItem;
+use engine_store::BuildId;
 
 use super::*;
 
@@ -115,9 +116,9 @@ fn event(id: &str, version: usize) -> Event {
     event
 }
 
-fn open(path: &Path) -> SqliteStore<ManualClock> {
+fn open(path: &Path, build: &str) -> SqliteStore<ManualClock> {
     let clock = ManualClock::new("2026-03-01T00:00:00Z".parse().unwrap());
-    SqliteStore::open(path, clock).unwrap()
+    SqliteStore::open_by(path, clock, Some(BuildId::new(build))).unwrap()
 }
 
 /// Syncs, and returns the keys the report names and what the store then holds.
@@ -196,38 +197,50 @@ async fn a_delta_leaves_an_unreadable_event_as_it_was_and_moves_on() {
     );
 }
 
-/// The events come back through the re-read every change of `NORMALIZER_VERSION` brings: the store
-/// clears its cursors when it is opened, and nobody resets anything.
+/// Nobody resets anything: the store reads the calendar afresh because another build opened it.
 #[tokio::test]
 async fn a_build_that_reads_an_unreadable_event_gets_it_on_its_next_pass() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("store.db");
-    let store = open(&path);
     let server = FakeCalendar::default();
     server.write(&["a", "b"]);
+    let store = open(&path, "A");
     sync(&server, &store).await;
 
-    // A snapshot over a stored event (`b`) and a new one (`c`), neither readable.
-    server.write(&["a", "b", "c"]);
+    // A change to a stored event (`b`) and a new one (`c`), neither readable.
+    server.write(&["b", "c"]);
     server.cannot_read(&["b", "c"]);
-    let scope = server.event_scope(&account(), &cal());
-    store.clear_scope_cursor(&scope).await.unwrap();
     let (named, held) = sync(&server, &store).await;
-    assert_eq!(server.last_asked(), None, "a snapshot");
     assert_eq!(named, ["b", "c"]);
-    assert_eq!(held, rows(&[("a", "v2"), ("b", "v1")]));
+    assert_eq!(held, rows(&[("a", "v0"), ("b", "v1")]));
     drop(store);
 
-    // The store as a build with an older normalizer left it, opened by one that reads both.
-    rusqlite::Connection::open(&path)
-        .unwrap()
-        .execute(
-            "UPDATE meta SET value = ?1 WHERE key = 'normalizer_version'",
-            [(engine_store::NORMALIZER_VERSION - 1).to_string()],
-        )
-        .unwrap();
+    // The same build goes on from its cursor.
+    let store = open(&path, "A");
+    sync(&server, &store).await;
+    assert_eq!(server.last_asked().as_deref(), Some("4"));
+    drop(store);
+
+    // Build B reads `b` and not `c`: one fresh read, which keeps what is stored.
+    server.cannot_read(&["c"]);
+    let store = open(&path, "B");
+    let (named, held) = sync(&server, &store).await;
+    assert_eq!(server.last_asked(), None, "a fresh read");
+    assert_eq!(named, ["c"]);
+    assert_eq!(held, rows(&[("a", "v0"), ("b", "v2")]));
+    drop(store);
+    let store = open(&path, "B");
+    sync(&server, &store).await;
+    assert_eq!(server.last_asked().as_deref(), Some("4"), "and only one");
+    drop(store);
+
+    // Build C reads everything, and the build after it has nothing to read again.
     server.cannot_read(&[]);
-    let (named, held) = sync(&server, &open(&path)).await;
+    let store = open(&path, "C");
+    let (named, held) = sync(&server, &store).await;
     assert_eq!(named, [""; 0]);
-    assert_eq!(held, rows(&[("a", "v2"), ("b", "v3"), ("c", "v4")]));
+    assert_eq!(held, rows(&[("a", "v0"), ("b", "v2"), ("c", "v3")]));
+    drop(store);
+    sync(&server, &open(&path, "D")).await;
+    assert_eq!(server.last_asked().as_deref(), Some("4"));
 }

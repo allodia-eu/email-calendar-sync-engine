@@ -37,7 +37,7 @@ use engine_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::outbox::PendingOpState;
+use crate::{lease::BuildId, outbox::PendingOpState};
 
 /// Precomputed derived rows for one scope.
 ///
@@ -353,6 +353,28 @@ pub struct ApplyBatch<'a, T: SyncObject> {
     /// Read back by [`StoreRead::fetch_window`](crate::StoreRead::fetch_window): inside it the
     /// scope holds every event the server has, outside it only what happened to arrive.
     pub fetch_window: Option<Horizon>,
+    /// Whether the pass met items it could not read, recorded with `next_state` and only with it.
+    ///
+    /// The cursor moves past such an item, so the store notes on the scope which build skipped it
+    /// ([`unreadable_note`](Self::unreadable_note)). Opened by a build of another [`BuildId`], it
+    /// clears the cursor and collection tag of every scope with a note, and the scope's next pass
+    /// reads it afresh.
+    pub unreadable: bool,
+}
+
+/// What a cursor apply does to its scope's note of the build that skipped items it could not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnreadableNote {
+    /// Leaves it as it is.
+    Keep,
+    /// Removes it: the scope was read afresh, and all of it could be read.
+    Clear,
+    /// Names this build, whatever stood there: the scope was read afresh, and this build is the
+    /// one that could not read some of it.
+    Replace(BuildId),
+    /// Names this build where no build is named. A delta does not show what an earlier build
+    /// skipped, so that one's note stays and still brings the fresh read.
+    Add(BuildId),
 }
 
 impl<'a, T: SyncObject> ApplyBatch<'a, T> {
@@ -386,6 +408,19 @@ impl<'a, T: SyncObject> ApplyBatch<'a, T> {
             observed_from: None,
             collection_tag: None,
             fetch_window: None,
+            unreadable: false,
+        }
+    }
+
+    /// What a store opened by `build` does to the scope's note when it records this batch's
+    /// cursor. A store opened by no named build writes none.
+    #[must_use]
+    pub fn unreadable_note(&self, build: Option<&BuildId>) -> UnreadableNote {
+        match (self.update.is_snapshot(), self.unreadable, build) {
+            (true, false, _) => UnreadableNote::Clear,
+            (true, true, Some(build)) => UnreadableNote::Replace(build.clone()),
+            (false, true, Some(build)) => UnreadableNote::Add(build.clone()),
+            (false, false, _) | (_, true, None) => UnreadableNote::Keep,
         }
     }
 
@@ -416,6 +451,13 @@ impl<'a, T: SyncObject> ApplyBatch<'a, T> {
     #[must_use]
     pub fn with_fetch_window(mut self, window: Option<Horizon>) -> Self {
         self.fetch_window = window;
+        self
+    }
+
+    /// Says whether the pass met items it could not read ([`unreadable`](Self::unreadable)).
+    #[must_use]
+    pub fn with_unreadable(mut self, unreadable: bool) -> Self {
+        self.unreadable = unreadable;
         self
     }
 

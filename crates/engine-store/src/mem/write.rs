@@ -16,7 +16,7 @@ use super::{
     Inner, MemStore, OpCell, ScopeCell, expiry_after, is_live, record_observation, threading,
 };
 use crate::{
-    apply::{ApplyBatch, DerivedWrite, SyncApplied},
+    apply::{ApplyBatch, DerivedWrite, SyncApplied, UnreadableNote},
     error::{Result, StoreError},
     lease::{Clock, FenceToken, LeaseRequest, OpLease, SyncClaim, SyncLease},
     outbox::{Confirmation, LeasedPendingOp, OpRejection, PendingOpClaim, PendingOpState},
@@ -153,6 +153,14 @@ impl<C: Clock> Store for MemStore<C> {
             cell.collection_tag = batch.collection_tag.cloned();
             if let Some(window) = batch.fetch_window {
                 cell.fetch_window = Some(window);
+            }
+            match batch.unreadable_note(self.build.as_ref()) {
+                UnreadableNote::Keep => {}
+                UnreadableNote::Clear => cell.unreadable_by = None,
+                UnreadableNote::Replace(build) => cell.unreadable_by = Some(build),
+                UnreadableNote::Add(build) => {
+                    cell.unreadable_by.get_or_insert(build);
+                }
             }
         }
 

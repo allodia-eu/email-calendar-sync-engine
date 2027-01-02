@@ -336,7 +336,7 @@ async fn narrowing_depth_reclaims_the_body_and_blob_of_the_mail_it_drops() {
     // point of it — and the caches are the bulk of that space, not the metadata rows.
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("engine.sqlite");
-    let engine = Engine::open(&db).unwrap();
+    let engine = Engine::open(&db, None).unwrap();
     let provider = SimProvider::new(
         vec![
             message("old", "Old", "2026-01-15T09:00:00Z"),

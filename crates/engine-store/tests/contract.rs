@@ -16,3 +16,13 @@ async fn in_memory_store_satisfies_contract() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn in_memory_store_rereads_what_another_build_skipped() {
+    contract::run_builds(|left, build| {
+        let clock = || ManualClock::new("2026-01-01T00:00:00Z".parse().unwrap());
+        left.unwrap_or_else(|| MemStore::new(clock()))
+            .opened_by(build)
+    })
+    .await;
+}

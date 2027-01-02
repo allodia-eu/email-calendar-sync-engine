@@ -12,7 +12,7 @@ use super::*;
 async fn reset_clears_cursors_and_forces_a_full_resync() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("engine.sqlite");
-    let engine = Engine::open(&db).unwrap();
+    let engine = Engine::open(&db, None).unwrap();
 
     // First sync is a snapshot (2 upserts); a second is an empty delta off the cursor.
     let first = engine
@@ -51,7 +51,7 @@ async fn reset_clears_cursors_and_forces_a_full_resync() {
 async fn forget_account_purges_the_account_and_a_re_add_starts_clean() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("engine.sqlite");
-    let engine = Engine::open(&db).unwrap();
+    let engine = Engine::open(&db, None).unwrap();
 
     // Sync the account: mail (2) and calendar (1) land, and the scopes carry cursors —
     // a second mail sync is an empty delta off the persisted cursor.
@@ -327,7 +327,7 @@ async fn an_unbounded_window_stores_every_arrival_however_old() {
 async fn vacuum_compacts_the_store_without_losing_data() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("engine.sqlite");
-    let engine = Engine::open(&db).unwrap();
+    let engine = Engine::open(&db, None).unwrap();
 
     engine
         .sync_mail(

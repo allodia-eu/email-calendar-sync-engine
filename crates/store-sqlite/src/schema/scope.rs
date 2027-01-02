@@ -1,7 +1,8 @@
 //! Schema steps that add a column to `sync_scope`: facts about what one scope's rows currently
 //! are, written under that scope's lease. v6, the expansion window; v19, the collection tag;
-//! v23, the fetch window; v25, the tzdata release of the expansion window. v26 adds no column: it
-//! is the scope-keyed rewrite of DAV hrefs, which lives beside them.
+//! v23, the fetch window; v25, the tzdata release of the expansion window; v30, the build that
+//! skipped items it could not read. v26 adds no column: it is the scope-keyed rewrite of DAV hrefs,
+//! which lives beside them.
 
 /// Migration v6: the per-scope **expansion window** — the horizon an event scope's
 /// occurrence rows are materialized over, and the zone they were resolved through.
@@ -55,3 +56,12 @@ ALTER TABLE sync_scope ADD COLUMN expansion_tzdata TEXT;
 /// No DDL: the step rewrites keys and payloads in place, in the same transaction as the version
 /// bump ([`crate::dav_rekey`]).
 pub(crate) const V26: &str = "";
+
+/// Migration v30: the build that skipped items of the scope it could not read
+/// (`ApplyBatch::unreadable`).
+///
+/// Nullable, and set only for a scope holding such items: opened by another build, the store
+/// clears that scope's cursor and collection tag, so the scope is read afresh once.
+pub(crate) const V30: &str = "\
+ALTER TABLE sync_scope ADD COLUMN unreadable_by TEXT;
+";

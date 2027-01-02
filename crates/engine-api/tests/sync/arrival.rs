@@ -45,7 +45,7 @@ async fn arrival(engine: &Engine, key: &str) -> UtcDateTime {
 async fn the_date_header_is_no_arrival_and_the_first_storing_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("engine.sqlite");
-    let engine = Engine::open(&db).unwrap();
+    let engine = Engine::open(&db, None).unwrap();
     let ahead = provider(vec![
         without_arrival("ahead", "2093-01-01T00:00:00Z"),
         without_arrival("behind", "1993-01-01T00:00:00Z"),
@@ -74,7 +74,7 @@ async fn the_date_header_is_no_arrival_and_the_first_storing_is_kept() {
 
     // A restart and a full re-read leave it where it was.
     drop(engine);
-    let engine = Engine::open(&db).unwrap();
+    let engine = Engine::open(&db, None).unwrap();
     engine.clear_mail_cursors(&account()).await.unwrap();
     tokio::time::sleep(core::time::Duration::from_millis(1100)).await;
     sync(&engine, &ahead).await;

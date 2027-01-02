@@ -11,13 +11,14 @@
 //! The scope's **collection tag** lives here too, for the same reason: it says which state of
 //! the collection the scope's rows are, and it is written with the cursor. So does its **fetch
 //! window**, the date range a windowed event scope's cursor was opened over: inside it the rows
-//! are the server's whole calendar, outside it only what happened to arrive.
+//! are the server's whole calendar, outside it only what happened to arrive. So does the note of
+//! the **build that skipped items** of the scope it could not read.
 
 use engine_core::{
     time::{ExpansionWindow, Horizon, TimeZoneId, TzdataVersion},
     version::CollectionTag,
 };
-use engine_store::Result;
+use engine_store::{Result, UnreadableNote};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::{convert, scope_ops, sql};
@@ -30,6 +31,8 @@ pub(crate) struct CursorRecord {
     pub(crate) collection_tag: Option<String>,
     /// The window the cursor was opened over; `None` leaves the recorded one.
     pub(crate) fetch_window: Option<Horizon>,
+    /// What becomes of the note of the build that skipped items it could not read.
+    pub(crate) unreadable: UnreadableNote,
 }
 
 #[cfg(test)]
@@ -40,6 +43,7 @@ impl CursorRecord {
             cursor: cursor.to_owned(),
             collection_tag: None,
             fetch_window: None,
+            unreadable: UnreadableNote::Keep,
         }
     }
 }
@@ -70,6 +74,24 @@ pub(crate) fn record_cursor(
             ),
         )?;
     }
+    let (sql, build) = match &record.unreadable {
+        UnreadableNote::Keep => return Ok(()),
+        UnreadableNote::Clear => (
+            "UPDATE sync_scope SET unreadable_by = ?1
+             WHERE scope_key = ?2 AND unreadable_by IS NOT NULL",
+            None,
+        ),
+        UnreadableNote::Replace(build) => (
+            "UPDATE sync_scope SET unreadable_by = ?1 WHERE scope_key = ?2",
+            Some(build.as_str()),
+        ),
+        UnreadableNote::Add(build) => (
+            "UPDATE sync_scope SET unreadable_by = ?1
+             WHERE scope_key = ?2 AND unreadable_by IS NULL",
+            Some(build.as_str()),
+        ),
+    };
+    sql::execute(tx, sql, (build, scope_key))?;
     Ok(())
 }
 

@@ -24,11 +24,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    lease::{LeaseRequest, ManualClock, WorkerId},
+    lease::{BuildId, LeaseRequest, ManualClock, WorkerId},
     read::StoreRead,
     store::Store,
 };
 
+mod build_cases;
 mod contact_cases;
 mod outbox_cases;
 mod recipient_cases;
@@ -443,4 +444,19 @@ where
         .await;
     let (store, _) = make();
     contact_cases::people_resolve_from_a_batch_of_addresses(&store).await;
+}
+
+/// Runs the cases about a store one build of the host leaves and another opens.
+///
+/// `open` opens a store for a build: the one it is given, as that left it, or a new one. Every
+/// call given `None` starts a case of its own.
+pub async fn run_builds<S, F>(open: F)
+where
+    S: Store + StoreRead,
+    F: Fn(Option<S>, Option<BuildId>) -> S,
+{
+    build_cases::another_build_rereads_what_one_could_not_read(&open).await;
+    build_cases::a_delta_notes_what_it_skips_and_clears_no_note(&open).await;
+    build_cases::only_a_named_build_writes_or_acts_on_a_note(&open).await;
+    build_cases::forgetting_a_scope_drops_its_note(&open).await;
 }

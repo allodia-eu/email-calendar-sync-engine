@@ -69,7 +69,7 @@ use std::{path::Path, sync::Arc};
 
 use engine_core::sync::SyncScope;
 use engine_search::{CalendarQuery, MailQuery, SearchResults};
-use engine_store::{Clock, Result, SchemaStatus};
+use engine_store::{BuildId, Clock, Result, SchemaStatus};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use crate::{
@@ -89,6 +89,8 @@ use crate::{
 /// blocking thread so the async runtime is never blocked.
 pub struct SqliteStore<C> {
     clock: C,
+    /// The build that opened the store, noted on a scope it could not read all of.
+    build: Option<BuildId>,
     /// Where the schema stood after this store was opened, including what opening moved it
     /// from. Captured at open because that is the only moment the *previous* version exists.
     schema: SchemaStatus,
@@ -117,7 +119,16 @@ impl<C: Clock> SqliteStore<C> {
     /// opened or the schema cannot be created.
     pub fn open_in_memory(clock: C) -> Result<Self> {
         let conn = Connection::open_in_memory().map_err(backend)?;
-        Self::configure(conn, clock, None, BlobArea::temporary()?)
+        Self::configure(conn, clock, None, None, BlobArea::temporary()?)
+    }
+
+    /// [`open_by`](Self::open_by) for an opener that names no build.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_by`](Self::open_by).
+    pub fn open(path: impl AsRef<Path>, clock: C) -> Result<Self> {
+        Self::open_by(path, clock, None)
     }
 
     /// Opens (creating if absent) a file-backed store at `path`, driven by
@@ -125,6 +136,11 @@ impl<C: Clock> SqliteStore<C> {
     ///
     /// Several openers may open one path at once, a new one or one an older build left. One waits
     /// for another's schema upgrade for as long as that commits a step every five seconds.
+    ///
+    /// `build` is the host's own build. A scope holding items a different one could not read loses
+    /// its cursor and collection tag here, so its next sync reads it afresh. With `None` such an
+    /// item is read again only when it changes on the server or
+    /// [`NORMALIZER_VERSION`](engine_store::NORMALIZER_VERSION) does.
     ///
     /// # Errors
     ///
@@ -136,14 +152,14 @@ impl<C: Clock> SqliteStore<C> {
     ///   schema step over a large store. The store is whole, and a later open succeeds.
     /// - "newer than this build": a newer build upgraded the store. This does not pass with a
     ///   retry: only a build that knows the schema opens the store.
-    pub fn open(path: impl AsRef<Path>, clock: C) -> Result<Self> {
+    pub fn open_by(path: impl AsRef<Path>, clock: C, build: Option<BuildId>) -> Result<Self> {
         let path = path.as_ref();
         // Open the database first: an unusable path must fail here, before we would
         // otherwise create the blob directory (whose `create_dir_all` would mask the
         // bad path by materializing its missing parent).
         let conn = Connection::open(path).map_err(backend)?;
         let blobs = BlobArea::beside_db(path)?;
-        Self::configure(conn, clock, Some(path), blobs)
+        Self::configure(conn, clock, build, Some(path), blobs)
     }
 
     /// Applies the pragmas, migrates the schema to the latest version, opens the
@@ -154,12 +170,16 @@ impl<C: Clock> SqliteStore<C> {
     fn configure(
         mut conn: Connection,
         clock: C,
+        build: Option<BuildId>,
         path: Option<&Path>,
         blobs: BlobArea,
     ) -> Result<Self> {
         pool::tune(&conn, path.is_some())?;
         let schema = migrations::migrate(&mut conn)?;
         reconcile_normalizer_version(&mut conn, engine_store::NORMALIZER_VERSION)?;
+        if let Some(build) = &build {
+            reread_what_others_skipped(&conn, build)?;
+        }
         // After the migration, whose rewrites nobody can watch yet.
         let watch = MailWatch::attach(&mut conn)?;
         // After the migration, so a reader never sees a schema mid-step.
@@ -169,6 +189,7 @@ impl<C: Clock> SqliteStore<C> {
         };
         Ok(Self {
             clock,
+            build,
             schema,
             pool: Arc::new(Pool::new(conn, readers)),
             watch: Arc::new(watch),
@@ -362,6 +383,36 @@ fn clear_one_cursor(conn: &Connection, scope_key: &str) -> Result<()> {
         [scope_key],
     )
     .map_err(backend)?;
+    Ok(())
+}
+
+/// On open, clears the cursor and collection tag of every scope holding items a build other than
+/// `build` could not read, as [`clear_one_cursor`] does. The note stays until the scope's next
+/// pass says what this build can read.
+///
+/// A scope without a cursor is read afresh anyway and is left alone: clearing it would only fence
+/// off the pass another opener has doing so. The update decides under the write lock it takes, and
+/// is not run where there is nothing to clear, so that an open then waits for no writer.
+fn reread_what_others_skipped(conn: &Connection, build: &BuildId) -> Result<()> {
+    const SKIPPED: &str = "cursor IS NOT NULL AND unreadable_by <> ?1";
+    let any: bool = conn
+        .query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM sync_scope WHERE {SKIPPED})"),
+            [build.as_str()],
+            |row| row.get(0),
+        )
+        .map_err(backend)?;
+    if any {
+        conn.execute(
+            &format!(
+                "UPDATE sync_scope
+                 SET cursor = NULL, collection_tag = NULL, token = token + 1, lease_expiry = NULL
+                 WHERE {SKIPPED}"
+            ),
+            [build.as_str()],
+        )
+        .map_err(backend)?;
+    }
     Ok(())
 }
 

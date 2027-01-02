@@ -75,6 +75,7 @@ impl<C: Clock> Store for SqliteStore<C> {
             cursor,
             collection_tag: batch.collection_tag.map(|tag| tag.as_str().to_owned()),
             fetch_window: batch.fetch_window,
+            unreadable: batch.unreadable_note(self.build.as_ref()),
         });
         let pass = crate::state_edits::PassRead {
             observed_from: batch.observed_from,

@@ -82,7 +82,7 @@ async fn reopen_resumes_mail_from_the_persisted_cursor() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("engine.sqlite");
 
-    let first = Engine::open(&db).unwrap();
+    let first = Engine::open(&db, None).unwrap();
     let initial = first
         .sync_mail(
             core::slice::from_ref(&FakeProvider::new()),
@@ -98,7 +98,7 @@ async fn reopen_resumes_mail_from_the_persisted_cursor() {
     // *delta* and returns an empty one — so nothing is upserted. On a fresh/lost DB
     // there would be no cursor, the fake would return a snapshot, and upserted would
     // be 2. Asserting 0 is therefore a real persistence check, not a re-apply count.
-    let reopened = Engine::open(&db).unwrap();
+    let reopened = Engine::open(&db, None).unwrap();
     let resumed = reopened
         .sync_mail(
             core::slice::from_ref(&FakeProvider::new()),
@@ -117,7 +117,7 @@ async fn reopen_resumes_calendar_from_the_persisted_cursor() {
     let db = dir.path().join("engine.sqlite");
     let zone = TimeZoneId::iana("Europe/Amsterdam").unwrap();
 
-    let first = Engine::open(&db).unwrap();
+    let first = Engine::open(&db, None).unwrap();
     let initial = first
         .sync_calendar(
             &FakeProvider::new(),
@@ -133,7 +133,7 @@ async fn reopen_resumes_calendar_from_the_persisted_cursor() {
 
     // Same persistence check for the on-disk calendar/event/occurrence path: the
     // resumed sync is an empty delta off the persisted cursor.
-    let reopened = Engine::open(&db).unwrap();
+    let reopened = Engine::open(&db, None).unwrap();
     let resumed = reopened
         .sync_calendar(
             &FakeProvider::new(),
@@ -335,7 +335,7 @@ async fn open_rejects_an_unusable_path() {
     let dir = tempfile::tempdir().unwrap();
     // A database file under a directory that does not exist cannot be created.
     let bad = dir.path().join("missing").join("engine.sqlite");
-    let err = Engine::open(&bad).unwrap_err();
+    let err = Engine::open(&bad, None).unwrap_err();
     assert!(matches!(err, ApiError::Store(_)), "got {err:?}");
 }
 

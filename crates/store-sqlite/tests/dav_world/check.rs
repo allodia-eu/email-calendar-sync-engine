@@ -183,7 +183,8 @@ fn pairs(conn: &Connection, sql: &str) -> Vec<(String, String)> {
     .collect()
 }
 
-/// Every row of every table, as text: what "unchanged" is compared on.
+/// Every row of every table, as text: what "unchanged" is compared on. Without the column a step
+/// after this one adds to `sync_scope`, which a store from before it does not have.
 pub(crate) fn dump(conn: &Connection, only: impl Fn(&str, &[Value]) -> bool) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let tables = strings(
@@ -195,11 +196,14 @@ pub(crate) fn dump(conn: &Connection, only: impl Fn(&str, &[Value]) -> bool) -> 
         let mut stmt = conn
             .prepare(&format!("SELECT * FROM {table}"))
             .expect("prepare");
-        let width = stmt.column_count();
+        let columns: Vec<usize> = (0..stmt.column_count())
+            .filter(|i| stmt.column_name(*i).expect("name") != "unreadable_by")
+            .collect();
         let rows = stmt
             .query_map([], |row| {
-                (0..width)
-                    .map(|i| row.get::<_, Value>(i))
+                columns
+                    .iter()
+                    .map(|i| row.get::<_, Value>(*i))
                     .collect::<Result<Vec<_>, _>>()
             })
             .expect("query");

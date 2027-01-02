@@ -93,6 +93,7 @@ const MIGRATIONS: &[Migration] = &[
     Migration::sql(schema::V27),
     Migration::sql(schema::V28),
     Migration::sql(schema::V29),
+    Migration::sql(schema::V30),
 ];
 
 /// Brings `conn` up to the latest schema version.
@@ -210,3 +211,5 @@ mod tests_message_unread;
 mod tests_open_race;
 #[cfg(test)]
 mod tests_server_state;
+#[cfg(test)]
+mod tests_unreadable_by;

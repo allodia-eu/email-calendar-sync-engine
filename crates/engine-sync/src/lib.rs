@@ -301,7 +301,8 @@ where
         let batch = ApplyBatch::new(&sync.update, &derived, &[], &sync.next_cursor)
             .with_recipient_observations(&observations)
             .with_collection_tag(tag.as_ref())
-            .with_fetch_window(syncer.fetch_window(&sync));
+            .with_fetch_window(syncer.fetch_window(&sync))
+            .with_unreadable(!sync.unreadable().is_empty());
         let batch = read_since(batch, &claim.lease, req);
         match store.apply_sync_update(&claim.lease, batch).await {
             Ok(applied) => {

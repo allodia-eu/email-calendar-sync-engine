@@ -266,7 +266,7 @@ async fn record_a_store_with_queued_edits() {
     let path = dir.path().join("queued_edits.db");
     let mut recording = Recording {
         harness: &harness,
-        engine: Engine::open(&path).expect("open"),
+        engine: Engine::open(&path, None).expect("open"),
         account: AccountId::try_from("jmap").expect("account id"),
         operations: Vec::new(),
     };

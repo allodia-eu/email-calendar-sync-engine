@@ -14,7 +14,7 @@ use engine_core::{
     ids::AccountId,
     sync::{SearchDomain, SyncScope},
 };
-use engine_store::{StoreError, StoreRead, WorkerId};
+use engine_store::{BuildId, StoreError, StoreRead, WorkerId};
 use engine_sync::SyncError;
 use store_sqlite::SqliteStore;
 
@@ -89,12 +89,18 @@ impl Engine {
     /// Opens (creating if absent) a file-backed engine at `path`, migrated to the
     /// latest schema and driven by the host wall clock.
     ///
+    /// `build` names the host's release ([`BuildId`]). A sync leaves out an item its adapter cannot
+    /// read and moves on ([`EventSyncReport::unreadable`](crate::EventSyncReport::unreadable)); the
+    /// first open by a different build makes the next sync read that item's calendar afresh, once.
+    /// `None` is for a host without releases, such as a test: skipped items are then read again
+    /// only when they change on the server or when the engine's `NORMALIZER_VERSION` does.
+    ///
     /// # Errors
     ///
     /// Returns [`ApiError::Store`] if the database cannot be opened or migrated.
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, ApiError> {
+    pub fn open(path: impl AsRef<Path>, build: Option<BuildId>) -> Result<Self, ApiError> {
         Ok(Self {
-            store: SqliteStore::open(path, SystemClock)?,
+            store: SqliteStore::open_by(path, SystemClock, build)?,
             owed: owed_rereads::Owed::default(),
             owed_cards: owed_rereads::Owed::default(),
         })

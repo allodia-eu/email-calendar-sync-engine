@@ -13,7 +13,7 @@
 //! use mailbox_fixture::{FixtureSpec, populate};
 //!
 //! let account = AccountId::try_from("acct-1").unwrap();
-//! let engine = Engine::open("/tmp/scale.sqlite")?;
+//! let engine = Engine::open("/tmp/scale.sqlite", None)?;
 //! let fixture = populate(&engine, &FixtureSpec::new(account.clone(), 100_000)).await?;
 //!
 //! let first_page = engine.mail_window(&[account], 100).await?;

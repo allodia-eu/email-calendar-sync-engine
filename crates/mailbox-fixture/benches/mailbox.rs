@@ -68,7 +68,7 @@ fn main() {
     let account = AccountId::try_from("bench-account").expect("a valid account id");
     let spec = FixtureSpec::new(account.clone(), scale.messages);
 
-    let engine = Engine::open(&path).expect("open the fixture store");
+    let engine = Engine::open(&path, None).expect("open the fixture store");
     let started = Instant::now();
     let fixture = runtime
         .block_on(populate(&engine, &spec))
@@ -349,7 +349,7 @@ fn cold_open(
     let accounts = core::slice::from_ref(account);
     let mut slow = group(criterion, "open", SLOW_SAMPLES);
     measure(&mut slow, recorder, "open/cold", "cold", || {
-        let engine = Engine::open(path).expect("re-open the fixture store");
+        let engine = Engine::open(path, None).expect("re-open the fixture store");
         black_box(
             runtime
                 .block_on(engine.mail_window(accounts, FIRST_PAGE))

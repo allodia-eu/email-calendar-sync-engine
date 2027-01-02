@@ -68,11 +68,13 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ### Open the engine
 
 ```rust
-use engine_api::{AccountId, Engine};
+use engine_api::{AccountId, BuildId, Engine};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let engine = Engine::open("engine.sqlite")?;
+    // Your release: a new one reads afresh what an older one could not read.
+    let build = BuildId::new(env!("CARGO_PKG_VERSION"));
+    let engine = Engine::open("engine.sqlite", Some(build))?;
     let account = AccountId::try_from("alice@example.com")?;
     // ... connect a provider and sync
     Ok(())

@@ -63,7 +63,7 @@ impl<T: SyncObject> ScopeSync<T> {
     ///
     /// A key given more than once is named once, with its first reason. The cursor moves on
     /// regardless, so the entry comes again when it changes on the server or when the scope is
-    /// read afresh: a build that learns to read it asks for that (`providers.md`).
+    /// read afresh, which the store brings about when another build opens it (`providers.md`).
     #[must_use]
     pub fn with_unreadable(mut self, items: Vec<UnreadableItem>) -> Self {
         let mut named: BTreeMap<ProviderKey, UnreadableItem> = BTreeMap::new();

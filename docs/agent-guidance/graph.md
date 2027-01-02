@@ -1298,8 +1298,7 @@ Layers: `cal_fetch` (calendar list + `calendarView/delta` paging), `cal_normaliz
   `tests/live_calendar_entry_forms.rs` compares a page's entries with what was read from it.
 - **An event that cannot be read is named and the rest of the page is read** (`providers.md`, "One
   event that cannot be read"). An exception names its series, by `seriesMasterId`, and so does a
-  master whose re-read came and cannot be read; a re-read that fails fails the pass. A change that
-  reads such an entry changes `cal_cursor::READING`, so every calendar is read afresh once.
+  master whose re-read came and cannot be read; a re-read that fails fails the pass.
 - **A timed event is stored in the zone it was authored in.** Every endpoint is read in
   the display zone, whatever zone the event was written in, so `event_from_json` (and an
   exception, which shares `cal_zone::parse_span`) moves a timed event to the same instants in its

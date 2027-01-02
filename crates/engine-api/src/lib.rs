@@ -228,9 +228,9 @@ pub use engine_search::{
 };
 use engine_store::StoreError;
 pub use engine_store::{
-    ChangedMessages, Confirmation, ContactPhotoFile, MailChanged, MailFilter, MailListChanges,
-    MailListEntry, MailListGrouping, MailListPage, MailListRow, MailListScope, MailOrder,
-    MailPlace, MailSortKey, MailboxCounts, OccurrenceRow, OpRejection, PendingOpRow,
+    BuildId, ChangedMessages, Confirmation, ContactPhotoFile, MailChanged, MailFilter,
+    MailListChanges, MailListEntry, MailListGrouping, MailListPage, MailListRow, MailListScope,
+    MailOrder, MailPlace, MailSortKey, MailboxCounts, OccurrenceRow, OpRejection, PendingOpRow,
     PendingOpState, PruneReport, QueuedRemoval, Ranked, SchemaStatus, SortDirection,
     SourcesDropped, SweepReport, SyncApplied, TzdataVersion,
 };

@@ -290,8 +290,9 @@ Consequences that the orchestrator must not paper over:
   never saw. A streaming page leaves the recorded tag alone, a cursor written without one
   clears it, and a forgotten scope loses it. A post-write reconcile records none, so the next
   pass reads the calendar's new tag rather than trusting the old one. Clearing a cursor (a
-  `NORMALIZER_VERSION` change, `clear_scope_cursor`) clears the tag with it: an unchanged tag
-  says the server's contents have not moved, never that the stored projection is current.
+  `NORMALIZER_VERSION` change, another build's note, `clear_scope_cursor`) clears the tag with it:
+  an unchanged tag says the server's contents have not moved, never that the stored projection is
+  current.
 - **Referential apply order.** Container scopes (mailboxes, calendars, address
   books) are applied before the member scopes that reference them (emails,
   events, contacts). Membership rows resolve against already-applied containers,
@@ -966,9 +967,9 @@ fetches what changed on the server, not what the engine now decodes differently)
 value differs — so the next sync re-snapshots and re-normalizes everything. A pre-marker
 database (no row) reads as a mismatch and gets exactly that one-time re-sync. Bump
 `NORMALIZER_VERSION` whenever a change alters the bytes-to-object mapping in any provider
-or in `engine-core` (e.g. the Windows-1252 subject fix), one that reads an event the adapter
-named as unreadable before included (`providers.md`, "One event that cannot be read"); a purely
-additive change need not. The cursor clear leaves scope rows and objects in place — the re-snapshot overwrites
+or in `engine-core` (e.g. the Windows-1252 subject fix); a purely additive change need not, nor
+one that reads an item the adapter named as unreadable before (the next section). The cursor
+clear leaves scope rows and objects in place — the re-snapshot overwrites
 and tombstones them — so nothing is orphaned, and the durable outbox is untouched.
 
 A fix to one adapter's **sync**, rather than to decoding, does not need this: the adapter
@@ -989,6 +990,31 @@ The **host-triggered reset** (`Engine::reset`) uses the same primitive: clear th
 so the next sync is a full refetch. It is the manual counterpart of the automatic
 version-driven clear — a "reset / clean state" action a host exposes, and the escape hatch
 if a store is ever suspected stale.
+
+## A build that reads more than the last
+
+A pass leaves out an item its adapter cannot read and moves the cursor past it (`providers.md`,
+"One event that cannot be read"). The store notes on the scope which build of the host did so
+(`sync_scope.unreadable_by`, schema v30), and a build of another `BuildId` that opens it clears the
+cursor and collection tag of every scope with a note, so each is read afresh once. Stored objects
+stay, as in any fresh read. The note is about the scope and not about events: an adapter that names
+items through `ScopeSync::with_unreadable` gets it. Calendars are the ones that do.
+
+The rule for the note is `ApplyBatch::unreadable_note`, applied with the cursor:
+
+| Pass | Named some | Named none |
+|---|---|---|
+| snapshot | names this build | cleared |
+| delta | names this build if none is named | kept |
+
+So an item no build can read costs one fresh read of its scope for each build, never one for each
+pass. A delta keeps another build's note because it does not show what that one skipped. A scope
+without a cursor is left alone at open: it is read afresh anyway, and a second opener would only
+fence off the pass doing so.
+
+The engine's own version does not move between releases, so the id is the host's. A store opened
+without one (`None`) writes no note and clears nothing: its skipped items come back with a change on
+the server or a new `NORMALIZER_VERSION`. An in-memory store ends with its process and takes none.
 
 ## Forgetting an account, or one domain of it
 
@@ -1830,6 +1856,8 @@ writes with, never on what was read before it:
 - **The normalizer version** is compared again under the lock, so a second opener does not clear
   the cursors a first one's sync has written since. The schema version is read there too: an
   older build does not record its normalizer version in a store a newer one has upgraded.
+- **A cursor another build's note clears** is chosen by the statement that clears it, under the
+  lock; an open that finds none takes no write lock.
 - **The switch to WAL** is tried again on `SQLITE_BUSY` (`pool::enter_wal`): the busy timeout
   does not cover it on a file not yet in WAL.
 

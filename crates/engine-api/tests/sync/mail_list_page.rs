@@ -150,13 +150,13 @@ async fn queued_removals_outlast_a_restart_and_the_answer_until_a_sync() {
     let delete = MailEdit::Delete {
         target: ProviderKey::new("m2").unwrap(),
     };
-    let engine = Engine::open(&db).unwrap();
+    let engine = Engine::open(&db, None).unwrap();
     let moved = engine.queue_mail_edit(&account(), "move", &archive).await;
     let deleted = engine.queue_mail_edit(&account(), "delete", &delete).await;
     let (moved, deleted) = (moved.unwrap(), deleted.unwrap());
     drop(engine);
 
-    let engine = Engine::open(&db).unwrap();
+    let engine = Engine::open(&db, None).unwrap();
     let of_the_move = QueuedRemoval {
         op: moved,
         message: archive.target().clone(),

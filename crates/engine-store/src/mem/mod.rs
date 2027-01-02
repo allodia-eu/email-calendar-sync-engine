@@ -44,7 +44,7 @@ use crate::{
     CachedContactPhoto, ContactSourceAvailability,
     apply::{DerivedWrite, FtsField, OccurrenceRow},
     error::{Result, StoreError},
-    lease::{Clock, FenceToken, LeaseRequest},
+    lease::{BuildId, Clock, FenceToken, LeaseRequest},
     outbox::PendingOpState,
     watch::MailWatchers,
 };
@@ -97,6 +97,8 @@ pub(super) struct ScopeCell {
     collection_tag: Option<CollectionTag>,
     /// The fetch window recorded with `state` (windowed event scopes only).
     fetch_window: Option<Horizon>,
+    /// The build that skipped items of this scope it could not read.
+    unreadable_by: Option<BuildId>,
     objects: HashMap<ProviderKey, Value>,
     fts: HashMap<ProviderKey, Vec<FtsField>>,
     occurrences: HashMap<ProviderKey, Vec<OccurrenceRow>>,
@@ -119,6 +121,7 @@ impl ScopeCell {
             window: None,
             collection_tag: None,
             fetch_window: None,
+            unreadable_by: None,
             objects: HashMap::new(),
             fts: HashMap::new(),
             occurrences: HashMap::new(),
@@ -366,6 +369,8 @@ fn record_observation(
 /// parameterized by an injected [`Clock`] for lease-expiry control.
 pub struct MemStore<C> {
     clock: C,
+    /// The build using the store ([`opened_by`](Self::opened_by)).
+    build: Option<BuildId>,
     inner: Mutex<Inner>,
     watchers: MailWatchers,
 }
@@ -382,6 +387,7 @@ impl<C: Clock> MemStore<C> {
     pub fn new(clock: C) -> Self {
         Self {
             clock,
+            build: None,
             inner: Mutex::new(Inner {
                 scopes: HashMap::new(),
                 ops: BTreeMap::new(),
@@ -399,6 +405,25 @@ impl<C: Clock> MemStore<C> {
             }),
             watchers: MailWatchers::default(),
         }
+    }
+
+    /// Hands the store to `build`, as opening a store on disk does: a scope holding items another
+    /// build could not read loses its cursor and collection tag, so its next pass reads it afresh.
+    #[must_use]
+    pub fn opened_by(mut self, build: Option<BuildId>) -> Self {
+        if let Some(build) = &build {
+            for cell in self.lock().scopes.values_mut() {
+                let by_another = cell.unreadable_by.as_ref().is_some_and(|by| by != build);
+                if by_another && cell.state.is_some() {
+                    cell.state = None;
+                    cell.collection_tag = None;
+                    cell.token = cell.token.bump();
+                    cell.lease_expiry = None;
+                }
+            }
+        }
+        self.build = build;
+        self
     }
 }
 

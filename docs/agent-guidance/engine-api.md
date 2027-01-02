@@ -18,9 +18,10 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
 
 - An [`Engine`] owns **one durable [`SqliteStore`]** driven by a host wall clock
   ([`SystemClock`]), and exposes high-level operations over it.
-- Hosts call `Engine::open` / `open_in_memory`, then `sync_mail` / `sync_calendar`; build a mailbox
-  list with `mail_window` (the projected rows a list renders, across any set of accounts
-  in one ordered answer) for an account-wide window, or `mailbox_window` (the newest rows filed in
+- Hosts call `Engine::open` (with the `BuildId` of their release: one that changes with every
+  release and is the same in all its processes) / `open_in_memory`, then `sync_mail` /
+  `sync_calendar`; build a mailbox list with `mail_window` (the projected rows a list renders,
+  across any set of accounts in one ordered answer) for an account-wide window, or `mailbox_window` (the newest rows filed in
   chosen `(account, mailbox)` pairs, each matched within its own account) for **a folder's list or
   a unified inbox**: filtering `mail_window` to a folder shows nothing for a quiet folder whose
   mail is older than the account's newest `limit` rows. Its next rows are `mailbox_page` after the
@@ -127,8 +128,9 @@ Read it before touching `engine-api` or adding a binding/reference-host seam.
   `sync_calendar` report the events they could **not** expand (`unexpandable`): those materialize zero occurrences and so render nowhere, and
   the host is expected to surface that rather than lose them silently. `sync_calendar` also names
   the events it could not **read** (`EventSyncReport::unreadable`, `providers.md`), only in the pass
-  that met them: log the count and each reason, and not the key, which can hold an address. A
-  calendar another
+  that met them: log the count and each reason, and not the key, which can hold an address. They
+  come back by themselves with a release that reads them, if the host names its release at open
+  (`Engine::open(path, Some(BuildId::new(…)))`). A calendar another
   pass holds is **waited for**, not answered `Busy`: the holder expands only what it changes,
   so nothing else would widen it, and a host has nothing better to do than ask again.
 - **Fetch a further range with `reach_calendar`; expanding will not.** `expand_horizon`

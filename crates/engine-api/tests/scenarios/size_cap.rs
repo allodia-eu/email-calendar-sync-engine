@@ -17,7 +17,7 @@ async fn lowering_a_size_cap_frees_the_bytes_and_re_queues_the_body() {
     // back, keep the mail readable — and come back as work when the cap goes up again.
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("engine.sqlite");
-    let engine = Engine::open(&db).unwrap();
+    let engine = Engine::open(&db, None).unwrap();
     let provider = SimProvider::new(messages(2), 2);
     engine
         .sync_mail(
@@ -84,7 +84,7 @@ async fn raising_the_cap_puts_the_bytes_back() {
     // to make a raised cap mean something.
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("engine.sqlite");
-    let engine = Engine::open(&db).unwrap();
+    let engine = Engine::open(&db, None).unwrap();
     let provider = SimProvider::new(messages(1), 1);
     engine
         .sync_mail(

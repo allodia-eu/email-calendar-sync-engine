@@ -11,8 +11,15 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use engine_core::time::UtcDateTime;
-use engine_store::{ManualClock, contract};
+use engine_core::{
+    calendar::Event,
+    ids::AccountId,
+    sync::{JmapDataType, SyncScope, SyncState, SyncUpdate},
+    time::UtcDateTime,
+};
+use engine_store::{
+    ApplyBatch, BuildId, DerivedWrite, LeaseRequest, ManualClock, Store, WorkerId, contract,
+};
 use store_sqlite::SqliteStore;
 
 fn clock() -> ManualClock {
@@ -53,6 +60,53 @@ async fn sqlite_store_satisfies_contract_on_disk() {
     contract::run_all(&make).await;
     contract::run_contacts(&make).await;
     every_stored_instant_is_fixed_width(dir.path());
+}
+
+#[tokio::test]
+async fn sqlite_store_rereads_what_another_build_skipped() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let cases = AtomicUsize::new(0);
+    contract::run_builds(|left: Option<SqliteStore<ManualClock>>, build| {
+        let case = match left {
+            Some(_) => cases.load(Ordering::Relaxed),
+            None => cases.fetch_add(1, Ordering::Relaxed) + 1,
+        };
+        drop(left);
+        let path = dir.path().join(format!("case-{case}.sqlite"));
+        SqliteStore::open_by(path, clock(), build).expect("open file store")
+    })
+    .await;
+}
+
+/// Two builds have one file open at once. What the older one skipped is read afresh by the newer
+/// one's next open, though the newer one has since skipped something itself.
+#[tokio::test]
+async fn a_delta_leaves_the_note_of_another_build_in_place() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("store.sqlite");
+    let open = |build: &str| {
+        SqliteStore::open_by(&path, clock(), Some(BuildId::new(build))).expect("open file store")
+    };
+    let (older, newer) = (open("A"), open("B"));
+    let account = AccountId::try_from("acct").unwrap();
+    let scope = SyncScope::JmapType {
+        account: account.clone(),
+        data_type: JmapDataType::CalendarEvent,
+    };
+    let fresh = SyncUpdate::<Event>::snapshot(vec![], std::collections::BTreeSet::new());
+    let delta = SyncUpdate::<Event>::delta(vec![], vec![]);
+    for (store, update) in [(&older, &fresh), (&newer, &delta)] {
+        let request = LeaseRequest::new(WorkerId::new("w"), core::time::Duration::from_mins(1));
+        let claim = store.claim_sync_scope(account.clone(), &scope, request);
+        let lease = claim.await.unwrap().lease;
+        let (derived, cursor) = (DerivedWrite::empty(), SyncState::new("c"));
+        let batch = ApplyBatch::new(update, &derived, &[], &cursor).with_unreadable(true);
+        store.apply_sync_update(&lease, batch).await.unwrap();
+        store.release_sync_scope(lease).await.unwrap();
+    }
+    drop((older, newer));
+    let state = open("B").load_sync_state(account, &scope).await.unwrap();
+    assert_eq!(state, None);
 }
 
 /// Every value the suite left that reads as an instant is in the one form that sorts as text
